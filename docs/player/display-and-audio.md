@@ -1,0 +1,49 @@
+# Display and audio
+
+This guide explains the display controls, resolution choices, optional view-changing mods, and the in-game audio settings.
+
+## Fullscreen and windowed mode
+
+- Press **F11** or **Alt+Enter** to switch between fullscreen and windowed mode. Both shortcuts do the same thing.
+- Press **Ctrl+F11** to cycle the scaling mode: **Integer → Fit → Stretch → Integer**.
+  - **Fit** preserves the game's frame shape and leaves bars where the monitor is wider or taller.
+  - **Integer** enlarges by a whole-number factor for crisp pixels. If the window is too small for even a 2× enlargement, it falls back to Fit.
+  - **Stretch** fills the window, which can change the frame's shape.
+- Press **Shift+F11** to cycle the available image filters: Sharp keeps pixel edges crisp, Smooth softens enlarged pixels, and Pixel Art preserves a crisp pixel-art appearance when enlarged. The available choices and starting filter can depend on the build.
+- The game window can be resized. These controls change how the rendered frame is presented; they do not change the game's simulation speed.
+
+## View size and UI scale
+
+The launcher may offer **View size** and **UI scale** for a wide-view layout:
+
+- **Native** uses the game's normal frame. Larger choices such as 1280×720, 1920×1080, and 2560×1440 show more of the street at its normal zoom.
+- **1×** keeps controls at their original size. **2×** enlarges the interface, making controls easier to read and using more screen space for them.
+- Some builds also expose additional resolution and UI-size choices in the in-game settings page.
+- Some screens, such as the organiser, stay at their original size and are centered in a larger frame; the front-end menus keep their own original-sized window rather than filling the larger view.
+
+A larger frame uses more memory and drawing time. If performance is poor, choose a smaller view size or Native.
+
+## Mods that affect the view
+
+Mods are optional and disabled in the built-in vanilla profile. Enable them in the launcher if you want the added behavior. The most direct view changes are:
+
+- **Street zoom** changes how much of the street is visible.
+- **Street camera** adds optional panning controls. Its movement options are off until enabled in that mod's settings.
+- **Minimap** adds a small, read-only map overlay.
+- **Bottom HUD**, **Unit info**, **Gang overview**, and **Event log** add information panels or overlays that occupy part of the screen.
+
+The command palette adds another way to access existing commands, but does not change the underlying view. Mod settings and ordering are profile-specific; use the launcher to review what is enabled.
+
+## Audio settings
+
+Open the in-game organiser and select its settings page to find the sound controls. Sound effects and music have separate volume controls and mute switches. The music controls also offer playback modes, track selection, and separate ambient-music choices for the city and organiser. Changing a volume or mute setting takes effect immediately.
+
+The music mute control silences playback; it does not act as a stop button. The sound effects test control can be used to check whether effects are audible. Windows' own volume mixer remains separate from the game's controls.
+
+## Known limits
+
+- Display scaling can look different from the original game, especially in Stretch mode. Integer scaling can fall back to Fit when the window is too small.
+- Wide-view layouts enlarge the playable street area, but some menus and planning screens retain their original layout and size.
+- Optional view mods add overlays or controls and therefore do not reproduce a vanilla screen exactly.
+- Audio parity is still in progress. Some modulated ambient loops are not yet wired, and the exact conditions for spatial pitch changes are not fully verified. As a result, some ambient behavior may differ from the original.
+- The game uses the data files in the selected game installation. Missing or inaccessible audio data can prevent some sounds or music from playing.

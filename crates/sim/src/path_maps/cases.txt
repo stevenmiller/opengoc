@@ -1,0 +1,148 @@
+grid3_plan0 crates/sim/src/path_maps/grid3.txt 4cc980ba plan from=4,6,16,47 to=9,4,12,37 run=0 flag=0
+grid3_plan1 crates/sim/src/path_maps/grid3.txt 2ff37885 plan from=1,5,55,49 to=0,9,95,58 run=1 flag=0
+grid3_plan2 crates/sim/src/path_maps/grid3.txt 4494e239 plan from=1,10,69,28 to=5,4,23,33 run=0 flag=1
+grid3_plan3 crates/sim/src/path_maps/grid3.txt 1fce8e4 plan from=3,0,56,70 to=12,9,10,16 run=1 flag=1
+grid3_plan4 crates/sim/src/path_maps/grid3.txt 5a955435 plan from=13,8,72,26 to=10,8,48,8 run=0 flag=0
+grid3_plan5 crates/sim/src/path_maps/grid3.txt 1d7399e7 plan from=0,13,60,26 to=5,2,51,54 run=1 flag=0
+grid3_plan6 crates/sim/src/path_maps/grid3.txt 1e76376e plan from=6,10,81,18 to=14,14,65,71 run=0 flag=1
+grid3_plan7 crates/sim/src/path_maps/grid3.txt 61baca5a plan from=14,5,6,5 to=12,5,5,86 run=1 flag=1
+grid3_plan8 crates/sim/src/path_maps/grid3.txt 6abbeeb6 plan from=8,11,44,76 to=5,0,84,52 run=0 flag=0
+grid3_plan9 crates/sim/src/path_maps/grid3.txt 808c6bd plan from=0,7,58,34 to=9,11,81,40 run=1 flag=0
+grid3_plan10 crates/sim/src/path_maps/grid3.txt 426a270c plan from=0,7,33,83 to=6,10,39,86 run=0 flag=1
+grid3_plan11 crates/sim/src/path_maps/grid3.txt 1b558975 plan from=13,5,68,52 to=0,1,90,46 run=1 flag=1
+grid3_plan12 crates/sim/src/path_maps/grid3.txt 66576c7f plan from=2,12,23,72 to=1,14,27,89 run=0 flag=0
+grid3_plan13 crates/sim/src/path_maps/grid3.txt 5ce2285c plan from=10,7,82,72 to=0,10,86,7 run=1 flag=0
+grid3_snap0 crates/sim/src/path_maps/grid3.txt 12d0f041 snap pos=4,4,47,79 other=10,5,12,11
+grid3_snap1 crates/sim/src/path_maps/grid3.txt 432a71a0 snap pos=8,4,72,86 other=6,5,71,37
+grid3_snap2 crates/sim/src/path_maps/grid3.txt 634649b2 snap pos=5,7,94,50 other=0,7,48,49
+grid3_snap3 crates/sim/src/path_maps/grid3.txt ddb88f4 snap pos=4,5,43,93 other=10,6,0,16
+grid3_spiral0 crates/sim/src/path_maps/grid3.txt 28a4da3f spiral pos=12,8,7,35
+grid3_pavsub0 crates/sim/src/path_maps/grid3.txt 6f25ae3e pavsub pos=7,10,85,10
+grid3_spiral1 crates/sim/src/path_maps/grid3.txt 76826272 spiral pos=14,7,14,26
+grid3_pavsub1 crates/sim/src/path_maps/grid3.txt 6afda6f8 pavsub pos=6,10,9,63
+grid3_leg0 crates/sim/src/path_maps/grid3.txt 789c57b3 leg from=5,12,1,95 to=12,5,53,78 run=0 flag=1 mode=0
+grid3_leg1 crates/sim/src/path_maps/grid3.txt 2b25b02d leg from=10,13,33,21 to=13,0,40,37 run=0 flag=1 mode=1
+grid3_leg2 crates/sim/src/path_maps/grid3.txt 1207605 leg from=7,5,47,25 to=6,10,74,9 run=0 flag=1 mode=0
+maze3_plan0 crates/sim/src/path_maps/maze3.txt 5b9f4cad plan from=11,8,84,5 to=3,4,10,27 run=0 flag=0
+maze3_plan1 crates/sim/src/path_maps/maze3.txt 1ff032d9 plan from=10,13,30,85 to=0,10,35,11 run=1 flag=0
+maze3_plan2 crates/sim/src/path_maps/maze3.txt 60173f4a plan from=13,0,66,75 to=5,11,57,23 run=0 flag=1
+maze3_plan3 crates/sim/src/path_maps/maze3.txt 6dfb3f53 plan from=10,9,10,76 to=4,11,1,33 run=1 flag=1
+maze3_plan4 crates/sim/src/path_maps/maze3.txt 4b2b6d03 plan from=2,12,68,70 to=10,0,41,9 run=0 flag=0
+maze3_plan5 crates/sim/src/path_maps/maze3.txt 7293f6c8 plan from=1,10,26,58 to=12,10,39,95 run=1 flag=0
+maze3_plan6 crates/sim/src/path_maps/maze3.txt 1343d29f plan from=4,10,58,79 to=9,4,49,25 run=0 flag=1
+maze3_plan7 crates/sim/src/path_maps/maze3.txt 62a9b758 plan from=11,5,54,53 to=1,0,84,68 run=1 flag=1
+maze3_plan8 crates/sim/src/path_maps/maze3.txt 1c2df989 plan from=9,8,8,59 to=10,5,71,45 run=0 flag=0
+maze3_plan9 crates/sim/src/path_maps/maze3.txt 162c5baa plan from=10,5,43,74 to=6,4,22,71 run=1 flag=0
+maze3_plan10 crates/sim/src/path_maps/maze3.txt 6d254c2 plan from=10,7,3,0 to=3,10,4,83 run=0 flag=1
+maze3_plan11 crates/sim/src/path_maps/maze3.txt 75df714f plan from=0,14,74,87 to=10,11,83,27 run=1 flag=1
+maze3_plan12 crates/sim/src/path_maps/maze3.txt 354957ec plan from=14,12,35,84 to=8,9,22,38 run=0 flag=0
+maze3_plan13 crates/sim/src/path_maps/maze3.txt 52f73947 plan from=10,12,0,79 to=5,10,78,21 run=1 flag=0
+maze3_snap0 crates/sim/src/path_maps/maze3.txt 7dce3c6 snap pos=0,6,93,81 other=2,5,17,71
+maze3_snap1 crates/sim/src/path_maps/maze3.txt 3e10a33a snap pos=0,4,58,90 other=6,5,14,28
+maze3_snap2 crates/sim/src/path_maps/maze3.txt 5378e287 snap pos=1,3,20,3 other=3,10,88,19
+maze3_snap3 crates/sim/src/path_maps/maze3.txt 4eae6e45 snap pos=10,6,1,83 other=0,9,57,45
+maze3_spiral0 crates/sim/src/path_maps/maze3.txt 219e8b8d spiral pos=8,1,56,52
+maze3_pavsub0 crates/sim/src/path_maps/maze3.txt b172acf pavsub pos=2,5,33,21
+maze3_spiral1 crates/sim/src/path_maps/maze3.txt 32586e5b spiral pos=1,4,86,76
+maze3_pavsub1 crates/sim/src/path_maps/maze3.txt 425ebfff pavsub pos=10,12,73,11
+maze3_leg0 crates/sim/src/path_maps/maze3.txt 3c7b3d98 leg from=8,5,16,54 to=5,0,1,52 run=0 flag=1 mode=0
+maze3_leg1 crates/sim/src/path_maps/maze3.txt 7aafc308 leg from=10,11,59,76 to=12,5,92,22 run=0 flag=1 mode=1
+maze3_leg2 crates/sim/src/path_maps/maze3.txt 33cc5ba leg from=14,5,90,16 to=2,5,19,30 run=0 flag=1 mode=0
+town4_plan0 crates/sim/src/path_maps/town4.txt 127d0f1d plan from=1,16,87,36 to=7,12,40,22 run=0 flag=0
+town4_plan1 crates/sim/src/path_maps/town4.txt 210652a1 plan from=6,0,80,22 to=9,1,54,61 run=1 flag=0
+town4_plan2 crates/sim/src/path_maps/town4.txt dc9063b plan from=8,4,73,4 to=4,8,19,46 run=0 flag=1
+town4_plan3 crates/sim/src/path_maps/town4.txt 1123734d plan from=16,10,44,56 to=18,13,1,5 run=1 flag=1
+town4_plan4 crates/sim/src/path_maps/town4.txt 3c623da5 plan from=13,1,35,17 to=15,15,56,81 run=0 flag=0
+town4_plan5 crates/sim/src/path_maps/town4.txt 29062887 plan from=19,6,48,25 to=10,14,76,66 run=1 flag=0
+town4_plan6 crates/sim/src/path_maps/town4.txt 70ed05c9 plan from=3,10,13,80 to=16,17,42,15 run=0 flag=1
+town4_plan7 crates/sim/src/path_maps/town4.txt 2495507c plan from=18,5,46,11 to=0,9,14,8 run=1 flag=1
+town4_plan8 crates/sim/src/path_maps/town4.txt 72e887a4 plan from=19,3,26,74 to=14,15,45,40 run=0 flag=0
+town4_plan9 crates/sim/src/path_maps/town4.txt 56dec9fe plan from=18,10,7,40 to=18,13,80,66 run=1 flag=0
+town4_plan10 crates/sim/src/path_maps/town4.txt 7af1840 plan from=19,13,40,62 to=7,10,87,41 run=0 flag=1
+town4_plan11 crates/sim/src/path_maps/town4.txt 2ec63d1a plan from=3,15,23,64 to=10,0,16,60 run=1 flag=1
+town4_plan12 crates/sim/src/path_maps/town4.txt 12b987af plan from=18,1,88,3 to=3,7,60,7 run=0 flag=0
+town4_plan13 crates/sim/src/path_maps/town4.txt 4ca6c67f plan from=14,19,32,36 to=19,17,1,6 run=1 flag=0
+town4_snap0 crates/sim/src/path_maps/town4.txt ae74df4 snap pos=7,5,90,55 other=14,12,45,13
+town4_snap1 crates/sim/src/path_maps/town4.txt 5329e6b6 snap pos=16,15,56,41 other=5,2,86,73
+town4_snap2 crates/sim/src/path_maps/town4.txt 322c6ac5 snap pos=4,14,44,86 other=4,1,19,48
+town4_snap3 crates/sim/src/path_maps/town4.txt 2331fe1a snap pos=4,18,73,16 other=0,4,62,74
+town4_spiral0 crates/sim/src/path_maps/town4.txt 1dd238cc spiral pos=8,3,8,63
+town4_pavsub0 crates/sim/src/path_maps/town4.txt 21bc4799 pavsub pos=8,15,81,53
+town4_spiral1 crates/sim/src/path_maps/town4.txt 56bfde41 spiral pos=8,12,83,92
+town4_pavsub1 crates/sim/src/path_maps/town4.txt 41d0cd1b pavsub pos=4,10,50,31
+town4_leg0 crates/sim/src/path_maps/town4.txt 79b298e3 leg from=0,18,36,69 to=10,9,50,71 run=0 flag=1 mode=0
+town4_leg1 crates/sim/src/path_maps/town4.txt 41be3274 leg from=10,16,53,75 to=5,12,95,88 run=0 flag=1 mode=1
+town4_leg2 crates/sim/src/path_maps/town4.txt 3af1c5e leg from=4,17,63,39 to=10,12,59,52 run=0 flag=1 mode=0
+river5_plan0 crates/sim/src/path_maps/river5.txt 3b1824c5 plan from=3,17,39,64 to=18,23,78,22 run=0 flag=0
+river5_plan1 crates/sim/src/path_maps/river5.txt 2288a5e0 plan from=7,9,23,0 to=5,24,14,95 run=1 flag=0
+river5_plan2 crates/sim/src/path_maps/river5.txt 97b3969 plan from=20,22,8,17 to=22,15,75,37 run=0 flag=1
+river5_plan3 crates/sim/src/path_maps/river5.txt d2bf83d plan from=6,15,78,87 to=0,11,36,82 run=1 flag=1
+river5_plan4 crates/sim/src/path_maps/river5.txt 5f32d1f4 plan from=11,3,18,8 to=14,11,20,47 run=0 flag=0
+river5_plan5 crates/sim/src/path_maps/river5.txt c2b12f0 plan from=10,1,91,65 to=21,19,45,80 run=1 flag=0
+river5_plan6 crates/sim/src/path_maps/river5.txt 2d89af0a plan from=19,8,75,20 to=12,23,71,21 run=0 flag=1
+river5_plan7 crates/sim/src/path_maps/river5.txt 42577496 plan from=10,20,26,84 to=9,18,82,54 run=1 flag=1
+river5_plan8 crates/sim/src/path_maps/river5.txt 8ccac5a plan from=17,18,62,42 to=5,2,85,10 run=0 flag=0
+river5_plan9 crates/sim/src/path_maps/river5.txt 767a37b1 plan from=19,24,64,74 to=1,11,11,74 run=1 flag=0
+river5_plan10 crates/sim/src/path_maps/river5.txt 4eed1bd4 plan from=20,6,18,3 to=1,9,42,31 run=0 flag=1
+river5_plan11 crates/sim/src/path_maps/river5.txt 36971526 plan from=3,19,36,10 to=5,2,23,80 run=1 flag=1
+river5_plan12 crates/sim/src/path_maps/river5.txt 6ad7fe13 plan from=19,11,46,52 to=8,11,22,84 run=0 flag=0
+river5_plan13 crates/sim/src/path_maps/river5.txt 3f953164 plan from=0,14,71,52 to=17,9,55,93 run=1 flag=0
+river5_snap0 crates/sim/src/path_maps/river5.txt 6a488bb1 snap pos=8,0,51,79 other=21,4,77,81
+river5_snap1 crates/sim/src/path_maps/river5.txt 60d249c4 snap pos=23,10,7,78 other=6,20,70,21
+river5_snap2 crates/sim/src/path_maps/river5.txt 48776d17 snap pos=7,9,43,24 other=2,9,6,34
+river5_snap3 crates/sim/src/path_maps/river5.txt 49d5d7cf snap pos=22,16,61,28 other=1,0,64,4
+river5_spiral0 crates/sim/src/path_maps/river5.txt 768e1e9d spiral pos=2,12,45,18
+river5_pavsub0 crates/sim/src/path_maps/river5.txt 7a825aa0 pavsub pos=15,23,92,58
+river5_spiral1 crates/sim/src/path_maps/river5.txt 3aeae276 spiral pos=22,22,58,89
+river5_pavsub1 crates/sim/src/path_maps/river5.txt 2275bcaf pavsub pos=4,8,48,55
+river5_leg0 crates/sim/src/path_maps/river5.txt 11de6138 leg from=10,20,35,27 to=14,22,79,26 run=0 flag=1 mode=0
+river5_leg1 crates/sim/src/path_maps/river5.txt 12d1b86a leg from=22,9,76,40 to=6,4,22,18 run=0 flag=1 mode=1
+river5_leg2 crates/sim/src/path_maps/river5.txt 78eee50e leg from=3,20,44,48 to=0,19,50,6 run=0 flag=1 mode=0
+river5_bridge0 crates/sim/src/path_maps/river5.txt 15cee522 bridge from=3,5,48,48 to=20,20,48,48
+river5_bridge1 crates/sim/src/path_maps/river5.txt 659606 bridge from=22,0,10,10 to=1,24,80,80
+river5_bridge2 crates/sim/src/path_maps/river5.txt 3970943e bridge from=0,20,48,48 to=24,4,48,48
+# buildings with doors (town4: building type 0 has a west door at sub-y 48 and a north door at sub-x 30)
+town4_door0 crates/sim/src/path_maps/town4.txt 3039 plan from=1,6,48,48 to=15,14,20,20 run=0 flag=0
+town4_door1 crates/sim/src/path_maps/town4.txt 1 plan from=2,7,48,48 to=6,12,48,48 run=1 flag=1
+town4_door2 crates/sim/src/path_maps/town4.txt 77 plan from=0,10,40,40 to=2,6,48,48 run=0 flag=0
+town4_door3 crates/sim/src/path_maps/town4.txt 99 plan from=7,12,48,48 to=12,17,10,10 run=0 flag=0
+# Vehicle_find_stop 0x6161E0 with an empty way-point queue (tools/pathcases_gen.py stop)
+stop0 crates/sim/src/path_maps/town4.txt 5a996713 stop pos=19,2,48,48 heading=0 dirs=16
+stop1 crates/sim/src/path_maps/town4.txt 7f6e5f55 stop pos=12,3,48,48 heading=4 dirs=16
+stop2 crates/sim/src/path_maps/town4.txt 3245ee8e stop pos=19,6,48,48 heading=8 dirs=16 tile=19,19
+stop3 crates/sim/src/path_maps/town4.txt 34e05197 stop pos=7,4,48,48 heading=12 dirs=16
+stop4 crates/sim/src/path_maps/town4.txt 6541f2a4 stop pos=4,1,48,48 heading=3 dirs=16 tile=9,12
+stop5 crates/sim/src/path_maps/town4.txt d98aa3a stop pos=7,2,48,48 heading=5 dirs=16
+stop6 crates/sim/src/path_maps/town4.txt fb94a72 stop pos=15,3,48,48 heading=7 dirs=16 tile=4,8
+stop7 crates/sim/src/path_maps/town4.txt 24c5d43f stop pos=10,4,48,48 heading=9 dirs=16 tile=14,10
+stop8 crates/sim/src/path_maps/river5.txt 9b9f9e9 stop pos=24,22,48,48 heading=0 dirs=16
+stop9 crates/sim/src/path_maps/river5.txt 24c6b58b stop pos=13,1,48,48 heading=4 dirs=16
+stop10 crates/sim/src/path_maps/river5.txt 44c27447 stop pos=11,1,48,48 heading=8 dirs=16 tile=13,6
+stop11 crates/sim/src/path_maps/river5.txt 6ed29bea stop pos=12,0,48,48 heading=12 dirs=16
+stop12 crates/sim/src/path_maps/river5.txt 8ed5d41 stop pos=1,9,48,48 heading=3 dirs=16 tile=12,19
+stop13 crates/sim/src/path_maps/river5.txt 4fd3d859 stop pos=20,4,48,48 heading=5 dirs=16
+stop14 crates/sim/src/path_maps/river5.txt 79a1999d stop pos=4,1,48,48 heading=7 dirs=16 tile=24,3
+stop15 crates/sim/src/path_maps/river5.txt 1de4215d stop pos=15,12,48,48 heading=9 dirs=16 tile=2,15
+stop16 crates/sim/src/path_maps/grid3.txt 38255cf stop pos=0,7,48,48 heading=0 dirs=16
+stop17 crates/sim/src/path_maps/grid3.txt 23fc6a4a stop pos=10,7,48,48 heading=4 dirs=16
+stop18 crates/sim/src/path_maps/grid3.txt 4c1e7f75 stop pos=3,10,48,48 heading=8 dirs=16 tile=6,5
+stop19 crates/sim/src/path_maps/grid3.txt 6eccd1bc stop pos=9,0,48,48 heading=12 dirs=16
+stop20 crates/sim/src/path_maps/grid3.txt 47cd982f stop pos=5,2,48,48 heading=3 dirs=16 tile=10,4
+stop21 crates/sim/src/path_maps/grid3.txt 367abca9 stop pos=5,14,48,48 heading=5 dirs=16
+stop22 crates/sim/src/path_maps/grid3.txt 13ae3586 stop pos=5,10,48,48 heading=7 dirs=16 tile=10,4
+stop23 crates/sim/src/path_maps/grid3.txt 4ab5fd15 stop pos=8,10,48,48 heading=9 dirs=16 tile=11,5
+# Vehicle_add_stop 0x5F6410
+addstop0 crates/sim/src/path_maps/grid3.txt 1 addstop pos=5,7,72,24 wait=100 b9=3 cur=5,2,48,48
+addstop1 crates/sim/src/path_maps/grid3.txt 1 addstop pos=5,7,72,24 wait=64 b9=0 cur=9,7,24,24
+addstop2 crates/sim/src/path_maps/grid3.txt 1 addstop pos=5,7,72,24 wait=191 b9=1 cur=9,2,24,24
+addstop3 crates/sim/src/path_maps/grid3.txt 1 addstop pos=5,7,72,24 wait=7 b9=2 cur=5,7,10,10
+# Circling path that hits the 300-goal cap (ret 0; the pair of rebase case rb37, tests/rebase_cases)
+town4_circ0 crates/sim/src/path_maps/town4.txt bf9660b8 plan from=3,18,62,72 to=4,18,6,72 run=1 flag=0
+town4_circ1 crates/sim/src/path_maps/town4.txt 12345678 plan from=3,18,62,72 to=4,18,6,72 run=0 flag=0
+town4_circ2 crates/sim/src/path_maps/town4.txt 0badf00d plan from=3,18,62,72 to=4,18,6,72 run=1 flag=1
+# The list already holds pre=N goals (the 300-goal cap counts them: GoalList::extra; the people callers' lists)
+town4_circ0_pre4 crates/sim/src/path_maps/town4.txt bf9660b8 plan from=3,18,62,72 to=4,18,6,72 run=1 flag=0 pre=4
+town4_circ1_pre150 crates/sim/src/path_maps/town4.txt 12345678 plan from=3,18,62,72 to=4,18,6,72 run=0 flag=0 pre=150
+grid3_plan0_pre299 crates/sim/src/path_maps/grid3.txt 4cc980ba plan from=4,6,16,47 to=9,4,12,37 run=0 flag=0 pre=299
+grid3_plan1_pre301 crates/sim/src/path_maps/grid3.txt 2ff37885 plan from=1,5,55,49 to=0,9,95,58 run=1 flag=0 pre=301
+grid3_plan2_pre296 crates/sim/src/path_maps/grid3.txt 4494e239 plan from=1,10,69,28 to=5,4,23,33 run=0 flag=1 pre=296

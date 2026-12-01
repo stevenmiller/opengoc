@@ -1,0 +1,9 @@
+[package]
+name = "sim"
+description = "Deterministic game simulation of the original game (no I/O, no rendering)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+formats = { path = "../formats" }

@@ -1,0 +1,10 @@
+[package]
+name = "asset-viewer"
+description = "Browse the original game's sprites, tiles, bitmaps and palette (checks the format parsers by eye)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+formats = { path = "../../crates/formats" }
+platform = { path = "../../crates/platform" }

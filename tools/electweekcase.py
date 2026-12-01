@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Emulator oracle for the weekly election step `Election_week` 0x4BD310 (helper run9_elect2): the refresh 0x4BD090
+(dead candidates dropped, gang slots compacted, empty civilian slots refilled from the first judge with +0x80 == 0),
+the share dispatch, the week counter / hold flag, the week < 6 refill, the week-6 winner (gang +0x4CC, or a judge
+replacing the mayor) and the week-7 clear. Writes crates/sim/tests/job_cases/elect_week.txt (read by
+crates/sim/tests/election_week_golden.rs).
+
+    python -I tools/electweekcase.py --spec=F       then (PowerShell)  tools\\ghidra.ps1 -Proj 12 EmuCases.java re\\original F > out.txt
+    python -I tools/electweekcase.py --out=out.txt  [-n: print only]
+
+Fakes: judges JUD + 0x100 i (type 0x15, life word +0x24, flag +0x80, vtable JVT: +8 = `ret`) in game list +0xE4
+(nodes {obj, next, prev}); gang objects GNG + 0x1000 k (type 0x1E, +0x24, +0x4CC read back); mayor MAYOR with its
+civilian part at +0x48 (type 0x10, +0x24, vtable MVT: +4 set_pos `ret 4`, +8 delete `ret`). Stubbed: the shares
+0x4BC1D0 / 0x4BC3F0 (they leave the preset shares as they are; 0x4BC130 is real), Type20_ctor thunk 0x40365C
+(jumped to code that writes MVT at +0x48 and returns ECX), 0x4C32D0 thunk 0x408404, Map_tile_at thunk 0x402851
+(returns TILE: vt +0x20 = `mov al, K; ret`, +0xAC = `ret 4`). Real: 0x4BD090, list remove 0x4BEB50, ListIter
+0x48A530, operator_new.
+
+Golden line: NAME week= hold= count= b0= civ=a,b gangs=a,b,c,d shares=.. jflags=.. jdead=.. gdead=.. mayor=none|
+<life hex> kind=K | week= hold= count= b0= civ=.. gangs=.. shares=.. jflags=.. judges=<list +0xE4> g4cc=.. mayor=
+<M|new|0> calls=<event,...>   (candidate tokens: J<i> judge, G<k> gang, M mayor's civilian part, - none)
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from electcase import w, code, le, parse_out, u32, i32, GAME, ELEC, CASEDIR, CODE  # noqa: E402
+
+JUD, JNODE, GNG, MAYOR, TILE = 0x20320000, 0x20330000, 0x20340000, 0x20350000, 0x20360000
+MCIV = MAYOR + 0x48
+MVT, JVT, TVT = 0x20C03000, 0x20C04000, 0x20C05000
+C_JDEL, C_MDEL, C_SETPOS, C_KIND, C_CTRL, C_CTOR = (CODE + k for k in (0, 4, 8, 12, 16, 20))
+DEAD = 0x08000000
+
+# name, week, hold, count, b0, civ, gangs, shares, jflags, jdead, gdead, mayor (None | life word), kind
+CASES = [
+    ("week0", 0, 0, 2, 0, ("J0", "J1"), ("-",) * 4, (40, 60, 0, 0, 0, 0), (1, 1, 0), (0, 0, 0), (0,) * 4, None, 3),
+    ("w2_hold", 2, 1, 2, 0, ("J0", "J1"), ("-",) * 4, (40, 60, 0, 0, 0, 0), (1, 1, 0), (0, 0, 0), (0,) * 4, None, 3),
+    ("w3_dead_civ2", 3, 0, 2, 0, ("J0", "J1"), ("-",) * 4, (40, 60, 0, 0, 0, 0), (1, 1, 0, 0), (0, 1, 0, 0), (0,) * 4,
+     None, 3),
+    ("w3_dead_mayor", 3, 0, 2, 0, ("M", "J1"), ("-",) * 4, (40, 60, 0, 0, 0, 0), (1, 1, 1, 0), (0, 0, 0, 0), (0,) * 4,
+     DEAD, 3),
+    ("w3_dead_gang", 3, 0, 5, 0, ("J0", "J1"), ("G0", "G1", "G2", "-"), (20, 20, 20, 20, 20, 0), (1, 1, 0),
+     (0, 0, 0), (1, 0, 0, 0), None, 3),
+    ("w3_gangs_out", 3, 0, 4, 0, ("J0", "J1"), ("G2", "G3", "-", "-"), (20, 20, 30, 30, 0, 0), (1, 1, 0),
+     (0, 0, 0), (0, 0, 1, 1), None, 3),
+    ("w4_no_judge", 4, 0, 2, 0, ("J0", "J1"), ("-",) * 4, (40, 60, 0, 0, 0, 0), (1, 1, 1), (1, 0, 0), (0,) * 4,
+     None, 3),
+    ("w4_both_refill", 4, 0, 3, 0, ("J0", "J1"), ("G1", "-", "-", "-"), (30, 30, 40, 0, 0, 0), (1, 1, 0, 1, 0),
+     (1, 1, 0, 0, 0), (0,) * 4, None, 3),
+    ("w5_gang_wins", 5, 0, 4, 0, ("J0", "J1"), ("G0", "G1", "-", "-"), (10, 20, 30, 40, 0, 0), (1, 1, 0),
+     (0, 0, 0), (0,) * 4, None, 3),
+    ("w5_mayor_kept", 5, 0, 2, 0, ("M", "J1"), ("-",) * 4, (60, 40, 0, 0, 0, 0), (1, 1, 0), (0, 0, 0), (0,) * 4, 0, 3),
+    ("w5_judge_wins", 5, 0, 2, 0, ("M", "J1"), ("-",) * 4, (40, 60, 0, 0, 0, 0), (1, 1, 0), (0, 0, 0), (0,) * 4, 0, 3),
+    ("w5_judge_wins_k0", 5, 0, 2, 0, ("J0", "J1"), ("-",) * 4, (60, 40, 0, 0, 0, 0), (1, 1, 0), (0, 0, 0), (0,) * 4,
+     None, 0),
+    ("w5_judge_wins_k10", 5, 0, 3, 0, ("J0", "J2"), ("G3", "-", "-", "-"), (30, 50, 20, 0, 0, 0), (1, 0, 1),
+     (0, 0, 0), (0,) * 4, 0, 10),
+    ("w5_judge_wins_k9", 5, 0, 2, 0, ("J2", "M"), ("-",) * 4, (51, 49, 0, 0, 0, 0), (1, 1, 1), (0, 0, 0), (0,) * 4,
+     0x40000000, 9),
+    ("w5_tie", 5, 0, 4, 0, ("J0", "J1"), ("G1", "G2", "-", "-"), (30, 10, 30, 30, 0, 0), (1, 1), (0, 0), (0,) * 4,
+     None, 3),
+    ("w5_hold", 5, 1, 2, 0, ("J0", "J1"), ("-",) * 4, (60, 40, 0, 0, 0, 0), (1, 1, 0), (0, 0, 0), (0,) * 4, None, 3),
+    ("w6_clear", 6, 0, 3, 1, ("J0", "J1"), ("G0", "-", "-", "-"), (30, 30, 40, 0, 0, 0), (1, 1), (0, 0), (0,) * 4,
+     None, 3),
+    ("w7_clear", 7, 1, 2, 9, ("J0", "J1"), ("-",) * 4, (40, 60, 0, 0, 0, 0), (1, 1), (0, 0), (0,) * 4, None, 3),
+]
+
+
+def addr(tok):
+    if tok == "-":
+        return 0
+    if tok == "M":
+        return MCIV
+    return (JUD + 0x100 * int(tok[1:])) if tok[0] == "J" else (GNG + 0x1000 * int(tok[1:]))
+
+
+def spec():
+    out = ["# generated by tools/electweekcase.py"]
+    for name, week, hold, count, b0, civ, gangs, sh, jf, jd, gd, mayor, kind in CASES:
+        out += ["case " + name, "func 4bd310", "this %x" % ELEC, w(0x7C0024, GAME, 4),
+                w(ELEC, b0, 1), w(ELEC + 1, week, 1), w(ELEC + 4, hold, 4), w(ELEC + 8, count, 1),
+                w(ELEC + 0xC, addr(civ[0]), 4), w(ELEC + 0x10, addr(civ[1]), 4)]
+        out += [w(ELEC + 0x14 + 4 * k, addr(g), 4) for k, g in enumerate(gangs)]
+        out += [w(ELEC + 0x24 + 4 * k, v, 4) for k, v in enumerate(sh)]
+        for i, (f, d) in enumerate(zip(jf, jd)):
+            j, nd = JUD + 0x100 * i, JNODE + 0x10 * i
+            out += [w(j, JVT, 4), w(j + 0x0A, 0x15, 1), w(j + 0x24, DEAD if d else 0, 4), w(j + 0x80, f, 1),
+                    w(nd, j, 4), w(nd + 4, nd + 0x10 if i + 1 < len(jf) else 0, 4), w(nd + 8, nd - 0x10 if i else 0, 4)]
+        out += [w(GAME + 0xE4, JNODE, 4), w(GAME + 0xE8, JNODE + 0x10 * (len(jf) - 1), 4), w(GAME + 0xF0, len(jf), 4)]
+        for k, d in enumerate(gd):
+            out += [w(GNG + 0x1000 * k + 0x0A, 0x1E, 1), w(GNG + 0x1000 * k + 0x24, DEAD if d else 0, 4)]
+        if mayor is not None:
+            out += [w(GAME + 0x2A4, MAYOR, 4), w(MCIV, MVT, 4), w(MCIV + 0x0A, 0x10, 1), w(MCIV + 0x24, mayor, 4)]
+        out += [w(GAME + 0x23FC, 17, 2), w(GAME + 0x23FE, 23, 2), w(TILE, TVT, 4)]
+        out += code(C_JDEL, [0xC3]) + code(C_MDEL, [0xC3]) + code(C_SETPOS, [0xC2, 4, 0]) + \
+            code(C_KIND, [0xB0, kind, 0xC3]) + code(C_CTRL, [0xC2, 4, 0]) + \
+            code(C_CTOR, [0xC7, 0x41, 0x48] + le(MVT) + [0x89, 0xC8, 0xC3])
+        out += [w(JVT + 8, C_JDEL, 4), w(MVT + 4, C_SETPOS, 4), w(MVT + 8, C_MDEL, 4), w(TVT + 0x20, C_KIND, 4),
+                w(TVT + 0xAC, C_CTRL, 4)]
+        out += ["stub 4bc1d0:0:0", "stub 4bc3f0:0:0", "jump J40365c:%x" % C_CTOR, "stub 408404:4:0",
+                "stub 402851:8:%x" % TILE]
+        out += ["hitargs %x 1" % a for a in (0x4BC1D0, 0x4BC3F0, C_JDEL, C_MDEL, C_SETPOS, C_CTRL, C_CTOR, 0x408404,
+                                             0x402851)]
+        out += ["read %x 60" % ELEC, "read %x 4" % (GAME + 0x2A4), "list %x 16" % (GAME + 0xE4)]
+        out += ["read %x 1" % (JUD + 0x100 * i + 0x80) for i in range(len(jf))]
+        out += ["read %x 1" % (GNG + 0x1000 * k + 0x4CC) for k in range(4)]
+        out += ["end"]
+    return "\n".join(out) + "\n"
+
+
+def tok(a, new=None):
+    if a == 0:
+        return "-"
+    if a == MCIV:
+        return "M"
+    if JUD <= a < JUD + 0x10000:
+        return "J%d" % ((a - JUD) // 0x100)
+    if GNG <= a < GNG + 0x10000:
+        return "G%d" % ((a - GNG) // 0x1000)
+    if new is not None and a == new:
+        return "N"
+    return "?%x" % a
+
+
+def golden(res, stdout):
+    gold = []
+    names = {0x4BC1D0: "two", 0x4BC3F0: "gang", C_JDEL: "jdel", C_MDEL: "mdel", C_SETPOS: "setpos", C_CTRL: "ctrl",
+             C_CTOR: "ctor", 0x408404: "copy", 0x402851: "tile"}
+    for c in CASES:
+        name, week, hold, count, b0, civ, gangs, sh, jf, jd, gd, mayor, kind = c
+        r = res.get(name)
+        if not r or r["ret"] is None or len(r["reads"]) < 2:
+            raise SystemExit("case %s failed:\n%s" % (name, stdout[-3000:]))
+        e, m = r["reads"][0], u32(r["reads"][1], 0)
+        new = m + 0x48 if m and m != MAYOR else None
+        flags = [str(v[0]) for v in r["reads"][2:2 + len(jf)]]
+        g4 = [str(v[0]) for v in r["reads"][2 + len(jf):]]
+        calls = []
+        for h in r["hits"]:
+            a = int(h[0], 16)
+            ecx = int(h[1].split("=")[1], 16)
+            arg = int(h[3], 16) if len(h) > 3 else 0
+            n = names[a]
+            if n == "jdel":
+                n += ":" + tok(ecx)
+            elif n == "copy":
+                n += ":" + tok(arg)
+            elif n == "ctrl":
+                n += ":" + tok(arg, new)
+            elif n == "setpos":
+                n += ":%s:%x" % (tok(ecx, new), arg - GAME)
+            calls.append(n)
+        judges = ",".join(tok(a) for a in (r["lists"][0] if r["lists"] else []))
+        gold.append(
+            "%s week=%d hold=%d count=%d b0=%d civ=%s gangs=%s shares=%s jflags=%s jdead=%s gdead=%s mayor=%s kind=%d"
+            " | week=%d hold=%d count=%d b0=%d civ=%s,%s gangs=%s shares=%s jflags=%s judges=%s g4cc=%s mayor=%s "
+            "calls=%s" % (
+                name, week, hold, count, b0, ",".join(civ), ",".join(gangs), ",".join(map(str, sh)),
+                ",".join(map(str, jf)), ",".join(map(str, jd)), ",".join(map(str, gd)),
+                "none" if mayor is None else "%x" % mayor, kind,
+                e[1], u32(e, 4), e[8], e[0], tok(u32(e, 0xC), new), tok(u32(e, 0x10), new),
+                ",".join(tok(u32(e, 0x14 + 4 * k)) for k in range(4)),
+                ",".join(str(i32(e, 0x24 + 4 * k)) for k in range(6)), ",".join(flags), judges or "-", ",".join(g4),
+                "0" if m == 0 else ("M" if m == MAYOR else "new"), ",".join(calls) or "-"))
+    return gold
+
+
+def main():
+    opt = dict(a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--") and "=" in a)
+    if "spec" in opt:
+        open(opt["spec"], "w").write(spec())
+        return
+    res, stdout = parse_out(open(opt["out"], encoding="utf-8-sig", errors="replace").read())
+    gold = golden(res, stdout)
+    print("\n".join(gold))
+    if "-n" not in sys.argv:
+        open(os.path.join(CASEDIR, "elect_week.txt"), "w", newline="\n").write("\n".join(gold) + "\n")
+
+
+if __name__ == "__main__":
+    main()

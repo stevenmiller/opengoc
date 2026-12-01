@@ -1,0 +1,21 @@
+[package]
+name = "game"
+build = "build.rs"
+description = "Playable front end: the city plan of a loaded save, the clock and the weekly turn (sim::World)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "game"
+path = "src/main.rs"
+
+[dependencies]
+formats = { path = "../formats" }
+sim = { path = "../sim" }
+platform = { path = "../platform" }
+mods = { path = "../mods", optional = true }
+
+[features]
+# The mod layer (docs/mods-design.md). Off by default: the vanilla build links no mod code.
+mods = ["dep:mods"]

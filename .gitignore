@@ -1,0 +1,70 @@
+# Never commit original game files, extracted assets or disassembly dumps.
+/re/original/
+/re/extract/
+/re/dumps/
+/ghidra_proj/
+/target/
+/target-mods/
+*.gpr
+*.rep/
+
+# Local config pointing at the user's install
+/opengoc.toml
+
+__pycache__/
+*.pyc
+
+# Machine dumps from the exe (strings, decompiler output) stay local
+/re/notes/strings.txt
+/re/notes/decomp/
+/re/notes/dumps/
+/re/notes/*.tsv
+/ghidra_proj2/
+/ghidra_proj3/
+/ghidra_proj4/
+/ghidra_proj5/
+/ghidra_proj6/
+/ghidra_proj7/
+/ghidra_proj8/
+/ghidra_proj9/
+/ghidra_proj1[0-9]/
+
+# --- Keep-out list: game-derived material that must never be committed (see tools/public_guard.py, docs/keep-out.md) ---
+/re/
+/crates/sim/tests/
+/crates/editor/tests/play_original/
+/crates/editor/tests/realmap_city/
+/crates/game/tests/street_cut/
+/crates/game/tests/reload_train/
+/crates/game/tests/team_name/
+/crates/game/tests/street_sort/
+/crates/game/tests/plan_marks/
+/crates/sim/src/tick/*_gold.rs
+/crates/sim/src/news_gold.txt
+/crates/sim/src/log_place_gold.txt
+/crates/sim/src/birds_gold.txt
+/crates/sim/src/territory_gold.txt
+/crates/sim/src/path_maps/golden.txt
+/crates/sim/src/tick/walk_maps/golden.txt
+/tools/ghidra_scripts/
+/tools/smk_oracle/
+/tools/audio_cases/
+/CLAUDE.md
+/docs/PROMPT.md
+/docs/HANDOFF.md
+/docs/PROGRESS.md
+/docs/CONTINUE.md
+*_gold*
+*.gold
+
+# Saves and the hall of fame made by running the game from this folder (the port writes "Saved Games" next to where it is started)
+/Saved Games/
+
+# Local build / play artefacts dropped in the repository root (saves written by the game or the port, screenshots):
+# not part of the project, never committed.
+/*.bin
+/save*.bin
+/city.bin
+/a.png
+/b.png
+/out*.png

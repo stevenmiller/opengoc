@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The launcher's own small settings file: the selected game executable and explicit game program, the last profile and
+//! whether to close the launcher once the game has started. Plain `key = value` lines (no external
+//! crates), written next to the profiles under the user's config folder — never into the selected game install and
+//! never into a save.
+
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use mods::profile::valid_name;
+
+/// The first line of the file (a file without it is still read: this is the launcher's own file, not a
+/// game file, so a missing header is not a reason to throw the user's choices away).
+pub const HEADER: &str = "# OpenGOC Launcher settings";
+/// The file's name (under `<config>/launcher/`).
+pub const FILE_NAME: &str = "settings.ini";
+const MAX_SETTINGS_BYTES: usize = 16 * 1024;
+const MAX_SETTINGS_LINES: usize = 64;
+const MAX_PATH_VALUE_BYTES: usize = 4096;
+
+/// The launcher's choices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LauncherSettings {
+    /// The player's selected executable; the game reads its adjacent data from this file's parent folder.
+    pub game_exe: String,
+    /// An explicit game program; empty: `game.exe` next to the launcher, then `mods/game.exe`.
+    pub game_program: String,
+    /// The profile the launcher opens on (and the one "Play (with these mods)" uses).
+    pub profile: String,
+    /// Close the launcher once the game has started.
+    pub close_after_start: bool,
+    /// Pass `--original-bugs` instead of the game's default corrected behavior.
+    pub original_bugs: bool,
+    /// The game's view size: empty (the game's own frame), or a `WxH` the launcher passes as `--view-size`
+    /// (a larger street view with the UI at 1:1, docs/design/hires-street.md).
+    pub view_size: String,
+    /// The hi-res view's UI scale: empty (1x, the default) or `2` (`--ui-scale 2`, only meaningful with a
+    /// `--view-size`; the toolbar, windows and organiser drawn twice as large).
+    pub ui_scale: String,
+}
+
+impl Default for LauncherSettings {
+    fn default() -> Self {
+        LauncherSettings {
+            game_exe: String::new(),
+            game_program: String::new(),
+            profile: mods::VANILLA.to_string(),
+            close_after_start: true,
+            original_bugs: false,
+            view_size: String::new(),
+            ui_scale: String::new(),
+        }
+    }
+}
+
+/// `<config base>/launcher/settings.ini` (production: `%LOCALAPPDATA%/OpenGOC/launcher/settings.ini`).
+pub fn settings_path(config_base: &Path) -> PathBuf {
+    config_base.join("launcher").join(FILE_NAME)
+}
+
+/// The production settings path, from the mods crate's config directory (the same root as the profiles).
+pub fn default_path() -> PathBuf {
+    settings_path(&mods::config_dir())
+}
+
+fn clean(value: &str) -> String {
+    value.trim().trim_matches('\r').to_string()
+}
+
+impl LauncherSettings {
+    /// Reads the file's text; unknown keys are ignored. Malformed known entries, duplicates or unsafe values
+    /// reject the entire file to defaults so startup choices are never partially applied.
+    pub fn parse(text: &str) -> LauncherSettings {
+        if text.len() > MAX_SETTINGS_BYTES {
+            return LauncherSettings::default();
+        }
+        let mut s = LauncherSettings::default();
+        let mut seen = BTreeSet::new();
+        for (line_no, raw) in text.lines().enumerate() {
+            if line_no >= MAX_SETTINGS_LINES {
+                return LauncherSettings::default();
+            }
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else { return LauncherSettings::default() };
+            let key = key.trim();
+            let value = clean(value);
+            if value.chars().any(char::is_control) {
+                return LauncherSettings::default();
+            }
+            match key {
+                "game_exe" | "game_program" => {
+                    if value.len() > MAX_PATH_VALUE_BYTES || !seen.insert(key) {
+                        return LauncherSettings::default();
+                    }
+                    if key == "game_exe" { s.game_exe = value } else { s.game_program = value }
+                }
+                "profile" => {
+                    if !seen.insert(key) || !valid_name(&value) {
+                        return LauncherSettings::default();
+                    }
+                    s.profile = value;
+                }
+                "close_after_start" | "original_bugs" => {
+                    if !seen.insert(key) {
+                        return LauncherSettings::default();
+                    }
+                    let Some(v) = parse_bool(&value) else { return LauncherSettings::default() };
+                    if key == "close_after_start" {
+                        s.close_after_start = v;
+                    } else {
+                        s.original_bugs = v;
+                    }
+                }
+                "ui_scale" => {
+                    // empty is 1x; only the offered factors are accepted (the game refuses anything else)
+                    if !seen.insert(key) || !(value.is_empty() || value == "2") {
+                        return LauncherSettings::default();
+                    }
+                    s.ui_scale = value;
+                }
+                "view_size" => {
+                    // empty is "native"; anything else must be a size the game accepts
+                    if !seen.insert(key) || !(value.is_empty() || valid_view_size(&value)) {
+                        return LauncherSettings::default();
+                    }
+                    s.view_size = value;
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn render(&self) -> String {
+        let one_line = |v: &str| v.replace(['\r', '\n'], " ");
+        let mut out = String::new();
+        out.push_str(HEADER);
+        out.push('\n');
+        out.push_str(&format!("game_exe = {}\n", one_line(&self.game_exe)));
+        out.push_str(&format!("game_program = {}\n", one_line(&self.game_program)));
+        out.push_str(&format!("profile = {}\n", one_line(&self.profile)));
+        out.push_str(&format!("close_after_start = {}\n", self.close_after_start));
+        out.push_str(&format!("original_bugs = {}\n", self.original_bugs));
+        out.push_str(&format!("view_size = {}
+", one_line(&self.view_size)));
+        out.push_str(&format!("ui_scale = {}
+", one_line(&self.ui_scale)));
+        out
+    }
+
+    /// A missing file (or one that cannot be read) is the defaults: never an error the player must clear.
+    pub fn load(path: &Path) -> LauncherSettings {
+        let Ok(file) = std::fs::File::open(path) else { return LauncherSettings::default() };
+        let mut bytes = Vec::new();
+        if file.take((MAX_SETTINGS_BYTES + 1) as u64).read_to_end(&mut bytes).is_err() || bytes.len() > MAX_SETTINGS_BYTES {
+            return LauncherSettings::default();
+        }
+        match String::from_utf8(bytes) {
+            Ok(text) => LauncherSettings::parse(&text),
+            Err(_) => LauncherSettings::default(),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+        }
+        std::fs::write(path, self.render()).map_err(|e| format!("could not write {}: {e}", path.display()))
+    }
+}
+
+/// The view sizes the launcher's combo lists (label, the value stored in `view_size`): the game's own frame
+/// ("Native", empty) and the three common wide sizes. Any other `WxH` is a *custom* size: the combo's field is
+/// editable, so the player types it and [`view_size_from_label`] validates it - there is no separate "Custom" row,
+/// because it would carry no value of its own.
+pub const VIEW_SIZES: [(&str, &str); 4] = [
+    ("Native", ""),
+    ("1280 x 720", "1280x720"),
+    ("1920 x 1080", "1920x1080"),
+    ("2560 x 1440", "2560x1440"),
+];
+
+/// The UI scale choices (label, the value stored in `ui_scale`): 1x (the default, no argument) and 2x.
+pub const UI_SCALES: [(&str, &str); 2] = [("1x", ""), ("2x", "2")];
+
+/// The label of a stored `ui_scale` value ("1x" for empty or 1, "2x" for 2).
+pub fn ui_scale_label(value: &str) -> &str {
+    UI_SCALES.iter().find(|(_, v)| *v == value.trim()).map_or("1x", |(label, _)| label)
+}
+
+/// The value a UI scale choice label stands for: a row of [`UI_SCALES`] by label or value; `None` for anything else
+/// (the caller keeps the old choice and says why).
+pub fn ui_scale_from_label(text: &str) -> Option<String> {
+    let t = text.trim().to_ascii_lowercase();
+    if t == "1" || t == "1x" {
+        return Some(String::new());
+    }
+    UI_SCALES.iter().find(|(label, v)| label.eq_ignore_ascii_case(&t) || *v == t).map(|(_, v)| (*v).to_string())
+}
+
+/// The label of the choice a stored `view_size` value shows (its own value for a custom size, "Native" for empty).
+/// The inverse of [`view_size_from_label`].
+pub fn view_size_label(value: &str) -> &str {
+    VIEW_SIZES.iter().find(|(_, v)| *v == value).map_or(value, |(label, _)| label)
+}
+
+/// The value a choice label stands for: a value of [`VIEW_SIZES`] by its label or its value text, a `WxH` typed by
+/// the player (validated), else `None` (the caller keeps the old choice and says why).
+pub fn view_size_from_label(text: &str) -> Option<String> {
+    let t = text.trim();
+    if let Some((_, v)) = VIEW_SIZES.iter().find(|(label, _)| label.eq_ignore_ascii_case(t)) {
+        return Some((*v).to_string());
+    }
+    let candidate = if t.eq_ignore_ascii_case("native") { String::new() } else { t.to_ascii_lowercase() };
+    valid_view_size(&candidate).then_some(candidate)
+}
+
+/// Whether `v` is a view size the game will accept: a `WxH` larger than the game's own biggest frame (1024x768)
+/// and within the game's prototype bounds (640..=7680 x 480..=4320; the same rule as `game::hires::parse`, kept
+/// here because the launcher does not link the game crate). Empty is "native" and always valid.
+pub fn valid_view_size(v: &str) -> bool {
+    if v.trim().is_empty() {
+        return true;
+    }
+    let s = v.trim().to_ascii_lowercase();
+    let Some((a, b)) = s.split_once('x') else { return false };
+    let (Ok(w), Ok(h)) = (a.trim().parse::<i32>(), b.trim().parse::<i32>()) else { return false };
+    w > 0 && h > 0 && (w > 1024 || h > 768) && (640..=7680).contains(&w) && (480..=4320).contains(&h)
+}
+
+fn parse_bool(v: &str) -> Option<bool> {
+    match v.to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir() -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "opengoc-launcher-settings-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn round_trips_the_choices() {
+        let s = LauncherSettings {
+            game_exe: r"D:\Games\selected.exe".into(),
+            game_program: r"D:\Build\game.exe".into(),
+            profile: "custom2".into(),
+            close_after_start: false,
+            original_bugs: true,
+            view_size: "1920x1080".into(),
+            ui_scale: "2".into(),
+        };
+        let text = s.render();
+        assert_eq!(LauncherSettings::parse(&text), s);
+        // Comments, blank lines and unknown keys do not hurt.
+        assert_eq!(LauncherSettings::parse(&format!("# note\n\n{text}")), s);
+        let with_unknown = format!("{text}mystery = 1\n");
+        assert_eq!(LauncherSettings::parse(&with_unknown), s);
+    }
+
+    #[test]
+    fn defaults_and_bad_values() {
+        assert!(!LauncherSettings::default().original_bugs, "the launcher's original-behavior checkbox is off by default");
+        assert_eq!(LauncherSettings::parse(""), LauncherSettings::default());
+        let s = LauncherSettings::parse("close_after_start = maybe\nprofile = ../escape\nprofile = x y\n");
+        assert!(s.close_after_start, "a malformed flag keeps the default");
+        assert_eq!(s.profile, "vanilla", "a name that is not a profile name is refused");
+        // A value may contain '=' and spaces (a folder path); surrounding quotes are kept, the launcher
+        // strips them where it builds the command line.
+        let s = LauncherSettings::parse("game_exe = C:\\My Games\\selected.exe\n");
+        assert_eq!(s.game_exe, r"C:\My Games\selected.exe");
+        assert_eq!(LauncherSettings::parse("game_dir = C:\\Old Install").game_exe, "", "a previous folder choice is not auto-migrated");
+    }
+
+    /// The view-size choice: the offered sizes, the accepted values and what a bad one does.
+    #[test]
+    fn ui_scale_choices_are_stored_and_validated() {
+        // 1x is the default and is stored empty; 2x is "2"
+        assert_eq!(LauncherSettings::default().ui_scale, "");
+        assert_eq!(ui_scale_label(""), "1x");
+        assert_eq!(ui_scale_label("2"), "2x");
+        assert_eq!(ui_scale_label("7"), "1x");
+        assert_eq!(ui_scale_from_label("1x"), Some(String::new()));
+        assert_eq!(ui_scale_from_label("2x"), Some("2".to_string()));
+        assert_eq!(ui_scale_from_label("2"), Some("2".to_string()));
+        assert_eq!(ui_scale_from_label("3"), None);
+        // round trip through the file
+        let mut s = LauncherSettings { ui_scale: "2".into(), ..Default::default() };
+        assert_eq!(LauncherSettings::parse(&s.render()).ui_scale, "2");
+        s.ui_scale = String::new();
+        assert_eq!(LauncherSettings::parse(&s.render()).ui_scale, "");
+        // a value the game would not take resets the file to the defaults (like the other fields)
+        assert_eq!(LauncherSettings::parse("ui_scale = 3
+").ui_scale, "");
+    }
+
+    #[test]
+    fn view_size_choices_and_validation() {
+        assert_eq!(VIEW_SIZES[0], ("Native", ""));
+        for (_, value) in VIEW_SIZES {
+            assert!(valid_view_size(value), "the offered size {value:?} is accepted");
+        }
+        // a native frame is the default and round-trips as an empty value
+        assert_eq!(LauncherSettings::default().view_size, "");
+        assert_eq!(LauncherSettings::parse("view_size = 2560x1440
+").view_size, "2560x1440");
+        assert_eq!(LauncherSettings::parse("view_size = 1920X1080
+").view_size, "1920X1080");
+        // the game's rule: larger than its own 1024x768 frame, within the prototype's bounds
+        assert!(valid_view_size("1280x720") && valid_view_size("1920x1080") && valid_view_size("2560x1440"));
+        assert!(!valid_view_size("1024x768") && !valid_view_size("800x600") && !valid_view_size("640x480"));
+        assert!(!valid_view_size("1920") && !valid_view_size("1920x") && !valid_view_size("axb"));
+        assert!(!valid_view_size("-1920x1080") && !valid_view_size("100000x100000"));
+        // a bad value in the file keeps the default rather than breaking the start
+        assert_eq!(LauncherSettings::parse("view_size = nonsense
+").view_size, "");
+        // a custom value beyond the offered list is kept when the game accepts it
+        assert_eq!(LauncherSettings::parse("view_size = 3440x1440
+").view_size, "3440x1440");
+    }
+
+    /// The launcher's choice labels: what a stored value shows, and what a typed label or size means (a custom size
+    /// is typed into the editable combo and validated; there is no "Custom" row).
+    #[test]
+    fn view_size_labels_round_trip() {
+        for (label, value) in VIEW_SIZES {
+            assert_eq!(view_size_label(value), label);
+            assert_eq!(view_size_from_label(label).as_deref(), Some(value));
+            assert_eq!(view_size_from_label(value).as_deref(), Some(value));
+        }
+        assert_eq!(view_size_from_label("1920x1080").as_deref(), Some("1920x1080"));
+        assert_eq!(view_size_from_label(" 3440X1440 ").as_deref(), Some("3440x1440"));
+        assert_eq!(view_size_from_label("Native").as_deref(), Some(""));
+        assert_eq!(view_size_label("3440x1440"), "3440x1440", "a custom size shows itself");
+        assert_eq!(view_size_from_label("800x600"), None);
+        assert_eq!(view_size_from_label("garbage"), None);
+        assert_eq!(view_size_from_label("Custom"), None, "a typed word is not a size");
+    }
+
+    #[test]
+    fn malformed_settings_table_falls_back_to_defaults() {
+        let huge = format!("game_exe = {}", "x".repeat(MAX_SETTINGS_BYTES));
+        let cases = [
+            ("garbage", "this is not a setting"),
+            ("wrong boolean type", "game_exe = C:\\Games\\G\nclose_after_start = perhaps"),
+            ("wrong original-bugs type", "original_bugs = perhaps"),
+            ("duplicate original-bugs setting", "original_bugs = true\noriginal_bugs = false"),
+            ("unsafe profile type", "game_exe = C:\\Games\\G\nprofile = ../escape"),
+            ("duplicate setting", "game_exe = C:\\Games\\A\ngame_exe = C:\\Games\\B"),
+            ("oversized file/value", huge.as_str()),
+            ("invalid view size", "game_exe = C:\\Games\\G\nview_size = nonsense"),
+            ("duplicate view size", "view_size = 1920x1080\nview_size = 2560x1440"),
+        ];
+        for (label, text) in cases {
+            assert_eq!(LauncherSettings::parse(text), LauncherSettings::default(), "{label}");
+        }
+    }
+
+    #[test]
+    fn missing_file_is_the_defaults_and_save_creates_the_folder() {
+        let dir = temp_dir();
+        let path = settings_path(&dir);
+        assert_eq!(LauncherSettings::load(&path), LauncherSettings::default());
+        let s = LauncherSettings { game_exe: "x".into(), ..Default::default() };
+        s.save(&path).unwrap();
+        assert!(dir.join("launcher").join(FILE_NAME).is_file());
+        assert_eq!(LauncherSettings::load(&path), s);
+        std::fs::write(&path, vec![b'x'; MAX_SETTINGS_BYTES + 1]).unwrap();
+        assert_eq!(LauncherSettings::load(&path), LauncherSettings::default(), "oversized files use defaults");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

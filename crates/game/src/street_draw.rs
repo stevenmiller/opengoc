@@ -1,0 +1,2011 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Drawing the street view (`StreetView_draw` 0x7074E0 → `StreetDraw_region` 0x5C5400 → 0x5C2B20): a pure
+//! function from the World and the scroll position to an 8-bit picture (docs/systems/street_view.md).
+//!
+//! The original draws the sorted items front to back, each pixel only where the buffer is still empty, with a
+//! coverage count per 32×16 cell to skip finished cells and a copy fast path for untouched cells; cells never
+//! touched are cleared to colour 0 at the end (0x5C5B00). The same picture comes from drawing the items back to
+//! front with colour 0 transparent on a buffer cleared to 0, which is done here.
+
+use crate::street::{collect, collect_rect, objects_by_tile, objects_in_rect, Drawable, Item, ItemKind, Objects, StreetArt, StreetView, Thing, TileIndex};
+use formats::spr::Sprite;
+use sim::map::Map;
+use sim::world::World;
+
+pub(crate) fn timing_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("GX_STREET_TIMING").is_some())
+}
+
+/// An 8-bit picture (palette indices).
+pub struct Canvas {
+    pub w: i32,
+    pub h: i32,
+    pub px: Vec<u8>,
+    /// Per pixel: 1 + the index of the draw item that wrote it (0 = none) — for clicks (the original keeps one
+    /// owner per 32×16 cell at game `+0x528`; this front end is pixel-exact).
+    pub own: Vec<u32>,
+    /// Empty when per-pixel owners are omitted (below 1x or for large views): a click finds its owner by replaying
+    /// the kept blits at that point. This avoids writing a 4-byte owner for every pixel on every frame.
+    /// Every blit's clipped rectangle `(item, x0, y0, x1, y1)` in draw order (back to front): what the original's
+    /// per-cell owner table (`+0x528` → game `+0x510`, 0x709140) and its person rectangles (`+0x25D4`, 0x5C6010)
+    /// are rebuilt from (street_ui.rs `cell_at` / `person_at`).
+    pub rects: Vec<(u32, i32, i32, i32, i32)>,
+    /// The item being drawn (1-based).
+    cur: u32,
+    /// The anchor of the sprite [`put`] is placing (taken by the next [`Canvas::sprite`]).
+    anchor: Option<(i32, i32)>,
+    /// Run 69 d: the marker sprites over heads (0x5C8F80 tail) in the original's call order (items front to back,
+    /// the first sprite of an item in front): (item index, sprite of the vehicle / furniture sprites, the anchor x /
+    /// y in view pixels it is placed on, as every sprite: bottom centre of its frame, 0x5CBB00).
+    pub marks: Vec<(u32, u16, i32, i32)>,
+    /// Run 69 d: the `+0x84` values the drawing leaves (the marker count animation, [`step_count`]), by object, for
+    /// [`apply_counters`].
+    pub counters: Vec<(sim::world::ObjId, u32)>,
+    /// Run 79 e (Fan edition): the same drawing `k` times as big from upscaled sprites ([`Zoom`]); `None` (every
+    /// Legacy canvas, the person popups' canvases): only the 1x picture.
+    pub zoom: Option<Box<Zoom>>,
+    /// Run 81 a: the blits of the drawing in progress ([`Canvas::flush`]).
+    ops: Vec<Op>,
+}
+
+/// What a blit draws (the key of its upscaled copy, [`Zoom`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Src {
+    /// A `locations.tyl` piece.
+    Piece(u32),
+    /// A sprite of `VehicleAndStreetFurnitureSprites.dat` (vehicles, furniture, markers, their shadows).
+    Veh(u32),
+    /// A sprite of `PeopleSprites.dat`.
+    People(u32),
+    /// `shadow.spr`.
+    Shadow,
+    /// A `Damage.dat` frame (bank, frame).
+    Damage(u16, u16),
+}
+
+impl Src {
+    /// The source as the audit's draw-call lines name it (`tools/ui_measure.py` `street_draws`; the original's side
+    /// is logged by `EmuStreetDraw.java`): `piece <n>`, `veh <n>`, `people <n>`, `shadow`, `damage <bank> <frame>`.
+    pub fn tag(self) -> String {
+        match self {
+            Src::Piece(p) => format!("piece {p}"),
+            Src::Veh(i) => format!("veh {i}"),
+            Src::People(i) => format!("people {i}"),
+            Src::Shadow => "shadow".to_string(),
+            Src::Damage(b, f) => format!("damage {b} {f}"),
+        }
+    }
+}
+
+/// Run 81 a: how the zoomed picture lies over the 1x drawing, per axis (x, y). The zoom is `q` quarters (5 = 1.25x
+/// .. 12 = 3x). Coordinates are "anchored": 1x pixel `a` of the anchored plane is canvas pixel `a - o`
+/// (`o` = (scroll x, scroll y), negated while the view is flipped, so a map point keeps its anchored place when the
+/// view scrolls); zoomed pixel `G` of the anchored plane shows anchored 1x pixel `floor((4 G + 2) / q)` (the 1x pixel
+/// under its centre); screen pixel `X` of the client is zoomed pixel `g0 + X`. Every zoomed pixel thus belongs to
+/// exactly one 1x pixel: no seams or gaps between the pieces, the hit tests stay on the 1x drawing, and a scroll
+/// moves the picture without changing how a sprite is sampled (no shimmer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ZoomMap {
+    pub q: i32,
+    pub g0: (i32, i32),
+    pub o: (i32, i32),
+}
+
+/// The anchored 1x pixel shown by zoomed pixel `g` at `q` quarters.
+pub fn one_x_of(g: i32, q: i32) -> i32 {
+    (4 * g + 2).div_euclid(q)
+}
+
+/// The first zoomed pixel that shows anchored 1x pixel `a` (or one after it) at `q` quarters.
+pub fn first_zoomed(a: i32, q: i32) -> i32 {
+    -(-(a * q - 2)).div_euclid(4)
+}
+
+impl ZoomMap {
+    /// The canvas (view) pixel under client pixel `x` (`axis` 0 = x, 1 = y).
+    pub fn view_of(&self, x: i32, axis: usize) -> i32 {
+        let (g0, o) = if axis == 0 { (self.g0.0, self.o.0) } else { (self.g0.1, self.o.1) };
+        one_x_of(g0 + x, self.q) - o
+    }
+
+    /// The first client pixel that shows view pixel `v` (or one after it) (`axis` 0 = x, 1 = y).
+    pub fn screen_of(&self, v: i32, axis: usize) -> i32 {
+        let (g0, o) = if axis == 0 { (self.g0.0, self.o.0) } else { (self.g0.1, self.o.1) };
+        first_zoomed(v + o, self.q) - g0
+    }
+}
+
+/// The sprite upscale factor of a zoom of `q` quarters: 2 up to 2x, 3 above (the sprites are drawn from art at
+/// least as big as on the screen).
+pub fn upscale_factor(q: i32) -> i32 {
+    if q <= 8 {
+        2
+    } else {
+        3
+    }
+}
+
+/// Upscaled sprites kept at most (bytes, all factors): the whole street art is ~29 MB at 2x and ~65 MB at 3x, so
+/// the cap is only a guard.
+const ZOOM_CACHE_CAP: usize = 256 << 20;
+
+/// Run 81 a: one blit of a drawing, kept until the drawing's end ([`Canvas::flush`]): the sprite (`src`, `w` x
+/// `h`) at canvas position (x, y), its item `cur` and its upscaled copy in [`Zoom::store`] (`u32::MAX`: none).
+#[derive(Debug, Clone, Copy)]
+struct Op {
+    src: Src,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    cur: u32,
+    big: u32,
+    /// The anchor (bottom centre of the frame, 0x5CBB00) the sprite was placed at, when [`put`] placed it.
+    anchor: Option<(i32, i32)>,
+}
+
+/// The pixels of `src` in the street art (what [`Canvas::blit`] was given for it).
+fn src_pixels(art: &StreetArt, src: Src) -> Option<&[u8]> {
+    match src {
+        Src::Piece(p) => art.pieces.get(p as usize).map(|t| &t.pixels[..]),
+        Src::Veh(i) => art.veh.sprites.get(i as usize).map(|s| &s.pixels[..]),
+        Src::People(i) => art.people.sprites.get(i as usize).map(|s| &s.pixels[..]),
+        Src::Shadow => Some(&art.shadow.pixels[..]),
+        Src::Damage(b, f) => art.damage.get(usize::from(b)).and_then(|b| b.get(usize::from(f))).map(|s| &s.pixels[..]),
+    }
+}
+
+/// Run 81 a: the threads a drawing of `px` pixels is split over (bands of rows; 1 for small pictures such as the
+/// person popups' maps).
+fn bands_for(px: i32) -> usize {
+    if px < 400_000 {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8)
+    }
+}
+
+/// Runs `f(first row, rows)` on `n` bands of a picture `w` pixels wide and `h` rows high, `buf` split by rows, each
+/// band on its own thread (the first on this one).
+fn in_bands<T: Send>(buf: &mut [T], w: usize, h: usize, n: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+    let rows = h.div_ceil(n.max(1)).max(1);
+    if n <= 1 || h <= rows {
+        f(0, &mut buf[..w * h]);
+        return;
+    }
+    std::thread::scope(|sc| {
+        let mut parts = buf[..w * h].chunks_mut(rows * w).enumerate();
+        let first = parts.next();
+        for (i, part) in parts {
+            let f = &f;
+            sc.spawn(move || f(i * rows, part));
+        }
+        if let Some((_, part)) = first {
+            f(0, part);
+        }
+    });
+}
+
+/// Run 79 e / 81 a (Fan edition, docs/fan_pixel_filter.md steps 2 and 3): the street view drawn `q` / 4 times as
+/// big (1.25x .. 3x). Every blit of the 1x drawing is repeated on the zoomed picture ([`ZoomMap`]) from the sprite
+/// upscaled 2 or 3 times by the pixel-art filter (`platform::pixel_filter::SpriteUpscaler`, palette indices in and
+/// out), each zoomed pixel taking the upscaled sub-pixel under its centre. Each sprite is upscaled once per factor,
+/// when it is first drawn, from the player's own game files, and kept for the canvas's life. The 1x picture, its
+/// owners and rectangles (the hit tests) are drawn exactly as without the zoom; nothing here reaches the World.
+pub struct Zoom {
+    /// The zoom in quarters (5 .. 12).
+    pub q: i32,
+    /// The client's size: the zoomed picture's.
+    pub w: i32,
+    pub h: i32,
+    /// Where the zoomed picture lies (set before each drawing, [`Canvas::set_zoom_map`]).
+    pub map: ZoomMap,
+    /// The zoomed picture: w x h palette indices, 0 = nothing drawn.
+    pub px: Vec<u8>,
+    /// Tests: the sprites enlarged by repeating their pixels instead of the pixel-art filter (the zoomed picture is
+    /// then exactly the 1x picture sampled at each zoomed pixel's centre).
+    pub sharp: bool,
+    pal: [u32; 256],
+    /// One upscaler per thread that upscales new sprites.
+    ups: Vec<platform::pixel_filter::SpriteUpscaler>,
+    /// The upscaled sprites (factor, sprite) -> index in `store`.
+    cache: std::collections::HashMap<(i32, Src, bool), u32>,
+    store: Vec<Vec<u8>>,
+    /// Sprites to upscale at the end of this drawing: (index in `store`, sprite, w, h, factor).
+    pending: Vec<(u32, Src, i32, i32, i32)>,
+    /// Sprites upscaled so far, their bytes and the time it took.
+    pub made: (usize, usize, std::time::Duration),
+}
+
+impl Zoom {
+    pub fn new(q: i32, (w, h): (i32, i32), pal: &[u32; 256]) -> Zoom {
+        Zoom {
+            q,
+            w,
+            h,
+            map: ZoomMap { q, ..Default::default() },
+            px: Vec::new(),
+            sharp: false,
+            pal: *pal,
+            ups: Vec::new(),
+            cache: Default::default(),
+            store: Vec::new(),
+            pending: Vec::new(),
+            made: (0, 0, std::time::Duration::ZERO),
+        }
+    }
+
+    /// The sprite upscale factor in use.
+    pub fn k(&self) -> i32 {
+        upscale_factor(self.q)
+    }
+
+    /// A new drawing: the picture cleared; the upscaled sprites dropped once past [`ZOOM_CACHE_CAP`].
+    fn begin(&mut self) {
+        self.px.clear();
+        self.px.resize((self.w * self.h).max(0) as usize, 0);
+        if self.made.1 > ZOOM_CACHE_CAP {
+            self.cache.clear();
+            self.store.clear();
+            self.made.1 = 0;
+        }
+    }
+
+    /// The upscaled copy of `src` (`w` x `h`) at the current factor: its index in `store` (upscaled at the drawing's
+    /// end when new).
+    fn prepare(&mut self, src: Src, w: i32, h: i32) -> u32 {
+        let k = self.k();
+        let Zoom { cache, store, pending, sharp, .. } = self;
+        *cache.entry((k, src, *sharp)).or_insert_with(|| {
+            store.push(Vec::new());
+            pending.push((store.len() as u32 - 1, src, w, h, k));
+            store.len() as u32 - 1
+        })
+    }
+
+    /// Upscales the sprites first drawn in this drawing, on up to 8 threads.
+    fn upscale_pending(&mut self, art: &StreetArt) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let t = std::time::Instant::now();
+        let n = if self.pending.len() < 16 { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8) };
+        while self.ups.len() < n {
+            self.ups.push(platform::pixel_filter::SpriteUpscaler::new(&self.pal));
+        }
+        let jobs = std::mem::take(&mut self.pending);
+        let sharp = self.sharp;
+        let per = jobs.len().div_ceil(n);
+        let mut done: Vec<Vec<(u32, Vec<u8>)>> = Vec::new();
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = jobs
+                .chunks(per)
+                .zip(self.ups.iter_mut())
+                .map(|(part, up)| {
+                    sc.spawn(move || {
+                        part.iter()
+                            .map(|&(i, src, w, h, k)| {
+                                let pix = src_pixels(art, src).unwrap_or(&[]);
+                                let v = if sharp { repeat(pix, w as usize, h as usize, k as usize) } else { up.upscale(pix, w as usize, h as usize, k as usize) };
+                                (i, v)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            done = hs.into_iter().map(|h| h.join().unwrap_or_default()).collect();
+        });
+        for (i, v) in done.into_iter().flatten() {
+            self.made.0 += 1;
+            self.made.1 += v.len();
+            self.store[i as usize] = v;
+        }
+        self.made.2 += t.elapsed();
+    }
+
+    /// Draws the kept blits on rows `y0..` of the zoomed picture (`band`: whole rows).
+    fn draw_band(&self, ops: &[Op], y0: usize, band: &mut [u8], cols: &mut Vec<u32>) {
+        let (q, k, m) = (self.q, self.k(), self.map);
+        let w = self.w as usize;
+        let (by0, by1) = (y0 as i32, (y0 + band.len() / w.max(1)) as i32);
+        // the upscaled sub-pixel under each zoomed pixel's centre: floor((4 G + 2) k / q) - a k
+        let sub = |g: i32, a: i32| ((4 * g + 2) * k).div_euclid(q) - a * k;
+        for op in ops {
+            let Some(big) = self.store.get(op.big as usize) else { continue };
+            let (bw, bh) = (op.w * k, op.h * k);
+            if big.len() < (bw * bh) as usize {
+                continue;
+            }
+            let (ax, ay) = (op.x + m.o.0, op.y + m.o.1);
+            let (y0, y1) = ((first_zoomed(ay, q) - m.g0.1).max(by0), (first_zoomed(ay + op.h, q) - m.g0.1).min(by1));
+            if y0 >= y1 {
+                continue;
+            }
+            let (x0, x1) = ((first_zoomed(ax, q) - m.g0.0).max(0), (first_zoomed(ax + op.w, q) - m.g0.0).min(self.w));
+            if x0 >= x1 {
+                continue;
+            }
+            let whole = q == 4 * k;
+            if !whole {
+                cols.clear();
+                cols.extend((x0..x1).map(|xx| sub(xx + m.g0.0, ax).clamp(0, bw - 1) as u32));
+            }
+            let cx = sub(x0 + m.g0.0, ax);
+            for yy in y0..y1 {
+                let r = sub(yy + m.g0.1, ay).clamp(0, bh - 1) as usize * bw as usize;
+                let row = (yy - by0) as usize * w;
+                let d = &mut band[row + x0 as usize..row + x1 as usize];
+                if whole {
+                    // a whole zoom (2x, 3x): the sub-pixels are the zoomed pixels
+                    let s = &big[r + cx as usize..r + (cx + x1 - x0) as usize];
+                    for (d, &c) in d.iter_mut().zip(s) {
+                        if c != 0 {
+                            *d = c;
+                        }
+                    }
+                } else {
+                    let s = &big[r..r + bw as usize];
+                    for (d, &c) in d.iter_mut().zip(cols.iter()) {
+                        let c = s[c as usize];
+                        if c != 0 {
+                            *d = c;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `pix` (`w` x `h`) with every pixel a `k` x `k` block.
+fn repeat(pix: &[u8], w: usize, h: usize, k: usize) -> Vec<u8> {
+    if pix.len() < w * h {
+        return Vec::new();
+    }
+    (0..h * k).flat_map(|y| (0..w * k).map(move |x| pix[(y / k) * w + x / k])).collect()
+}
+
+impl Canvas {
+    pub fn new(w: i32, h: i32) -> Canvas {
+        Self::new_picture(w, h, true)
+    }
+
+    /// Store palette indices and the sprite blits, but no per-pixel 32-bit hit-test table. Clicks recover ownership
+    /// from the blits at the one requested pixel; this avoids a large table at zoom-out and large view sizes.
+    pub fn new_sparse(w: i32, h: i32) -> Canvas {
+        Self::new_picture(w, h, false)
+    }
+
+    fn new_picture(w: i32, h: i32, owners: bool) -> Canvas {
+        let n = (w * h).max(0) as usize;
+        Canvas { w, h, px: vec![0; n], own: if owners { vec![0; n] } else { Vec::new() }, rects: Vec::new(), cur: 0, anchor: None, marks: Vec::new(), counters: Vec::new(), zoom: None, ops: Vec::new() }
+    }
+
+    /// The last non-transparent blit at the point. When no owner table is allocated, inspect only this pixel's blits
+    /// on a click rather than clearing/writing a 32-bit value for every pixel each frame.
+    pub fn owner_at(&self, art: &StreetArt, x: i32, y: i32) -> u32 {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h { return 0; }
+        if !self.own.is_empty() { return self.own[(y * self.w + x) as usize]; }
+        for op in self.ops.iter().rev() {
+            let (px, py) = (x - op.x, y - op.y);
+            if px >= 0 && py >= 0 && px < op.w && py < op.h {
+                if src_pixels(art, op.src).is_some_and(|pix| pix[(py * op.w + px) as usize] != 0) {
+                    return op.cur;
+                }
+            }
+        }
+        0
+    }
+
+    /// Run 79 e / 81 a: draw also zoomed `q` quarters (5 = 1.25x .. 12 = 3x, [`Zoom`]) onto a `size` picture
+    /// (the client), palette `pal`; `q` <= 4 turns it off. The upscaled sprites are kept while a zoom stays on.
+    pub fn set_zoom(&mut self, q: i32, size: (i32, i32), pal: &[u32; 256]) {
+        if q <= 4 {
+            self.zoom = None;
+            return;
+        }
+        match &mut self.zoom {
+            Some(z) => {
+                z.q = q;
+                (z.w, z.h) = size;
+                z.map.q = q;
+            }
+            None => self.zoom = Some(Box::new(Zoom::new(q, size, pal))),
+        }
+    }
+
+    /// Run 81 a: where the next drawing's zoomed picture lies (no zoom: nothing).
+    pub fn set_zoom_map(&mut self, g0: (i32, i32), o: (i32, i32)) {
+        if let Some(z) = &mut self.zoom {
+            z.map = ZoomMap { q: z.q, g0, o };
+        }
+    }
+
+    /// The zoom in quarters (4 without [`Zoom`]).
+    pub fn q(&self) -> i32 {
+        self.zoom.as_ref().map_or(4, |z| z.q)
+    }
+
+    /// A `sw`×`sh` block of indices at (x, y); 0 is transparent. Run 81 a: kept and drawn at the drawing's end
+    /// ([`Canvas::flush`], in the same order).
+    fn blit(&mut self, pix: &[u8], sw: i32, sh: i32, x: i32, y: i32, src: Src) {
+        let anchor = self.anchor.take();
+        let (x0, x1) = (x.max(0), (x + sw).min(self.w));
+        let (y0, y1) = (y.max(0), (y + sh).min(self.h));
+        if x0 >= x1 || y0 >= y1 || pix.len() < (sw * sh) as usize {
+            return;
+        }
+        self.rects.push((self.cur, x0, y0, x1, y1));
+        let big = self.zoom.as_mut().map_or(u32::MAX, |z| z.prepare(src, sw, sh));
+        self.ops.push(Op { src, x, y, w: sw, h: sh, cur: self.cur, big, anchor });
+    }
+
+    fn sprite(&mut self, s: &Sprite, x: i32, y: i32, src: Src) {
+        if s.w > 0 && s.h > 0 && s.pixels.len() >= (s.w as usize) * (s.h as usize) {
+            self.blit(&s.pixels, s.w.into(), s.h.into(), x, y, src);
+        }
+    }
+
+    /// Run 81 a: draws the kept blits back to front, the 1x picture with its owners and the zoomed picture, each in
+    /// bands of rows on several threads (the same pixels as one blit after the other: every band takes the blits in
+    /// their order).
+    fn flush(&mut self, art: &StreetArt) {
+        let profile = timing_enabled();
+        let flush_start = profile.then(std::time::Instant::now);
+        // `GOC_STREET_DRAWS`: the port's draw-call list of this frame (docs/ui-parity.md "Street view draw calls")
+        self.dump_draws();
+        let ops = std::mem::take(&mut self.ops);
+        let op_count = ops.len();
+        let (w, h) = (self.w as usize, self.h as usize);
+        let n = bands_for(self.w * self.h);
+        let raster_start = profile.then(std::time::Instant::now);
+        // the 1x picture and its owners, rows split alike
+        let rows = h.div_ceil(n.max(1)).max(1);
+        if self.own.is_empty() {
+            // No owner table at zoom-out levels. Same sprite order and transparency, just the
+            // palette image; `owner_at` resolves a click by reading the kept ops at one pixel.
+            in_bands(&mut self.px, w, h, n, |y0, band| {
+                let (by0, by1) = (y0 as i32, (y0 + band.len() / w.max(1)) as i32);
+                band.fill(0);
+                for op in &ops {
+                    let (y0, y1) = (op.y.max(by0), (op.y + op.h).min(by1));
+                    if y0 >= y1 { continue; }
+                    let (x0, x1) = (op.x.max(0), (op.x + op.w).min(w as i32));
+                    let Some(pix) = src_pixels(art, op.src) else { continue };
+                    for yy in y0..y1 {
+                        let src = &pix[((yy - op.y) * op.w + x0 - op.x) as usize..((yy - op.y) * op.w + x1 - op.x) as usize];
+                        let at = (yy - by0) as usize * w;
+                        let dst = &mut band[at + x0 as usize..at + x1 as usize];
+                        for (d, &c) in dst.iter_mut().zip(src) {
+                            if c != 0 { *d = c; }
+                        }
+                    }
+                }
+            });
+        } else {
+        let one = |y0: usize, px: &mut [u8], own: &mut [u32]| {
+            let (by0, by1) = (y0 as i32, (y0 + px.len() / w.max(1)) as i32);
+            px.fill(0);
+            own.fill(0);
+            for op in &ops {
+                let (y0, y1) = (op.y.max(by0), (op.y + op.h).min(by1));
+                if y0 >= y1 {
+                    continue;
+                }
+                let (x0, x1) = (op.x.max(0), (op.x + op.w).min(w as i32));
+                let Some(pix) = src_pixels(art, op.src) else { continue };
+                for yy in y0..y1 {
+                    let s = &pix[((yy - op.y) * op.w + x0 - op.x) as usize..((yy - op.y) * op.w + x1 - op.x) as usize];
+                    let at = (yy - by0) as usize * w;
+                    let d = &mut px[at + x0 as usize..at + x1 as usize];
+                    let o = &mut own[at + x0 as usize..at + x1 as usize];
+                    for ((d, o), &c) in d.iter_mut().zip(o.iter_mut()).zip(s) {
+                        if c != 0 {
+                            *d = c;
+                            *o = op.cur;
+                        }
+                    }
+                }
+            }
+        };
+        if n <= 1 || h <= rows {
+            one(0, &mut self.px[..w * h], &mut self.own[..w * h]);
+        } else {
+            std::thread::scope(|sc| {
+                let mut parts = self.px[..w * h].chunks_mut(rows * w).zip(self.own[..w * h].chunks_mut(rows * w)).enumerate();
+                let first = parts.next();
+                for (i, (px, own)) in parts {
+                    let one = &one;
+                    sc.spawn(move || one(i * rows, px, own));
+                }
+                if let Some((_, (px, own))) = first {
+                    one(0, px, own);
+                }
+            });
+        }
+        }
+        let raster_ms = raster_start.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
+        let zoom_start = profile.then(std::time::Instant::now);
+        if let Some(z) = &mut self.zoom {
+            z.upscale_pending(art);
+            let z = &mut **z;
+            let mut px = std::mem::take(&mut z.px);
+            let (zw, zh) = (z.w as usize, z.h as usize);
+            if px.len() >= zw * zh {
+                let zr: &Zoom = z;
+                in_bands(&mut px, zw, zh, bands_for(z.w * z.h), |y0, band| zr.draw_band(&ops, y0, band, &mut Vec::new()));
+            }
+            z.px = px;
+        }
+        self.ops = ops;
+        if !self.own.is_empty() { self.ops.clear(); }
+        if let Some(t) = flush_start {
+            eprintln!("street-flush {}x{} ops={} raster={:.3}ms zoom={:.3}ms total={:.3}ms",
+                self.w, self.h, op_count, raster_ms, zoom_start.unwrap().elapsed().as_secs_f64() * 1e3,
+                t.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+
+    /// `GOC_STREET_DRAWS=<file>`: the drawing's blits, in the order [`Canvas::flush`] draws them (back to front), one
+    /// per line `x y w h <source>` ([`Src::tag`]) — the port's side of the street draw audit that
+    /// `tools/ui_measure.py --section draws` compares with the original's own calls (docs/ui-parity.md). Appends, so
+    /// a run of several frames writes them one after the other; the caller truncates the file first. Nothing is
+    /// written without the variable.
+    fn dump_draws(&self) {
+        let Some(path) = std::env::var_os("GOC_STREET_DRAWS") else { return };
+        use std::io::Write;
+        let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else {
+            eprintln!("GOC_STREET_DRAWS: cannot write {}", path.to_string_lossy());
+            return;
+        };
+        let mut s = String::new();
+        for op in &self.ops {
+            s.push_str(&format!("{} {} {} {} {}", op.x, op.y, op.w, op.h, op.src.tag()));
+            if let Some((ax, ay)) = op.anchor {
+                s.push_str(&format!(" anchor {ax} {ay}"));
+            }
+            s.push('\n');
+        }
+        let _ = f.write_all(s.as_bytes());
+    }
+}
+
+/// What the street drawing needs besides the art: the static map tables (built once per session).
+pub struct StreetMap {
+    pub map: Map,
+    pub tiles: TileIndex,
+}
+
+impl StreetMap {
+    pub fn new(w: &World) -> StreetMap {
+        StreetMap { map: Map::from_game(&w.game), tiles: TileIndex::new(w) }
+    }
+}
+
+/// Settings of the drawing that are not part of the World.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DrawOpts {
+    /// The player's gang number (gang `+0xF8` of game `+0x210`): its hoods get the own-gang marker, other gangs'
+    /// hoods only when they were seen (`+0x5C + gang`).
+    pub player_gang: u8,
+    /// Game `+0x214..+0x217`: colour per gang number (0x666AB0).
+    pub colours: [u8; 4],
+    /// Fan, more than four gangs (run 82 aa): the colour of every gang number 0..7 (`None` in a game of up to four
+    /// gangs, where [`DrawOpts::colours`] answers as the original).
+    pub fan_colours: Option<[u8; 8]>,
+    /// Cut-away (game `+0x2534`, key B): buildings are drawn up to the first floor only (game `+0x984` = 0: every
+    /// block; else only within [`DrawOpts::rect`]).
+    pub cut: bool,
+    /// Game `+0x984` ≠ 0 (Remove Buildings off, the game's start value): the cut is limited to the rectangle of the
+    /// drawing ([`CutRect`], 0x5C5400 / 0x5C2B20), `None` = `+0x984` = 0.
+    pub rect: Option<CutRect>,
+}
+
+/// The cut-away rectangle of a drawing (game `+0x2EE8..+0x2F04`, run 66 c, owner play-test 3 P3): `StreetDraw_region`
+/// 0x5C5400 takes two screen points on the vertical centre line of the drawn region, A at `+0x2538` % of its
+/// height (the main view, `main`; half the height for the person popups' drawings) and B at (100 + `+0x253C`) % of
+/// it (below the bottom), as map points (non-flipped: x = (sx + w/2) / 2 − (sy + 0x30 + a), y = (sx + w/2) / 2 +
+/// (sy + 0x30 + a); flipped: (sx − w/2) / 2 ∓ (sy − a − 0x90)); 0x5C2B20 stores A's x / y (`+0x2EE8` / `+0x2EEC`)
+/// and, for the main view, B's (`+0x2EF0` / `+0x2EF4`) and two rings between them (`+0x2EF8` / `+0x2EFC` = (3 B
+/// + A) / 4, `+0x2F00` / `+0x2F04` = halfway from there to B). `+0x2538` / `+0x253C` = 35 / 35 at 640 pixels
+/// wide, else 45 / 10 (0x72xxxx, by `DAT_007C0028`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CutRect {
+    pub main: bool,
+    pub flip: bool,
+    /// `+0x2EE8..+0x2F04`.
+    pub r: [i32; 8],
+}
+
+impl CutRect {
+    /// The rectangle of a drawing of `view` (`main`: the street view window, param 9 = 1 of 0x5C5400; the person
+    /// popups pass 0) with the percentages `pct` (`+0x2538`, `+0x253C`).
+    pub fn of(view: &StreetView, main: bool, pct: (i32, i32)) -> CutRect {
+        let (sx, sy, w, h) = (view.sx, view.sy, view.w, view.h);
+        let hw = w / 2;
+        let a = if main { pct.0 * h / 100 } else { h / 2 };
+        let p = h + pct.1 * h / 100;
+        let (ta, c, tb) = if !view.flip { (sy + 0x30 + a, (sx + hw) / 2, sy + 0x30 + p) } else { (sy - a - 0x90, (sx - hw) / 2, sy - p - 0x90) };
+        let (xa, ya, xb, yb) = (c - ta, c + ta, c - tb, c + tb);
+        let mut r = [xa, ya, 0, 0, 0, 0, 0, 0];
+        if main {
+            let (x1, y1) = ((xb * 3 + xa) >> 2, (yb * 3 + ya) >> 2);
+            r = [xa, ya, xb, yb, x1, y1, (x1 + xb) >> 1, (yb + y1) >> 1];
+        }
+        CutRect { main, flip: view.flip, r }
+    }
+
+    /// 0x5C7430's test of tile (x, y)'s block centre ((x − x % 5) · 0x60 + 0xF0, the same for y): `None` = not cut
+    /// here, else the ring (0 at A .. 2 near B; always 0 for a popup's drawing).
+    pub fn ring(&self, x: i32, y: i32) -> Option<u32> {
+        let bx = (x - x % 5) * 0x60 + 0xF0;
+        let by = (y - y % 5) * 0x60 + 0xF0;
+        let r = &self.r;
+        // the flipped view compares the other way round
+        let lt = |a: i32, b: i32| if self.flip { b < a } else { a < b };
+        if !self.main {
+            return (lt(bx, r[0]) && lt(r[1], by)).then_some(0);
+        }
+        if !((lt(bx, r[0]) || lt(r[1], by)) && (lt(r[2], bx) && lt(by, r[3]))) {
+            return None;
+        }
+        // `((bx < r4) || (u = 0, r5 < by)) && ((bx < r6) || (u = 1, r7 < by))` -> 2
+        let mut u = 0;
+        if lt(bx, r[4]) || lt(r[5], by) {
+            let c2 = if lt(bx, r[6]) {
+                true
+            } else {
+                u = 1;
+                lt(r[7], by)
+            };
+            if c2 {
+                u = 2;
+            }
+        }
+        Some(u)
+    }
+}
+
+/// Draws the street view of `view` into `c` (the canvas is the view's size). Returns the draw items (front to
+/// back) with their objects, for [`Canvas::own`].
+pub fn draw(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, view: &StreetView, opts: &DrawOpts) -> (Vec<Item>, Objects) {
+    // STREET_DEBUG counts every object
+    draw_with(c, art, w, sm, view, opts, std::env::var_os("STREET_DEBUG").is_some())
+}
+
+/// [`draw`]; `all_objects`: the drawables of every tile (`objects_by_tile`, as before run 80 e), else only of the
+/// tiles `collect` reads (the same pixels, test `street_objects_in_view_draw_the_same`).
+fn draw_with(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, view: &StreetView, opts: &DrawOpts, all_objects: bool) -> (Vec<Item>, Objects) {
+    let profile = timing_enabled();
+    // (the pictures are cleared by `flush`, run 81 a)
+    c.ops.clear();
+    if let Some(z) = &mut c.zoom {
+        z.begin();
+    }
+    c.rects.clear();
+    c.marks.clear();
+    // 0x5C5400 passes (scroll x, scroll y − 1) and (w >> 5) + 7 columns, (h >> 5) + 5 rows to 0x5C2B20.
+    let (sx, sy) = (view.sx, view.sy - 1);
+    let (cols, rows) = ((view.w >> 5) + 7, (view.h >> 5) + 5);
+    // run 80 e: only the lists of the tiles `collect` reads (the same lists; ~3.4 ms a frame for every tile)
+    let t_objects = profile.then(std::time::Instant::now);
+    let objs = if all_objects {
+        objects_by_tile(w, &sm.map)
+    } else {
+        objects_in_rect(w, (sm.map.tiles_w(), sm.map.tiles_h()), collect_rect(sx, sy, cols, rows, view.flip))
+    };
+    let objects_ms = t_objects.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
+    let t_collect = profile.then(std::time::Instant::now);
+    let items = collect(w, &sm.tiles, &objs, sx, sy, cols, rows, view.flip);
+    let collect_ms = t_collect.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
+    if std::env::var_os("STREET_DEBUG").is_some() {
+        let mut k = [0usize; 10];
+        for it in &items {
+            k[it.kind as usize] += 1;
+        }
+        let mut cl = std::collections::BTreeMap::new();
+        for d in &objs.all {
+            *cl.entry(d.class).or_insert(0usize) += 1;
+        }
+        eprintln!("items by kind {k:?}; objects by class {cl:x?}");
+        for it in items.iter().filter(|i| i.kind == ItemKind::Object).take(20) {
+            let d = &objs.all[it.obj as usize];
+            eprintln!("  {:?} class {:x} pos {},{} sub {},{} look {} anim {} dir {} frame {}", d.thing, d.class, d.x, d.y, d.sub_x, d.sub_y, d.f0c, d.anim, d.dir, d.frame);
+        }
+    }
+    // 0x5C35D0: the offsets inside the 192×96 grid cell of the origin
+    let (mut ox, mut oy, mut rows) = ((sx + 96000) % 0xC0, (sy + 96000) % 0x60, rows);
+    if view.flip {
+        // as the original: 0xC0 for both (StreetDraw_items 0x5C35D0: `oy = 0xC0 - oy` after `% 0x60`; kept)
+        ox = 0xC0 - ox;
+        oy = 0xC0 - oy;
+        rows += 3;
+    }
+    let g = Geo { ox, oy, cols, rows, flip: view.flip };
+    // run 69 d: the markers over heads in the original's (front-to-back) order, which steps the `+0x84` counts
+    let mut cur: std::collections::HashMap<sim::world::ObjId, u32> = Default::default();
+    let mut order = Vec::new();
+    let t_marks = profile.then(std::time::Instant::now);
+    let marks: Vec<Vec<u16>> = items
+        .iter()
+        .map(|it| {
+            if matches!(it.kind, ItemKind::Shadow) || matches!(it.thing, Thing::Tile(..)) {
+                return Vec::new();
+            }
+            let Some(d) = objs.all.get(it.obj as usize) else { return Vec::new() };
+            let m = marks(art, d, &cur, opts);
+            if let Some((id, v)) = m.step {
+                if cur.insert(id, v).is_none() {
+                    order.push(id);
+                }
+            }
+            m.sprites
+        })
+        .collect();
+    c.counters = order.iter().map(|id| (*id, cur[id])).collect();
+    let marks_ms = t_marks.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
+    let t_place = profile.then(std::time::Instant::now);
+    for (i, it) in items.iter().enumerate().rev() {
+        c.cur = i as u32 + 1;
+        draw_item(c, art, w, sm, &objs, it, &g, opts, &marks[i]);
+    }
+    let blit_clip_ms = t_place.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
+    if profile {
+        eprintln!("street-stage {}x{} items={} objects={} objects={:.3}ms tile_collect_sort={:.3}ms marks={:.3}ms blit_clip={:.3}ms",
+            view.w, view.h, items.len(), objs.all.len(), objects_ms, collect_ms, marks_ms, blit_clip_ms);
+    }
+    c.flush(art);
+    (items, objs)
+}
+
+/// The grid placement of one frame.
+struct Geo {
+    ox: i32,
+    oy: i32,
+    cols: i32,
+    rows: i32,
+    flip: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_item(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, objs: &Objects, it: &Item, g: &Geo, opts: &DrawOpts, marks: &[u16]) {
+    match (it.kind, it.thing) {
+        (ItemKind::Street | ItemKind::Building, Thing::Tile(x, y)) => draw_tile(c, art, w, sm, x.into(), y.into(), it.col, it.row, g, opts),
+        (ItemKind::Overlay, Thing::Tile(x, y)) => {
+            // 0x5C35D0 case 7: location list `+0x828`[tile `+6`], first grid, no level offset
+            let Some(t) = sm.tiles.get(w, x.into(), y.into()) else { return };
+            if let Some(&l) = art.loc.lists[2].get(t.b6 as u8 as usize) {
+                draw_location(c, art, l.into(), usize::from(g.flip), it.col, it.row, 0, g);
+            }
+        }
+        _ => {
+            let Some(d) = objs.all.get(it.obj as usize) else { return };
+            if it.kind == ItemKind::Shadow {
+                draw_shadow(c, art, sm, d, it, g);
+            } else {
+                draw_object(c, art, sm, d, it, g, marks);
+            }
+        }
+    }
+}
+
+/// One location (0x34-byte record of `locations.dat`): grid `grid` (0 normal, 1 flipped view, 2 / 3 building
+/// states 1 / 2) placed with its lower edge at screen cell (`col`, `row`), `level` rows (32 px) higher.
+/// Column c of the grid holds `n − 1` pieces when c is even, `n` when odd; the pieces of a column are stacked
+/// top to bottom (0x5C7430 / 0x5C35D0 case 7).
+#[allow(clippy::too_many_arguments)]
+fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: i32, row: i32, level: i32, g: &Geo) {
+    let Some(l) = art.loc.locations.get(loc) else { return };
+    let gr = &l.grids[grid.min(3)];
+    let ncols = gr.rows as i32;
+    let n = gr.cols as i32;
+    let c0 = if col < 0 { -col } else { 0 };
+    for k in c0..ncols {
+        let sc = col + k;
+        if sc >= g.cols {
+            break;
+        }
+        let nk = n - (!k & 1);
+        let adj = if col & 1 == 0 { (!k & 1) - 1 } else { 0 };
+        let start = row - nk - level - adj;
+        let Some(cells) = gr.cells.get(k as usize) else { continue };
+        for j in 0..nk {
+            let r = start + j;
+            if r >= g.rows {
+                break;
+            }
+            if r > -2 {
+                if let Some(&p) = cells.get(j as usize) {
+                    draw_piece(c, art, p as usize, sc * 32 - g.ox, r * 32 - (sc & 1) * 16 - g.oy);
+                }
+            }
+        }
+    }
+}
+
+/// `Kind8_subtype` 0x6FD860: the kind-8 tile's byte `+0x44` (0 for other tiles).
+fn kind8_subtype(w: &World, x: i32, y: i32) -> u8 {
+    let c = &w.game.city;
+    let (bw, bh) = (c.blocks_w as i32, c.blocks_h as i32);
+    if x < 0 || y < 0 || x >= bw * 5 || y >= bh * 5 {
+        return 0;
+    }
+    let t = c.blocks.get(((y / 5) * bw + x / 5) as usize).and_then(|b| b.tiles.get(((y % 5) * 5 + x % 5) as usize));
+    match t.map(|t| &t.body) {
+        Some(formats::save::city::TileBody::Kind8 { b_44, .. }) => *b_44,
+        _ => 0,
+    }
+}
+
+/// A `locations.tyl` piece: kinds 1 and 4 are drawn (two 32×16 halves; kind 1 keeps a pixel count per half for
+/// the coverage cells), others not.
+fn draw_piece(c: &mut Canvas, art: &StreetArt, p: usize, x: i32, y: i32) {
+    if let Some(t) = art.pieces.get(p) {
+        if matches!(t.kind, 1 | 4) {
+            c.blit(&t.pixels, 32, 32, x, y, Src::Piece(p as u32));
+        }
+    }
+}
+
+/// The cut-away of tile (x, y) (0x5C7430 up to its level loop, 0x5C798D): `None` = not cut, else the number of
+/// levels drawn and the pieces with the cut's replacement piece (`+0x1A` / `+0x1C`). Run 68 d: equal to the
+/// original in the emulator on the owner's Week 3.011 (`tests/street_cut/`, tools/ghidra_scripts/EmuCut.java).
+pub fn tile_cut(w: &World, t: &crate::street::TileLook, x: i32, y: i32, opts: &DrawOpts) -> Option<(usize, Vec<u16>)> {
+    let n = t.pieces.len();
+    let mut pieces: Vec<u16> = t.pieces.to_vec();
+    // cut-away (0x5C7430 with game +0x2534 set): `keep` = number of levels drawn; with +0x984 set only inside the
+    // drawing's rectangle, where the inner tiles keep the ring's levels plus an offset by their place in the block
+    let ring = if opts.cut && t.block_markers == 0 && t.kind != 0 {
+        match &opts.rect {
+            None => Some(0),
+            Some(r) => r.ring(x, y),
+        }
+    } else {
+        None
+    };
+    let ring = ring?;
+    {
+        let (bx, by) = (x % 5, y % 5);
+        let inner = (1..=3).contains(&bx) && (1..=3).contains(&by);
+        let flip = opts.rect.is_some_and(|r| r.flip);
+        // the offsets of 0x5C7430's tail (+0x984 set): non-flipped (1, 2) +1, (1, 3) +2, (2, 3) +1; flipped
+        // (2, 1) +1, (3, 1) +2, (3, 2) +1
+        let off = match (flip, bx, by) {
+            (false, 1, 2) | (false, 2, 3) | (true, 2, 1) | (true, 3, 2) => 1,
+            (false, 1, 3) | (true, 3, 1) => 2,
+            _ => 0,
+        };
+        let inner_k = if opts.rect.is_some() { ring as usize + off } else { 0 };
+        let mut k = if inner { inner_k } else { 1 };
+        if n < 2 {
+            // 0x5C7430: (kind 0xC or `+6` >= 0, with k) or a kind-8 tile of sub-type 10 (`Kind8_subtype` 0x6FD860,
+            // byte `+0x44`) keeps its piece and level
+            if ((t.kind == 0xC || t.b6 >= 0) && k != 0) || (t.kind == 8 && kind8_subtype(w, x, y) == 10) {
+                k = 1;
+            } else if inner {
+                k = 1;
+                if t.path_10 != 0xFFFF && !pieces.is_empty() {
+                    pieces[0] = t.path_10;
+                }
+            }
+        } else {
+            if n < k + 2 {
+                k = n - 2;
+            }
+            let alt = if k == 0 { t.path_10 } else { t.path_e };
+            if alt != 0xFFFF {
+                pieces[k] = alt;
+            }
+            k += 1;
+        }
+        Some((k.min(n), pieces))
+    }
+}
+
+/// A tile's location pieces (0x5C7430; the cut-away of game `+0x2534` / `+0x984` in [`tile_cut`]): level n − 1
+/// (the roof) in front down to level 0, each with the special location of its mask bit in front of it.
+#[allow(clippy::too_many_arguments)]
+fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32, y: i32, col: i32, row: i32, g: &Geo, opts: &DrawOpts) {
+    let Some(t) = sm.tiles.get(w, x, y) else { return };
+    let n = t.pieces.len();
+    let (keep, pieces, cutting) = match tile_cut(w, &t, x, y, opts) {
+        Some((k, p)) => (k, p, true),
+        None => (n, t.pieces.to_vec(), false),
+    };
+    let words = art.loc.words;
+    // front to back, as the original draws them
+    let mut list: Vec<(usize, usize, i32)> = Vec::new();
+    let mut state_grid = false;
+    for level in (0..n).rev() {
+        if level >= keep {
+            continue;
+        }
+        let h = i32::from(t.offsets.get(level).copied().unwrap_or(0));
+        if t.mask & (1u8.wrapping_shl(level as u32)) != 0 && level < 8 && !(cutting && keep == 1) {
+            let special = if level == 0 {
+                Some(words[0])
+            } else if level + 2 < n {
+                Some(words[1])
+            } else if n - level == 2 {
+                Some(words[2])
+            } else {
+                None
+            };
+            if let Some(s) = special {
+                list.push((usize::from(s), 0, h));
+            }
+        }
+        let mut grid = usize::from(g.flip);
+        if level == 0 && (1..=10).contains(&t.kind) && t.bit14 && matches!(t.state, 1 | 2) {
+            grid = 1 + usize::from(t.state);
+            state_grid = true;
+        }
+        list.push((usize::from(pieces[level]), grid, h));
+    }
+    if state_grid && !(cutting && keep == 1) {
+        // behind the building (0x5C7430, drawn under it): location `+0x812` and, in state 2 (burning), in front of
+        // that the tile's type-4 objects with `+0x28` clear (the fire of a map marker, `sim::map_markers`; the tile
+        // list is newest first and drawn under, so here oldest first, each over the last)
+        draw_location(c, art, usize::from(words[3]), 0, col, row, 0, g);
+        if t.state == 2 {
+            for (k, e) in w.map_markers.effects.iter().enumerate() {
+                if (i32::from(e.x), i32::from(e.y)) == (x, y) && e.b_28 == 0 {
+                    let d = crate::street::effect_drawable(k, e);
+                    draw_effect(c, art, sm, &d, col, row, g);
+                }
+            }
+        }
+    }
+    for &(l, grid, h) in list.iter().rev() {
+        draw_location(c, art, l, grid, col, row, h, g);
+    }
+}
+
+/// A type-4 object (0x5C8F80): frame `+0xF` of the `Damage.dat` overlay bank `+0xC` (game `+0x7F0`), x = anchor +
+/// `+0x18` + sprite x − frame w / 2, y = anchor − `+0x1C` + (h − frame h) + sprite y, drawn with `Sprite_draw_under`
+/// 0x5CC720, which takes y as the bottom row (its top = y − h, `local_5c`; run 34 X code-read), so the sprite's top
+/// is anchor − `+0x1C` + sprite y − frame h: what `put` draws.
+fn draw_effect(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, col: i32, row: i32, g: &Geo) {
+    let (ax, ay) = anchor(sm, d, col, row, g, true);
+    if let Some(s) = art.damage.get(usize::from(d.f0c)).and_then(|b| b.get(usize::from(d.frame))) {
+        put(c, s, Src::Damage(d.f0c, d.frame.into()), ax + d.off.0, ay - d.off.1);
+    }
+}
+
+/// The anchor (feet) of an object in screen pixels, 0x5C8F80 (unflipped).
+fn anchor(sm: &StreetMap, d: &Drawable, col: i32, row: i32, g: &Geo, body: bool) -> (i32, i32) {
+    let (sx, sy) = (i32::from(d.sub_x as i8), i32::from(d.sub_y as i8));
+    if g.flip {
+        let mut x = col * 32 - sy + (0xC0 - sx);
+        let mut y = (row + 2) * 32 + ((sx - sy) >> 1);
+        match d.class {
+            1 => {
+                x += 0x16;
+                y -= 0x60;
+            }
+            2..=4 => y += if d.f0c == 0x1F { -0x57 } else { -0x67 },
+            5 if body => y -= 0x69 + i32::from(d.height),
+            8 if body => y -= 0x4A,
+            9 if body => y += -0x4B - (d.f54 & 1) as i32 - 0x7B,
+            0xA if body => y += -0x48 - (d.f54 & 1) as i32 - 0x7B,
+            0xC | 0xD if body => y -= 0x4F,
+            _ => y -= 0x48,
+        }
+        y -= 16 * ((i32::from(d.x) + i32::from(d.y)) & 1);
+        if d.class >= 0x10 && d.class <= 0x24 && !on_pavement(sm, d) {
+            y += 3;
+        }
+        // birds (class 6): down by the wobble `+0x1C` (0x5C8F80, both flips; not their shadows)
+        if d.class == 6 && body {
+            y += d.wobble;
+        }
+        return (x - g.ox, y - g.oy);
+    }
+    let mut x = col * 32 + sx + sy;
+    let mut y = (row - 2) * 32 + ((sy - sx) >> 1);
+    match d.class {
+        1 => {
+            y += 0x20;
+            x += 0x16;
+        }
+        2..=4 => y += if d.f0c == 0x1F { 0x2D } else { 0x19 },
+        // class 5 (projectiles): minus the height `+0x1E` (0x5C9135, both flips)
+        5 if body => y += 5 - i32::from(d.height),
+        8 if body => y += 0x34,
+        // trains / carriages: + (`+0x54` & 1), flipped − (0x5C9199 / 0x5C91E4): the flicker bit of
+        // `sim::tick::spark_flicker` shakes them by a pixel
+        9 if body => y += 0x32 + (d.f54 & 1) as i32 - 0x7B,
+        0xA if body => y += 0x38 + (d.f54 & 1) as i32 - 0x7B,
+        0xC | 0xD if body => y += 0x2F,
+        _ => y += 0x35,
+    }
+    y -= 16 * ((i32::from(d.x) + i32::from(d.y)) & 1);
+    if d.class >= 0x10 && d.class <= 0x24 && !on_pavement(sm, d) {
+        y += 3;
+    }
+    if d.class == 6 && body {
+        y += d.wobble;
+    }
+    (x - g.ox, y - g.oy)
+}
+
+/// The facing used for drawing: `+0x0E`, in the flipped view `+0x10`.
+fn facing(d: &Drawable, g: &Geo) -> usize {
+    usize::from(if g.flip { d.dir2 } else { d.dir })
+}
+
+fn on_pavement(sm: &StreetMap, d: &Drawable) -> bool {
+    sm.map.on_pavement(sim::behaviour::Pos { x: d.x, y: d.y, sx: d.sub_x as i8, sy: d.sub_y as i8 })
+}
+
+/// A sprite placed with its frame's bottom centre at the anchor (0x5CBB00).
+fn put(c: &mut Canvas, s: &Sprite, src: Src, ax: i32, ay: i32) {
+    let fw = if s.frame_w != 0 { s.frame_w } else { s.w };
+    let x = ax + i32::from(s.x) - (i32::from(fw) >> 1);
+    let y = ay + i32::from(s.y) - i32::from(s.frame_h);
+    c.anchor = Some((ax, ay));
+    c.sprite(s, x, y, src);
+}
+
+/// The first sprite of animation `anim`, direction `dir`, frame `frame` of vehicle-sprite type `ty`.
+fn veh_frame(art: &StreetArt, ty: usize, anim: usize, dir: usize, frame: usize) -> Option<&[u16]> {
+    let f = art.veh.types.get(ty)?.anims.get(anim)?.dirs.get(dir)?.get(frame)?;
+    Some(&f.sprites)
+}
+
+fn draw_shadow(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it: &Item, g: &Geo) {
+    if d.class < 0x10 {
+        // the first sprite of animation 1 of the object's sprite type (types with one animation have none)
+        let Some(t) = art.veh.types.get(usize::from(d.f0c)) else { return };
+        if t.anims.len() > 1 && d.class != 5 {
+            if let Some(&i) = veh_frame(art, usize::from(d.f0c), 1, facing(d, g), 0).and_then(|f| f.first()) {
+                if let Some(s) = art.veh.sprites.get(usize::from(i)) {
+                    let (x, y) = anchor(sm, d, it.col, it.row, g, false);
+                    put(c, s, Src::Veh(i.into()), x, y);
+                }
+            }
+        }
+    } else {
+        let (x, y) = anchor(sm, d, it.col, it.row, g, false);
+        put(c, &art.shadow, Src::Shadow, x, y);
+    }
+}
+
+fn draw_object(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it: &Item, g: &Geo, marks: &[u16]) {
+    let (ax, ay) = anchor(sm, d, it.col, it.row, g, true);
+    // the markers are drawn under the body (after it, front to back) in the original: here first, last to first
+    for &s in marks {
+        c.marks.push((c.cur - 1, s, ax, ay));
+    }
+    for &i in marks.iter().rev() {
+        if let Some(s) = art.veh.sprites.get(usize::from(i)) {
+            put(c, s, Src::Veh(i.into()), ax, ay);
+        }
+    }
+    if d.class == 4 {
+        // the map markers' effects on a street tile (`objects_by_tile`, `tile_items`)
+        draw_effect(c, art, sm, d, it.col, it.row, g);
+        return;
+    }
+    if d.class < 0xF {
+        // vehicles and street furniture: the frame's sprites (drawn last to first under = first to last here)
+        // TODO: the door / light parts (0x6151F0) and the passengers of cars and trucks (0x618D60)
+        if let Some(f) = veh_frame(art, usize::from(d.f0c), usize::from(d.f11), facing(d, g), usize::from(d.frame)) {
+            for &i in f {
+                if let Some(s) = art.veh.sprites.get(usize::from(i)) {
+                    put(c, s, Src::Veh(i.into()), ax, ay);
+                }
+            }
+        }
+        return;
+    }
+    // people: animation `+0x59`, direction `+0x0E`, frame `+0x0F` (out of range → 0), look `+0x0C`
+    if let Some(path) = std::env::var_os("GOC_STREET_PEOPLE") {
+        // the audit's per-person line (`tools/render_compare.py`): id `+0x40`, class, position, look, facing, frame, 2nd facing,
+        // animation and the anchor, appended; nothing is written without the variable
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{} {} {} {} {} {} {} {} {} {} {} {} {}", d.f40, d.class, d.x, d.y, d.sub_x, d.sub_y, d.f0c, d.dir, d.frame, d.dir2, d.anim, ax, ay);
+        }
+    }
+    let p = &art.people;
+    if let Some(a) = p.anims.get(usize::from(d.anim)) {
+        let dir = if facing(d, g) < a.dirs.len() { facing(d, g) } else { 0 };
+        if let Some(frames) = a.dirs.get(dir) {
+            let fr = if usize::from(d.frame) < frames.len() { usize::from(d.frame) } else { 0 };
+            if let Some(f) = frames.get(fr) {
+                for &(n, layer) in &f.layers {
+                    if let Some(i) = p.sprite_index(usize::from(d.f0c), layer, n) {
+                        put(c, &p.sprites[i], Src::People(i as u32), ax, ay);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The marker sprites of one object item (0x5C8F80 tail) in the original's call order (the first in front), and
+/// the `+0x84` value the drawing writes back (the count animation).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Marks {
+    pub sprites: Vec<u16>,
+    pub step: Option<(sim::world::ObjId, u32)>,
+}
+
+/// The markers over heads (0x5C8F80 tail, vehicle-sprite type 33, direction 0; run 69 d). `cur`: `+0x84` values
+/// already stepped by this drawing.
+/// - classes 0x13 / 0x14: animation 4, frame 0, first sprite;
+/// - hoods 0x1A..0x1F, alive: colour = 5 for a hood for hire (`+0x84` & 0x1F = 0xF), else the gang's colour
+///   (0x666AB0). Another gang's hood only when seen by the player's gang (`+0x5C` + gang): animation colour. Own
+///   hood: animation colour, or while the count n = `+0x84` bits 12..16 ≠ 0 animation colour + 6 frame n − 1 (and
+///   the count steps, [`step_count`]); then animation 10 with the tag bit 0x80, else animation 11 when
+///   [`crate::street::order_marker`] (each the first sprite of frame 0);
+/// - cars / trucks (0xC / 0xD) with a marker passenger ([`crate::street::first_rider`], no life test): every sprite
+///   of the frame, last first: another gang's (seen) animation colour + 12 frame 0; own: animation colour + 16
+///   frame n − 1 while n ≠ 0 (stepping the passenger's count), else colour + 12 frame 0.
+pub fn marks(art: &StreetArt, d: &Drawable, cur: &std::collections::HashMap<sim::world::ObjId, u32>, opts: &DrawOpts) -> Marks {
+    let first = |anim: usize, frame: usize| veh_frame(art, 33, anim, 0, frame).and_then(|f| f.first().copied());
+    let all = |anim: usize, frame: usize| -> Vec<u16> {
+        veh_frame(art, 33, anim, 0, frame).map(|f| f.iter().rev().copied().collect()).unwrap_or_default()
+    };
+    // (the colour; `None` = a hood for hire, the original's colour 5)
+    let colour = |f84: u32| -> Option<usize> {
+        let gang = (f84 & 0x1F) as u8;
+        if gang == 0xF {
+            None
+        } else if let Some(c) = opts.fan_colours {
+            Some(usize::from(c.get(usize::from(gang)).copied().unwrap_or(gang)))
+        } else {
+            Some(usize::from(opts.colours.get(usize::from(gang)).copied().unwrap_or(gang)))
+        }
+    };
+    // the animation of a colour at offset 0 / 6 / 12 / 16 (Fan colour slots 4..7: the appended copies,
+    // StreetArt::mark_anim; for hire: 5 + offset as the original)
+    let anim = |col: Option<usize>, off: usize| match col {
+        None => 5 + off,
+        Some(c) if opts.fan_colours.is_some() => art.mark_anim(c, off),
+        Some(c) => c + off,
+    };
+    let seen = |s: &[u8; 4]| s.get(usize::from(opts.player_gang)).copied().unwrap_or(0) != 0;
+    let mut m = Marks::default();
+    match d.class {
+        0xC | 0xD => {
+            let Some(r) = d.rider else { return m };
+            let f84 = cur.get(&r.id).copied().unwrap_or(r.f84);
+            let col = colour(f84);
+            let n = ((f84 >> 12) & 0x1F) as usize;
+            if (f84 & 0x1F) as u8 != opts.player_gang {
+                if seen(&r.seen) {
+                    m.sprites = all(anim(col, 12), 0);
+                }
+            } else if n != 0 {
+                m.sprites = all(anim(col, 16), n - 1);
+                m.step = Some((r.id, step_count(f84)));
+            } else {
+                m.sprites = all(anim(col, 12), 0);
+            }
+        }
+        0x13 | 0x14 => m.sprites.extend(first(4, 0)),
+        0x1A..=0x1F => {
+            if d.life() != 0 {
+                return m;
+            }
+            let id = match d.thing {
+                Thing::Obj(id) => Some(id),
+                _ => None,
+            };
+            let f84 = id.and_then(|id| cur.get(&id).copied()).unwrap_or(d.f84);
+            let col = colour(f84);
+            if (f84 & 0x1F) as u8 != opts.player_gang {
+                if seen(&d.seen) {
+                    m.sprites.extend(first(anim(col, 0), 0));
+                }
+                return m;
+            }
+            let n = ((f84 >> 12) & 0x1F) as usize;
+            if n == 0 {
+                m.sprites.extend(first(anim(col, 0), 0));
+            } else {
+                m.sprites.extend(first(anim(col, 6), n - 1));
+                m.step = id.map(|id| (id, step_count(f84)));
+            }
+            if f84 & 0x80 != 0 {
+                m.sprites.extend(first(10, 0));
+            } else if d.order_mark {
+                m.sprites.extend(first(11, 0));
+            }
+        }
+        _ => {}
+    }
+    m
+}
+
+/// One step of the marker count animation (0x5CA884.. for a car's passenger, 0x5CA3xx for a hood; run 69 d): the
+/// count n = bits 12..16 runs 1, 2 .. 6, 5 .. 1, 2 ..; bit 17 = rising. Rising: below 6 n + 1, else n = 5 and
+/// falling; falling: above 1 n − 1, else n = 2 and rising. It never returns to 0 (only the selection clears it).
+pub fn step_count(v: u32) -> u32 {
+    let c = v & 0x1F000;
+    if v & 0x20000 != 0 {
+        if c < 0x6000 {
+            (v.wrapping_add(0x1000) ^ v) & 0x1F000 ^ v
+        } else {
+            (v & 0xFFFE_5FFF | 0x5000) & !0x20000
+        }
+    } else if c > 0x1000 {
+        (v.wrapping_sub(0x1000) ^ v) & 0x1F000 ^ v
+    } else {
+        v & 0xFFFE_2FFF | 0x22000
+    }
+}
+
+/// Writes the `+0x84` values a drawing left ([`Canvas::counters`]) back into the world (the original's drawing
+/// changes them in place).
+pub fn apply_counters(w: &mut World, counters: &[(sim::world::ObjId, u32)]) {
+    for &(id, v) in counters {
+        if w.removed.contains(&id) {
+            continue;
+        }
+        if let Some(h) = sim::tick::people::hood_base_mut(&mut w.obj_mut(id).data) {
+            h.flags = v;
+        }
+    }
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use super::*;
+    use crate::street::{StreetArt, StreetView};
+    use formats::save::city::TileBody;
+
+    /// Run 82 aa (Fan, more than four gangs): a hood's marker takes its gang's colour from `fan_colours` (slots 4..7:
+    /// the appended copies, `StreetArt::mark_anim`); without them (any game of up to four gangs) as before, also for
+    /// the GX9 breakaway gang 4 (no colour byte: animation 4).
+    #[test]
+    fn fan_gang_markers() {
+        let g = formats::GameDir::locate(&[]).unwrap_or_else(|_| formats::GameDir::new(std::path::PathBuf::new()));
+        let Some(art) = g.has_executable().then(|| StreetArt::load(&g).ok()).flatten() else { return };
+        let hood = |gang: u32| crate::street::Drawable {
+            thing: Thing::Tile(0, 0),
+            class: 0x1B,
+            x: 0,
+            y: 0,
+            sub_x: 0,
+            sub_y: 0,
+            f0c: 0,
+            dir: 0,
+            frame: 0,
+            dir2: 0,
+            f11: 0,
+            anim: 0,
+            f24: 0,
+            f40: 0,
+            f84: gang,
+            seen: [1; 4],
+            order_mark: false,
+            weapon: 0,
+            rider: None,
+            height: 0,
+            f54: 0,
+            wobble: 0,
+            off: (0, 0),
+            goal_kind: None,
+            fight_health: None,
+            fight_stance: 0,
+            addr: 0,
+        };
+        let first = |anim: usize| veh_frame(&art, 33, anim, 0, 0).and_then(|f| f.first().copied()).unwrap();
+        let cur = std::collections::HashMap::new();
+        let four = DrawOpts { player_gang: 0, colours: [2, 0, 1, 3], ..DrawOpts::default() };
+        assert_eq!(marks(&art, &hood(1), &cur, &four).sprites, vec![first(0)]);
+        assert_eq!(marks(&art, &hood(4), &cur, &four).sprites, vec![first(4)]);
+        assert_eq!(marks(&art, &hood(0xF), &cur, &four).sprites, vec![first(5)]);
+        let eight = DrawOpts { fan_colours: Some([2, 0, 1, 3, 4, 5, 6, 7]), ..four };
+        assert_eq!(marks(&art, &hood(1), &cur, &eight).sprites, vec![first(0)]);
+        assert_eq!(marks(&art, &hood(0xF), &cur, &eight).sprites, vec![first(5)]);
+        for gang in 4..8u32 {
+            let want = first(art.mark_anim(gang as usize, 0));
+            assert_eq!(marks(&art, &hood(gang), &cur, &eight).sprites, vec![want], "gang {gang}");
+            assert!(art.veh.sprites[usize::from(want)].pixels.contains(&crate::street::FAN_MARK_INDEX[gang as usize - 4]));
+        }
+    }
+
+    struct Fx {
+        art: StreetArt,
+        w: World,
+        data: sim::map_markers::MarkerData,
+        sm: StreetMap,
+    }
+
+    fn setup() -> Option<Fx> {
+        let g = formats::GameDir::locate(&[]).unwrap_or_else(|_| formats::GameDir::new(std::path::PathBuf::new()));
+        if !g.has_executable() {
+            return None;
+        }
+        let art = StreetArt::load(&g).ok().filter(|a| !a.damage.is_empty())?;
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let save = crate::testdata::save(&g, "Week 25.011")?;
+        let w = World::from_save(save, tables).after_game_load();
+        let d = formats::locations::parse_damage(&g.read("Graphics/Damage.dat").unwrap()).unwrap();
+        let data = sim::map_markers::MarkerData::from_damage(&d);
+        let sm = StreetMap::new(&w);
+        Some(Fx { art, w, data, sm })
+    }
+
+    fn render(fx: &Fx, x: i32, y: i32) -> (Canvas, usize) {
+        let (vw, vh) = (640, 400);
+        let (sx, sy) = StreetView::scroll_for(x * 0x60 + 0x30, y * 0x60 + 0x30, vw, vh, false);
+        let view = StreetView { sx, sy, w: vw, h: vh, flip: false };
+        let mut c = Canvas::new(vw, vh);
+        let (items, objs) = draw(&mut c, &fx.art, &fx.w, &fx.sm, &view, &DrawOpts::default());
+        let n4 = items.iter().filter(|it| it.kind == ItemKind::Entity4 && objs.all[it.obj as usize].class == 4).count();
+        (c, n4)
+    }
+
+    fn ticks(fx: &mut Fx, n: usize) {
+        let mut mk = std::mem::take(&mut fx.w.map_markers);
+        let mut m = mk.markers.remove(0);
+        for _ in 0..n {
+            sim::map_markers::marker_tick(&fx.data, &mut mk, &mut m);
+        }
+        mk.markers.insert(0, m);
+        fx.w.map_markers = mk;
+    }
+
+    fn tile_mut(w: &mut World, x: usize, y: usize) -> &mut formats::save::city::Tile {
+        let bw = w.game.city.blocks_w as usize;
+        &mut w.game.city.blocks[(y / 5) * bw + x / 5].tiles[(y % 5) * 5 + x % 5]
+    }
+
+    /// Run 34 S: a bomb on a building tile with a street tile to its left (`Week 25.011`; `sim::map_markers`,
+    /// emulator-checked in `crates/sim/tests/run34_markers.rs`): after four marker ticks the 29 effects of side 0
+    /// (on the street, `+0x28` set, `+0x20` clear) are class-4 draw items (0x71FBC0 kind 1) and change the picture;
+    /// side 1 on the building tile is not drawn (the building is not in state 2).
+    #[test]
+    fn bomb_effects_on_the_street_are_items() {
+        let Some(mut fx) = setup() else { return };
+        let bw = fx.w.game.city.blocks_w as usize * 5;
+        let mut at = None;
+        'find: for y in 20..60 {
+            for x in 1..bw {
+                if x % 5 == 1 && (1..=10).contains(&tile_mut(&mut fx.w, x, y).kind) && tile_mut(&mut fx.w, x - 1, y).kind == 0 {
+                    at = Some((x, y));
+                    break 'find;
+                }
+            }
+        }
+        let (x, y) = at.expect("a building tile beside a street");
+        let (before, _) = render(&fx, x as i32, y as i32);
+        sim::map_markers::create(&mut fx.w, x as i16, y as i16, 3);
+        ticks(&mut fx, 4);
+        let (after, n4) = render(&fx, x as i32, y as i32);
+        assert_eq!(n4, 29);
+        assert_ne!(before.px, after.px);
+    }
+
+    /// The fire (state 2) on the building tile (27, 27) is drawn by the tile itself (0x5C7430) only when the tile's
+    /// `+0x38` bit 14 is set (with it, the state-2 grid and location `+0x812`), behind the building's pieces and in
+    /// front of location `+0x812`; no draw items. Here: after 40 marker ticks its 38 effects, each drawn alone, put
+    /// pixels on the canvas. (On (27, 27) the one-level building covers them: the picture does not change.)
+    #[test]
+    fn fire_effects_are_drawn_by_the_building() {
+        let Some(mut fx) = setup() else { return };
+        sim::map_markers::create(&mut fx.w, 27, 27, 2);
+        if let TileBody::Kind1 { building } = &mut tile_mut(&mut fx.w, 27, 27).body {
+            building.bits_38_a = (building.bits_38_a & !7) | 2;
+            building.bits_38_c |= 1;
+        }
+        ticks(&mut fx, 40);
+        let (_, n4) = render(&fx, 27, 27);
+        assert_eq!((fx.w.map_markers.effects.len(), n4), (38, 0));
+        let g = Geo { ox: 0, oy: 0, cols: 40, rows: 40, flip: false };
+        for (k, e) in fx.w.map_markers.effects.iter().enumerate() {
+            let mut c = Canvas::new(640, 640);
+            draw_effect(&mut c, &fx.art, &fx.sm, &crate::street::effect_drawable(k, e), 10, 10, &g);
+            // (run 81 a: the blits are drawn at the drawing's end)
+            c.flush(&fx.art);
+            assert!(c.px.iter().any(|&p| p != 0), "effect {k} draws");
+        }
+    }
+
+    /// Run 34 X: the damaged-building looks in the street view. A bomb's marker on the destroyed kind-9 business tile (11, 26)
+    /// of `Week 25.011` (emulator-checked in `crates/sim/tests/run34_chunk19.rs`): its 16th slow tick (script 1 step
+    /// 15, flagged, both sides) runs `sim::damage_looks` twice, which gives the tile its rubble path and puts two
+    /// rubble piles (class 3, look 0x1F) on each street neighbour, west (10, 26) and north (11, 25). The street view
+    /// draws them from the tiles: they are draw objects of those tiles and change the picture.
+    #[test]
+    fn bomb_rubble_is_drawn() {
+        let Some(mut fx) = setup() else { return };
+        let g = formats::GameDir::locate(&[]).unwrap_or_else(|_| formats::GameDir::new(std::path::PathBuf::new()));
+        let loc = formats::locations::parse_locations(&g.read("Graphics/Map Graphics/locations.dat").unwrap()).unwrap();
+        let heads = formats::heads::parse(&g.read("Graphics/Interface/640/Heads.dat").unwrap()).unwrap();
+        let people = formats::people::parse(&g.read("Graphics/PeopleSprites.dat").unwrap()).unwrap();
+        let names = formats::names::parse(&formats::pack::unpack(&g.read("Data/Names/Names.dat").unwrap()).unwrap()).unwrap();
+        let d = formats::locations::parse_damage(&g.read("Graphics/Damage.dat").unwrap()).unwrap();
+        let assets = sim::world::GameAssets::from_files(&loc, &heads, &people.look_groups, &names).with_damage(&d);
+        fx.w = fx.w.clone().with_assets(assets);
+        // (11, 26) is a part of the kind-9 business whose anchor (13, 27) holds the state (slot +0xC8 forwards)
+        for (x, y) in [(13, 27), (11, 26)] {
+            match &mut tile_mut(&mut fx.w, x, y).body {
+                TileBody::Kind9 { building, .. } | TileBody::Kind3 { building, .. } => building.bits_38_a = (building.bits_38_a & !7) | 3,
+                _ => panic!("({x}, {y}) is a kind-9 business tile"),
+            }
+        }
+        sim::map_markers::create(&mut fx.w, 11, 26, 3);
+        for _ in 0..15 {
+            sim::map_markers::tick(&mut fx.w);
+        }
+        let n = |w: &World, x, y| tile_mut(&mut w.clone(), x, y).base.subs.len();
+        let (w0, n0) = (n(&fx.w, 10, 26), n(&fx.w, 11, 25));
+        let quiet = fx.w.clone();
+        sim::map_markers::tick(&mut fx.w);
+        assert_eq!((n(&fx.w, 10, 26) - w0, n(&fx.w, 11, 25) - n0), (2, 2));
+        assert_ne!(tile_mut(&mut fx.w, 11, 26).base.path_words, tile_mut(&mut quiet.clone(), 11, 26).base.path_words);
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        let piles = objs.by_tile[&(10, 26)].iter().filter(|&&k| objs.all[k as usize].class == 3 && objs.all[k as usize].f0c == 0x1F).count();
+        assert_eq!(piles, 2);
+        // run 50 f6: made in play, the piles head their tile's list (`Tile_add_entity` 0x61EEA0), in front of the
+        // people already there; after a load they would be at the tail
+        let list = &objs.by_tile[&(10, 26)];
+        assert!(list[..2].iter().all(|&k| objs.all[k as usize].class == 3 && objs.all[k as usize].f0c == 0x1F), "piles first");
+        // the same frame without the piles and the new path: the picture differs (run 68 g: without the marker's
+        // effects, whose class-4 items over the building tile (11, 26) now cover the piles in this frame)
+        fx.w.map_markers.effects.clear();
+        let mut bare = fx.w.clone();
+        for (x, y, k) in [(10, 26, 2), (11, 25, 2)] {
+            tile_mut(&mut bare, x, y).base.subs.drain(..k);
+        }
+        let (a, _) = render(&fx, 11, 26);
+        let fx2 = Fx { w: bare, ..fx };
+        let (b, _) = render(&fx2, 11, 26);
+        assert_ne!(a.px, b.px);
+    }
+
+    /// The first street tile (kind 0) from row 20 on with at least one drawable object and one sub-object.
+    fn busy_street_tile(fx: &Fx) -> (i16, i16) {
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        let bw = fx.w.game.city.blocks_w as i16 * 5;
+        (20..80)
+            .flat_map(|y| (0..bw).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                let list = objs.by_tile.get(&(x, y)).map_or(&[][..], |v| v.as_slice());
+                let objects = list.iter().filter(|&&k| matches!(objs.all[k as usize].thing, Thing::Obj(_))).count();
+                tile_mut(&mut fx.w.clone(), x as usize, y as usize).kind == 0 && objects >= 1 && objects < list.len()
+            })
+            .expect("a street tile with people and furniture")
+    }
+
+    /// Run 34 AC: a tile's draw objects come in the order of the original's one list `+0x20` (head first, the order
+    /// `StreetDraw_tile_items` 0x5C2C30 makes the items in): the entities of `World::tile_people` (head first), then
+    /// the tile's sub-objects in `TileBase::subs` order (they were read with the city, before the entities joined).
+    #[test]
+    fn tile_objects_in_list_order() {
+        let Some(fx) = setup() else { return };
+        let (x, y) = busy_street_tile(&fx);
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        let got: Vec<Thing> = objs.by_tile[&(x, y)].iter().map(|&k| objs.all[k as usize].thing).collect();
+        let people: Vec<Thing> = fx.w.tile_people.at(x, y).iter().map(|&id| Thing::Obj(id)).filter(|t| got.contains(t)).collect();
+        let subs = tile_mut(&mut fx.w.clone(), x as usize, y as usize).base.subs.len();
+        let mut want = people;
+        want.extend((0..subs).map(|j| Thing::Sub(x, y, j as u16)));
+        assert_eq!(got, want);
+    }
+
+    /// Run 34 AC: a bullet-impact puff (`sim::puffs`, type 7, sprite type 0x20) is drawn by the street view as the
+    /// original does: `Tile_impact_puff` 0x6201F0 puts it at the head of its tile's list `+0x20` and 0x5C2C30 makes a
+    /// shadow item (0x71FEE0) and an object item (0x71FBC0, kind 0) for it; it changes the picture. A person who
+    /// joins the tile later is in front of it in the list.
+    #[test]
+    fn puffs_are_drawn_from_the_tile_lists() {
+        let Some(mut fx) = setup() else { return };
+        let (x, y) = busy_street_tile(&fx);
+        let (before, _) = render(&fx, i32::from(x), i32::from(y));
+        let p = sim::combat::impact_puff((0x30, 0x30), &mut fx.w.rng);
+        sim::puffs::add(&mut fx.w, x, y, p);
+        let puff = Thing::Sub(x, y, 0x4000);
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        assert_eq!(objs.all[objs.by_tile[&(x, y)][0] as usize].thing, puff, "the puff heads its tile's list");
+        let (vw, vh) = (640, 400);
+        let (sx, sy) = StreetView::scroll_for(i32::from(x) * 0x60 + 0x30, i32::from(y) * 0x60 + 0x30, vw, vh, false);
+        let view = StreetView { sx, sy, w: vw, h: vh, flip: false };
+        let mut after = Canvas::new(vw, vh);
+        let (items, objs) = draw(&mut after, &fx.art, &fx.w, &fx.sm, &view, &DrawOpts::default());
+        let kinds: Vec<ItemKind> = items.iter().filter(|it| it.thing == puff).map(|it| it.kind).collect();
+        assert!(kinds.contains(&ItemKind::Shadow) && kinds.contains(&ItemKind::Object) && kinds.len() == 2, "{kinds:?}");
+        assert_ne!(before.px, after.px, "the puff changes the picture");
+        // its frames: sprite type 0x20, animation = the puff's, frame 0
+        let d = objs.all.iter().find(|d| d.thing == puff).unwrap();
+        assert_eq!((d.class, d.f0c, d.f11, d.frame), (7, 0x20, p.anim, 0));
+        // someone who joins the tile afterwards goes in front of the puff
+        let id = *fx.w.tile_people.at(x, y).last().unwrap();
+        fx.w.tile_people.leave(id);
+        fx.w.tile_people.join(id, x, y);
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        let order: Vec<Thing> = objs.by_tile[&(x, y)].iter().map(|&k| objs.all[k as usize].thing).collect();
+        if order.contains(&Thing::Obj(id)) {
+            assert_eq!(&order[..2], &[Thing::Obj(id), puff]);
+        }
+        // a finished puff is gone from the list (slow-half step B2)
+        fx.w.game.chunk19.t07[0].f_18 = 1;
+        sim::puffs::tick(&mut fx.w, &|_, _, _| 3);
+        assert!(fx.w.game.chunk19.t07.is_empty() && fx.w.tile_people.puff_stamp(0).is_none());
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        assert!(!objs.all.iter().any(|d| d.thing == puff));
+    }
+
+    /// Run 49 f: the anchor of a projectile (class 5) rises by its height `+0x1E` (0x5C9135, both flips); a train /
+    /// carriage (9 / 10) moves by `+0x54` bit 0 (0x5C9199 / 0x5C91E4: down unflipped, up flipped). Shadows
+    /// (`body` false) keep the ground anchor.
+    #[test]
+    fn projectile_height_and_train_shake_move_the_anchor() {
+        let Some(fx) = setup() else { return };
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        let base = objs.all[0];
+        for flip in [false, true] {
+            let g = Geo { ox: 0, oy: 0, cols: 1, rows: 1, flip };
+            let at = |d: &Drawable, body: bool| anchor(&fx.sm, d, 3, 4, &g, body).1;
+            let p0 = Drawable { class: 5, height: 0, ..base };
+            let p7 = Drawable { height: 7, ..p0 };
+            assert_eq!(at(&p0, true) - at(&p7, true), 7);
+            assert_eq!(at(&p0, false), at(&p7, false));
+            for class in [9, 0xA] {
+                let t0 = Drawable { class, f54: 0x80, ..base };
+                let t1 = Drawable { f54: 0x81, ..t0 };
+                assert_eq!(at(&t1, true) - at(&t0, true), if flip { -1 } else { 1 });
+            }
+        }
+    }
+    /// Run 50 f5: a killed person on the body list `+0x24` of a street tile (0x5C2C30's second loop: 0x61F250 /
+    /// 0x61F270, kind-6 items via 0x71FBC0 flag 1) is drawn without a shadow; before, as a living person of the
+    /// tile list `+0x20`, with one. `BODY_PNG=<dir>` writes both frames (before.png / after.png).
+    #[test]
+    fn killed_person_is_drawn_from_the_body_list() {
+        let Some(mut fx) = setup() else { return };
+        let mut pick = None;
+        for ((x, y), ids) in fx.w.tile_people.tiles() {
+            if fx.sm.tiles.get(&fx.w, x.into(), y.into()).map(|t| t.kind) != Some(0) {
+                continue;
+            }
+            if let Some(&id) = ids.iter().find(|&&id| fx.w.obj(id).data.entity().is_some_and(|e| e.kind >= 0xF) && fx.w.obj(id).data.actor().is_some()) {
+                pick = Some((id, x, y));
+                break;
+            }
+        }
+        let (id, x, y) = pick.expect("a person on a street tile");
+        let kinds = |fx: &Fx| -> Vec<ItemKind> {
+            let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+            let (sx, sy) = StreetView::scroll_for(i32::from(x) * 0x60 + 0x30, i32::from(y) * 0x60 + 0x30, 640, 400, false);
+            let items = collect(&fx.w, &fx.sm.tiles, &objs, sx, sy - 1, (640 >> 5) + 7, (400 >> 5) + 5, false);
+            items.iter().filter(|i| i.thing == Thing::Obj(id)).map(|i| i.kind).collect()
+        };
+        let mut k0 = kinds(&fx);
+        k0.sort_by_key(|k| *k as u8);
+        assert_eq!(k0, vec![ItemKind::Object, ItemKind::Shadow]);
+        let (before, _) = render(&fx, x.into(), y.into());
+        fx.w.obj_mut(id).data.actor_mut().unwrap().bits_24b = 2;
+        fx.w.lay_body(id, x, y);
+        assert_eq!(fx.w.tile_people.bodies_at(x, y), &[id]);
+        assert_eq!(kinds(&fx), vec![ItemKind::Flat]);
+        let (after, _) = render(&fx, x.into(), y.into());
+        assert_ne!(before.px, after.px, "the shadow goes");
+        if let Some(dir) = std::env::var_os("BODY_PNG") {
+            let g = formats::GameDir::locate(&[]).unwrap_or_else(|_| formats::GameDir::new(std::path::PathBuf::new()));
+            let pal = crate::gfx::Art::load(&g).unwrap().rgb;
+            for (name, c) in [("before.png", &before), ("after.png", &after)] {
+                let rgb: Vec<u32> = c.px.iter().map(|&p| pal[p as usize]).collect();
+                std::fs::write(std::path::Path::new(&dir).join(name), platform::png::encode(&rgb, 640, 400)).unwrap();
+            }
+        }
+    }
+    /// Run 50 f5: the street view draws only what the tile lists hold; the type-0x0F actors (building controllers,
+    /// never attached by `Entity_load` 0x7126D0) are no draw objects, and every other drawable object of the save is
+    /// on a list (the creation-order fallback is empty).
+    #[test]
+    fn only_listed_objects_are_drawn() {
+        let Some(fx) = setup() else { return };
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        assert!(objs.all.iter().all(|d| d.class != 0x0F));
+        let listed: usize = objs.by_tile.values().map(|v| v.len()).sum::<usize>() + objs.bodies.values().map(|v| v.len()).sum::<usize>();
+        assert_eq!(listed, objs.all.len());
+    }
+
+    /// Run 68 f: the bird flocks (class 6, the save's "Junction" objects) are drawn from the tile lists as the
+    /// original does (EmuCut item lists, `cut_matches_original_emulator`): the leader and each follower get a
+    /// shadow item and a kind-9 item; the body hangs lower by the wobble `+0x1C`, the shadow does not; they change
+    /// the picture. `BIRD_PNG=<file>` writes the frame.
+    #[test]
+    fn birds_are_drawn() {
+        let Some(mut fx) = setup() else { return };
+        let objs = crate::street::objects_by_tile(&fx.w, &fx.sm.map);
+        // a flock with a follower over a street tile
+        let (lead, fol) = fx
+            .w
+            .lists
+            .junctions
+            .iter()
+            .find_map(|&id| {
+                let l = objs.all.iter().position(|d| d.thing == Thing::Obj(id))?;
+                let f = objs.all.iter().position(|d| matches!(d.thing, Thing::Bird(j, _) if j == id))?;
+                let street = |d: &Drawable| fx.sm.tiles.get(&fx.w, d.x.into(), d.y.into()).is_some_and(|t| t.kind == 0);
+                (street(&objs.all[l]) && street(&objs.all[f])).then_some((l, f))
+            })
+            .expect("a bird flock with a follower over a street");
+        let d = objs.all[lead];
+        assert_eq!((d.class, objs.all[fol].class), (6, 6));
+        let (x, y) = (i32::from(d.x), i32::from(d.y));
+        let (vw, vh) = (640, 400);
+        let (sx, sy) = StreetView::scroll_for(x * 0x60 + 0x30, y * 0x60 + 0x30, vw, vh, false);
+        let view = StreetView { sx, sy, w: vw, h: vh, flip: false };
+        let mut with = Canvas::new(vw, vh);
+        let (items, drawn) = draw(&mut with, &fx.art, &fx.w, &fx.sm, &view, &DrawOpts::default());
+        for k in [lead, fol] {
+            // run 80 e: the draw's own object table holds the view's tiles only (other indices): matched by thing
+            let of_k = |it: &&Item| it.obj != u32::MAX && drawn.all[it.obj as usize].thing == objs.all[k].thing;
+            let mut kinds: Vec<u8> = items.iter().filter(of_k).map(|it| it.kind as u8).collect();
+            kinds.sort();
+            assert_eq!(kinds, [ItemKind::Shadow as u8, ItemKind::Marker as u8]);
+        }
+        // the wobble moves the body only
+        let g = Geo { ox: 0, oy: 0, cols: 1, rows: 1, flip: false };
+        let w5 = Drawable { wobble: d.wobble + 5, ..d };
+        assert_eq!(anchor(&fx.sm, &w5, 3, 4, &g, true).1 - anchor(&fx.sm, &d, 3, 4, &g, true).1, 5);
+        assert_eq!(anchor(&fx.sm, &w5, 3, 4, &g, false), anchor(&fx.sm, &d, 3, 4, &g, false));
+        if let Some(path) = std::env::var_os("BIRD_PNG") {
+            let gd = formats::GameDir::locate(&[]).unwrap_or_else(|_| formats::GameDir::new(std::path::PathBuf::new()));
+            let pal = crate::gfx::Art::load(&gd).unwrap().rgb;
+            let rgb: Vec<u32> = with.px.iter().map(|&p| pal[p as usize]).collect();
+            std::fs::write(path, platform::png::encode(&rgb, vw as usize, vh as usize)).unwrap();
+        }
+        // without the flock
+        let Thing::Obj(id) = d.thing else { unreachable!() };
+        fx.w.removed.insert(id);
+        let mut without = Canvas::new(vw, vh);
+        draw(&mut without, &fx.art, &fx.w, &fx.sm, &view, &DrawOpts::default());
+        assert_ne!(with.px, without.px, "the birds change the picture");
+    }
+
+    /// Owner play-test 3 P3 (run 66 c): the cut-away rectangle of 0x5C5400 / 0x5C2B20 and 0x5C7430's block test.
+    #[test]
+    fn cut_rect_and_rings() {
+        let v = StreetView { sx: 0, sy: 0, w: 800, h: 600, flip: false };
+        // A at 45 % of 600 (270), B at 110 % (660): x = 200 - (0x30 + a), y = 200 + (0x30 + a)
+        assert_eq!(CutRect::of(&v, true, (45, 10)).r, [-118, 518, -508, 908, -411, 810, -460, 859]);
+        // a popup's drawing: A at half the height, nothing else
+        assert_eq!(CutRect::of(&v, false, (45, 10)).r, [-148, 548, 0, 0, 0, 0, 0, 0]);
+        let r = CutRect { main: true, flip: false, r: [1000, 1000, 0, 2000, 250, 1750, 125, 1875] };
+        // block centres (x - x % 5) * 0x60 + 0xF0
+        assert_eq!(r.ring(12, 12), Some(0));
+        assert_eq!(r.ring(2, 2), Some(1));
+        assert_eq!(r.ring(2, 37), None); // beyond B
+        assert_eq!(r.ring(22, 2), None); // behind A
+        let r2 = CutRect { r: [5000, 5000, 0, 10000, 4000, 9000, 3000, 9500], ..r };
+        assert_eq!(r2.ring(2, 2), Some(2));
+        // flipped: the comparisons turn round
+        let f = CutRect { main: true, flip: true, r: [1000, 3000, 3000, 0, 2000, 1000, 2500, 500] };
+        assert_eq!(f.ring(12, 12), Some(0));
+        assert_eq!(f.ring(42, 2), None);
+        let p = CutRect { main: false, flip: false, r: [1000, 1000, 0, 0, 0, 0, 0, 0] };
+        assert_eq!((p.ring(2, 12), p.ring(12, 2)), (Some(0), None));
+    }
+
+    /// The views of the run 68 d emulator check on the owner's play-test save (2026-11-11 Week 3.011, not in git):
+    /// the street view client at 800 x 600 (792 x 551, 0x738490) on the headquarters and on tile (40, 40), normal
+    /// and flipped, each with the game's start state (B on, Remove Buildings off: `+0x2534` = `+0x984` = 1), with
+    /// Remove Buildings (`+0x984` = 0) and with B off; and one person popup's drawing (0x5C5400 param 9 = 0).
+    /// Line: sx sy w h flip +0x2534 +0x984 main.
+    fn cut_views(s: &crate::session::Session) -> Vec<[i32; 8]> {
+        let p = &sim::week::gang_data(&s.world, s.player()).pos_2d0;
+        let hq = (crate::street::map_units(p.x, p.f_4), crate::street::map_units(p.y, p.f_5));
+        let mut out = Vec::new();
+        for (cx, cy) in [hq, (40 * 0x60 + 0x30, 40 * 0x60 + 0x30)] {
+            for flip in [false, true] {
+                let mut v = StreetView { sx: 0, sy: 0, w: 792, h: 551, flip };
+                v.centre_on(cx, cy, &s.world);
+                for (b, r) in [(1, 1), (1, 0), (0, 1)] {
+                    out.push([v.sx, v.sy, v.w, v.h, flip as i32, b, r, 1]);
+                }
+            }
+        }
+        let mut v = StreetView { sx: 0, sy: 0, w: 300, h: 200, flip: false };
+        v.centre_on(hq.0, hq.1, &s.world);
+        out.push([v.sx, v.sy, v.w, v.h, 0, 1, 1, 0]);
+        out
+    }
+
+    /// Run 68 d (owner play-test 3 P3): the cut-away of the original's street view drawing, run in the emulator
+    /// (tools/ghidra_scripts/EmuCut.java: 0x5C5400 -> 0x5C2B20 -> 0x5C7430 on the loaded save) for the views of
+    /// [`cut_views`]: the rectangle `+0x2EE8..+0x2F04` equals [`CutRect::of`] and every drawn tile's cut (cut or
+    /// not, levels kept, the replaced piece) equals [`tile_cut`]. `RUN68D_DUMP=<dir>` writes the emulator's inputs
+    /// (the unpacked save and the view spec). Skips without the save or the install.
+    #[test]
+    fn cut_matches_original_emulator() {
+        let save = concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/notes/owner_reports/2026-11-11/Week 3.011");
+        let Ok(bytes) = std::fs::read(save) else { return };
+        let Ok(g) = formats::GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]) else {
+            return;
+        };
+        let Ok(s) = crate::session::Session::load(&g, save) else { return };
+        let views = cut_views(&s);
+        if let Some(dir) = std::env::var_os("RUN68D_DUMP") {
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::write(dir.join("week3.bin"), formats::pack::unpack(&bytes).unwrap()).unwrap();
+            let spec: String = views.iter().map(|v| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ") + "\n").collect();
+            std::fs::write(dir.join("views.txt"), spec).unwrap();
+        }
+        let gold = include_str!(concat!(env!("OUT_DIR"), "/fixtures/tests/street_cut/week3.txt"));
+        let sm = StreetMap::new(&s.world);
+        let objs = crate::street::objects_by_tile(&s.world, &sm.map);
+        let (mut vi, mut opts, mut tiles, mut cut) = (usize::MAX, DrawOpts::default(), 0, 0);
+        // the tiles 0x5C7430 drew, in the original's order, against the port's draw items (`collect`'s order; `draw`
+        // walks them from the end)
+        let (mut seen, mut want) = (Vec::new(), Vec::new());
+        // run 68 f: with the bird flocks (class 6) on the tile lists the order holds on every view
+        let check = |seen: &mut Vec<(i32, i32)>, want: &mut Vec<(i32, i32)>, vi: usize| {
+            assert_eq!(seen, want, "view {vi}: tiles drawn");
+            seen.clear();
+        };
+        for l in gold.lines() {
+            let f: Vec<i64> = l.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect();
+            match l.split_whitespace().next() {
+                Some("view") => {
+                    if vi != usize::MAX {
+                        check(&mut seen, &mut want, vi);
+                    }
+                    vi = f[0] as usize;
+                    let v = views[vi];
+                    let items = crate::street::collect(&s.world, &sm.tiles, &objs, v[0], v[1] - 1, (v[2] >> 5) + 7, (v[3] >> 5) + 5, v[4] != 0);
+                    want = items
+                        .iter()
+                        .filter(|it| matches!(it.kind, crate::street::ItemKind::Building | crate::street::ItemKind::Street))
+                        .filter_map(|it| match it.thing {
+                            crate::street::Thing::Tile(x, y) => Some((i32::from(x), i32::from(y))),
+                            _ => None,
+                        })
+                        .collect();
+                    let view = StreetView { sx: v[0], sy: v[1], w: v[2], h: v[3], flip: v[4] != 0 };
+                    assert_eq!(&f[1..9], &v.map(i64::from)[..], "view {vi}: spec");
+                    let main = v[7] != 0;
+                    opts = DrawOpts { cut: v[5] != 0, rect: (v[6] != 0).then(|| CutRect::of(&view, main, (45, 10))), ..DrawOpts::default() };
+                }
+                Some("rect") => {
+                    let r = CutRect::of(&StreetView { sx: views[vi][0], sy: views[vi][1], w: views[vi][2], h: views[vi][3], flip: views[vi][4] != 0 }, views[vi][7] != 0, (45, 10)).r;
+                    let n = if views[vi][7] != 0 { 8 } else { 2 };
+                    assert_eq!(&f[..n], &r.map(i64::from)[..n], "view {vi}: rectangle");
+                }
+                Some("t") => {
+                    // t x y cut idx old n pieces... keep: the pieces as drawn, the replaced one (idx -1: none) and
+                    // the number of levels drawn (0x5C7430 at 0x5C798D)
+                    let (x, y, n) = (f[0] as i32, f[1] as i32, f[5] as usize);
+                    let t = sm.tiles.get(&s.world, x, y).unwrap();
+                    let emu: Vec<u16> = f[6..6 + n].iter().map(|&p| p as u16).collect();
+                    let mut orig = emu.clone();
+                    if f[2] != 0 && f[3] >= 0 {
+                        orig[f[3] as usize] = f[4] as u16;
+                    }
+                    assert_eq!(t.pieces, &orig[..], "view {vi} tile {x},{y}: pieces before the cut");
+                    let want = (f[2] != 0).then(|| (f[6 + n] as usize, emu));
+                    assert_eq!(tile_cut(&s.world, &t, x, y, &opts), want, "view {vi} tile {x},{y}");
+                    seen.push((x, y));
+                    tiles += 1;
+                    cut += usize::from(f[2] != 0);
+                }
+                _ => {}
+            }
+        }
+        check(&mut seen, &mut want, vi);
+        assert!(tiles > 1800 && cut > 200, "{tiles} tiles, {cut} cut");
+        // Run 68 f: the whole sorted item list of each view (EmuCut "items:", game `+0x2F14` after the sort) equals
+        // `collect`'s: "kind depth tx ty", object items with "o class x y sub x sub y +0xC +0x1C" of their object
+        // (the bird flocks' wobble `+0x1C` is compared; the other classes keep other things there).
+        let gold = include_str!(concat!(env!("OUT_DIR"), "/fixtures/tests/street_cut/week3_items.txt"));
+        let (mut vi, mut k, mut items, mut n, mut birds) = (usize::MAX, 0, Vec::new(), 0, 0);
+        for l in gold.lines() {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f[0] == "view" {
+                if vi != usize::MAX {
+                    assert_eq!(k, items.len(), "view {vi}: item count");
+                }
+                vi = f[1].parse().unwrap();
+                let v = views[vi];
+                items = crate::street::collect(&s.world, &sm.tiles, &objs, v[0], v[1] - 1, (v[2] >> 5) + 7, (v[3] >> 5) + 5, v[4] != 0);
+                assert_eq!(f[2].parse::<usize>().unwrap(), items.len(), "view {vi}: item count");
+                k = 0;
+                continue;
+            }
+            let it = &items[k];
+            let num = |i: usize| f[i].parse::<i32>().unwrap();
+            assert_eq!(
+                (it.kind as i32, it.depth, i32::from(it.tx), i32::from(it.ty)),
+                (num(0), num(1), num(2), num(3)),
+                "view {vi} item {k}: {l}"
+            );
+            if f.len() > 4 {
+                let d = &objs.all[it.obj as usize];
+                let mut got = vec![i32::from(d.class), d.x.into(), d.y.into(), (d.sub_x as i8).into(), (d.sub_y as i8).into(), d.f0c.into()];
+                let mut want: Vec<i32> = (5..11).map(num).collect();
+                if d.class == 6 {
+                    got.push(d.wobble);
+                    want.push(num(11));
+                    birds += 1;
+                }
+                assert_eq!(got, want, "view {vi} item {k}: object");
+            }
+            k += 1;
+            n += 1;
+        }
+        assert_eq!(k, items.len(), "view {vi}: item count");
+        assert!(n > 3000 && birds == 24, "{n} items, {birds} bird items");
+    }
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::step_count;
+
+    /// Run 69 d: the marker count of 0x5C8F80 (decompile 0x5CA884..0x5CA913): from a fresh selection (n = 1, bit 17
+    /// clear) it runs 2 .. 6, 5 .. 1, 2 .., never 0; the other bits stay.
+    #[test]
+    fn marker_count_cycle() {
+        let mut v = 0x1000 | 0x8C;
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            v = step_count(v);
+            seen.push((v >> 12) & 0x1F);
+            assert_eq!(v & !0x3F000, 0x8C);
+        }
+        assert_eq!(seen, [2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 2, 3]);
+        // rising at 6 or above: 5, falling (bit 17 cleared)
+        assert_eq!(step_count(0x26000), 0x5000);
+        assert_eq!(step_count(0x2F000), 0x5000);
+    }
+}
+
+#[cfg(test)]
+mod order_mark_tests {
+    use crate::street::order_marker;
+    use formats::save::objects::person::{Route, Step, StepArgs};
+
+    fn route(kind: u8, steps: Vec<Step>) -> Route {
+        let mut r = Route { head: sim::tick::people::new_order(&mut 0), steps };
+        r.head.f_10 = kind;
+        r
+    }
+
+    fn step(kind: u8, args: StepArgs) -> Step {
+        Step { kind, args, f_4: 0 }
+    }
+
+    /// Run 69 d: the anim-11 condition (0x5CA29A..0x5CA2E2): order type 0x1E; type 4 with a kind-1 head goal, or a
+    /// kind-6 head goal whose own list starts with kind 1.
+    #[test]
+    fn anim_11_orders() {
+        let a = || step(1, StepArgs::A { f_08: 0, f_0a: 0 });
+        let f = |steps| step(6, StepArgs::F { bits_18: 0, f_1c: 0, pos: route(0, vec![]).head.pos_14, steps });
+        assert!(!order_marker(None));
+        assert!(order_marker(Some(&route(0x1E, vec![]))));
+        assert!(!order_marker(Some(&route(4, vec![]))));
+        assert!(order_marker(Some(&route(4, vec![a()]))));
+        assert!(!order_marker(Some(&route(3, vec![a()]))));
+        assert!(order_marker(Some(&route(4, vec![f(vec![a()])]))));
+        assert!(!order_marker(Some(&route(4, vec![f(vec![])]))));
+        assert!(!order_marker(Some(&route(4, vec![step(2, StepArgs::None), a()]))));
+    }
+}
+
+#[cfg(test)]
+mod in_view_tests {
+    use super::*;
+    use crate::street::{objects_in_rect, StreetArt, StreetView};
+
+    /// Run 80 e: the street view draws only the drawables of the tiles `collect` walks (`objects_in_rect` of
+    /// `collect_rect`): the same picture, cell owners, sprite boxes and draw items (each with the same drawable) as
+    /// with `objects_by_tile`, on four saves, after 0 / 300 / 600 ticks, at several scroll positions, both facings.
+    /// Also every tile's list of `objects_in_rect` (Rooftop window) against the whole build. Run 82 j: also a Fan
+    /// Huge new city (80 x 64 blocks, seed 1), whose rectangles past tile 255 read only their own lists and blocks.
+    #[test]
+    fn street_objects_in_view_draw_the_same() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Some(art) = StreetArt::load(&g).ok().filter(|a| !a.damage.is_empty()) else { return };
+        let mut n = 0;
+        for save in ["Week 25.011", "Week 26.012", "sadasd.01", "sds.02", "huge"] {
+            let s = if save == "huge" {
+                crate::session::Session::new_city_sized(&g, &crate::setup::Setup::default(), &crate::setup::Leader::default(), 1, &[], sim::map_size::MapSize::HUGE)
+            } else {
+                crate::session::Session::load(&g, save)
+            };
+            let Ok(mut s) = s else { continue };
+            for round in 0..3 {
+                if round > 0 {
+                    for _ in 0..300 {
+                        if s.tick() {
+                            break;
+                        }
+                    }
+                }
+                let w = &s.world;
+                let sm = StreetMap::new(w);
+                let (tw, th) = (sm.map.tiles_w(), sm.map.tiles_h());
+                assert_eq!(crate::street::city_size(w), (tw, th));
+                let full = objects_by_tile(w, &sm.map);
+                // the lists of every tile of a rectangle
+                let mut rects = vec![(0, 0, tw - 1, th - 1), (-3, -4, 9, 7), (tw - 9, th - 6, tw + 4, th + 3), (17, 11, 44, 33), (30, 30, 30, 30), (tw / 2 - 7, th / 2 - 5, tw / 2 + 8, th / 2 + 6)];
+                rects.extend(full.by_tile.keys().chain(full.bodies.keys()).step_by(97).map(|&(x, y)| (i32::from(x) - 2, i32::from(y) - 1, i32::from(x) + 3, i32::from(y) + 2)));
+                for r in rects {
+                    let part = objects_in_rect(w, (tw, th), r);
+                    let inside = |&(x, y): &(i16, i16)| (r.0..=r.2).contains(&i32::from(x)) && (r.1..=r.3).contains(&i32::from(y));
+                    for (pm, fm, what) in [(&part.by_tile, &full.by_tile, "list"), (&part.bodies, &full.bodies, "bodies")] {
+                        assert!(pm.keys().all(inside), "{save} round {round} {r:?}: a {what} outside the rectangle");
+                        for at in fm.keys().filter(|k| inside(k)).chain(pm.keys()) {
+                            let l = |m: &std::collections::HashMap<(i16, i16), Vec<u32>>, o: &Objects| {
+                                m.get(at).map(|v| v.iter().map(|&i| format!("{:?}", o.all[i as usize])).collect::<Vec<_>>())
+                            };
+                            assert_eq!(l(pm, &part), l(fm, &full), "{save} round {round} {r:?}: {what} of {at:?}");
+                            n += 1;
+                        }
+                    }
+                }
+                // the city view
+                let opts = DrawOpts::default();
+                let tiles: Vec<(i32, i32)> = full.by_tile.keys().step_by(53).map(|&(x, y)| (i32::from(x), i32::from(y))).chain([(0, 0), (tw - 1, th - 1), (tw / 2, th / 2)]).collect();
+                for (k, &(x, y)) in tiles.iter().enumerate() {
+                    let flip = k % 3 == 1;
+                    let (vw, vh) = if k % 2 == 0 { (632, 400) } else { (2552, 1380) };
+                    let (sx, sy) = StreetView::scroll_for(x * 0x60 + 0x30, y * 0x60 + 0x30, vw, vh, flip);
+                    let view = StreetView { sx, sy, w: vw, h: vh, flip };
+                    let (mut a, mut b) = (Canvas::new(vw, vh), Canvas::new(vw, vh));
+                    let (ia, oa) = draw_with(&mut a, &art, w, &sm, &view, &opts, true);
+                    let (ib, ob) = draw_with(&mut b, &art, w, &sm, &view, &opts, false);
+                    // the item's `obj` index into `all` differs: compared as the drawable it names
+                    let items = |it: &[Item], o: &Objects| {
+                        it.iter()
+                            .map(|i| {
+                                let d = (i.obj != u32::MAX).then(|| o.all[i.obj as usize]);
+                                format!("{:?} {d:?}", Item { obj: u32::from(d.is_some()), ..*i })
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let at = format!("{save} round {round} tile ({x}, {y}) flip {flip} {vw}x{vh}");
+                    assert_eq!(items(&ia, &oa), items(&ib, &ob), "{at}: items");
+                    assert!(a.px == b.px, "{at}: pixels");
+                    assert!(a.own == b.own, "{at}: cell owners");
+                    assert!(a.rects == b.rects, "{at}: sprite boxes");
+                    n += 1;
+                }
+            }
+        }
+        eprintln!("street_objects_in_view_draw_the_same: {n} checks");
+    }
+}
+
+#[cfg(test)]
+mod sparse_owner_tests {
+    use super::*;
+
+    /// A sparse zoom-out picture is pixel-identical and the clicked item's id is identical at
+    /// every point, even where transparent sprites overlap and after the next frame replaces them.
+    #[test]
+    fn sparse_picture_matches_full_pixel_owners() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Ok(art) = StreetArt::load(&g) else { return };
+        let Some(piece) = art.pieces.iter().enumerate().find(|(_, p)| p.pixels.iter().any(|&n| n != 0)).map(|(i, _)| i) else { return };
+        let sp = &art.pieces[piece];
+        let (mut full, mut small) = (Canvas::new(144, 96), Canvas::new_sparse(144, 96));
+        for frame in 0..2 {
+            for c in [&mut full, &mut small] {
+                c.ops.clear();
+                for (i, (x, y)) in [(4, -8), (15, 13), (37, 22), (-6, 45)].iter().enumerate() {
+                    c.cur = i as u32 + 1;
+                    c.blit(&sp.pixels, 32, 32, x + frame * 3, *y, Src::Piece(piece as u32));
+                }
+                c.flush(&art);
+            }
+            assert_eq!(full.px, small.px, "frame {frame}: picture");
+            assert!(small.own.is_empty(), "no 32-bit owner table allocated");
+            for yy in 0..full.h {
+                for xx in 0..full.w {
+                    assert_eq!(small.owner_at(&art, xx, yy), full.owner_at(&art, xx, yy), "frame {frame}, at {xx},{yy}");
+                }
+            }
+        }
+    }
+}

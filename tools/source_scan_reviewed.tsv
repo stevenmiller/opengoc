@@ -1,0 +1,534 @@
+# Reviewed matches of tools/source_text_scan.py: path<TAB>sha1(literal)[:12]<TAB>reason. A "*" reviews a whole file.
+# Add a line only after reading the match; the hash is `python tools/source_text_scan.py --hash TEXT` (an integer run: its values joined by commas).
+crates/mods/src/bottomhud.rs	43f789eefdac	short HUD heading for the game's existing street orders; not copied art or game data
+crates/mods/src/bottomhud.rs	5ae39c4a8226	short documented Cancel order button label for the original action path; no asset copied
+crates/game/src/main.rs	a12456182808	short mod feedback after dispatching the existing Cancel order message; not asset content
+crates/game/src/main.rs	49206ff0c6c9	short mod feedback for the original Wait/Continue action; no tooltip or game asset copied
+crates/editor/src/scenario.rs	fe731cf60b08	file-format version token written into scenario files
+crates/editor/tests/scenario.rs	fe731cf60b08	file-format version token (test expectation)
+crates/editor/tests/scenario.rs	fe731cf60b08	file-format version token (test expectation)
+crates/sim/src/new_game.rs	028339fe826e	file-format version token written into saves (chunk 24)
+crates/formats/src/save/game.rs	028339fe826e	file-format version token (test expectation)
+crates/formats/src/lib.rs	1a49453445a2	default install location: a path, not content
+crates/formats/src/tables/hoods.rs	ea918a36c46b	format marker the table test looks for in the file header
+tools/newscases.py	5e2b65626bf1	fabricated input words for the title-case routine; equal to a corpus text only by chance
+tools/newscases.py	608fd63bc2a4	fabricated input words for the title-case routine; equal to a corpus text only by chance
+tools/newscases.py	cfa1d01d1644	fabricated input words for the title-case routine; equal to a corpus text only by chance
+tools/newscases.py	e5c9ea89ee8e	fabricated input words for the title-case routine; equal to a corpus text only by chance
+tools/playtests/summarize.py	267affd4baab	log marker the summary tool must recognise
+tools/playtests/summarize.py	2dc08e40c97f	log marker the summary tool must recognise
+crates/editor/tests/new_hq_lt.rs	0ef2a59cba50	tile list of the test; an ascending list with gaps, equal to a rules-table run by coincidence
+crates/editor/tests/new_hq_lt.rs	983620ce8ecd	tile list of the test; an ascending list with gaps, equal to a rules-table run by coincidence
+crates/editor/tests/new_hq_lt.rs	f37e2f723dc0	tile list of the test; an ascending list with gaps, equal to a rules-table run by coincidence
+crates/editor/tests/new_hq_lt.rs	0ef2a59cba50	tile list of the test; an ascending list with gaps, equal to a rules-table run by coincidence
+crates/editor/tests/new_hq_lt.rs	83c401c3dcab	tile list of the test; an ascending list with gaps, equal to a rules-table run by coincidence
+crates/editor/tests/new_hq_lt.rs	d9b9fca5a8d1	tile list of the test; an ascending list with gaps, equal to a rules-table run by coincidence
+crates/editor_core/tests/merge_lots.rs	c31638a654e9	lot ids of the test; an ascending list with gaps, equal to a rules-table run by coincidence
+crates/formats/src/spr.rs	5ac82177c31f	synthetic header bytes of the sprite test
+crates/formats/src/spr.rs	12ac529eaa5a	synthetic header bytes of the sprite test
+crates/platform/src/display.rs	2953eafb1ea5	expected output of the display scaling test (own algorithm)
+crates/sim/src/gang_ai_goals.rs	613858fa3b46	AI strategy thresholds decoded from the exe code; a monotone ramp that equals a rules-table run by coincidence
+crates/sim/src/gang_ai_goals.rs	49f1fa75d346	AI strategy thresholds decoded from the exe code; a monotone ramp that equals a rules-table run by coincidence
+crates/sim/src/tick/goal_rebase.rs	d381103dc51a	order types of a loop, decoded from the exe code
+crates/game/src/cursor.rs	a8a94d1318a5	cursor-id list of the test (ids decoded from the exe's cursor routine); a short ascending run that equals a table column by chance
+crates/game/src/edition.rs	d4050415b3e6	screen-size token of the port's command line; a resolution, not text
+crates/game/src/gameover.rs	64284150ee29	command-line token of the port's --menu switch (own naming)
+crates/game/src/gameover.rs	485de2715cda	command-line token of the port's --menu switch (own naming)
+crates/game/src/gfx.rs	d87a524d1b89	fabricated input of the text-width test; ordinary words that equal a corpus text by chance
+crates/game/src/gfx.rs	45dfb79d6683	fabricated input of the flow test (one letter repeated); equal to a corpus text by chance
+crates/game/src/hof.rs	569a79fa684e	name of the install (or Windows) folder the hall-of-fame file is looked up in; a path, not drawn text
+crates/game/src/main.rs	961c892ded09	name of a Windows system library the port calls for its cycle counter
+crates/game/src/main.rs	4a2f290c5f5c	command-line token of the port's --overlay switch (own naming)
+crates/game/src/main.rs	8eec7bc46180	command-line token of the port's --overlay switch (own naming)
+crates/game/src/main.rs	e1e209055694	command-line token of the port's --overlay switch (own naming)
+crates/game/src/main.rs	49a611abe314	command-line token of the port's --overlay switch (own naming)
+crates/game/src/mainmenu.rs	569a79fa684e	name of the install (or Windows) folder the save slots are looked up in; a path, not drawn text
+crates/game/src/mainmenu.rs	2dd4a83d012a	button token of the port's main menu action list; an identifier, not drawn text
+crates/game/src/mainmenu.rs	d4050415b3e6	screen-size token of the port's resolution buttons; a resolution, not text
+crates/game/src/mainmenu.rs	654171647baa	name of an install folder whose files fill the tutorial page; a path, not drawn text
+crates/game/src/mainmenu.rs	db16441c4b33	plain ASCII alphabet of the text-width call; equal to a corpus text by chance
+crates/game/src/mainmenu.rs	485de2715cda	command-line token of the port's --menu switch (own naming)
+crates/game/src/merger_tests.rs	3ca8f5487b17	name of an object child list the save reader must recognise; a format identifier
+crates/game/src/organiser.rs	4cd5edcd9aa8	command-line token of the port's --organiser switch (own naming)
+crates/game/src/organiser.rs	19102968b40d	command-line token of the port's --organiser switch (own naming)
+crates/game/src/organiser.rs	29cf0a63a0aa	command-line token of the port's --organiser switch (own naming)
+crates/game/src/organiser.rs	6a577a7743f4	word of the port's own informer message text (not the original's wording)
+crates/game/src/organiser.rs	fd33f125d084	label of the port's debug skill overlay (own wording; the original draws no such screen)
+crates/game/src/organiser/accountant.rs	6c2271733712	label of the port's timing/PNG harness (own wording)
+crates/game/src/organiser/bizcard.rs	480f2aa94cdb	direction bytes of the test's front panel (0 / 2 per direction); short, equals table bytes by chance
+crates/game/src/organiser/bizsheet.rs	0f8cc4f34d7f	label of the "who runs it" column of the port's Fan-edition business sheet (own wording; TODO(verify) the original's wording)
+crates/game/src/organiser/bizsheet.rs	62222580090e	label of the "who runs it" column of the port's Fan-edition business sheet (own wording; TODO(verify) the original's wording)
+crates/game/src/organiser/cardsel.rs	e9fa1f00a5b1	byte of the test's picker template (the exe data section's 0 / 0xFF mask); equals table bytes by chance
+crates/game/src/organiser/clipboard.rs	f4048b1c7d4f	byte of the test's picker template (the exe data section's 0 / 0xFF mask); equals table bytes by chance
+crates/game/src/organiser/clipboard.rs	4cae7697b113	byte of the test's picker template (the exe data section's 0 / 0xFF mask); equals table bytes by chance
+crates/game/src/organiser/clipboard.rs	e59f6f898536	byte of the test's picker template (the exe data section's 0 / 0xFF mask); equals table bytes by chance
+crates/game/src/organiser/clipboard.rs	43bd6f03270a	byte of the test's picker template (the exe data section's 0 / 0xFF mask); equals table bytes by chance
+crates/game/src/organiser/clipboard.rs	16322e8755f8	list counts of an emulator run on a shipped save (counts only, no text and no table value); equals an economics-table run by chance
+crates/game/src/organiser/jobcard.rs	a0be6976951a	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/jobcard.rs	8859a25189b4	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/jobcard.rs	dd67b5d8dd76	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/jobcard.rs	53ecdb560e60	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/jobcard.rs	33095ce6662f	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/jobcard.rs	36c2d4b9a847	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/jobcard.rs	9dfa93069308	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/jobcard.rs	cf48f32f28eb	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/jobcard.rs	5f94b7fd18df	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/law_card.rs	a0be6976951a	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/lawyer.rs	06191c9bc294	label of the port's draw harness (own wording)
+crates/game/src/organiser/lawyer.rs	9dfa93069308	speech sample file stem in the install's Samples folder (the caller adds folder and extension)
+crates/game/src/organiser/ltdrag.rs	0014b6a3a995	message of the test's own assertion (own wording)
+crates/game/src/organiser/ltmap.rs	4a2f290c5f5c	label of the port's PNG dump of the map overlay (own wording)
+crates/game/src/organiser/pages.rs	569a79fa684e	name of the port's own save folder (the install stays read-only); a path, not drawn text
+crates/game/src/organiser/savename.rs	63dc8dacd623	character set of the save-name edit box (0x7A5960); the plain ASCII alphabet, equal to a corpus text by chance
+crates/game/src/overlays.rs	569a79fa684e	name of the install's save folder, read by the test; a path, not drawn text
+crates/game/src/prefs.rs	4eb3fae0991e	registry key path of the settings store (the original stores its options there); an identifier, not drawn text
+crates/game/src/prefs.rs	ef0133549d9e	registry value name of the leader defaults; an identifier, not drawn text
+crates/game/src/prefs.rs	e83a26d6bca7	registry value name of the leader's names; an identifier, not drawn text
+crates/game/src/prefs.rs	db07edc49a6a	registry value name of an Advanced Options toggle; an identifier, not drawn text
+crates/game/src/prefs.rs	25eae2ebbbbc	registry value name of a mixer volume/toggle; an identifier, not drawn text
+crates/game/src/prefs.rs	0dbe0919754b	registry value name of a mixer volume/toggle; an identifier, not drawn text
+crates/game/src/prefs.rs	e63306676dea	registry value name of a mixer volume/toggle; an identifier, not drawn text
+crates/game/src/prefs.rs	ae98f7450348	registry value name of a mixer volume/toggle; an identifier, not drawn text
+crates/game/src/prefs.rs	635086123355	registry value name of the CD player settings; an identifier, not drawn text
+crates/game/src/prefs.rs	923e0ba34759	registry value name of the CD player settings; an identifier, not drawn text
+crates/game/src/prefs.rs	19682178a8a3	registry value name of the CD player settings; an identifier, not drawn text
+crates/game/src/prefs.rs	419ea5ab1e7d	registry value name of the CD player settings; an identifier, not drawn text
+crates/game/src/prefs.rs	51365c1155bc	registry value name of the CD player settings; an identifier, not drawn text
+crates/game/src/prefs.rs	7d5f0174a4ce	registry value name of the CD player settings; an identifier, not drawn text
+crates/game/src/prefs.rs	82c1be8246ec	registry value name of the CD player settings; an identifier, not drawn text
+crates/game/src/prefs.rs	8afe18b2df84	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	9fe1bb686554	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	02899244d893	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	cbaeed98f333	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	efc30cbc1a3c	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	10dd8b1a7df7	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	1ab41c1ada0f	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	a5f2c1e6ffae	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	80ff8256a196	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	92ea91e4ebba	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	a0b48e4b3216	registry value name of the New Game set-up; an identifier, not drawn text
+crates/game/src/prefs.rs	3d0d1e43abeb	registry value name of a leader face field; an identifier, not drawn text
+crates/game/src/prefs.rs	ba1cd682efd0	registry value name of a leader face field; an identifier, not drawn text
+crates/game/src/prefs.rs	0009f4082536	registry value name of a leader face field; an identifier, not drawn text
+crates/game/src/session.rs	569a79fa684e	name of the install (or Windows) folder a save name is looked up in; a path, not drawn text
+crates/game/src/session.rs	2dd4a83d012a	name of an install folder a save name is looked up in; a path, not drawn text
+crates/game/src/windrag.rs	778e31e6ef6f	zone ids expected by the hit test (1..8); an ascending run that equals a table run by chance
+crates/formats/src/chunks.rs	37b5f924e94a	synthetic chunk header bytes of the unit test (two 8-byte headers); short, equals table bytes by chance
+crates/formats/src/chunks.rs	2dd4a83d012a	name of an install (or the Windows save) folder searched for state files; a path, not drawn text
+crates/formats/src/chunks.rs	654171647baa	name of an install (or the Windows save) folder searched for state files; a path, not drawn text
+crates/formats/src/people.rs	cf024e91af6e	name of the sprite bank the reader is told it parses (a label of our own for the file); the file name in the install has `.dat`
+crates/formats/src/people.rs	08bde3448250	file stem of a sprite bank in the install's Graphics folder (the caller adds `.dat`); an identifier
+crates/formats/src/save/mod.rs	2dd4a83d012a	name of an install (or the Windows save) folder searched for state files; a path, not drawn text
+crates/formats/src/save/mod.rs	654171647baa	name of an install (or the Windows save) folder searched for state files; a path, not drawn text
+crates/formats/src/save/objects/mod.rs	2dd4a83d012a	name of an install (or the Windows save) folder searched for state files; a path, not drawn text
+crates/formats/src/save/objects/mod.rs	654171647baa	name of an install (or the Windows save) folder searched for state files; a path, not drawn text
+crates/formats/src/sound.rs	4fccade1533a	RIFF/WAVE chunk id written by the WAV wrapper (a file-format token)
+crates/formats/src/tables/constants.rs	e8b37c2b7e2c	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	71a46917b685	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	96eddb096733	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	4a2a1132a16b	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	80f579d52392	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	b49aaf9e8de9	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	080a12811b15	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	3824bdf6b4cb	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	3a8d621b6179	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	4f7dfc3cba7a	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	7b3400b6015a	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	92fa3ed830f4	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	0281193a3b93	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	fbf8b9a927cc	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	e79821f13355	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	c712a8d03006	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	822e08a228ec	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	558a957269fe	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	0e07c04b277a	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	859f62590081	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	3437987406f1	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	cacba6a1dbfd	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	7f27ccabb363	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	32894a3e9303	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	ec32c3e4828b	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	9de8ec16ce67	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	35c93fcba397	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	69bc1b1184f0	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	e9af3e819ea7	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	5080c82b85fb	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	8039876c4528	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	f3f2a066a7de	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	8986f8d3606e	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	7c578e2a3288	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	a15fd971b55b	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	696b589e5ed9	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	fafc45e5c180	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	efc6f0428a00	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	0f1dbe8f93f4	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	f9a96c29c630	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	f86cc1ca6b89	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	a1a3044d06b4	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	bd9351c08d04	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	97de18bd717f	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	d85640a32b22	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	828ab8d408f1	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	b098295c198f	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	7b4856047630	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	0a831e0c5fb3	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	c669911401e4	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	8a263c34ae17	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	c63176c5a15a	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	928076f97bf9	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	08aeae52eb52	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	20a1abb9e8db	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	2c63115f5f67	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	e51a9c618e93	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	3c614b857bb4	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	a3ab62d62527	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	46f6464b9667	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	e155917a62eb	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	9c0065ce3eed	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	11dc546868bf	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	af6dc23eff12	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	c95b6b6cb568	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	e4c225e53c35	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	634629ca19f2	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	99a4dcb6d378	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	6209dd003c85	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	352fdfacd415	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	f406cfdddaf7	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	5ffdbed4f8ff	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	18ac748744c4	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	af961dc5319d	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	c7343ace19c8	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	a0ac90c88df0	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	42b5d54a255d	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	a5db505991fe	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	06bd0435f6bb	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	f96f0bb3bc76	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	b172e628d2ce	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	4c5d9345e0af	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	5cf1945bde92	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	5113d16acbbd	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	6d7b36e3d756	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	aeaf9b68f718	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	6ac72b1fc285	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	be24423237cd	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	fa206976ebed	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	2887e84bb462	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	2e91b89d72c4	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	3d722f23294c	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	ec523c523fec	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	8a056043034a	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	d63e1f41aa62	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	44210408c4c4	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	9c8132817bf6	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/constants.rs	de50f2f0b2db	field name of a value in the install's constants file (its per-line `# NAME;` comment, lowercased); the value is read at run time, the name is an identifier, not drawn text
+crates/formats/src/tables/exe_news.rs	d6663dda5fe9	fallback wording of our own for a paper string; a common word that coincides with the original's text
+crates/formats/src/tables/exe_news.rs	b503278cb850	fallback wording of our own for the paper's railway place name; the word for a railway, it coincides with the original's text
+crates/formats/src/tables/exe_news.rs	bcc43d9d3ea3	fallback wording of our own for a park's place name; a compass point, it coincides with the original's text
+crates/formats/src/tables/exe_news.rs	4e1339d26702	fallback wording of our own for a park's place name; a compass point, it coincides with the original's text
+crates/formats/src/tables/exe_news.rs	d4df3e00ddfb	fallback wording of our own for a park's place name; a compass point, it coincides with the original's text
+crates/formats/src/tables/exe_news.rs	4aad2fe16d50	fallback wording of our own for a park's place name; a compass point, it coincides with the original's text
+crates/formats/src/tables/hoods.rs	d6663dda5fe9	skill row name of the install's hoods file (its `# ...` row header), used to relate slots to rows; an identifier, not drawn text
+crates/formats/src/tables/hoods.rs	6e99c1d3b150	skill row name of the install's hoods file (its `# ...` row header), used to relate slots to rows; an identifier, not drawn text
+crates/formats/src/vehicles.rs	fee4b9ce356e	file stem of a sprite bank in the install's Graphics folder (the caller adds `.dat`); an identifier
+crates/formats/src/vehicles.rs	bdcde5fd1235	file stem of a sprite bank in the install's Graphics folder (the caller adds `.dat`); an identifier
+crates/formats/tests/save_write.rs	2dd4a83d012a	name of an install (or the Windows save) folder searched for state files; a path, not drawn text
+crates/formats/tests/save_write.rs	654171647baa	name of an install (or the Windows save) folder searched for state files; a path, not drawn text
+crates/sim/src/actions.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/actions.rs	529ab139041f	skill vector of the golden case (small values from the emulator cases); equals table bytes by chance
+crates/sim/src/business_sheet.rs	569a79fa684e	name of the install (or the Windows save) folder the test reads its save files from; a path, not drawn text
+crates/sim/src/city_week.rs	b01f8b77e277	test vector of the tally unit test (an ascending id list); equals a table run by chance
+crates/sim/src/city_week.rs	09246225cceb	test vector of the tally unit test (a sparse 0/1 run); equals table bytes by chance
+crates/sim/src/city_week.rs	be05069d8f86	test vector of the tally unit test (a sparse 0/1 run); equals table bytes by chance
+crates/sim/src/election_week.rs	c224256759d4	default bytes of a new person object (`Person_ctor`, decoded from the exe code: 0 / 6 / 1 at fixed slots); equals table bytes by chance
+crates/sim/src/gang_ai_officials.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/gang_ai_recruit.rs	40e40e3ca974	block type list of the unit test; short, equals table bytes by chance
+crates/sim/src/gang_ai_turn.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/gang_difficulty.rs	b46eb2e49d59	word of the port's own Fan-edition difficulty summary; equals the original's button label by chance
+crates/sim/src/gang_merger.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/gang_week_update.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/hoods.rs	529ab139041f	skill vector of the golden case (small values from the emulator cases); equals table bytes by chance
+crates/sim/src/judge.rs	c224256759d4	default bytes of a new person object (`Person_ctor`, decoded from the exe code: 0 / 6 / 1 at fixed slots); equals table bytes by chance
+crates/sim/src/load_draws.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/lt_week_start.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/map_size.rs	569a79fa684e	name of the install (or the Windows save) folder the test reads its save files from; a path, not drawn text
+crates/sim/src/net_worth.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/new_city/build.rs	50a203ceaf63	launch flags of the emulated front-end run (0 / 1 at one slot, decoded from an emulator run); equals table bytes by chance
+crates/sim/src/new_city/week_tail.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/new_game.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/orders.rs	51b38d3e6720	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	53ab58907fad	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	86e51968bfa8	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	5244c1ac97ed	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	ff2ccd73154c	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	817f8d5c6a56	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	5efb49f2a4e9	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	34061620f681	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/patrol/answer.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/patrol/mod.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/patrol/steps.rs	569a79fa684e	name of the install (or the Windows save) folder the test reads its save files from; a path, not drawn text
+crates/sim/src/plans/world.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/police_car.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/police_week.rs	c224256759d4	default bytes of a new person object (`Person_ctor`, decoded from the exe code: 0 / 6 / 1 at fixed slots); equals table bytes by chance
+crates/sim/src/police_week.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/resources.rs	4346928f2328	row name of the port's resources page, our wording taken from the icon art (not the original's text)
+crates/sim/src/resources.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/succession.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/succession.rs	c224256759d4	default bytes of a new person object (`Person_ctor`, decoded from the exe code: 0 / 6 / 1 at fixed slots); equals table bytes by chance
+crates/sim/src/succession.rs	569a79fa684e	name of the install (or the Windows save) folder the test reads its save files from; a path, not drawn text
+crates/sim/src/succession.rs	706f9f827443	fabricated name of the strcpy test (a letter sequence); equals a corpus text by chance
+crates/sim/src/succession.rs	72d0b5cb5ed0	fabricated name of the strcpy test (a letter sequence); equals a corpus text by chance
+crates/sim/src/takings/lt_week.rs	8c1679c0e341	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/takings/lt_week.rs	30c2df06f999	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/takings/lt_week.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/territory.rs	2412ae110315	golden grid row of the distance test (`.` / `#`), own synthetic input
+crates/sim/src/territory.rs	679509dc972f	golden grid row of the distance test (`.` / `#`), own synthetic input
+crates/sim/src/territory.rs	f976e66ffc93	golden grid row of the distance test (`.` / `#`), own synthetic input
+crates/sim/src/tick/lt_die.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/tick/officer_die.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/tick/order_steps4.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/tick/run.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/tick/sounds.rs	3289e62b6498	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	e7e3126e9be6	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	2c09302558d8	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	6a3d0055a8ff	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	3caa58163b93	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	922870b65d5d	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	586fd4fa3f65	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	3d36d1628456	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	4820749af60e	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	2bed48e14a9e	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	792cb602191e	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	569a79fa684e	name of the install (or the Windows save) folder the test reads its save files from; a path, not drawn text
+crates/sim/src/world/build.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/world/refs_out.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/world/resolve.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/sim/src/world/save_out.rs	3ca8f5487b17	name of an object child list the world and save code looks a person up in; a format identifier, not drawn text
+crates/editor/src/layout_panel.rs	6ec09feb3f12	direction label of the editor's river display (own wording)
+crates/editor/src/source.rs	2dd4a83d012a	folder of the editor's own export path (our folder, not the original's)
+crates/editor/src/source.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor/tests/blocks.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor/tests/church_lots.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor/tests/edit.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor/tests/edit.rs	dabf9959da1b	name of the folder the test writes its own save file into; a path, not drawn text
+crates/editor/tests/fan_records.rs	c39cc2a68c94	fabricated Fan-block bytes of the test; a short run, equals table bytes by chance
+crates/editor/tests/hq_state.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor/tests/keys.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor/tests/lots.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor/tests/merge_lots.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor/tests/new_hq_lt.rs	c224256759d4	default bytes of a new person object (`Person_ctor`, decoded from the exe code: 0 / 6 / 1 at fixed slots); equals table bytes by chance
+crates/editor/tests/scenario.rs	2dd4a83d012a	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/src/lib.rs	0c545fd8cece	name of the install's `Graphics\Map Graphics` folder; a path, not drawn text
+crates/editor_core/tests/avenue_lots.rs	2dd4a83d012a	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/round_trip.rs	2dd4a83d012a	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/round_trip.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/platform/src/audio.rs	961c892ded09	name of a Windows system library the port links (an engine name)
+crates/platform/src/win32.rs	961c892ded09	name of a Windows system library the port links (an engine name)
+tools/actioncases.py	529ab139041f	fabricated skill vector of the case builder; equals table bytes by chance
+tools/actormsgcases.py	0ab9d062e2c2	case label of the emulator case builder (own naming)
+tools/actormsgcases.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/alarmtilecases.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/animtable.py	70352f41061e	hex fill pattern of an emulator case spec (all zero bytes; a drawn pattern)
+tools/asset-viewer/src/main.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+tools/asset-viewer/src/main.rs	48cb972b043a	file stem of a sprite bank in the install's Graphics folder, matched on the file name (an identifier)
+tools/asset-viewer/src/main.rs	801a0486f4c9	file stem of a sprite bank in the install's Graphics folder, matched on the file name (an identifier)
+tools/diecases.py	f44fe052b6ba	hex fill pattern of an emulator case spec (all one bits; a drawn pattern)
+tools/electcase.py	26752f2002d6	part name of the election case file the script writes (own naming)
+tools/handlers5case.py	40e40e3ca974	case vector of the emulator case builder (small ids); equals table bytes by chance
+tools/handlers6case.py	31ee6948e93b	case vector of the emulator case builder (small ids); equals table bytes by chance
+tools/handlers6case.py	796b61e3578b	case vector of the emulator case builder (small ids); equals table bytes by chance
+tools/handlers7case.py	8eec7bc46180	case label of the emulator case builder (own naming)
+tools/mapcase.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/meleecases.py	70352f41061e	hex fill pattern of an emulator case spec (all zero bytes; a drawn pattern)
+tools/movecases.py	6ec09feb3f12	case label of the emulator case builder (own naming)
+tools/movecases.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/oracle/render_oracle.py	b7186615b184	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	a91593f68233	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	7a30da534ee5	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	a243bcf9f39f	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	e3f74cd09903	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	c3c56dc0725f	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	7e3b9c3c0bdb	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	2895fb692112	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	3b9755e62695	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	22ef7df0db3a	path of the install's sprite folder the oracle reads (a path, not drawn text)
+tools/parkslotcase.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/patrolcase.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/patrolcase.py	a3b24171f2fe	field name of the case builder's hood record (own naming)
+tools/pe_emu.py	ce156f6ccd78	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/plancase.py	70352f41061e	hex fill pattern of an emulator case spec (all zero bytes; a drawn pattern)
+tools/plancases.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/rebasecases.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/render_suite.py	4cd5edcd9aa8	command-line page token of the port's measuring script (own naming)
+tools/routecase.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/slotcase.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/source_text_scan.py	2dd4a83d012a	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+tools/spotcases.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/sqentercase.py	3ca8f5487b17	key of the install's sprite table (`sprites.txt` `# ...` list names), used to find the list; an identifier
+tools/squadfacecase.py	70352f41061e	hex fill pattern of an emulator case spec (all zero bytes; a drawn pattern)
+tools/step10case.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/teamnamecase.py	14f3995288ac	fabricated key sequence of the case (the alphabet run); equals a save name by chance
+tools/tick2cases.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+tools/tickprof.py	961c892ded09	name of a Windows system library the script links (an engine name)
+tools/tilelistcase.py	70352f41061e	hex fill pattern of an emulator case spec (all zero bytes; a drawn pattern)
+tools/ui_measure.py	4cd5edcd9aa8	command-line page token of the port's measuring script (own naming)
+tools/ui_measure.py	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+tools/week_chain.py	30c2df06f999	name of an object child list the script reads (a format identifier)
+tools/week_chain.py	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+tools/week_regress.py	1a49453445a2	default install path of the game on this machine (a path, not content)
+tools/weekchain.py	953c08a73a68	name of the install folder the script runs the analysis on (a path, not content)
+tools/weekchain.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
+docs/decisions/render-oracle.md	3f95199620f9	own prose fragment of a work-log line; a substring of a help text by chance
+crates/editor/src/source.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/avenue_lots.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/round_trip.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/round_trip.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/src/chunks.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/src/chunks.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/src/save/mod.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/src/save/mod.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/src/save/objects/mod.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/src/save/objects/mod.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/src/tables/hoods.rs	4346928f2328	skill row name of the install's hoods file (its `# ...` row header), used to relate slots to rows; an identifier, not drawn text
+crates/formats/src/tables/hoods.rs	c736ccb9bf66	skill row name of the install's hoods file (its `# ...` row header), used to relate slots to rows; an identifier, not drawn text
+crates/formats/tests/save_write.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/tests/save_write.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/game/src/organiser.rs	3f3a91c80143	label of the port's debug overlay / harness (own wording)
+crates/game/src/organiser/lawyer.rs	53ecdb560e60	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/game/src/organiser/lawyer.rs	8859a25189b4	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/game/src/organiser/lawyer.rs	a0be6976951a	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/game/src/prefs.rs	63e66acfe797	registry value name of the leader defaults; an identifier, not drawn text
+crates/game/src/prefs.rs	844d27f2fad6	registry value name of the leader's names; an identifier, not drawn text
+crates/game/src/prefs.rs	a35194ff9269	registry value name of the leader's names; an identifier, not drawn text
+crates/game/src/prefs.rs	de24eed721fe	registry value name of the leader defaults; an identifier, not drawn text
+crates/game/src/prefs.rs	f3f7c19c1024	registry value name of a leader face field; an identifier, not drawn text
+crates/game/src/session.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/sim/src/orders.rs	0cdbe9924670	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	1379e91757b6	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	203431860aae	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	4bd4f0e8bf0a	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	4d970724dda5	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	574203d782a7	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	647956adb4a0	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	769a2c783246	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	826d99d067ce	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	8b0728ce8964	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	c419d505d46d	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	db65f19a0e99	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	ef25dd6c0982	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	efea16671be9	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	f5379fbcab12	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	f6c1e5d03830	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/tick/sounds.rs	0fada5559bb2	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	148ad1509fcd	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	1ea47f7dce17	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	399762cbaa55	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	588f466151cd	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	85055b549927	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	8d3871b18d49	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	caccc149b719	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	cb7e2429f376	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	cceb28de9a8c	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	dc6ea601b5e7	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	f1a9ea6af269	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+tools/oracle/render_oracle.py	0838a395fdef	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	449fdc392d4b	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	5712f758e13e	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	6c7d81d857d9	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	6e1321fb7772	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	ac3d06be837b	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	e36c7fe10292	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	ee451e4e86c3	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/oracle/render_oracle.py	f633ddd22771	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/render_suite.py	8c1679c0e341	command-line page token of the port's measuring script (own naming)
+tools/source_text_scan.py	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+tools/ui_measure.py	0189424a5a60	command-line page token of the port's measuring script (own naming)
+tools/ui_measure.py	8c1679c0e341	command-line page token of the port's measuring script (own naming)
+crates/editor/src/source.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/avenue_lots.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/formats/src/people.rs	65f7c0f86ce7	label of our own for a sprite bank family (the name the reader is given, for error messages); not the original's
+crates/formats/src/people.rs	86e951ea866d	label of our own for a sprite bank family (the name the reader is given, for error messages); not the original's
+crates/formats/src/tables/hoods.rs	660aa34ed904	skill row name of the install's hoods file (its `# ...` row header), used to relate slots to rows; an identifier, not drawn text
+crates/game/src/organiser.rs	014225312802	label of the port's debug overlay / harness (own wording)
+crates/game/src/organiser.rs	9bf0ba98625e	label of the port's debug overlay / harness (own wording)
+crates/game/src/organiser/lawyer.rs	33095ce6662f	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/game/src/organiser/lawyer.rs	36c2d4b9a847	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/game/src/organiser/lawyer.rs	5f94b7fd18df	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/game/src/organiser/lawyer.rs	cf48f32f28eb	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/game/src/organiser/lawyer.rs	dd67b5d8dd76	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/game/src/prefs.rs	1a9e3b8a0d74	registry value name of an Advanced Options toggle; an identifier, not drawn text
+crates/game/src/prefs.rs	e64898e09bfe	registry value name of an Advanced Options toggle; an identifier, not drawn text
+crates/game/src/session.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/sim/src/city_week.rs	a9d18cfa3235	test vector of the tally unit test (a sparse 0/1 run); equals table bytes by chance
+crates/sim/src/orders.rs	6c26af23c4e5	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	a9d7f9e825b2	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	bd0af59b1daf	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/orders.rs	e9611e2e7b7b	order type name as the install's crime file spells it (its `# type` column), used to pick the record's row; the in-game name is the record's own string, this is an identifier
+crates/sim/src/tick/sounds.rs	00bdbaee69f5	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	16704a1e896b	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	21ad9a63702f	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	280545d442f4	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	366a983cdbd4	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	3b587919c6ec	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	449c446b5e6d	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	46d604c1f754	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	4b67f1b70488	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	60466236e36b	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	6f4653daada0	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	775a11255c96	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	7f78d0e11c5e	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	81584d26df68	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	822372fd39d1	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	8da2ce4abde7	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	913edf26f77c	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	9dbf7d2eb7fb	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	a48e8a2a3e3b	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	abb7bca82979	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	af847fb0fbea	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	d6b706692d2c	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	e95a5ac20911	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+crates/sim/src/tick/sounds.rs	f99143cb6aae	speech sample file stem in the install's Samples folder, by phrase id (the caller adds folder and `.wav`); an identifier, not drawn text
+tools/oracle/render_oracle.py	0996c89f642b	name of a Windows API function the stub map recognises (an engine name, not content)
+tools/source_text_scan.py	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+tools/ui_measure.py	29cf0a63a0aa	command-line page token of the port's measuring script (own naming)
+crates/game/src/organiser/pages.rs	feb4f4fd561c	install file path in an example (a scenario file of the launch block); a path, not text
+crates/game/src/organiser/pages.rs	ac55b1f40bcf	install file path in an example (a scenario file of the launch block); a path, not text
+crates/game/src/organiser/pages.rs	5dd4c2aea0ff	install file path in an example (a tutorial file of the launch block); a path, not text
+crates/game/src/session_launch.rs	feb4f4fd561c	install file path in an example (the next scenario file of the launch block); a path, not text
+docs/formats/save_state.md	ac55b1f40bcf	install file path in an example (a tutorial scenario file); a path, not text
+crates/editor/src/scenario.rs	461bb47d6571	name of the install table file the doc reference points at; a path, not text
+docs/systems/main_loop.md	a5d8ca28fc04	program name the original starts with WinExec; a file name, not text
+crates/launcher/src/launch.rs	953c08a73a68	name of the game's install folder in the store path the launcher searches; a path, not game text
+crates/launcher/src/launch.rs	961c892ded09	name of a Windows system library the launcher links (an engine name, not content)
+crates/launcher/src/win32.rs	961c892ded09	name of a Windows system library the launcher links (an engine name, not content)
+crates/launcher/src/win32.rs	eb411a5a1924	predefined Win32 window class name the launcher asks for (an OS name, not game text)
+crates/game/src/street_ui.rs	fcd610a1c19b	street zoom steps in quarters (a view control's step list: 0.25x..3x), not a table read
+crates/sim/src/actions.rs	569a79fa684e	test reads a fixture from the Saved Games install folder; path component only, not game text
+crates/sim/src/tick/order_steps2.rs	569a79fa684e	test reads a fixture from the Saved Games install folder; path component only, not game text
+crates/mods/src/streetzoom.rs	fcd610a1c19b	Street zoom steps in quarters (0.25x through 3x); control values, not copied table text
+docs/status/render-oracle.md	796b61e3578b	the organiser's page-state bytes before its builder runs (ten zero bytes in the round-22 note), not a game table row
+docs/status/render-oracle.md	3d75509569c4	the page-state bytes Lawyer_state 0x600940 produces for the shipped save (the round-22 note), decoded by this lane, not a game table row
+docs/status/render-oracle.md	796b61e3578b	the organiser's page-state bytes before its builder runs (ten zero bytes in the round-22 note), not a game table row
+docs/status/render-oracle.md	3d75509569c4	the page-state bytes Lawyer_state 0x600940 produces for the shipped save (the round-22 note), decoded by this lane, not a game table row
+crates/mods/src/streetzoom.rs	fcd610a1c19b	Street zoom steps in quarters (0.25x through 3x); control values, not copied table text
+tools/render_suite.py	49a611abe314	the harness's --overlay name for plan::Overlay::LieutenantArea (our own CLI spelling, which also equals a game caption); a command name, not content
+tools/render_suite.py	8eec7bc46180	the harness's --overlay name for plan::Overlay::Security (our own CLI spelling); a command name, not content
+tools/render_suite.py	4a2f290c5f5c	the harness's --overlay name for plan::Overlay::Territory (our own CLI spelling); a command name, not content
+tools/render_suite.py	e1e209055694	the harness's --overlay name for plan::Overlay::Hostility (our own CLI spelling); a command name, not content
+crates/game/src/hires.rs	d4050415b3e6	the game's own frame size as a --view-size test input (a resolution, not game text; the harness refuses sizes at or below it)
+crates/launcher/src/launch.rs	d4050415b3e6	the game's own biggest frame as a view-size test input (a resolution, not game text; the rule refuses sizes at or below it)
+crates/launcher/src/settings.rs	d4050415b3e6	the game's own biggest frame as a view-size test input (a resolution, not game text; the rule refuses sizes at or below it)
+crates/sim/src/kind2_week.rs	569a79fa684e	test reads a fixture from the Saved Games install folder; path component only, not game text
+crates/formats/tests/fuzz_save.rs	569a79fa684e	test reads the install's state files; the "Saved Games" folder name is a path component, not game text
+crates/formats/tests/fuzz_save.rs	2dd4a83d012a	test reads the install's state files; the "Scenarios" folder name is a path component, not game text
+crates/formats/tests/fuzz_save.rs	654171647baa	test reads the install's state files; the "Tutorials" folder name is a path component, not game text
+crates/formats/tests/fuzz_save.rs	529e33460b80	test reads the install's state files; the "Multiplayer Scenarios" folder name is a path component, not game text
+crates/formats/tests/chunk_round_trip.rs	569a79fa684e	property test reads the install's state files; "Saved Games" is a folder name, not game text
+crates/formats/tests/chunk_round_trip.rs	2dd4a83d012a	property test reads the install's state files; "Scenarios" is a folder name, not game text
+crates/formats/tests/chunk_round_trip.rs	654171647baa	property test reads the install's state files; "Tutorials" is a folder name, not game text
+crates/formats/tests/chunk_round_trip.rs	529e33460b80	property test reads the install's state files; "Multiplayer Scenarios" is a folder name, not game text
+crates/game/src/robustness_tests.rs	569a79fa684e	load-robustness test reads the install's state files; "Saved Games" is a folder name, not game text
+crates/game/src/robustness_tests.rs	2dd4a83d012a	load-robustness test reads the install's state files; "Scenarios" is a folder name, not game text
+crates/game/src/robustness_tests.rs	654171647baa	load-robustness test reads the install's state files; "Tutorials" is a folder name, not game text
+crates/game/src/robustness_tests.rs	529e33460b80	load-robustness test reads the install's state files; "Multiplayer Scenarios" is a folder name, not game text
+crates/sim/src/tick/hood_goals.rs	569a79fa684e	test reads a fixture from the Saved Games install folder; path component only, not game text
+tools/screen_walk.py	d4050415b3e6	screen resolution label used as a frame name; not game text

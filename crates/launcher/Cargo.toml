@@ -1,0 +1,16 @@
+[package]
+name = "launcher"
+description = "OpenGOC Launcher: the mod manager app (profiles, mod order, settings) that starts the game"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "launcher"
+path = "src/main.rs"
+
+[dependencies]
+# The registry and the profile files only (docs/mods-design.md §3). No game, no external crates.
+mods = { path = "../mods" }
+# The PNG writer for the headless self-test frame only (no window, no game).
+platform = { path = "../platform" }

@@ -1,0 +1,6 @@
+row	kind	dir	save	seed	original	gangs
+save1-end	end	<private copies>	<save name 1>	e6de46b5	<private>/orig/<short>_end.bin	4
+save1-proc	proc	<private copies>	<save name 1>	e6de46b5	<private>/orig/<short>_proc.bin	4
+chain-save1-w1	chain:1	<private copies>	<save name 1>	e6de46b5	<private>/orig/<short>/w1.bin	4
+chain-save1-w2	chain:2	<private copies>	<save name 1>	e6de46b5	<private>/orig/<short>/w2.bin	4
+tick-save1-1000	tick:1000	<private copies>	<save name 1>	e6de46b5	<private>/orig/<short>_t1000L.bin	4

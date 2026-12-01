@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "tools/asset-viewer", "examples/hello-mod"]
+
+[workspace.package]
+edition = "2021"
+version = "0.2.0"
+license = "GPL-3.0-or-later"
+
+# Run 73 a: the shipping build (`cargo build --profile dist -p game`, exe in target/dist): one codegen unit and fat
+# LTO across the crates. Same code, so the simulation is bit-identical; the bench week (--bench-week 10, w3.011)
+# 0.959 of the release build (paired, 8 rounds; codegen-units = 1 alone 0.964). Not the default release profile:
+# the tests build in release and would compile far slower.
+[profile.dist]
+inherits = "release"
+codegen-units = 1
+lto = "fat"

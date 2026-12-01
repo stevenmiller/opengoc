@@ -1,0 +1,119 @@
+# Known differences and accuracy
+
+OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
+
+## Original behavior and optional fixes
+
+Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (or check **Use original behavior** in the launcher) to restore original behavior for all switches; `--keep-bug ID` restores original behavior for one issue while leaving the other fixes enabled. The launcher checkbox is off by default. The older `--keep-bugs` and `keep_bugs = true` setting remain accepted as aliases.
+
+`--fix-bug ID` (repeatable or comma-separated) and `--fix-bugs` remain available to explicitly enable individual or all fixes, including in original-behavior mode. `original_bugs = true` in `opengoc.toml` selects original behavior; `fix_bugs` continues to accept a list or `"all"`. These switches cover only the entries below; they do not resolve every issue in the technical register. Some fixes change simulation outcomes; others affect only presentation, saving, or new-city generation. They are not a guarantee that every reported issue is fixed.
+
+| Area | ID | What the fix changes |
+|---|---|---|
+| AI and weekly planning | `GA1` | Base AI diplomacy on the other gang's stance toward the AI gang. |
+| AI and weekly planning | `GN1` | Use the shortest distance when comparing territory. |
+| AI and weekly planning | `GA2` | Use the same skill requirement when selecting and hiring guards. |
+| AI and weekly planning | `GA3` | Exclude the AI gang itself as an attack target. |
+| AI and weekly planning | `GA4` | Select an attack strategy from the matching stance rather than falling through other strategies. |
+| AI and weekly planning | `GA5` | Avoid dividing by zero when a robbery has no candidates. |
+| AI and weekly planning | `GA6` | Correct AI weapon buying and assignment. |
+| AI and weekly planning | `GA7` | Evaluate the AI's money need using full amounts rather than low bytes. |
+| AI and weekly planning | `GA9` | Keep the AI's juror choice within the valid jury. |
+| AI and weekly planning | `GA10` | Shift tile territory bits before using them as manpower. |
+| AI and weekly planning | `GA12` | Include the first order's bonus and reset manpower for unrelated order types. |
+| AI and weekly planning | `GA14` | Keep a goal type marked present while another goal of that type remains. |
+| AI and weekly planning | `GA15` | Assign the best weapons to the most exposed members first. |
+| AI and weekly planning | `GA16` | Search business candidates at their actual map positions. |
+| AI and weekly planning | `GA17` | Include the outermost row and column in nearby-block scans. |
+| AI and weekly planning | `GA19` | Test each possible hideaway or headquarters tile's visibility. |
+| AI and weekly planning | `GA21` | Avoid adding a duplicate protection goal each turn. |
+| AI and weekly planning | `GA22` | Start information searches around the mean known block. |
+| AI and weekly planning | `GA23` | Include the first map column when spreading patrol orders. |
+| AI and weekly planning | `GA26` | Use the map's actual height when exploring blocks. |
+| AI and weekly planning | `GA27` | Check for a leader before starting a whole-week plan. |
+| AI and weekly planning | `GO3` | Perform the intended retry for an area order. |
+| AI and weekly planning | `K7` | Use the correct business record for type-specific extra-cost and share calculations (0x55F540). |
+| AI and business accounting | `G8` | Do not carry a previously skimmed amount into a later takings calculation. |
+| AI and business accounting | `OD1` | Credit the gang with the takings actually transferred from a completed order. |
+| People and street behavior | `GS1` | Correct the scan-goal timing test. |
+| People and street behavior | `GT1` | Update the affected gang hoods in the life-state check. |
+| People and street behavior | `GB2` | Stop adding seen people when the four-entry list is full. |
+| People and street behavior | `GB3` | Decrement sightings for the hood's gang, not gang 0. |
+| People and street behavior | `GO5` | Look up the witness, so an intimidation order can affect the crime event. |
+| People and street behavior | `GM3` | Use the target's row sub-coordinate for line-of-sight checks. |
+| People and street behavior | `GY1` | Do not assign another scene to a busy member when the member search ends. |
+| Police and investigation | `GP1` | Correct the witness-withdrawal test used by detectives. |
+| Police and investigation | `GP2` | Check the next witness after removing one from the list. |
+| Police and investigation | `GP4` | Allow police to select a lone plain hood as a target. |
+| Police and investigation | `GP5` | Preserve patrols already assigned when allocating patrols to a multi-gang area. |
+| Police and investigation | `GP6` | Transfer a dead FBI leader's car only once. |
+| Police and investigation | `GP7` | Continue the detective weekly walk after a dissolved detective. |
+| Police and investigation | `GP8` | Include the listed crime categories in FBI investigations. |
+| Police and investigation | `GZ1` | Remove a killed prisoner from the gang. |
+| Police and investigation | `GX7` | Keep an arrest team aboard its truck until it reaches its stop. |
+| Courts and elections | `GL1` | Release the accused when a trial has no verdict. |
+| Courts and elections | `GL2` | Visit every perpetrator when removing a court case. |
+| Courts and elections | `GL3` | Jail the convicted lieutenant or gangster, not a retired copy. |
+| Courts and elections | `GL4` | Keep the elected judge's candidate slot associated with the new mayor. |
+| Courts and elections | `GL5` | Correct the response used for accepted and refused lawyer bribes. |
+| Courts and elections | `GL6` | Clear an official's payroll status when the lawyer drops the official. |
+| Territory, buildings and saves | `GE1` | Limit the newspaper-office filter to the nearby columns. |
+| Territory, buildings and saves | `GX4` | Check the dock group's actual block when testing existing coverage. |
+| Territory, buildings and saves | `GX5` | Give each inner building tile its own map position. |
+| Territory, buildings and saves | `GW5` | Drop deleted crime events from gang-group scene lists. |
+| Territory, buildings and saves | `GX9` | Put a breakaway gang in the first free gang slot. |
+| Territory, buildings and saves | `GX10` | Continue the FBI leader walk after a dissolved leader. |
+| Territory, buildings and saves | `GX11` | Unlink a killed person from the tile list that actually contains them. |
+| Territory, buildings and saves | `GX12` | Remove a demolished, unmanaged business from its owner's property list. |
+| Territory, buildings and saves | `GX13` | Count a lieutenant-run illegal business for the correct gang in elections. |
+| Territory, buildings and saves | `GW10` | Return a dropped gangster's own squad to the gang's pool. |
+| Territory, buildings and saves | `GW12` | Remove a hired hood from every other gang's candidate list. |
+| New-city generation | `NC1` | Keep a refused civic-building attempt from affecting later spacing checks. |
+| New-city generation | `NC2` | Apply the base component of the new FBI head's fear calculation. |
+| Organiser and job cards | `GU3` | Make lieutenant swap mode select a target and enable the move action. |
+| Organiser and job cards | `GU4` | Show the prison and captive overlays on squad-hood cards. |
+| Organiser and job cards | `GU5` | Keep the first map selection made from a person-targeting job card. |
+| Organiser and job cards | `GU9` | Take a bomb from the correct stock when retrying an order. |
+| Organiser and job cards | `GU10` | Handle an empty interrogation result list without reading an entry. |
+| Organiser and job cards | `GU12` | Show each accountant card's own order. |
+| Organiser and job cards | `GU13` | Show the protection level stored on each order. |
+| Organiser and job cards | `GU14` | Disable buying information about the player's own gang. |
+| Organiser and job cards | `GU15` | Preserve the candidate list for the second hood category. |
+| Organiser and job cards | `GU16` | Clear the pressed appearance of the Recruit to Team control. |
+| Organiser and job cards | `GU18` | Allow typed search to select the first matching list item. |
+| Organiser and job cards | `GU19` | Keep the hood-pay editor within its supported range. |
+| Organiser and job cards | `GU20` | Hide inactive business-management controls for another gang's business. |
+| Organiser and job cards | `GU22` | Clear stale City Plan button states when returning from a map spread. |
+| Organiser and job cards | `GU23` | Make the Set Up Business panel's front control actionable. |
+| Organiser and job cards | `GU24` | Prevent dragging a squad portrait that is not drawn. |
+| Organiser and job cards | `GU25` | Refresh clipboard lists after the organiser opens. |
+| Organiser and job cards | `GU27` | Keep the Recruit category tab and candidate cards in sync. |
+| Organiser and job cards | `GU28` | Redraw the lieutenant panel to match the selected report tab. |
+| Audio and save compatibility | `GU2` | Use the installed sound filenames for women's organiser actions. |
+| Audio and save compatibility | `GZ3` | Omit the original-incompatible, uncounted arrest-marker people from saved files. |
+
+The switch descriptions above summarize the implemented corrections, not a claim that each one's intent has been confirmed by a full playthrough. The technical register identifies which issues are emulator-confirmed, code-read, or still uncertain. In particular, `GZ3` addresses an original save-reader incompatibility; saves made before or without that fix may not have the same cross-version behavior.
+
+## What has and has not been measured
+
+The exactness scoreboard's dated measurements are bounded comparisons, not an overall parity score:
+
+- All 20 original scenario and multiplayer-scenario starts and all four tutorial starts were field-equal in the measured comparison. Five generated-city starts retained five differences in five fields.
+- Week-end checkpoints were equal in 100 of 100 measured comparisons. This isolates the week-end routine; it is not the same as a complete played week.
+- Week-processing comparisons were equal in 59 of 61 measured rows. Two later rows for one scenario retained differences; 14 week rows across seven multiplayer scenarios were still pending in that measurement.
+- Tick coverage is partial. Some city and scenario checkpoints matched; a later-week save retained differences in eight fields.
+- The measured Street, City Plan and selected UI image areas had no differing pixels in those comparisons. This does not cover every resolution, moving scene, organiser contents, or UI state.
+
+These results do not establish full campaign parity, every AI decision, all scenarios after many weeks, every save state, or every display and audio path. Audio parity remains in progress; some ambient loops and spatial-pitch conditions are not fully verified. Many UI states and organiser contents remain unmeasured. See the scoreboard for definitions, dates and evidence.
+
+## Saves and multiplayer
+
+There is bounded positive evidence for cross-version saves: the original executable accepted several saves written by OpenGOC in its original-format layout, then completed selected week-processing comparisons. This is not a guarantee for every save or every point in a game. In particular, the `GZ3` issue concerns saves taken while arrest markers hold people; use the fix and keep backups when testing transfers. Expanded-city and additional-gang save formats are not readable by the original game. Do not rely on saves being transferable between OpenGOC builds or to the original game.
+
+The main-menu Multiplayer entry is not available in this release. There is no implemented network lobby, host/join flow, or networked multiplayer session. The engine can load the original multiplayer-scenario data as an offline scenario input, but that is not network play. Multiplayer compatibility is therefore not established.
+
+## Game and display options
+
+- The game has one gameplay mode. Display options include original-size and wide/custom high-resolution layouts, with scaling and filtering choices. Resizing, filtering and scaling can change how the picture looks; some screens keep their original layout.
+- Mods are optional additions, not part of a vanilla run. The built-in vanilla profile starts with mods disabled. A modded profile can change presentation or other behavior; keep separate saves or backups if you switch profiles.
+- The launcher checkbox and `--original-bugs` opt back into original behavior; otherwise implemented fixes are enabled by default. See [display and audio](display-and-audio.md) and [mods](mods.md).

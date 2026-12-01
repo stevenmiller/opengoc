@@ -1,0 +1,9 @@
+[package]
+name = "editor_core"
+description = "Map editor data layer: load a city (save / scenario) into an editable model and write it back"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+formats = { path = "../formats" }

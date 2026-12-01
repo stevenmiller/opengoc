@@ -1,0 +1,8 @@
+[package]
+name = "mods"
+description = "Mod manager and mod layer (profiles, registry, overlay API). No game/sim/platform dependency: the game crate builds the snapshot."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]

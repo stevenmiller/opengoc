@@ -1,0 +1,19 @@
+[package]
+name = "editor"
+description = "Map editor: view, inspect, and edit a city with the game's own art"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+# The binary includes the game crate's drawing modules by path (src/main.rs), so its own unit-test build would also
+# compile their test modules; the editor's tests are integration tests (tests/) that run the binary.
+[[bin]]
+name = "editor"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+editor_core = { path = "../editor_core" }
+formats = { path = "../formats" }
+sim = { path = "../sim" }
+platform = { path = "../platform" }

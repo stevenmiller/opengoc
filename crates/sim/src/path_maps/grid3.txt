@@ -1,0 +1,52 @@
+# 3 x 3 blocks, all-pavement streets (kind 0x14) on every row / column x % 5 == 0
+size 3 3
+# quarter table of the shipped maps (chunk 11)
+q 0 1 1 0 0
+q 1 0 0 1 1
+q 2 1 0 1 0
+q 3 0 1 0 1
+q 4 0 1 0 0
+q 5 0 0 0 1
+q 6 0 0 1 0
+q 7 1 0 0 0
+q 8 1 1 0 0
+q 9 0 0 1 1
+q a 1 0 1 0
+q b 0 1 0 1
+q c 0 1 0 0
+q d 0 0 0 1
+q e 0 0 1 0
+q f 1 0 0 0
+q 10 1 1 0 1
+q 11 0 1 1 1
+q 12 1 0 1 1
+q 13 1 1 1 0
+q 14 1 1 1 1
+q 15 1 0 1 0
+q 16 0 1 0 1
+q 17 1 1 0 0
+q 18 0 0 1 1
+q 19 1 0 0 0
+q 1a 0 1 0 0
+q 1b 0 0 1 0
+q 1c 0 0 0 1
+q 1d 0 1 0 0
+q 1e 0 0 0 1
+q 1f 1 0 0 0
+q 20 0 0 1 0
+q 29 1 1 1 1
+row 0 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14
+row 1 S14 # # # # S14 # # # # S14 # # # #
+row 2 S14 # # # # S14 # # # # S14 # # # #
+row 3 S14 # # # # S14 # # # # S14 # # # #
+row 4 S14 # # # # S14 # # # # S14 # # # #
+row 5 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14
+row 6 S14 # # # # S14 # # # # S14 # # # #
+row 7 S14 # # # # S14 # # # # S14 # # # #
+row 8 S14 # # # # S14 # # # # S14 # # # #
+row 9 S14 # # # # S14 # # # # S14 # # # #
+row 10 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14 S14
+row 11 S14 # # # # S14 # # # # S14 # # # #
+row 12 S14 # # # # S14 # # # # S14 # # # #
+row 13 S14 # # # # S14 # # # # S14 # # # #
+row 14 S14 # # # # S14 # # # # S14 # # # #

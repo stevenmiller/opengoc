@@ -1,0 +1,12 @@
+[package]
+name = "hello-mod-template"
+description = "Minimal third-party mod template for the OpenGOC mods API"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "hello_mod_template"
+
+[dependencies]
+mods = { path = "../../crates/mods" }

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Refuses a push unless the remote is the private development repository and the guard passes for what would be pushed.
+# The allowed remote URL(s) are not in this file (the repository name is local configuration): set them once per clone,
+#   git config --add opengoc.privateremote <https url>     (and the ssh form if you use it)
+# Enable once per clone:  git config core.hooksPath .githooks
+remote_url="$2"
+allowed="$(git config --get-all opengoc.privateremote)"
+if [ -z "$allowed" ]; then
+  echo "pre-push: no private remote configured (git config --add opengoc.privateremote <url>); refusing." >&2
+  exit 1
+fi
+ok=0
+for u in $allowed; do
+  [ "$remote_url" = "$u" ] && ok=1
+done
+if [ "$ok" != 1 ]; then
+  echo "pre-push: remote $remote_url is not the configured private repository; refusing." >&2
+  exit 1
+fi
+guard="$(git rev-parse --show-toplevel)/tools/public_guard.py"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$local_ref" ] && continue
+  [ "$local_sha" = "0000000000000000000000000000000000000000" ] && continue
+  if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
+    python "$guard" --range-all "$local_sha" || exit 1
+  else
+    python "$guard" --range "$remote_sha" "$local_sha" || exit 1
+  fi
+done

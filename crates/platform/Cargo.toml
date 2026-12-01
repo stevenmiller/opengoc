@@ -1,0 +1,8 @@
+[package]
+name = "platform"
+description = "Minimal raw-Win32 window (no external crates) and frame presentation"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]

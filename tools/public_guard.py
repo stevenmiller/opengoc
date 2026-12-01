@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Refuse to stage, commit or push game-derived material, secrets or local-machine text.
+
+usage: python tools/public_guard.py                 check what is staged (index) against the rules
+       python tools/public_guard.py --all           check every file git tracks (index)
+       python tools/public_guard.py --base REF      check every file changed in REF...HEAD (checkout convenience)
+       python tools/public_guard.py --range BASE HEAD check each file's content in every commit BASE..HEAD
+       python tools/public_guard.py --range-all HEAD check every commit reachable from HEAD (new remote ref)
+       python tools/public_guard.py --text FILE|-   scan one text (issue, commit message, report) for secrets and local paths
+       python tools/public_guard.py --list          print the keep-out list
+
+Why: this repo holds an import with game-derived material (see KEEP_OUT) that must never reach a public repo. The repo
+is private and stays private until the owner decides otherwise; this guard makes sure nothing on the list is committed
+by accident, so a later public split starts from a clean history. Hard rules: no game files, saves, extracted art, sound
+or tables, or values copied from them; no decompiled or disassembled code; published text carries ids and addresses only.
+
+A file is a problem when:
+  * its path is on the keep-out list (KEEP_OUT) or looks generated from the game (`*_gold*`, `golden.txt`, `*.gold`);
+  * its name looks like game data (extension in BAD_EXT) or a numbered save (a name ending in a dot and two or three digits);
+  * it is larger than 1 MB;
+  * it has 8 or more lines that look like a disassembly listing, or 40 or more lines that look like a numeric table dump;
+  * its text holds a secret, or a local-machine path (a drive-letter path under a Users folder).
+The patterns are blunt on purpose. If a legitimate file trips one, add the exception to ALLOW with a reason, in the same
+commit. Needs no game and no network. Exit code 1 when anything is flagged.
+"""
+import fnmatch, pathlib, re, subprocess, sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+# Paths (repo-relative, forward slashes) that never go public. A trailing "/" is a folder; anything else is an fnmatch pattern.
+KEEP_OUT = [
+    're/',
+    'crates/sim/tests/',
+    'crates/editor/tests/play_original/',
+    'crates/game/tests/street_cut/',
+    'crates/game/tests/reload_train/',
+    'crates/game/tests/team_name/',
+    'crates/game/tests/street_sort/',
+    'crates/game/tests/plan_marks/',
+    'crates/sim/src/tick/*_gold.rs',
+    'crates/sim/src/news_gold.txt',
+    'crates/sim/src/log_place_gold.txt',
+    'crates/sim/src/birds_gold.txt',
+    'crates/sim/src/territory_gold.txt',
+    'crates/sim/src/path_maps/golden.txt',
+    'crates/sim/src/tick/walk_maps/golden.txt',
+    'tools/ghidra_scripts/',
+    'tools/smk_oracle/',
+    'tools/audio_cases/',
+    'CLAUDE.md',
+    'docs/PROMPT.md',
+    'docs/HANDOFF.md',
+    'docs/PROGRESS.md',
+    'docs/CONTINUE.md',
+]
+# Name patterns that mean "made from the game" wherever they sit (matched against the whole path and the file name).
+GENERATED = ['*_gold*', '*/golden.txt', 'golden.txt', '*.gold']
+BAD_EXT = {'.exe', '.dll', '.spr', '.tyl', '.xtx', '.xtable', '.dat', '.raw', '.wav', '.mp3', '.bmp', '.png', '.jpg',
+           '.gif', '.ico', '.smk', '.ogg', '.mid', '.pkl', '.bin', '.gob', '.gpr', '.pdb', '.lib', '.obj'}
+SAVE_NUMBER = re.compile(r'\.\d{2,3}$')
+MAX_BYTES = 1_000_000
+DISASM = re.compile(r'^\s*(?:0x)?[0-9a-f]{6,8}[: ]+(?:[0-9a-f]{2} ){3,}[0-9a-f]{2}\s+[a-z]{2,6}\b', re.I)
+DISASM_LINES = 8
+TABLE_LINE = re.compile(r'^\s*(?:-?\d+\s*[,;\t]\s*){15,}-?\d+\s*[,;]?\s*$')
+TABLE_LINES = 40
+SECRET = re.compile(r'\b(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[bap]-[A-Za-z0-9-]{10,})\b'
+                    r'|(?i:\b(?:api[_ -]?key|secret|token|password)\b["\']?\s*[:=]\s*["\']?[A-Za-z0-9_\-]{16,})')
+LOCAL_PATH = re.compile(r'\b[A-Za-z]:[\\/]+Users[\\/]+(?!(?:user|<[^>]*>|%[^%]*%|\*|name)(?![\w-]))[^\\/\s"\']+', re.I)  # generic placeholders pass
+# Public-export identifier rules. Split sensitive terms so the guard does not publish their spellings itself.
+# The video-filename exception is deliberate: only that required media resource name is exempt.
+PRIVATE_IDENTIFIERS = [
+    re.compile(r'\bGang' + 'sters' + r'\s*[:–—-]\s*Organized' + r' Crime\b', re.I),
+    re.compile(r'\bGang' + r'sters Map Editor\b', re.I),
+    re.compile(r'\b(?:window(?: title)?|caption|application title)\s*(?:is|[:=])?\s*[\"“]?Gang' + r'sters\b', re.I),
+    re.compile(r'\bHot' + r'house(?: Creations)?\b', re.I),
+    re.compile(r'\bEi' + r'dos\b', re.I),
+    re.compile(r'\bG' + 'O' + r'G(?: Galaxy)?\b', re.I),
+    re.compile(r'\bSte' + r'am\b', re.I),
+    re.compile(r'\bgang' + r'sters\.exe\b', re.I),
+    re.compile(r'\bGames[\\/]+Gang' + r'sters\b', re.I),
+]
+IDENTIFIER_ALLOW = {}  # path -> reason; required to stay empty
+# path -> reason; add an exception only with a reason
+ALLOW = {}
+# Files whose own text legitimately contains the patterns above (this script).
+SELF = {'tools/public_guard.py'}
+
+
+def git(*args, binary=False):
+    r = subprocess.run(['git', *args], cwd=ROOT, capture_output=True)
+    if r.returncode != 0:
+        return b'' if binary else ''
+    return r.stdout if binary else r.stdout.decode('utf-8', 'replace')
+
+
+def keep_out(rel):
+    """The reason `rel` may never go public, or None."""
+    low = rel.lower()
+    for pat in KEEP_OUT:
+        if pat.endswith('/'):
+            if low.startswith(pat.lower()):
+                return 'on the keep-out list (%s)' % pat
+        elif fnmatch.fnmatchcase(low, pat.lower()):
+            return 'on the keep-out list (%s)' % pat
+    name = low.rsplit('/', 1)[-1]
+    for pat in GENERATED:
+        if fnmatch.fnmatchcase(low, pat) or fnmatch.fnmatchcase(name, pat):
+            return 'looks generated from the game (%s)' % pat
+    return None
+
+
+def scan_text(text):
+    """Problems inside a text: secrets and local-machine paths."""
+    out = []
+    if SECRET.search(text):
+        out.append('holds a secret-looking value')
+    if LOCAL_PATH.search(text):
+        out.append('holds a local-machine path')
+    return out
+
+
+def public_export_scope(rel):
+    """Whether the path can enter make_public_tree's output (identifier checks use this exact scope)."""
+    low = rel.lower()
+    if keep_out(rel) or low.startswith('docs/release/') or rel == 'README-SOURCE.txt':
+        return False
+    if low.startswith('docs/'):
+        allowlist = ROOT / 'docs/release/public-docs.txt'
+        try:
+            listed = {line.strip().replace('\\', '/') for line in allowlist.read_text(encoding='utf-8').splitlines()
+                      if line.strip() and not line.lstrip().startswith('#')}
+        except OSError:
+            return False
+        return rel in listed
+    if pathlib.PurePosixPath(low).suffix in BAD_EXT or SAVE_NUMBER.search(low):
+        return False
+    return True
+
+
+def check_file(rel, data):
+    """Problems with one file, `data` being its bytes (None when unreadable)."""
+    if rel in ALLOW:
+        return []
+    problems = []
+    why = keep_out(rel)
+    if why:
+        problems.append(why)
+    low = rel.lower()
+    if pathlib.PurePosixPath(low).suffix in BAD_EXT:
+        problems.append('game-data or binary file type')
+    if SAVE_NUMBER.search(low):
+        problems.append('looks like a numbered game save')
+    if data is None:
+        return problems
+    if len(data) > MAX_BYTES:
+        problems.append('%.1f MB is over the 1 MB limit' % (len(data) / 1e6))
+    elif data and b'\0' not in data:
+        try:
+            text = data.decode('utf-8')
+        except UnicodeDecodeError:
+            text = ''
+        if rel not in IDENTIFIER_ALLOW and public_export_scope(rel):
+            if any(pattern.search(text) for pattern in PRIVATE_IDENTIFIERS):
+                problems.append('contains a restricted title, publisher, store, executable, or install-folder name')
+        if rel not in SELF:
+            lines = text.splitlines()
+            if sum(1 for l in lines if DISASM.match(l)) >= DISASM_LINES:
+                problems.append('looks like a disassembly listing')
+            if sum(1 for l in lines if TABLE_LINE.match(l)) >= TABLE_LINES:
+                problems.append('looks like a numeric table dump')
+            problems.extend(scan_text(text))
+    return problems
+
+
+def pushed_versions(base, head):
+    """Yield each changed file's content at every commit in the push range."""
+    revs = git('rev-list', head, *([] if base is None else ['^' + base])).splitlines()
+    for rev in revs:
+        paths = git('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-m', rev).splitlines()
+        for rel in set(paths):
+            data = git('show', rev + ':' + rel, binary=True)
+            if data:
+                yield rel, data, rev
+
+
+def candidates(mode, base):
+    """[(path, source rev)]: `:` is the index, `HEAD` the committed tree."""
+    if mode == 'base':
+        out = git('diff', '--name-only', '--diff-filter=AMR', base + '...HEAD')
+        return [(p, 'HEAD') for p in out.splitlines() if p]
+    if mode == 'all':
+        return [(p, ':') for p in git('ls-files').splitlines() if p]
+    out = git('diff', '--cached', '--name-only', '--diff-filter=AMR')
+    return [(p, ':') for p in out.splitlines() if p]
+
+
+def main(argv):
+    if '--range' in argv or '--range-all' in argv:
+        all_range = '--range-all' in argv
+        flag = '--range-all' if all_range else '--range'
+        if all_range:
+            head, base = argv[argv.index(flag) + 1], None
+        else:
+            base, head = argv[argv.index(flag) + 1:argv.index(flag) + 3]
+        bad = checked = 0
+        for rel, data, rev in pushed_versions(base, head):
+            checked += 1
+            for problem in check_file(rel, data):
+                print('public guard: %s at %s: %s' % (rel, rev[:12], problem))
+                bad += 1
+        if bad:
+            print('public guard failed: %d problem(s) in %d commit-file version(s) checked (push range)' % (bad, checked))
+            return 1
+        print('public guard OK (%d commit-file version(s) checked, push range)' % checked)
+        return 0
+    if '--list' in argv:
+        print('\n'.join(KEEP_OUT + GENERATED))
+        return 0
+    if '--text' in argv:
+        src = argv[argv.index('--text') + 1]
+        text = sys.stdin.read() if src == '-' else pathlib.Path(src).read_text(encoding='utf-8', errors='replace')
+        probs = scan_text(text)
+        for p in probs:
+            print('public guard: text %s' % p)
+        print('public guard %s' % ('failed' if probs else 'OK'))
+        return 1 if probs else 0
+    base = argv[argv.index('--base') + 1] if '--base' in argv else None
+    mode = 'base' if base else 'all' if '--all' in argv else 'staged'
+    bad = 0
+    files = candidates(mode, base)
+    for rel, rev in files:
+        data = git('show', ('HEAD:' if rev == 'HEAD' else ':') + rel, binary=True)
+        for m in check_file(rel, data if data else None):
+            print('public guard: %s: %s' % (rel, m))
+            bad += 1
+    if bad:
+        print('public guard failed: %d problem(s) in %d file(s) checked (%s). Game-derived material, saves, disassembly and '
+              'local paths must never be committed or pushed.' % (bad, len(files), mode))
+        return 1
+    print('public guard OK (%d file(s) checked, %s)' % (len(files), mode))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
