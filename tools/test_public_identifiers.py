@@ -13,7 +13,8 @@ import public_guard
 
 class PublicIdentifierTests(unittest.TestCase):
     def test_restricted_name_is_found_in_public_scope(self):
-        text = ('Gang' + 'sters: Organ' + 'ized Crime').encode('utf-8')
+        title = 'Gang' + 'sters: ' + 'Organ' + 'ized ' + 'Cr' + 'ime'
+        text = title.encode('utf-8')
         problems = public_guard.check_file('README.md', text)
         self.assertTrue(any('restricted title' in problem for problem in problems))
 
@@ -30,7 +31,8 @@ class PublicIdentifierTests(unittest.TestCase):
         self.assertTrue(any('restricted' in problem for problem in public_guard.check_file('crates/game/src/video.rs', text)))
 
     def test_non_exported_docs_are_out_of_identifier_scope(self):
-        text = ('Gang' + 'sters: Organ' + 'ized Crime').encode('utf-8')
+        title = 'Gang' + 'sters: ' + 'Organ' + 'ized ' + 'Cr' + 'ime'
+        text = title.encode('utf-8')
         self.assertEqual(public_guard.check_file('docs/private-not-exported.md', text), [])
 
     def test_identifier_allowlists_stay_empty(self):

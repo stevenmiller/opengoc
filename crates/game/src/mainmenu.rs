@@ -2587,12 +2587,12 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool) -> Launch {
             d.mixer().master = crate::prefs::get().sfx_gain();
         }
     };
-    // run 35 J: program states 3 / 4 play the intro video (the original first shows a publisher logo video, which OpenGOC leaves out), ended by
-    // Esc or the left button (0x6B83B0; a button still held skips the second too), then the Main Menu (state 5 -> 6)
+    // run 35 J: program states 3 / 4 play the discovered intro video; the initial logo clip is omitted.
+    // Esc or the left button (0x6B83B0; also when held) skips it before the Main Menu (state 5 -> 6).
     if menu.intro {
         open_out(&mut out);
-        for path in ["Video/Cut/Intro.smk"] {
-            if let Some(v) = crate::video::Video::open(&menu.g, path) {
+        for path in crate::video::Video::opening_paths(&menu.g) {
+            if let Some(v) = crate::video::Video::open(&menu.g, &path) {
                 if crate::video::play(&win, &mut frame, v, out.as_ref().and_then(|d| d.as_ref()), true) == crate::video::End::Closed {
                     return Launch::Quit;
                 }

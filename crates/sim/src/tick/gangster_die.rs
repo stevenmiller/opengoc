@@ -409,7 +409,8 @@ pub fn report_object(o: &RouteHead) -> ReportObject {
 /// `tick::order_report`; the others: stub).
 pub fn report_result(w: &mut World, r: &mut PeopleRun, o: &RouteHead, result: u32, p: &Person) {
     // run 30 L: the entry's order serial goes to the tick's counter (see [`report_serial_to_tick`])
-    report_serial_to_tick(w, r.next_order_id, |w| report_result_items(w, r.stubs, o, result, p, &[]));
+    let mut items = Vec::new();
+    report_serial_to_tick(w, r.next_order_id, |w| report_result_items(w, r.stubs, o, result, p, &mut items));
 }
 
 /// Run 30 L: runs `f` (which may make last-week report entries, each taking one order serial from
@@ -423,9 +424,9 @@ pub fn report_serial_to_tick<R>(w: &mut World, next: &mut i16, f: impl FnOnce(&m
     out
 }
 
-/// [`report_result`] with the list argument (`tick::order_report`): a new entry takes the items; a repeated
-/// order's entry (same grid widths) gets the items whose id (`+0`) it does not hold yet, appended.
-pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHead, result: u32, p: &Person, list: &[[u8; 8]]) {
+/// [`report_result`] with the list argument (`tick::order_report`): a new entry copies the scan items; for a repeated
+/// order with matching grid widths, already-reported ids are removed from the scan list while new ids are appended.
+pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHead, result: u32, p: &Person, list: &mut Vec<[u8; 8]>) {
     if people::order_flags(o) & 0x20 == 0 {
         return;
     }
@@ -436,7 +437,9 @@ pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHe
         w.order_serial = w.order_serial.wrapping_add(1);
         let id = o.f_04 as u16;
         let found = w.game.report.entries.iter_mut().find(|e| {
-            (e.kind == 0 || e.kind == 7) && matches!(&e.data, EntryData::WithList { object, .. } if object.w_0 == id)
+            (e.kind == 0 || e.kind == 7)
+                && matches!(&e.data, EntryData::WithList { object, .. }
+                    if object.w_0 == id && object.bitmaps[0].firsts != 0 && object.bitmaps[0].firsts == o.grid_28.w)
         });
         match found {
             Some(e) => {
@@ -451,11 +454,7 @@ pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHe
                                 *v4 = if result == 1 { 0 } else { result };
                             }
                         }
-                        for it in list {
-                            if !items.iter().any(|x| x[..4] == it[..4]) {
-                                items.push(*it);
-                            }
-                        }
+                        merge_report_items(items, list);
                         // `BitGrid_or` 0x4122E0 of the first grids (over the report grid's byte count); the
                         // second grids only when width and height (0x412630) match; then `+0xD` += the order's
                         grid_or(&mut object.bitmaps[0].bytes, &o.grid_28.data);
@@ -497,6 +496,26 @@ pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHe
         super::order_report::gang_part_tile_target(w, o, result, p, target);
     }
     let _ = stubs;
+}
+
+/// The original `0x437DC0` merge removes scan-list nodes whose game id (`+0`) is already in the report record.
+fn merge_report_items(recorded: &mut Vec<[u8; 8]>, scan: &mut Vec<[u8; 8]>) {
+    let recorded_ids: Vec<[u8; 4]> = recorded.iter().map(|item| item[..4].try_into().unwrap()).collect();
+    let mut additions = Vec::new();
+    scan.retain(|item| {
+        let id: [u8; 4] = item[..4].try_into().unwrap();
+        if recorded_ids.contains(&id) {
+            false
+        } else {
+            additions.push(*item);
+            true
+        }
+    });
+    for item in additions {
+        if !recorded.iter().any(|old| old[..4] == item[..4]) {
+            recorded.push(item);
+        }
+    }
 }
 
 /// The target `+0x1C` of order `o` of person `p`: his current order's (link `route.+0x1C`) or a queued one's
@@ -541,5 +560,23 @@ mod tests {
         assert_eq!(successor(&[1, 2, 4]), Succession::None);
         assert_eq!(successor(&[2, 0, 0]), Succession::Member(1));
         assert_eq!(successor(&[0]), Succession::Member(0));
+    }
+
+    #[test]
+    fn repeated_report_removes_already_reported_scan_tile() {
+        let item = |id: u32| {
+            let mut bytes = [0; 8];
+            bytes[..4].copy_from_slice(&id.to_le_bytes());
+            bytes
+        };
+        let duplicate = item(0x71d);
+        let new_tile = item(0x720);
+        let mut recorded = vec![duplicate];
+        let mut scan = vec![duplicate, new_tile];
+
+        merge_report_items(&mut recorded, &mut scan);
+
+        assert_eq!(scan, vec![new_tile], "the previously reported tile is not passed to 0x6DE6D0");
+        assert_eq!(recorded, vec![duplicate, new_tile], "newly found tiles are still merged into the report");
     }
 }

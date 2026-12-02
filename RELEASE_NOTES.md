@@ -1,4 +1,9 @@
-# OpenGOC — first release
+# OpenGOC 0.2.1
+
+## What's new in 0.2.1
+
+- The launcher's two file pickers are now labelled clearly: **Your game (original)** is the executable from your own install, and **OpenGOC game.exe** is the mods-enabled build that sits next to the launcher.
+- Closer match to the original in long games: the city-tile state after weekly processing, a gang-report edge case, and a few smaller simulation fixes.
 
 OpenGOC is an independent reimplementation of the original game. It reads game data from a copy you own; those files are not included. Windows and a writable folder for OpenGOC are required.
 
@@ -6,7 +11,7 @@ OpenGOC is an independent reimplementation of the original game. It reads game d
 
 1. Install the original game from a source you own.
 2. Run `launcher.exe` if included, or run `game.exe` directly.
-3. In the launcher, select the executable file from your install. The install folder is passed separately as the game-data directory; choose the OpenGOC game program file if it was not found automatically.
+3. In the launcher, set **Your game (original)** to the executable file from your own install. Set **OpenGOC game.exe** to the game.exe next to the launcher if it was not found automatically.
 4. Choose **Play vanilla**, then start a new city or scenario, play a tutorial, or load a save.
 
 ## What works

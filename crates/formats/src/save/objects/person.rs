@@ -76,8 +76,9 @@ record! {
         f_3f: super::Coord,
         /// Bytes split into the bit fields `+0x24` / `+0x28`: 13 in saved games, 12 in scenarios.
         bits_24: ActorBits,
-        /// `+0x4C` the code of the last message posted to this actor (slot `+0x60` → 0x5A40C0: `+0x48` = sender,
-        /// `+0x4C` = code; `sim::tick::squad_enter::post_message`); 0 when the sender link is dropped.
+        /// `+0x4C` the code of the last message posted to this actor (slot `+0x60` → 0x5A40C0 writes the sender
+        /// `+0x48` and this code; `sim::tick::squad_enter::post_message`). Delivery clears only `+0x48`; the weekly
+        /// `Actor_week_fix_refs` 0x5A41B0 clears this byte when its pending sender is not alive.
         f_4c: u8,
         /// Bits 27–29 of `+0x24`.
         bits_24b: u8,

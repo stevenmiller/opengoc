@@ -288,24 +288,30 @@ pub fn raid_money(w: &mut World, me: ObjId) {
     move_money(w, me, 1);
 }
 
-fn report(w: &mut World, stubs: &mut Stubs, o: &RouteHead, result: u32, p: &Person, s: Option<&Scan>) {
-    let items = s.map(|s| s.items(w)).unwrap_or_default();
-    report_result_items(w, stubs, o, result, p, &items);
+fn report(w: &mut World, stubs: &mut Stubs, o: &RouteHead, result: u32, p: &Person, s: Option<&mut Scan>) {
+    let mut items = s.as_deref().map(|s| s.items(w)).unwrap_or_default();
+    report_result_items(w, stubs, o, result, p, &mut items);
+    if let Some(s) = s {
+        s.list.retain(|&id| {
+            let game_id = w.obj(id).data.game_id().unwrap_or(0).to_le_bytes();
+            items.iter().any(|item| item[..4] == game_id)
+        });
+    }
 }
 
 /// Collect (vt `+0x164`: 0x4CDDA0 / 0x49B0F0).
 fn report_collect(w: &mut World, stubs: &mut Stubs, o: &RouteHead, p: &Person) {
     move_money(w, p.id, 0);
-    let s = scan_block_grid(w, p.id, &o.grid_28, stubs);
-    report(w, stubs, o, s.result(), p, Some(&s));
+    let mut s = scan_block_grid(w, p.id, &o.grid_28, stubs);
+    report(w, stubs, o, s.result(), p, Some(&mut s));
 }
 
 /// Extort (vt `+0x168`: 0x4D1000 / 0x49AE90).
 fn report_extort(w: &mut World, stubs: &mut Stubs, o: &RouteHead, p: &Person) {
     move_money(w, p.id, 0);
     let gang = link_obj(w, p.id, "+0x74");
-    let s = scan_tile_grid(w, p.id, gang, &o.grid_28, stubs);
-    report(w, stubs, o, s.result(), p, Some(&s));
+    let mut s = scan_tile_grid(w, p.id, gang, &o.grid_28, stubs);
+    report(w, stubs, o, s.result(), p, Some(&mut s));
     if order_flags(o) & 0x20 != 0 {
         gang_part_extort(w, p, &s.list);
     }
@@ -832,8 +838,8 @@ fn current_order(w: &mut World, stubs: &mut Stubs, p: &Person, o: &mut RouteHead
             return;
         }
         0x13 if !target => {
-            let s = scan_0x13(w, &o.grid_28, stubs);
-            report(w, stubs, o, s.result(), p, Some(&s));
+            let mut s = scan_0x13(w, &o.grid_28, stubs);
+            report(w, stubs, o, s.result(), p, Some(&mut s));
             return;
         }
         // with a target 0x4D2060 does nothing
@@ -987,8 +993,8 @@ fn plan_report(w: &mut World, stubs: &mut Stubs, lp: &Person, plan: &Plan, targe
                     // 0x4D2060 does nothing with a target
                     u32::from(sub == 0x10)
                 } else {
-                    let s = scan_0x13(w, &o.grid_28, stubs);
-                    report(w, stubs, o, s.result(), lp, Some(&s));
+                    let mut s = scan_0x13(w, &o.grid_28, stubs);
+                    report(w, stubs, o, s.result(), lp, Some(&mut s));
                     return;
                 }
             }

@@ -783,10 +783,10 @@ impl App {
             // `CBS_DROPDOWN`: the list of the offered sizes plus a typed custom one, validated on the way out
             c.view_combo = control(hwnd, "COMBOBOX", "", CBS_DROPDOWN | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP, 0, ID_VIEW_COMBO);
             c.ui_scale_combo = control(hwnd, "COMBOBOX", "", CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP, 0, ID_UI_SCALE_COMBO);
-            c.dir_label = control(hwnd, "STATIC", "Game executable:", SS_LEFT, 0, ID_DIR_LABEL);
+            c.dir_label = control(hwnd, "STATIC", "Your game (original):", SS_LEFT, 0, ID_DIR_LABEL);
             c.dir_edit = control(hwnd, "EDIT", "", es, WS_EX_CLIENTEDGE, ID_GAME_EXE);
             c.dir_browse = control(hwnd, "BUTTON", "Browse...", WS_TABSTOP, 0, ID_BROWSE_DIR);
-            c.prog_label = control(hwnd, "STATIC", "Game program:", SS_LEFT, 0, ID_PROG_LABEL);
+            c.prog_label = control(hwnd, "STATIC", "OpenGOC game.exe:", SS_LEFT, 0, ID_PROG_LABEL);
             c.prog_edit = control(hwnd, "EDIT", "", es, WS_EX_CLIENTEDGE, ID_GAME_PROG);
             c.prog_browse = control(hwnd, "BUTTON", "Browse...", WS_TABSTOP, 0, ID_BROWSE_PROG);
             c.status = control(hwnd, "STATIC", "", SS_LEFT, 0, ID_STATUS);
@@ -1983,7 +1983,7 @@ pub fn self_test(png: Option<&Path>) -> Result<Vec<String>, String> {
 
 unsafe fn pick_game_executable(owner: HWND) -> Option<String> {
     let filter: Vec<u16> = "Executable files (*.exe)\0*.exe\0All files (*.*)\0*.*\0\0".encode_utf16().collect();
-    let title = wide("Select the game executable");
+    let title = wide("Select your original game executable");
     let mut file = vec![0u16; 32_768];
     let mut ofn: OFNW = std::mem::zeroed();
     ofn.l_struct_size = std::mem::size_of::<OFNW>() as u32;
@@ -2031,7 +2031,7 @@ unsafe fn pick_program(owner: HWND) -> Option<String> {
     let filter: Vec<u16> = "Game program (game.exe)\0game.exe\0Programs (*.exe)\0*.exe\0All files (*.*)\0*.*\0\0"
         .encode_utf16()
         .collect();
-    let title = wide("Select the game program");
+    let title = wide("Select OpenGOC game.exe (the mods-enabled build)");
     let mut file = vec![0u16; 1024];
     let mut ofn: OFNW = std::mem::zeroed();
     ofn.l_struct_size = std::mem::size_of::<OFNW>() as u32;

@@ -824,7 +824,8 @@ fn report_list(w: &mut World, person: ObjId, heads: Vec<Head>, pick: impl Fn(&He
     for h in heads {
         let Some(r) = pick(&h) else { continue };
         let Some(p) = crate::tick::people::Person::load(w, person) else { return };
-        crate::tick::gangster_die::report_result_items(w, &mut stubs, &h, r, &p, &[]);
+        let mut items = Vec::new();
+        crate::tick::gangster_die::report_result_items(w, &mut stubs, &h, r, &p, &mut items);
         out.reports += 1;
     }
 }

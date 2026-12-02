@@ -143,19 +143,19 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
     };
     let status = Rect { x: m, y: play.y - gap - s(20), w: w - 2 * m, h: s(20) };
 
-    let prog_label = Rect { x: m, y: status.y - gap - row, w: s(92), h: row };
+    let prog_label = Rect { x: m, y: status.y - gap - row, w: s(150), h: row };
     let prog_edit = Rect { x: prog_label.right() + gap, y: prog_label.y, w: 0, h: row };
     let prog_browse = Rect { x: w - m - s(90), y: prog_label.y, w: s(90), h: btn };
     let prog_edit = Rect { w: (prog_browse.x - gap - prog_edit.x).max(s(120)), ..prog_edit };
 
-    let dir_label = Rect { x: m, y: prog_label.y - gap - row, w: s(92), h: row };
+    let dir_label = Rect { x: m, y: prog_label.y - gap - row, w: s(150), h: row };
     let dir_edit = Rect { x: dir_label.right() + gap, y: dir_label.y, w: 0, h: row };
     let dir_browse = Rect { x: w - m - s(90), y: dir_label.y, w: s(90), h: btn };
     let dir_edit = Rect { w: (dir_browse.x - gap - dir_edit.x).max(s(120)), ..dir_edit };
 
     // The view-size choice, directly under the game folder it belongs with (label + combo; a custom size is
     // typed into the combo's edit field and validated by `settings::valid_view_size`).
-    let view_label = Rect { x: m, y: dir_label.y - gap - row, w: s(92), h: row };
+    let view_label = Rect { x: m, y: dir_label.y - gap - row, w: s(150), h: row };
     let view_combo = Rect { x: view_label.right() + gap, y: view_label.y, w: s(170), h: row };
     let ui_scale_combo = Rect { x: view_combo.right() + gap, y: view_combo.y, w: s(70), h: row };
 

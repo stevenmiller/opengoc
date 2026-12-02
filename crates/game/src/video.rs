@@ -24,6 +24,8 @@
 use crate::gfx::Frame;
 use formats::smk::{Decoder, Smk};
 use platform::win32::{Event, Window};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How a played video ended.
@@ -45,6 +47,12 @@ pub struct Video {
 }
 
 impl Video {
+    /// Discover the intro clip as the longest SMK in the installed cut-scene directory, without baking its
+    /// installed filename into the program.
+    pub fn opening_paths(g: &formats::GameDir) -> Vec<String> {
+        opening_paths_in(&g.root.join("Video/Cut"))
+    }
+
     /// Opens `path` (game-relative, `\` or `/`); `None` without the file, for a bad one or one larger than
     /// 1024×768 (0x6B81A0).
     pub fn open(g: &formats::GameDir, path: &str) -> Option<Video> {
@@ -97,6 +105,29 @@ impl Video {
             }
         }
     }
+}
+
+#[derive(Debug)]
+struct OpeningClip {
+    path: PathBuf,
+    frames: u32,
+}
+
+fn opening_paths_in(cut_dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(cut_dir) else { return Vec::new() };
+    let mut files: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("smk"))).collect();
+    files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default());
+
+    let intro = files.into_iter().filter_map(|path| {
+        let mut file = std::fs::File::open(&path).ok()?;
+        let mut header = [0; 16];
+        file.read_exact(&mut header).ok()?;
+        if &header[..4] != b"SMK2" { return None; }
+        let frames = u32::from_le_bytes(header[12..16].try_into().unwrap());
+        (frames != 0).then_some(OpeningClip { path, frames })
+    }).max_by_key(|c| c.frames);
+    intro.map(|c| vec![format!("Video/Cut/{}", c.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())]).unwrap_or_default()
 }
 
 /// One `Palette_fade_out` step on an RGB frame: every component down by `step` (not below 0); false when all were
@@ -324,6 +355,35 @@ mod tests {
     fn game() -> Option<formats::GameDir> {
         let g = formats::GameDir::locate(&[]).ok()?;
         g.path("Video").exists().then_some(g)
+    }
+
+    #[test]
+    fn opening_videos_are_discovered_by_media_properties() {
+        let root = std::env::temp_dir().join(format!("opengoc-opening-videos-{}", std::process::id()));
+        let cut = root.join("Video/Cut");
+        std::fs::create_dir_all(&cut).unwrap();
+        let write_header = |name: &str, width: u32, height: u32, frames: u32| {
+            let mut h = [0; 16];
+            h[..4].copy_from_slice(b"SMK2");
+            h[4..8].copy_from_slice(&width.to_le_bytes());
+            h[8..12].copy_from_slice(&height.to_le_bytes());
+            h[12..16].copy_from_slice(&frames.to_le_bytes());
+            std::fs::write(cut.join(name), h).unwrap();
+        };
+        write_header("wide.smk", 640, 480, 10);
+        write_header("short.smk", 320, 240, 20);
+        write_header("long.smk", 320, 240, 200);
+        assert_eq!(opening_paths_in(&cut), ["Video/Cut/long.smk"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn installed_intro_clip_is_discovered_by_duration() {
+        let Some(g) = game() else { return };
+        let paths = Video::opening_paths(&g);
+        assert_eq!(paths.len(), 1);
+        let intro = Video::open(&g, &paths[0]).expect("discovered intro clip");
+        assert!(intro.frames() > 0);
     }
 
     #[test]
