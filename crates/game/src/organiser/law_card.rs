@@ -41,7 +41,7 @@
 //!   `+0x3910` = 0x602FE0(total) (the lawyer's `+0x120`), and Go straight (type 0x27) ends the game: palette fade
 //!   0x5D0030(5) (not ported, as the quit box's), game `+0x16D0` = 4, 0x667D10 = `HallOfFame_add` 0x667DA0 for every
 //!   human gang (`GangIsAi` 0x46C4B0 == 0) = [`crate::hof::week_end`] with code 4; program state 10 sees `+0x16D0`
-//!   and goes to state 11 (0x72xxxx main loop; here `s.game_over`, main.rs → `gameover::restart`); any other type closes the placement part (map marks off, 0x50B660) and shows the card in viewing mode on
+//!   and goes to state 11 (0x72xxxx main loop; here `s.game_over`, main.rs → the front-end switch); any other type closes the placement part (map marks off, 0x50B660) and shows the card in viewing mode on
 //!   the new job (0x5B3440(handle, 0)).
 //! - **Viewing mode** (0x5B3440 with `+0x3170` = 3 / page 8): the lawyer's job list `+0xF0` (count `+0xFC`; none
 //!   closes the card), the index `+0x2E3C` = the job with the given handle (else clamped to the count), the card on

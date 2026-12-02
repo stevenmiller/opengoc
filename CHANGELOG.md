@@ -1,4 +1,18 @@
-# OpenGOC first release
+# Changelog
+
+## 0.2.2
+
+- Split the launcher in two: **OpenGOC.exe** (plain play) and **OpenGOC Mods.exe** (profiles and mods), sharing one settings file.
+- Quitting to the main menu keeps one window instead of recreating it; the game no longer relaunches itself when leaving a game.
+- The game programs run as Windows GUI programs, so no console window appears.
+- Several weekly-processing fixes toward the original's results.
+
+- Added launcher view-size choices: 1280×720, 1280×800, 1366×768, 1440×900, 1600×900, 1680×1050, 1920×1080, 1920×1200, 2560×1080, 2560×1440, 3440×1440, and 3840×2160; custom WxH values are also allowed.
+- Clarified launcher labels, including **View size**, **UI scale**, **Play vanilla (no mods)**, **Play (with these mods)**, and **Use original behavior**.
+
+## 0.2.1
+
+### First release
 
 This is the first player-facing release. For setup instructions, supported features, known issues, save locations and reporting guidance, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 

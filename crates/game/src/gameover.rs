@@ -9,11 +9,8 @@
 //! first. State 6 runs `MainMenu_init` 0x634B20 with `+0x16D1` as its page: 2 the Hall of Fame, 3 Top Gangsters,
 //! 6 the tutorial list, others the Main Menu.
 //!
-//! Here the game process starts itself again with `--game-over <code> --menu-page <page> [--hof-rank <k>]` (the
-//! front end then shows the ending screen in place of the video and opens that page) and exits; the original
-//! frees the game in place.
-
-use std::process::Command;
+//! Graphical play returns to the front end in the same process and window. `main.rs` keeps the game window for
+//! direct and scripted launches too, then switches it to the menu frame when the game is left.
 
 /// What `Week_end` left for state 11: the ending code (`+0x16D0`) and the front end's first page (`+0x16D1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +87,7 @@ pub fn week_end(w: &mut sim::world::World, ending: Option<u8>) -> Option<GameOve
     Some(GameOver { code, page, rank })
 }
 
-/// The command line of the restarted process: the arguments without the ones that pick a game.
+/// Arguments for the returned front end, with the previous game's selection removed.
 pub fn restart_args(args: &[String], over: Option<GameOver>) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 1;
@@ -112,7 +109,7 @@ pub fn restart_args(args: &[String], over: Option<GameOver>) -> Vec<String> {
         out.push(a.clone());
         i += 1;
     }
-    // the opening videos (states 3 / 4) play once: not again in the restarted front end (run 35 J)
+    // the opening videos (states 3 / 4) play once: not again when the front end resumes (run 35 J)
     out.push("--no-intro".to_string());
     if let Some(o) = over {
         out.extend(["--game-over".to_string(), o.code.to_string(), "--menu-page".to_string(), o.page.to_string()]);
@@ -121,17 +118,6 @@ pub fn restart_args(args: &[String], over: Option<GameOver>) -> Vec<String> {
         }
     }
     out
-}
-
-/// State 11: back to the front end (a game over with its ending, or `None` for Quit Game). Does not return.
-pub fn restart(over: Option<GameOver>) -> ! {
-    let args: Vec<String> = std::env::args().collect();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Err(e) = Command::new(exe).args(restart_args(&args, over)).spawn() {
-            eprintln!("game over: cannot start the front end again: {e}");
-        }
-    }
-    std::process::exit(0)
 }
 
 #[cfg(test)]

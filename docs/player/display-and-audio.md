@@ -14,11 +14,10 @@ This guide explains the display controls, resolution choices, optional view-chan
 
 ## View size and UI scale
 
-The launcher may offer **View size** and **UI scale** for a wide-view layout:
+The launcher offers **View size** and **UI scale** for a wide-view layout. Its view-size choices are **Native**, 1280×720, 1280×800, 1366×768, 1440×900, 1600×900, 1680×1050, 1920×1080, 1920×1200, 2560×1080, 2560×1440, 3440×1440, and 3840×2160. You can also enter a custom **WxH** value. The 800×600 and 1024×768 frames are native modes, not `--view-size` values.
 
-- **Native** uses the game's normal frame. Larger choices such as 1280×720, 1920×1080, and 2560×1440 show more of the street at its normal zoom.
+- **Native** uses the normal frame. Larger choices show more of the street at its normal zoom.
 - **1×** keeps controls at their original size. **2×** enlarges the interface, making controls easier to read and using more screen space for them.
-- Some builds also expose additional resolution and UI-size choices in the in-game settings page.
 - Some screens, such as the organiser, stay at their original size and are centered in a larger frame; the front-end menus keep their own original-sized window rather than filling the larger view.
 
 A larger frame uses more memory and drawing time. If performance is poor, choose a smaller view size or Native.

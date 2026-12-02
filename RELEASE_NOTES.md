@@ -1,18 +1,21 @@
-# OpenGOC 0.2.1
+# OpenGOC 0.2.2
 
-## What's new in 0.2.1
+## What's new in 0.2.2
 
-- The launcher's two file pickers are now labelled clearly: **Your game (original)** is the executable from your own install, and **OpenGOC game.exe** is the mods-enabled build that sits next to the launcher.
-- Closer match to the original in long games: the city-tile state after weekly processing, a gang-report edge case, and a few smaller simulation fixes.
+- Two launchers: **OpenGOC.exe** is the simple one (pick your game's executable, then Play); **OpenGOC Mods.exe** has the profiles and mod settings.
+- More view sizes in the launcher, from 1280x720 up to 3840x2160 (any other size can be typed in).
+- Quitting to the main menu now keeps the same window instead of closing and reopening it.
+- No console window appears behind or in front of the game when it starts.
+- Closer match to the original in long games (several weekly-processing fixes).
 
 OpenGOC is an independent reimplementation of the original game. It reads game data from a copy you own; those files are not included. Windows and a writable folder for OpenGOC are required.
 
 ## Getting started
 
-1. Install the original game from a source you own.
-2. Run `launcher.exe` if included, or run `game.exe` directly.
-3. In the launcher, set **Your game (original)** to the executable file from your own install. Set **OpenGOC game.exe** to the game.exe next to the launcher if it was not found automatically.
-4. Choose **Play vanilla**, then start a new city or scenario, play a tutorial, or load a save.
+1. Unzip the package somewhere writable, outside the game install.
+2. Run **OpenGOC.exe**, choose your game's executable with **Browse...**, and press **Play**.
+
+For profiles and optional mods, run **OpenGOC Mods.exe** instead.
 
 ## What works
 
@@ -21,13 +24,14 @@ OpenGOC is an independent reimplementation of the original game. It reads game d
 - Saving and loading through the menus, weekly autosaves, and save files written in the original game's format. Keep backups: compatibility has been tested on selected cases, not guaranteed for every save or every version.
 - Street view, City Plan, organiser pages, reports, job cards, building windows, objectives, and common display controls. Resizing, wide views, scaling and filters are available; some layouts differ from the original game.
 - Audio controls, music, speech, interface sounds, combat sounds and ambient audio. Some sound details are still unverified (see Known issues).
-- The launcher can select the install executable, manage settings and profiles, and start vanilla or modded play. Built-in mods provide optional display and utility features; modded play requires an OpenGOC build with mod support.
+- **OpenGOC.exe** is the compact vanilla launcher; **OpenGOC Mods.exe** provides profiles, mod settings, and vanilla or modded starts. Both share the selected install and display settings.
 - Implemented bug corrections are on by default. To restore original behavior, check **Use original behavior** in the launcher or start OpenGOC with `--original-bugs`. To restore one issue while keeping other corrections, use `--keep-bug ID`.
 
 ## Known issues and limits
 
 - Multiplayer is unavailable. Multiplayer-scenario files can be used as offline starts where supported; there is no network multiplayer.
 - OpenGOC is not fully equivalent to the original game. Some later-week simulation results differ in tested scenarios, including police/squad behavior and gang-vehicle or city-tile state. The AI and long campaigns have not been exhaustively verified.
+- On some PCs, at the default Native 640-wide frame, confirmation-box buttons (for example, after loading a save) cannot be clicked with the mouse. This is an unresolved report. Press Enter to answer, or choose a view size of 1280×720 or larger in the launcher.
 - Some organiser content and display states still differ. Rendering checks cover selected views, sizes and states, not every screen or situation.
 - Some ambient sound behavior and spatial pitch details are not fully verified. A few original audio behaviors remain absent or uncertain.
 - The bug-correction switches address specific documented issues, not every known or reported issue. Corrections can change simulation outcomes; use original behavior when you need to compare against the original game.

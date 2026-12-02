@@ -174,14 +174,23 @@ impl LauncherSettings {
 }
 
 /// The view sizes the launcher's combo lists (label, the value stored in `view_size`): the game's own frame
-/// ("Native", empty) and the three common wide sizes. Any other `WxH` is a *custom* size: the combo's field is
-/// editable, so the player types it and [`view_size_from_label`] validates it - there is no separate "Custom" row,
-/// because it would carry no value of its own.
-pub const VIEW_SIZES: [(&str, &str); 4] = [
+/// ("Native", empty) and common sizes accepted by `game::hires::parse`. 800x600 and 1024x768 are deliberately
+/// omitted: they are native game modes, but `--view-size` rejects sizes no larger than 1024x768. Any other `WxH` is
+/// a *custom* size: the combo's field is editable, so the player can type it - there is no separate "Custom" row.
+pub const VIEW_SIZES: [(&str, &str); 13] = [
     ("Native", ""),
     ("1280 x 720", "1280x720"),
+    ("1280 x 800", "1280x800"),
+    ("1366 x 768", "1366x768"),
+    ("1440 x 900", "1440x900"),
+    ("1600 x 900", "1600x900"),
+    ("1680 x 1050", "1680x1050"),
     ("1920 x 1080", "1920x1080"),
+    ("1920 x 1200", "1920x1200"),
+    ("2560 x 1080", "2560x1080"),
     ("2560 x 1440", "2560x1440"),
+    ("3440 x 1440", "3440x1440"),
+    ("3840 x 2160", "3840x2160"),
 ];
 
 /// The UI scale choices (label, the value stored in `ui_scale`): 1x (the default, no argument) and 2x.
@@ -323,7 +332,7 @@ mod tests {
 ").view_size, "2560x1440");
         assert_eq!(LauncherSettings::parse("view_size = 1920X1080
 ").view_size, "1920X1080");
-        // the game's rule: larger than its own 1024x768 frame, within the prototype's bounds
+        // --view-size requires at least one dimension larger than its own 1024x768 frame.
         assert!(valid_view_size("1280x720") && valid_view_size("1920x1080") && valid_view_size("2560x1440"));
         assert!(!valid_view_size("1024x768") && !valid_view_size("800x600") && !valid_view_size("640x480"));
         assert!(!valid_view_size("1920") && !valid_view_size("1920x") && !valid_view_size("axb"));
@@ -341,6 +350,7 @@ mod tests {
     #[test]
     fn view_size_labels_round_trip() {
         for (label, value) in VIEW_SIZES {
+            assert!(valid_view_size(value), "listed size {value:?} must be valid");
             assert_eq!(view_size_label(value), label);
             assert_eq!(view_size_from_label(label).as_deref(), Some(value));
             assert_eq!(view_size_from_label(value).as_deref(), Some(value));
@@ -348,8 +358,9 @@ mod tests {
         assert_eq!(view_size_from_label("1920x1080").as_deref(), Some("1920x1080"));
         assert_eq!(view_size_from_label(" 3440X1440 ").as_deref(), Some("3440x1440"));
         assert_eq!(view_size_from_label("Native").as_deref(), Some(""));
-        assert_eq!(view_size_label("3440x1440"), "3440x1440", "a custom size shows itself");
+        assert_eq!(view_size_label("3000x1400"), "3000x1400", "a custom size shows itself");
         assert_eq!(view_size_from_label("800x600"), None);
+        assert_eq!(view_size_from_label("1024x768"), None);
         assert_eq!(view_size_from_label("garbage"), None);
         assert_eq!(view_size_from_label("Custom"), None, "a typed word is not a size");
     }

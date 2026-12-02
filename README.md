@@ -6,11 +6,12 @@ OpenGOC is an unofficial, work-in-progress reimplementation. It does not include
 
 ## Quick start (Windows)
 
-1. Install the game from a source you own and keep its normal folder structure.
-2. Extract the OpenGOC player package somewhere you can write to, not into the game install folder.
-3. Run `game.exe`, or `launcher.exe` if included in your package.
-4. In the launcher, choose the game's executable file with **Browse...**. The install folder is passed separately as the game's data directory. If starting `game.exe` directly, see [Selecting your game executable](#selecting-your-game-executable).
-5. Choose **Play vanilla** for the standard experience, or configure mods and choose **Play (with these mods)**. Start a new game or load a save from the game menus.
+1. Unzip the package somewhere writable, outside the game install.
+2. Run **OpenGOC.exe**, choose your game's executable with **Browse...**, and press **Play**.
+
+For profiles and optional mods, run **OpenGOC Mods.exe** instead.
+
+Windows SmartScreen may warn that this is an unrecognised app. To continue, select **More info**, then **Run anyway**. The release page lists the ZIP's SHA-256 hash so you can verify the download.
 
 Known original bugs are fixed by default. To reproduce the original's behaviour exactly, tick **Use original behavior** in the launcher (or start `game.exe --original-bugs`).
 

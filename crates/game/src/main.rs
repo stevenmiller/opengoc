@@ -1,4 +1,6 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 //! game: the playable front end (docs/systems/frontend.md).
 //!
 //!     cargo run --release -p game -- [--game-dir <path>] [--save "Week 25.011" | --new Scene1.dat|"FAT CHANCE"] [--res 640|800|1024]
@@ -2918,17 +2920,24 @@ fn main() {
     // No --save / --new / --png / --save-out: the front end's main menu first (mainmenu.rs).
     // The front end's loop: the menu's choice, then `App_start_game` (mainmenu::start). A start that fails - a corrupt
     // save picked in the list, a missing/corrupt scenario or new game - shows the game's message box and the menu is
-    // shown again (the original's menu stays; the port's windowed menu is re-created), instead of exiting. A scripted
-    // launch (`--menu`, `--menu-click`) has no menu to return to and keeps the exit-with-error behaviour for the CLI.
-    let interactive = !["--menu", "--menu-click"].iter().any(|n| args.iter().any(|a| a == n));
+    // shown again. Interactive menu/game transitions keep one HWND; scripted launches retain their CLI behavior.
+    let mut interactive = !["--menu", "--menu-click"].iter().any(|n| args.iter().any(|a| a == n));
+    let mut direct = direct_launch(&args);
+    let mut shared_window = if interactive && !direct && !headless {
+        Some(Window::create(APP_NAME, 640, 480, 1, false).unwrap_or_else(|e| fail(e)))
+    } else {
+        None
+    };
+    let mut menu_args = args.clone();
     let seed = arg(&args, "--seed").and_then(|v| v.parse::<u32>().ok());
     let mut street_zoom = None;
+    'frontend: loop {
     // one menu attempt: the launch and the pick
     struct Attempt {
         launch: mainmenu::Launch,
         picked: mainmenu::Picked,
     }
-    let direct = direct_launch(&args);
+    let mut return_to_menu = false;
     let menu_out = if direct {
         street_zoom = apply_edition(&args, edition, display_toml.as_deref(), headless);
         let s = direct_start(&g, &args).unwrap_or_else(|e| fail(e));
@@ -2940,7 +2949,7 @@ fn main() {
         menu_attempt(
         interactive,
         || {
-            let l = mainmenu::launch(&g, &art, &args);
+            let l = mainmenu::launch(&g, &art, &menu_args, shared_window.as_ref());
             let (launch, picked) = l?;
             Some(Attempt { launch, picked })
         },
@@ -3662,9 +3671,14 @@ fn main() {
         return;
     }
 
-    // the window for the frame: sized by the monitor's DPI and work area (platform::display::initial_client),
-    // fullscreen for a first-run Desktop screen
-    let win = Window::create_ui(APP_NAME, w as u32, h as u32, ui_k as u32, desktop_full).unwrap_or_else(|e| fail(e));
+    // Create one game window for direct/scripted starts as well, so leaving those games also returns to an in-process
+    // menu rather than re-executing the program. New windows use monitor DPI/work-area sizing.
+    if shared_window.is_none() {
+        shared_window = Some(Window::create_ui(APP_NAME, w as u32, h as u32, ui_k as u32, desktop_full).unwrap_or_else(|e| fail(e)));
+    }
+    let win = shared_window.as_ref().expect("game window created above");
+    win.set_frame_size(w as u32, h as u32);
+    win.trace_transition(if direct { "direct->game" } else if interactive { "menu->game" } else { "script->game" });
     // run 81 a: the Fan street view zooms with the mouse wheel; Legacy gets no wheel events (the original reads no
     // wheel: `Input_poll_mouse` 0x765760 takes DIMOUSESTATE's x / y moves and buttons, never its z)
     let wheel_for_mods = {
@@ -3762,7 +3776,7 @@ fn main() {
     // 0x7B3B74): held now, or pressed since the last frame (the latches `+0xA68` / `+0xA6C`)
     let mut buttons_held = 0u8;
     let mut buttons_pressed = 0u8;
-    while win.is_open() {
+    'game: while win.is_open() {
         // focus lost: nothing runs or draws until it comes back (the last frame stays on the window); wait for messages.
         // The input runs on the main thread: orders, organiser actions and loads draw from its C runtime generator
         // (crt.rs), the ticks below from the sim thread's (`World::crt`)
@@ -4424,7 +4438,15 @@ fn main() {
             if videos {
                 video::leave_game(&win, &g, &mut frame, &s.world, s.player(), false);
             }
-            gameover::restart(Some(o));
+            if let Some(window) = shared_window.as_ref() {
+                menu_args = gameover::restart_args(&args, Some(o));
+                window.set_frame_size(640, 480);
+                window.set_system_cursor(true);
+                window.trace_transition("game->menu");
+                return_to_menu = true;
+                break 'game;
+            }
+            std::process::exit(0);
         }
         if next_tick < now {
             next_tick = now + tick_len;
@@ -4447,7 +4469,15 @@ fn main() {
             if videos {
                 video::leave_game(&win, &g, &mut frame, &s.world, s.player(), true);
             }
-            gameover::restart(o);
+            if let Some(window) = shared_window.as_ref() {
+                menu_args = gameover::restart_args(&args, o);
+                window.set_frame_size(640, 480);
+                window.set_system_cursor(true);
+                window.trace_transition("game->menu");
+                return_to_menu = true;
+                break 'game;
+            }
+            std::process::exit(0);
         }
         // a layer switch (run 35 J): the last screen faded out, the loading bitmap shown, then the new layer
         if ui.layer_switch.take().is_some() && videos {
@@ -4497,6 +4527,14 @@ fn main() {
                 win.close();
             }
         }
+    }
+    if return_to_menu {
+        // Direct and scripted starts become ordinary front-end sessions after their first return.
+        direct = false;
+        interactive = true;
+        continue 'frontend;
+    }
+    break 'frontend;
     }
 }
 

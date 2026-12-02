@@ -18,7 +18,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-if (-not $Launcher) { $Launcher = Join-Path $repo "target/release/launcher.exe" }
+if (-not $Launcher) { $Launcher = Join-Path $repo "target/release/opengoc-mods.exe" }
 if (-not $StandardGame) { $StandardGame = Join-Path $repo "target/release/game.exe" }
 if (-not $Game) { $Game = Join-Path $repo "target-mods/release/game.exe" }
 
@@ -57,7 +57,7 @@ if ($outFull.TrimEnd('\', '/').StartsWith($repoTrim, [StringComparison]::Ordinal
     throw "the bundle folder must be outside the repo ($repo); pass -Out with a folder elsewhere"
 }
 New-Item -ItemType Directory -Force -Path $outFull | Out-Null
-Copy-Item -LiteralPath $Launcher -Destination (Join-Path $outFull "launcher.exe") -Force
+Copy-Item -LiteralPath $Launcher -Destination (Join-Path $outFull "OpenGOC Mods.exe") -Force
 Copy-Item -LiteralPath $Game -Destination (Join-Path $outFull "game.exe") -Force
 Copy-Item -LiteralPath $StandardGame -Destination (Join-Path $outFull "game-vanilla.exe") -Force
 
@@ -65,12 +65,12 @@ Copy-Item -LiteralPath $StandardGame -Destination (Join-Path $outFull "game-vani
 $readme = @"
 OpenGOC bundle
 
-  launcher.exe       launcher / mod manager
+  OpenGOC Mods.exe   full profile and mod manager
   game.exe           standard game build with the optional mods layer (launcher default)
   game-vanilla.exe   standard game build with mods compiled out
 
 Setup
-  1. Run launcher.exe.
+  1. Run OpenGOC Mods.exe.
   2. Select your game's executable file with Browse...; no install location is filled in automatically.
   3. The default "Game program" is game.exe beside the launcher. To use the plain build instead, browse
      to game-vanilla.exe. Choose or create a profile and tick the mods you want.
@@ -197,7 +197,7 @@ OWNER TEST SHEET - try each item in order; close the game before changing its pr
    the panic text. If no panic occurs, mark this item not triggered.
 
 15. Mod safe mode and panic status
-   Run `launcher.exe --self-test`. It uses only temporary test files and checks the safe-mode note and the default
+   Run `OpenGOC Mods.exe --self-test`. It uses only temporary test files and checks the safe-mode note and the default
    Play vanilla button without crashing or starting the game. During ordinary play checks, never force a panic. If
    a mod panic is contained or a game panic happens naturally, open Ctrl+M after recovery and inspect the affected
    mod row; relaunch the launcher after a game panic.
@@ -221,16 +221,16 @@ Launcher:  %LOCALAPPDATA%\OpenGOC\launcher\settings.ini
 
 This bundle contains executables only, no game data. It needs your own install. "Play vanilla" passes no mod
 profile override. The launcher reads a program's mod-support marker from its file; it never runs a program
-just to check support. For a manual check: launcher.exe --probe <path to game.exe>.
-For the launcher window self-test: launcher.exe --self-test [--png <path>] [--report <path>].
+just to check support. For a manual check: OpenGOC Mods.exe --probe <path to game.exe>.
+For the launcher window self-test: OpenGOC Mods.exe --self-test [--png <path>] [--report <path>].
 "@
 [System.IO.File]::WriteAllText((Join-Path $outFull "README.txt"), $readme, (New-Object System.Text.ASCIIEncoding))
 
-$l = Get-Item -LiteralPath (Join-Path $outFull "launcher.exe")
+$l = Get-Item -LiteralPath (Join-Path $outFull "OpenGOC Mods.exe")
 $g = Get-Item -LiteralPath (Join-Path $outFull "game.exe")
 $v = Get-Item -LiteralPath (Join-Path $outFull "game-vanilla.exe")
 Write-Host ("make_mod_bundle: {0}" -f $outFull)
-Write-Host ("  launcher.exe     {0:N0} bytes (from {1})" -f $l.Length, $Launcher)
+Write-Host ("  OpenGOC Mods.exe {0:N0} bytes (from {1})" -f $l.Length, $Launcher)
 Write-Host ("  game.exe         {0:N0} bytes (from {1})" -f $g.Length, $Game)
 Write-Host ("  game-vanilla.exe {0:N0} bytes (from {1})" -f $v.Length, $StandardGame)
 Write-Host "  README.txt"

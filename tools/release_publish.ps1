@@ -211,15 +211,17 @@ try {
     if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'The player package archive was not created.' }
     $packageExtract = Join-Path $run 'package-extracted'
     Expand-Archive -LiteralPath $zip -DestinationPath $packageExtract
-    $expectedFiles = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'launcher.exe', 'LICENSES/MIT-original-source.txt', 'mods/game.exe')
+    $expectedFiles = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'OpenGOC Mods.exe', 'LICENSES/MIT-original-source.txt', 'mods/game.exe')
     $actualFiles = @(Get-ChildItem -LiteralPath $packageExtract -File -Recurse | ForEach-Object { $_.FullName.Substring($packageExtract.Length + 1).Replace('\', '/') } | Sort-Object)
     if (($expectedFiles | Sort-Object) -join "`n" -ne ($actualFiles -join "`n")) {
         throw 'The extracted player ZIP does not match the expected allowlisted layout.'
     }
     $archiveNotice = [System.IO.File]::ReadAllText((Join-Path $packageExtract 'NOTICE'))
     if ($archiveNotice -match 'TEST ONLY - NOT FOR DISTRIBUTION') { throw 'The player ZIP unexpectedly contains a test-only NOTICE.' }
-    $launcherTest = Invoke-Native (Join-Path $packageExtract 'launcher.exe') @('--self-test') $packageExtract (Join-Path $logs 'archive-launcher-self-test.log')
-    if ($launcherTest.ExitCode -ne 0 -or -not ($launcherTest.Output -match 'self-test: ok')) { throw 'The extracted player ZIP failed launcher --self-test.' }
+    foreach ($launcherName in @('OpenGOC.exe', 'OpenGOC Mods.exe')) {
+        $launcherTest = Invoke-Native (Join-Path $packageExtract $launcherName) @('--self-test') $packageExtract (Join-Path $logs ($launcherName.Replace(' ', '-') + '-self-test.log'))
+        if ($launcherTest.ExitCode -ne 0 -or -not ($launcherTest.Output -match 'self-test: ok')) { throw "The extracted player ZIP failed $launcherName --self-test." }
+    }
     $plainProbe = Invoke-Native (Join-Path $packageExtract 'game.exe') @('--mods-supported') $packageExtract (Join-Path $logs 'archive-plain-support.log')
     if ($plainProbe.ExitCode -ne 0 -or -not ($plainProbe.Output -match 'mods-supported: no')) { throw 'The extracted plain game failed its support probe.' }
     $modsProbe = Invoke-Native (Join-Path $packageExtract 'mods/game.exe') @('--mods-supported') $packageExtract (Join-Path $logs 'archive-mods-support.log')
@@ -250,14 +252,19 @@ try {
     Get-ChildItem -LiteralPath $clone -Force | Where-Object { $_.Name -ne '.git' } | Remove-Item -Recurse -Force
     $treeCopy = Invoke-Native $robocopy.Source @($candidate, $clone, '/E', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP') $repo (Join-Path $logs 'release-tree-copy.log')
     if ($treeCopy.ExitCode -ge 8) { throw 'Replacing the release clone contents with the public candidate failed.' }
+    $releaseName = Get-GitConfigValue 'opengoc.releasename'
+    $releaseEmail = Get-GitConfigValue 'opengoc.releaseemail'
+    if (-not $releaseName -or $releaseEmail -notmatch '@users\.noreply\.github\.com$' -or $releaseEmail -eq 'noreply@users.noreply.github.com') {
+        throw 'Set git config opengoc.releasename and opengoc.releaseemail (the maintainer GitHub noreply address, ID+login@users.noreply.github.com) before releasing; the bare noreply address belongs to another GitHub account.'
+    }
     $add = Invoke-Native $git.Source @('-C', $clone, 'add', '--all') $repo
     Require-NativeSuccess $add 'Staging the public candidate in the release clone'
     $status = Invoke-Native $git.Source @('-C', $clone, 'status', '--porcelain') $repo
     Require-NativeSuccess $status 'Checking the staged release candidate'
     if ($status.Output.Count -eq 0) { throw 'The public candidate is identical to the release repository tree; refusing an empty release commit.' }
-    $commit = Invoke-Native $git.Source @('-C', $clone, '-c', 'user.name=OpenGOC', '-c', 'user.email=noreply@users.noreply.github.com', 'commit', '-m', ('Release OpenGOC ' + $tag)) $repo
+    $commit = Invoke-Native $git.Source @('-C', $clone, '-c', ('user.name=' + $releaseName), '-c', ('user.email=' + $releaseEmail), 'commit', '-m', ('Release OpenGOC ' + $tag)) $repo
     Require-NativeSuccess $commit 'Creating the neutral-identity release commit'
-    $tagResult = Invoke-Native $git.Source @('-C', $clone, '-c', 'user.name=OpenGOC', '-c', 'user.email=noreply@users.noreply.github.com', 'tag', '-a', $tag, '-m', ('OpenGOC ' + $tag)) $repo
+    $tagResult = Invoke-Native $git.Source @('-C', $clone, '-c', ('user.name=' + $releaseName), '-c', ('user.email=' + $releaseEmail), 'tag', '-a', $tag, '-m', ('OpenGOC ' + $tag)) $repo
     Require-NativeSuccess $tagResult 'Creating the neutral-identity release tag'
 
     $head = Invoke-Native $git.Source @('-C', $clone, 'rev-parse', '--short', 'HEAD') $repo

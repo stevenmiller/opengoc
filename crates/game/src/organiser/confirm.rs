@@ -1778,6 +1778,66 @@ mod tests {
         }
     }
 
+    /// Exercise the actual frame-pixel mouse path at both organiser layouts. At 640×480 the box is drawn in raw
+    /// pixels while its button zones are stored in 800×600 virtual coordinates; click coordinates go through the
+    /// window's frame→client→frame conversion before the organiser sees them.
+    #[test]
+    fn box_buttons_answer_through_mouse_path_at_640_and_1024() {
+        let Some((art, mut s)) = setup() else { return };
+
+        for (w, h) in [(640, 480), (1024, 768)] {
+            let mut o = Organiser::open();
+            let mut f = Frame::new(w, h);
+            let layout = platform::display::layout(2560, 1440, w, h, platform::display::ScaleMode::Fit);
+
+            for (ask, set, button) in [(Ask::Load(0), 4, 0), (Ask::Load(0), 4, 1), (Ask::Diplomacy, 0, 0)] {
+                for delayed in [false, true] {
+                    o.boxes.clear();
+                    o.box_drag = None;
+                    o.flow.work = None;
+                    if ask == Ask::Diplomacy {
+                        // The original opens the diplomacy notice at the first week; use its real text and opener.
+                        s.world.game.city.g_2594 = 0;
+                        o.diplomacy_box(&s);
+                    } else {
+                        o.open_box(ask.clone(), "test confirmation", W_LOAD, set, None);
+                    }
+                    o.draw(&mut f, &art, &s);
+                    let id = o.boxes.last().unwrap().id;
+                    // `centre` returns frame pixels even though 640 button zones are stored in virtual coordinates.
+                    let (px, py) = centre(&o, |b| b == Btn::BoxBtn(id, button)).unwrap();
+                    let client = platform::display::frame_to_client(layout, w, h, px, py);
+                    let down = platform::display::to_frame(layout, w, h, client.0, client.1);
+                    assert_eq!(down, (px, py), "frame {w}x{h}");
+
+                    // The main window's modal guard runs before Organiser::click; both must accept this point.
+                    assert!(!o.modal_blocks(down.0, down.1), "modal guard must admit the button at {w}x{h}");
+                    // WM_LBUTTONDOWN produces Click with no preceding Move; this sets the box's press flag.
+                    o.click(&mut s, down.0, down.1);
+                    assert_eq!(o.boxes.last().unwrap().press, Some(Some(usize::from(button))), "frame {w}x{h}");
+                    if delayed {
+                        o.held(down.0, down.1);
+                        let _ = o.update(&mut s);
+                        o.draw(&mut f, &art, &s);
+                        assert_eq!(o.boxes.last().unwrap().press, Some(Some(usize::from(button))), "frame {w}x{h}");
+                    }
+
+                    let (ux, uy) = (px + 1, py + 1);
+                    let up_client = platform::display::frame_to_client(layout, w, h, ux, uy);
+                    let up = platform::display::to_frame(layout, w, h, up_client.0, up_client.1);
+                    assert_eq!(o.mouse_hit(up.0, up.1), Some(Btn::BoxBtn(id, button)), "frame {w}x{h}");
+                    o.release(&mut s, up.0, up.1);
+                    assert!(!o.box_open(), "{ask:?} button {button} must answer at {w}x{h} (delayed={delayed})");
+                    if ask == Ask::Load(0) && button == 0 {
+                        assert!(matches!(o.flow.work, Some((Job::Load(0), false))), "Yes should queue Load");
+                    } else {
+                        assert!(o.flow.work.is_none(), "No/OK should not queue Load");
+                    }
+                }
+            }
+        }
+    }
+
     /// Run 35 E: the Save / Load slot list from the records of `+0x1410` (0x703730 / 0x4780F0): at 640 the rows are
     /// the 640 records (y 90 + 22 k), at 800 the 800 ones (129 + 26 k) at the organiser origin; each slot has two zones
     /// (name, date) while no slot is chosen, 10 on the Save panel; the hovered slot is tracked.
@@ -1815,4 +1875,5 @@ mod tests {
             assert!(!o.buttons.iter().any(|z| matches!(z.4, Btn::Pg(PgBtn::Slot(_)))));
         }
     }
+
 }

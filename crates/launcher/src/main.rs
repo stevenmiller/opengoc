@@ -1,46 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `launcher.exe`: the OpenGOC Launcher (see [`launcher`](crate)).
-//!
-//!     launcher.exe                       the window
-//!     launcher.exe --self-test           build the window headlessly, check the state edits and exit
-//!     launcher.exe --self-test --png <path>   also write one frame of that window as a PNG
-//!     launcher.exe --self-test --report <path>  and write the report lines to a file
-//!     launcher.exe --probe <game.exe>    read that game program's mod-support answer and exit (the
-//!                                        program is not started)
-//!
-//! Nothing here reads or writes the game folder; the profile files and the launcher's own settings live
-//! under the user's config folder (`%LOCALAPPDATA%/OpenGOC`), and `OPEN_GOC_MODS_DIR` moves the profiles
-//! for a check (the same override the game's mod glue reads).
+//! Two launcher executables share this entry point: OpenGOC.exe is the simple vanilla launcher; OpenGOC Mods.exe
+//! opens the full profile and mod manager. `--self-test` checks the selected window headlessly; `--probe <path>`
+//! reads the selected program's mod-support answer and exits without running it.
 
-// A windowed app: no console window behind the launcher when it is double-clicked.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::path::PathBuf;
 
-fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LauncherMode {
+    Vanilla,
+    Mods,
 }
 
-/// Writing to stdout must never abort the program: a windowed app started from Explorer has no console.
+fn mode_for_executable(name: &str) -> LauncherMode {
+    if name.to_ascii_lowercase().contains("mods") {
+        LauncherMode::Mods
+    } else {
+        LauncherMode::Vanilla
+    }
+}
+
+fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+}
+
 fn say(line: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stdout(), "{line}");
 }
 
 fn main() {
+    let mode = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .map(|n| mode_for_executable(&n))
+        .unwrap_or(LauncherMode::Vanilla);
     let args: Vec<String> = std::env::args().collect();
     let png = arg(&args, "--png").map(PathBuf::from);
     let report = arg(&args, "--report").map(PathBuf::from);
     if let Some(path) = arg(&args, "--probe") {
         let program = PathBuf::from(path);
         let support = launcher::launch::detect_support(&program);
-        say(&format!("probe: {}: {}", program.display(), support.message()));
+        say(&format!(
+            "probe: {}: {}",
+            program.display(),
+            support.message()
+        ));
         std::process::exit(if support.is_yes() { 0 } else { 1 });
     }
     if args.iter().any(|a| a == "--self-test") {
         #[cfg(windows)]
         {
-            let outcome = launcher::win32::self_test(png.as_deref());
+            let outcome = launcher::win32::self_test(mode == LauncherMode::Mods, png.as_deref());
             let (lines, ok) = match outcome {
                 Ok(lines) => (lines, true),
                 Err(text) => (text.lines().map(str::to_string).collect::<Vec<_>>(), false),
@@ -53,30 +68,40 @@ fn main() {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 if let Err(e) = std::fs::write(path, lines.join("\n") + "\n") {
-                    say(&format!("self-test: could not write {}: {e}", path.display()));
+                    say(&format!(
+                        "self-test: could not write {}: {e}",
+                        path.display()
+                    ));
                 }
             }
             std::process::exit(if ok { 0 } else { 2 });
         }
         #[cfg(not(windows))]
         {
-            say("self-test: the launcher is a Windows app");
+            say("the launcher is a Windows app");
             std::process::exit(2);
         }
     }
     #[cfg(windows)]
-    {
-        match launcher::win32::run() {
-            Ok(()) => {}
-            Err(e) => {
-                say(&format!("launcher: {e}"));
-                std::process::exit(1);
-            }
-        }
+    if let Err(e) = launcher::win32::run(mode == LauncherMode::Mods) {
+        say(&format!("launcher: {e}"));
+        std::process::exit(1);
     }
     #[cfg(not(windows))]
     {
         say("OpenGOC Launcher is a Windows app");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executable_name_selects_distinct_launcher_modes() {
+        assert_eq!(mode_for_executable("OpenGOC.exe"), LauncherMode::Vanilla);
+        assert_eq!(mode_for_executable("OpenGOC Mods.exe"), LauncherMode::Mods);
+        assert_eq!(mode_for_executable("opengoc-mods.exe"), LauncherMode::Mods);
     }
 }

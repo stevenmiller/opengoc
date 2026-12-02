@@ -689,12 +689,14 @@ struct App {
     state: LauncherState,
     c: Controls,
     dpi: u32,
+    /// Selects the compact vanilla-only launcher surface.
+    mods_mode: bool,
     /// The profile the Delete button would remove on its second press.
     pending_delete: Option<String>,
 }
 
 impl App {
-    fn new(state: LauncherState) -> App {
+    fn new(state: LauncherState, mods_mode: bool) -> App {
         App {
             hwnd: null_mut(),
             state,
@@ -732,6 +734,7 @@ impl App {
                 play: null_mut(),
             },
             dpi: 96,
+            mods_mode,
             pending_delete: None,
         }
     }
@@ -793,7 +796,17 @@ impl App {
             c.close_after = control(hwnd, "BUTTON", "Close launcher after starting", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_CLOSE_AFTER);
             c.original_bugs = control(hwnd, "BUTTON", "Use original behavior", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_ORIGINAL_BUGS);
             c.play_vanilla = control(hwnd, "BUTTON", "Play vanilla (no mods)", WS_TABSTOP, 0, ID_PLAY_VANILLA);
-            c.play = control(hwnd, "BUTTON", "Play (with these mods)", WS_TABSTOP, 0, ID_PLAY);
+            c.play = control(hwnd, "BUTTON", if self.mods_mode { "Play (with these mods)" } else { "Play" }, WS_TABSTOP, 0, ID_PLAY);
+            if !self.mods_mode {
+                for h in [c.profile_label, c.profile_combo, c.profile_name, c.profile_new, c.profile_rename,
+                    c.profile_delete, c.profile_reset, c.profile_export, c.profile_import, c.list, c.up, c.down,
+                    c.hint, c.prog_label, c.prog_edit, c.prog_browse, c.play_vanilla]
+                    .into_iter().chain(c.settings.iter().flat_map(|r| [r.label, r.choice, r.number, r.check])) {
+                    ShowWindow(h, SW_HIDE);
+                }
+                set_text(c.dir_label, "Your game (original):");
+                set_text(c.settings_label, "UI scale:");
+            }
         }
         self.relayout();
         if self.state.safe_mode.is_some() {
@@ -809,7 +822,8 @@ impl App {
         // SAFETY: live window handle, writable RECTs.
         unsafe {
             GetClientRect(self.hwnd, &mut rc);
-            let (mw, mh) = (scaled(crate::layout::MIN_W, self.dpi), scaled(crate::layout::MIN_H, self.dpi));
+            let (min_w, min_h) = if self.mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 220) };
+            let (mw, mh) = (scaled(min_w, self.dpi), scaled(min_h, self.dpi));
             if rc.right >= mw && rc.bottom >= mh {
                 return;
             }
@@ -831,8 +845,25 @@ impl App {
 
     fn relayout(&mut self) {
         let mut rc = RECT::default();
-        // SAFETY: live window handle, writable RECT.
         unsafe { GetClientRect(self.hwnd, &mut rc) };
+        if !self.mods_mode {
+            let s = |n: i32| scaled(n, self.dpi);
+            unsafe {
+                let (w, h) = (rc.right, rc.bottom);
+                MoveWindow(self.c.dir_label, s(10), s(14), s(150), s(24), 1);
+                MoveWindow(self.c.dir_edit, s(165), s(14), (w - s(275)).max(s(160)), s(24), 1);
+                MoveWindow(self.c.dir_browse, w - s(100), s(12), s(90), s(30), 1);
+                MoveWindow(self.c.view_label, s(10), s(52), s(92), s(24), 1);
+                MoveWindow(self.c.view_combo, s(105), s(52), s(170), s(184), 1);
+                MoveWindow(self.c.settings_label, s(282), s(52), s(72), s(24), 1);
+                MoveWindow(self.c.ui_scale_combo, s(356), s(52), s(70), s(104), 1);
+                MoveWindow(self.c.original_bugs, s(10), s(90), s(220), s(24), 1);
+                MoveWindow(self.c.close_after, s(240), s(90), s(260), s(24), 1);
+                MoveWindow(self.c.status, s(10), s(130), w - s(20), s(36), 1);
+                MoveWindow(self.c.play, w - s(130), h - s(42), s(120), s(30), 1);
+            }
+            return;
+        }
         let l = crate::layout::layout(rc.right, rc.bottom, self.dpi);
         let dpi = self.dpi;
         let s = |n: i32| scaled(n, dpi);
@@ -881,7 +912,7 @@ impl App {
             place(c.prog_browse, l.prog_browse);
             place(c.status, l.status);
             place(c.close_after, l.close_after);
-            place(c.original_bugs, l.original_bugs);
+            if self.mods_mode { place(c.original_bugs, l.original_bugs); }
             place(c.play_vanilla, l.play_vanilla);
             place(c.play, l.play);
         }
@@ -909,7 +940,7 @@ impl App {
         // SAFETY: live edit controls.
         unsafe {
             self.state.game_exe = get_text(self.c.dir_edit);
-            self.state.game_program = get_text(self.c.prog_edit);
+            if self.mods_mode { self.state.game_program = get_text(self.c.prog_edit); }
             self.state.close_after_start = SendMessageW(self.c.close_after, BM_GETCHECK, 0, 0) as usize == BST_CHECKED;
             self.state.original_bugs = SendMessageW(self.c.original_bugs, BM_GETCHECK, 0, 0) as usize == BST_CHECKED;
         }
@@ -1032,7 +1063,18 @@ impl App {
                     }
                 }
             }
-            let status = if let Some(note) = &self.state.safe_mode {
+            if !self.mods_mode {
+                set_text(c.settings_label, "UI scale:");
+                for row in &c.settings {
+                    ShowWindow(row.label, SW_HIDE);
+                    ShowWindow(row.choice, SW_HIDE);
+                    ShowWindow(row.number, SW_HIDE);
+                    ShowWindow(row.check, SW_HIDE);
+                }
+            }
+            let status = if !self.mods_mode {
+                if message.is_empty() { "Choose your original game's executable to select its data folder.".into() } else { message.clone() }
+            } else if let Some(note) = &self.state.safe_mode {
                 let log = Path::new(&note.crash_log).file_name().unwrap_or_default().to_string_lossy();
                 format!("SAFE MODE: profile '{}' has crash log {log}; Play vanilla is the default.", note.profile)
             } else if message.is_empty() {
@@ -1049,7 +1091,9 @@ impl App {
     fn update_buttons(&mut self) {
         let rows = self.state.rows();
         let cursor = self.state.cursor().min(rows.len().saturating_sub(1));
-        let can_play = self.state.can_play();
+        let can_play = if self.mods_mode { self.state.can_play() } else {
+            self.state.selected_game_exe().is_some() && self.state.exe_dir.join("game.exe").is_file()
+        };
         let can_vanilla = self.state.can_play_vanilla();
         // SAFETY: live controls; EnableWindow only changes the enabled state.
         unsafe {
@@ -1070,18 +1114,26 @@ impl App {
     /// `Vanilla` needs only a selected executable and a program.
     fn play(&mut self, mode: LaunchMode) {
         self.read_fields();
-        // Both buttons save what the window shows first (the vanilla baseline is never written).
-        self.state.flush();
+        // Only Mods mode saves profile edits; the simple launcher updates shared settings only.
+        if self.mods_mode { self.state.flush(); } else { self.state.save_settings(); }
         // The answer is read out of the program that is really about to start (a file read, never a run),
         // so a program that changed since the last look cannot be missed.
-        if let Ok(program) = self.state.program() {
-            if mode == LaunchMode::Mods || matches!(self.state.support, ModSupport::Unknown(_)) {
+        let previous_program = self.state.game_program.clone();
+        if !self.mods_mode { self.state.game_program.clear(); }
+        let program_check = self.state.program();
+        self.state.game_program = previous_program;
+        if let Ok(program) = program_check {
+            if self.mods_mode && (mode == LaunchMode::Mods || matches!(self.state.support, ModSupport::Unknown(_))) {
                 if self.state.detected_path.as_ref() != Some(&program) {
                     self.state.detect_support(true);
                 }
             }
         }
-        match self.state.launch_plan(mode) {
+        let saved_program = self.state.game_program.clone();
+        if !self.mods_mode { self.state.game_program.clear(); }
+        let planned = self.state.launch_plan(mode);
+        self.state.game_program = saved_program;
+        match planned {
             Ok(plan) => {
                 if let Err(e) = self.state.before_launch(mode) {
                     self.state.message = format!("Could not prepare safe-mode tracking: {e}");
@@ -1278,7 +1330,7 @@ impl App {
                 self.state.original_bugs = unsafe { SendMessageW(self.c.original_bugs, BM_GETCHECK, 0, 0) } as usize == BST_CHECKED;
                 self.state.save_settings();
             }
-            ID_PLAY => self.play(LaunchMode::Mods),
+            ID_PLAY => self.play(if self.mods_mode { LaunchMode::Mods } else { LaunchMode::Vanilla }),
             ID_PLAY_VANILLA => self.play(LaunchMode::Vanilla),
             _ => {}
         }
@@ -1369,11 +1421,12 @@ impl App {
     }
 }
 
-fn set_min_track(lp: LPARAM, dpi: u32) {
+fn set_min_track(lp: LPARAM, dpi: u32, mods_mode: bool) {
     // SAFETY: for WM_GETMINMAXINFO, lpParam points to a writable MINMAXINFO.
     unsafe {
         if let Some(mm) = (lp as *mut MINMAXINFO).as_mut() {
-            let (w, h) = (scaled(crate::layout::MIN_W, dpi), scaled(crate::layout::MIN_H, dpi));
+            let (min_w, min_h) = if mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (380, 220) };
+            let (w, h) = (scaled(min_w, dpi), scaled(min_h, dpi));
             // Leave room for the window frame and the title bar.
             mm.min_track = POINT { x: w + scaled(16, dpi), y: h + scaled(40, dpi) };
         }
@@ -1387,8 +1440,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             0
         }
         WM_GETMINMAXINFO => {
-            let dpi = with_app(|a| a.dpi).unwrap_or(96);
-            set_min_track(lp, dpi);
+            let (dpi, mods_mode) = with_app(|a| (a.dpi, a.mods_mode)).unwrap_or((96, true));
+            set_min_track(lp, dpi, mods_mode);
             0
         }
         WM_DPICHANGED => {
@@ -1455,7 +1508,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     }
 }
 
-fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32) -> Result<HWND, String> {
+fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32, mods_mode: bool) -> Result<HWND, String> {
     dpi_aware();
     let class = wide(CLASS_NAME);
     let title = wide(title);
@@ -1501,7 +1554,8 @@ fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32) -> Result<
         if FONT.with(|f| f.get()).is_null() {
             FONT.with(|f| f.set(font));
         }
-        let mut rc = RECT { left: 0, top: 0, right: scaled(crate::layout::MIN_W, dpi), bottom: scaled(crate::layout::MIN_H, dpi) };
+        let (min_w, min_h) = if mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 220) };
+        let mut rc = RECT { left: 0, top: 0, right: scaled(min_w, dpi), bottom: scaled(min_h, dpi) };
         AdjustWindowRectEx(&mut rc, WS_OVERLAPPEDWINDOW, 0, 0);
         let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
         let (x, y) = if off_screen { (-32_000, -32_000) } else { (CW_USEDEFAULT, CW_USEDEFAULT) };
@@ -1552,18 +1606,25 @@ fn exe_dir() -> PathBuf {
 }
 
 /// Opens the window and runs until it closes.
-pub fn run() -> Result<(), String> {
+pub fn run(mods_mode: bool) -> Result<(), String> {
     // SAFETY: Win32 common controls and file selection use no game-specific state.
     // SAFETY: an apartment-threaded COM initialisation on this thread, undone after the loop.
     unsafe { CoInitializeEx(null_mut(), 2) };
     let settings_path = crate::settings::default_path();
     let mut settings = LauncherSettings::load(&settings_path);
     settings.game_exe = launch::initial_game_exe(&settings.game_exe);
-    let state = LauncherState::new(mods::default_registry(), profiles_dir(), exe_dir(), &settings, settings_path);
-    let app = App::new(state);
+    let bundle_dir = exe_dir();
+    if mods_mode && launch::clean_path(&settings.game_program).is_empty() {
+        if let Some(program) = launch::bundled_mod_program(&bundle_dir) {
+            settings.game_program = program.to_string_lossy().into_owned();
+        }
+    }
+    let state = LauncherState::new(mods::default_registry(), profiles_dir(), bundle_dir, &settings, settings_path);
+    let app = App::new(state, mods_mode);
     APP.with(|a| *a.borrow_mut() = Some(app));
     let result = (|| -> Result<(), String> {
-        let hwnd = create_window(TITLE, true, false, system_dpi())?;
+        let title = if mods_mode { "OpenGOC Mods" } else { "OpenGOC" };
+        let hwnd = create_window(title, true, false, system_dpi(), mods_mode)?;
         with_app(|a| {
             a.hwnd = hwnd;
             a.dpi = window_dpi(hwnd);
@@ -1572,10 +1633,7 @@ pub fn run() -> Result<(), String> {
             a.sync();
         });
         // The probe runs after the window is up, so the first frame is immediate.
-        with_app(|a| {
-            a.state.detect_support(false);
-            a.sync();
-        });
+        if mods_mode { with_app(|a| { a.state.detect_support(false); a.sync(); }); }
         // SAFETY: a standard message loop on this thread; `msg` is plain data.
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
@@ -1654,10 +1712,66 @@ fn env_has_value(dump: &str, key: &str, value: &str) -> bool {
         .any(|(k, v)| k.eq_ignore_ascii_case(key) && v.eq_ignore_ascii_case(value))
 }
 
+fn vanilla_self_test() -> Result<Vec<String>, String> {
+    let root = std::env::temp_dir().join(format!("opengoc-vanilla-selftest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bundle = root.join("bundle");
+    let install = root.join("install");
+    std::fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&install).map_err(|e| e.to_string())?;
+    std::fs::write(bundle.join("game.exe"), b"test program").map_err(|e| e.to_string())?;
+    let selected = install.join("original.exe");
+    std::fs::write(&selected, b"selected data executable").map_err(|e| e.to_string())?;
+    let settings_path = crate::settings::settings_path(&root);
+    let settings = LauncherSettings {
+        game_exe: selected.to_string_lossy().into_owned(),
+        view_size: "1920x1080".into(),
+        ui_scale: "2".into(),
+        original_bugs: true,
+        ..LauncherSettings::default()
+    };
+    settings.save(&settings_path)?;
+    let loaded = LauncherSettings::load(&settings_path);
+    if loaded.game_exe != settings.game_exe || loaded.view_size != settings.view_size
+        || loaded.ui_scale != settings.ui_scale || loaded.original_bugs != settings.original_bugs {
+        return Err("shared executable and display settings did not round-trip".into());
+    }
+    let state = LauncherState::new(mods::default_registry(), root.join("profiles"), bundle.clone(), &loaded, settings_path);
+    let plan = state.launch_plan(LaunchMode::Vanilla)?;
+    let expected_args = vec![
+        "--game-exe".to_string(),
+        selected.to_string_lossy().into_owned(),
+        "--game-dir".to_string(),
+        install.to_string_lossy().into_owned(),
+        "--view-size".to_string(),
+        "1920x1080".to_string(),
+        "--ui-scale".to_string(),
+        "2".to_string(),
+        "--original-bugs".to_string(),
+    ];
+    if plan.program != bundle.join("game.exe")
+        || plan.args != expected_args
+        || plan.working_dir != launch::user_data_dir()
+        || !plan.env.is_empty()
+        || plan.profile.is_some()
+    {
+        return Err("vanilla launch plan changed its program, arguments, environment, or per-user working directory".into());
+    }
+    Ok(vec![
+        "self-test: selected executable and display settings round-trip".into(),
+        "self-test: vanilla launch command preserves --game-exe/--game-dir and per-user cwd".into(),
+        format!("self-test: vanilla cwd {}", plan.working_dir.display()),
+        format!("self-test: vanilla command {}", launch::command_line(&plan)),
+        "self-test: simple launcher selects bundled game.exe for vanilla play".into(),
+        "self-test: ok".into(),
+    ])
+}
+
 /// The headless self-test: a temporary profile folder with two custom profiles, scripted edits, then
 /// the real window built off-screen, one frame captured into `png` (when given) and a few checks. The
 /// user's real configuration is never read or written (the temp folder stands in for it).
-pub fn self_test(png: Option<&Path>) -> Result<Vec<String>, String> {
+pub fn self_test(mods_mode: bool, png: Option<&Path>) -> Result<Vec<String>, String> {
+    if !mods_mode { return vanilla_self_test(); }
     use mods::profile::{self, ModEntry, Profile};
 
     let mut lines = Vec::new();
@@ -1796,9 +1910,9 @@ pub fn self_test(png: Option<&Path>) -> Result<Vec<String>, String> {
     // The window: built for real, off-screen, one frame captured.
     // SAFETY: an apartment-threaded COM initialisation for the pickers, undone at the end.
     unsafe { CoInitializeEx(null_mut(), 2) };
-    let app = App::new(state);
+    let app = App::new(state, true);
     APP.with(|a| *a.borrow_mut() = Some(app));
-    let hwnd = create_window(TITLE, false, true, 96)?;
+    let hwnd = create_window(TITLE, false, true, 96, true)?;
     with_app(|a| {
         a.hwnd = hwnd;
         a.dpi = window_dpi(hwnd);

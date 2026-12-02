@@ -4,7 +4,7 @@ OpenGOC's mods are optional presentation and utility features compiled into the 
 
 ## The built-in mods
 
-All ten mods start disabled. Enable only the ones you want in the launcher, then choose **Play (with these mods)**. **Play vanilla** always starts without the selected mods.
+All ten mods start disabled. Run **OpenGOC Mods.exe**, enable only the ones you want, then choose **Play (with these mods)**. **Play vanilla** always starts without the selected mods. For a simpler vanilla-only window, run **OpenGOC.exe**.
 
 | Mod | What it does | Default when enabled |
 | --- | --- | --- |
@@ -23,12 +23,12 @@ Mod options are per profile. A profile's order affects drawing order where overl
 
 ## Share a profile
 
-In the launcher, choose a profile and use **Export** to save one `.toml` file. Share that file, not your saves or game install. **Import** validates the file against the mods built into this version and creates a new profile named `imported` (or the next unused `imported2`, `imported3`, …). The launcher reports mod IDs unavailable in this build and skips those entries. Review the imported profile before choosing Play; importing does not start the game or execute anything. You can rename profiles in the launcher.
+In **OpenGOC Mods.exe**, choose a profile and use **Export** to save one `.toml` file. Share that file, not your saves or game install. **Import** validates the file against the mods built into this version and creates a new profile named `imported` (or the next unused `imported2`, `imported3`, …). The launcher reports mod IDs unavailable in this build and skips those entries. Review the imported profile before choosing Play; importing does not start the game or execute anything. You can rename profiles in the launcher.
 
 An exported profile contains its mod IDs, enabled choices, order and settings. It contains no executable code, saves, game assets or install paths. A different OpenGOC version may have different available mods or settings; unavailable IDs are skipped, and invalid settings fall back to that mod's declared defaults.
 
 ## If a modded run crashes
 
-When the launcher starts a profile with a known enabled mod, it records that profile for crash correlation. If the game later writes a panic report for that same profile, the next launcher start shows a **SAFE MODE** note and makes **Play vanilla** the default button. Choose vanilla first; you can review or change the profile before trying again. Old crash reports by themselves do not trigger safe mode, and a contained mod panic is shown in the in-game mod manager as **disabled: panic** beside the affected mod for the rest of that session.
+When **OpenGOC Mods.exe** starts a profile with a known enabled mod, it records that profile for crash correlation. If the game later writes a panic report for that same profile, the next **OpenGOC Mods.exe** start shows a **SAFE MODE** note and makes **Play vanilla** the default button. Choose vanilla first; you can review or change the profile before trying again. Old crash reports by themselves do not trigger safe mode, and a contained mod panic is shown in the in-game mod manager as **disabled: panic** beside the affected mod for the rest of that session.
 
 Safe mode is a recommendation, not a repair. Keep important saves backed up, and include the named crash log if you report the problem. Do not deliberately crash the game to test this feature.

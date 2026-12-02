@@ -87,6 +87,12 @@ pub fn initial_game_exe(saved: &str) -> String {
     if !saved.is_empty() && Path::new(&saved).is_file() { saved } else { String::new() }
 }
 
+/// The bundled mod-support build, when the full launcher package includes `mods/game.exe`.
+pub fn bundled_mod_program(exe_dir: &Path) -> Option<PathBuf> {
+    let path = exe_dir.join("mods").join("game.exe");
+    path.is_file().then_some(path)
+}
+
 /// The game program: the explicit field when it names a file, else `game.exe` next to the launcher, then a
 /// `mods` subfolder of it (a dev layout: `target-mods\release\game.exe` copied beside the launcher).
 pub fn resolve_program(explicit: &str, exe_dir: &Path) -> Result<PathBuf, String> {
@@ -385,6 +391,9 @@ pub fn start(plan: &LaunchPlan) -> Result<(), String> {
 
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    // Suppress a console if a user supplies an older or custom console-subsystem game build. Official
+    // packages also enforce the GUI subsystem so normal starts never create a console child window.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     std::fs::create_dir_all(&plan.working_dir).map_err(|e| format!("cannot create OpenGOC data folder {}: {e}", plan.working_dir.display()))?;
     let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() };
@@ -422,7 +431,7 @@ pub fn start(plan: &LaunchPlan) -> Result<(), String> {
             null_mut(),
             null_mut(),
             0,
-            CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP,
+            CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
             env.as_ptr() as *const std::ffi::c_void,
             cwd.as_ptr(),
             &si,
@@ -541,10 +550,47 @@ mod tests {
         assert_eq!(mods.working_dir, user_data_dir());
         assert_ne!(mods.working_dir, mods.program.parent().unwrap());
 
-        let vanilla = plan(Path::new("game.exe"), Path::new("G:"), LaunchMode::Vanilla, "custom", Some(dir));
+        let vanilla = plan(
+            Path::new(r"C:\OpenGOC\game.exe"),
+            Path::new(r"C:\Games\selected.exe"),
+            LaunchMode::Vanilla,
+            "custom",
+            Some(dir),
+        );
         assert_eq!(vanilla.profile, None);
         assert!(vanilla.env.is_empty(), "a vanilla start passes no mod override at all");
+        assert_eq!(vanilla.args, mods.args, "launcher modes must pass the same install arguments");
+        assert_eq!(vanilla.working_dir, mods.working_dir, "launcher modes must share the save-game working directory");
         assert_eq!(vanilla.working_dir, user_data_dir());
+    }
+
+    #[test]
+    fn vanilla_launch_command_matches_the_legacy_launcher_contract() {
+        let plan = plan_scaled(
+            Path::new(r"C:\Bundle\game.exe"),
+            Path::new(r"C:\Owned Game\selected.exe"),
+            LaunchMode::Vanilla,
+            "vanilla",
+            None,
+            "",
+            "",
+        );
+        assert_eq!(
+            plan.args,
+            vec![
+                "--game-exe",
+                r"C:\Owned Game\selected.exe",
+                "--game-dir",
+                r"C:\Owned Game",
+            ]
+        );
+        assert_eq!(
+            command_line(&plan),
+            r#"C:\Bundle\game.exe --game-exe "C:\Owned Game\selected.exe" --game-dir "C:\Owned Game""#
+        );
+        assert_eq!(plan.working_dir, user_data_dir());
+        assert!(plan.env.is_empty());
+        assert_eq!(plan.profile, None);
     }
 
     #[test]
@@ -625,6 +671,17 @@ mod tests {
         assert!(matches!(detect_support(&old), ModSupport::Unknown(_)));
         assert!(matches!(detect_support(&dir.join("missing.exe")), ModSupport::Unknown(_)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mods_launcher_prefers_the_bundled_mod_support_program() {
+        let root = std::env::temp_dir().join(format!("opengoc-mod-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("mods")).unwrap();
+        std::fs::write(root.join("game.exe"), b"plain").unwrap();
+        std::fs::write(root.join("mods/game.exe"), b"mods").unwrap();
+        assert_eq!(bundled_mod_program(&root), Some(root.join("mods/game.exe")));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

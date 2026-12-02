@@ -313,8 +313,8 @@ pub fn layer_switch(win: &Window, g: &formats::GameDir, f: &mut Frame, w: &sim::
 /// call `Palette_fade_out(5)` before they set game `+0x16D0`; a weekly turn that ended the game sets it without a
 /// fade. Then program state 11, `App_game_over` 0x72C570: `UI_show_loading_bitmap` 0x62F890 (while the game still
 /// exists, so `Prison<res>.bmp` if the boss is in prison) drawn by 0x62C4D0 / 0x62C960, `Palette_load_game`
-/// 0x62CB30 (game.pal equals the loading bitmaps' palettes but for the colour key 0), the game freed, then
-/// `Palette_fade_out(5)` (the display 0x7C0004 always exists) before the 640x480 mode and the ending video / menu.
+/// 0x62CB30 (game.pal equals the loading bitmaps' palettes but for the colour key 0), game state is dropped, then
+/// `Palette_fade_out(5)` (the display 0x7C0004 always exists) before the front end's 640x480 logical frame.
 pub fn leave_game(win: &Window, g: &formats::GameDir, f: &mut Frame, w: &sim::world::World, player: usize, fade_first: bool) {
     if fade_first {
         fade_out(win, f, 5);

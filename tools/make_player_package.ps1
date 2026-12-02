@@ -33,6 +33,29 @@ function Require-File([string]$Path, [string]$Label) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Fail "required $Label is missing: $Path" }
 }
 
+function Get-PeSubsystem([string]$Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    $reader = [System.IO.BinaryReader]::new($stream)
+    try {
+        if ($reader.ReadUInt16() -ne 0x5A4D) { Fail "not a PE executable: $Path" }
+        $stream.Position = 0x3c
+        $peOffset = $reader.ReadInt32()
+        if ($peOffset -lt 64 -or $peOffset -gt $stream.Length - 96) { Fail "invalid PE header offset: $Path" }
+        $stream.Position = $peOffset
+        if ($reader.ReadUInt32() -ne 0x00004550) { Fail "invalid PE signature: $Path" }
+        $stream.Position = $peOffset + 24 + 68
+        return $reader.ReadUInt16()
+    } finally {
+        $reader.Dispose()
+    }
+}
+
+function Assert-GuiSubsystem([string]$Path, [string]$Label) {
+    $subsystem = Get-PeSubsystem $Path
+    if ($subsystem -ne 2) { Fail "$Label must use the Windows GUI subsystem (PE subsystem 2); found $subsystem in $Path" }
+    Write-Host "make_player_package: $Label PE subsystem 2 (Windows GUI)"
+}
+
 function Assert-OutsideGitWorktree([string]$Path) {
     $cursor = Get-Item -LiteralPath $Path
     while ($null -ne $cursor) {
@@ -93,9 +116,12 @@ try {
         }
     }
     $plain = Join-Path $repo 'target/release/game.exe'
-    $launcher = Join-Path $repo 'target/release/launcher.exe'
+    $launcher = Join-Path $repo 'target/release/opengoc.exe'
+    $modsLauncher = Join-Path $repo 'target/release/opengoc-mods.exe'
     Require-File $plain 'release game build'
-    Require-File $launcher 'release launcher build'
+    Require-File $launcher 'vanilla launcher build'
+    Require-File $modsLauncher 'mods launcher build'
+    Assert-GuiSubsystem $plain 'plain game build'
 
     $mods = $null
     if ($IncludeMods) {
@@ -108,6 +134,7 @@ try {
         }
         $mods = Join-Path $repo 'target-mods/release/game.exe'
         Require-File $mods 'mods-enabled game build'
+        Assert-GuiSubsystem $mods 'mods-enabled game build'
     }
 
     foreach ($relative in @('README.md', 'LICENSE', 'AUTHORS.md')) {
@@ -116,7 +143,8 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $stage 'LICENSES') | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSES/MIT-original-source.txt') -Destination (Join-Path $stage 'LICENSES/MIT-original-source.txt')
     Copy-Item -LiteralPath $plain -Destination (Join-Path $stage 'game.exe')
-    Copy-Item -LiteralPath $launcher -Destination (Join-Path $stage 'launcher.exe')
+    Copy-Item -LiteralPath $launcher -Destination (Join-Path $stage 'OpenGOC.exe')
+    Copy-Item -LiteralPath $modsLauncher -Destination (Join-Path $stage 'OpenGOC Mods.exe')
     if ($testNotice) {
         [System.IO.File]::WriteAllText((Join-Path $stage 'NOTICE'), "TEST ONLY - NOT FOR DISTRIBUTION.`r`nNo owner-approved project notice was available; this placeholder exists only to exercise local package staging.`r`n")
     } else {
@@ -130,32 +158,26 @@ try {
     $quickstart = @'
 OpenGOC - Quick start
 
-1. Keep this folder separate from your game install and make sure it is writable.
-2. Run launcher.exe and use Browse... to choose the root folder of your own game install.
-   Or run game.exe --game-dir "<path-to-your-install>".
-3. Choose Play vanilla, or select a profile and choose Play (with these mods).
-4. Keep backups of saves. The game install is read-only; saves are written beside the
-   working folder from which the game is started.
+1. Unzip this folder somewhere writable, outside the game install.
+2. Run OpenGOC.exe, choose your game's executable with Browse..., then press Play.
 
-If you have no install, the launcher opens but Play is unavailable. Starting game.exe
-with a missing or incorrect folder shows a Windows message box and prints the same friendly
-error explaining how to select an install, then exits with code 1. No game data is included.
+For profiles and optional mods, run OpenGOC Mods.exe instead. The launchers share
+install and display settings. Saves are stored in the per-user OpenGOC data folder.
+The selected install is read-only; no original game data is included.
 
-Optional mods build (only when the package has a mods folder): In the launcher, Browse...
-next to Game program and select mods\game.exe to enable the modded Play option. The root
-game.exe remains available for a vanilla start.
-
-See README.md for options, saves, known issues and troubleshooting. LICENSE, AUTHORS.md,
-NOTICE and LICENSES\MIT-original-source.txt contain the accompanying legal and credit texts.
+See README.md for known issues and options. LICENSE, AUTHORS.md, NOTICE and
+LICENSES\MIT-original-source.txt contain the accompanying legal and credit texts.
 '@
     [System.IO.File]::WriteAllText((Join-Path $stage 'QUICKSTART.txt'), $quickstart, [System.Text.Encoding]::UTF8)
 
     # Validate the exact staged, relocatable folder before making it the requested output.
     Write-Host 'make_player_package: testing clean staged folder'
-    $selfTest = Invoke-Native (Join-Path $stage 'launcher.exe') @('--self-test') $stage
-    $selfTest.Output | ForEach-Object { Write-Host "  $_" }
-    if ($selfTest.ExitCode -ne 0 -or -not ($selfTest.Output -match 'self-test: ok')) {
-        Fail "launcher --self-test failed (exit $($selfTest.ExitCode)). Staging folder retained at $stage"
+    foreach ($launcherName in @('OpenGOC.exe', 'OpenGOC Mods.exe')) {
+        $selfTest = Invoke-Native (Join-Path $stage $launcherName) @('--self-test') $stage
+        $selfTest.Output | ForEach-Object { Write-Host "  $_" }
+        if ($selfTest.ExitCode -ne 0 -or -not ($selfTest.Output -match 'self-test: ok')) {
+            Fail "$launcherName --self-test failed (exit $($selfTest.ExitCode)). Staging folder retained at $stage"
+        }
     }
 
     $plainProbe = Invoke-Native (Join-Path $stage 'game.exe') @('--mods-supported') $stage
@@ -188,7 +210,7 @@ NOTICE and LICENSES\MIT-original-source.txt contain the accompanying legal and c
         }
     }
 
-    $allowed = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'launcher.exe', 'LICENSES/MIT-original-source.txt')
+    $allowed = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'OpenGOC Mods.exe', 'LICENSES/MIT-original-source.txt')
     if ($IncludeMods) { $allowed += 'mods/game.exe' }
     $actual = @(Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object { $_.FullName.Substring($stage.Length + 1).Replace('\', '/') })
     $unexpected = @($actual | Where-Object { $_ -notin $allowed })

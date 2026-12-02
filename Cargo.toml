@@ -4,7 +4,7 @@ members = ["crates/*", "tools/asset-viewer", "examples/hello-mod"]
 
 [workspace.package]
 edition = "2021"
-version = "0.2.1"
+version = "0.2.2"
 license = "GPL-3.0-or-later"
 
 # Run 73 a: the shipping build (`cargo build --profile dist -p game`, exe in target/dist): one codegen unit and fat

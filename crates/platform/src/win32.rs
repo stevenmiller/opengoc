@@ -154,6 +154,8 @@ extern "system" {
     fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> i32;
     fn DestroyWindow(hwnd: HWND) -> i32;
     fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
+    #[cfg(test)]
+    fn IsIconic(hwnd: HWND) -> i32;
     fn SetCursor(cursor: HANDLE) -> HANDLE;
     fn SetCapture(hwnd: HWND) -> HWND;
     fn ReleaseCapture() -> i32;
@@ -243,6 +245,9 @@ const PM_REMOVE: u32 = 0x0001;
 const WM_DESTROY: u32 = 0x0002;
 const WM_CLOSE: u32 = 0x0010;
 const WM_SIZE: u32 = 0x0005;
+const WM_SETFOCUS: u32 = 0x0007;
+const WM_KILLFOCUS: u32 = 0x0008;
+const WM_SHOWWINDOW: u32 = 0x0018;
 const SIZE_MINIMIZED: usize = 1;
 const WM_ACTIVATEAPP: u32 = 0x001C;
 const WM_PAINT: u32 = 0x000F;
@@ -368,6 +373,12 @@ fn focus(on: bool) {
     }
 }
 
+fn trace_window(event: &str, hwnd: HWND) {
+    if std::env::var_os("OPENGOC_WINDOW_TRACE").is_some() {
+        eprintln!("[window] {event} hwnd={hwnd:p}");
+    }
+}
+
 fn push(e: Event) {
     EVENTS.with(|q| q.borrow_mut().push(e));
 }
@@ -382,8 +393,10 @@ pub fn message_box(title: &str, message: &str) {
     const MB_ICONERROR: u32 = 0x0000_0010;
     let title = wide(title);
     let message = wide(message);
+    trace_window("MessageBoxW begin (owner=NULL)", null_mut());
     // SAFETY: both strings are NUL-terminated for the duration of the synchronous Win32 call.
     unsafe { MessageBoxW(null_mut(), message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+    trace_window("MessageBoxW end (owner=NULL)", null_mut());
 }
 
 const STYLE: u32 = WS_OVERLAPPEDWINDOW;
@@ -527,6 +540,7 @@ fn reuse_show_cmd(show_cmd: u32) -> u32 {
 unsafe fn set_fullscreen(hwnd: HWND, on: bool) {
     match (on, FULLSCREEN.with(|f| f.get())) {
         (true, None) => {
+            trace_window("set_fullscreen on", hwnd);
             let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
             let mut mi = MONITORINFO { cb_size: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
             if GetWindowPlacement(hwnd, &mut wp) == 0 || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
@@ -538,6 +552,7 @@ unsafe fn set_fullscreen(hwnd: HWND, on: bool) {
             SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         }
         (false, Some(wp)) => {
+            trace_window("set_fullscreen off", hwnd);
             FULLSCREEN.with(|f| f.set(None));
             SetWindowLongW(hwnd, GWL_STYLE, (STYLE | WS_VISIBLE) as i32);
             SetWindowPlacement(hwnd, &wp);
@@ -769,8 +784,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             push(Event::Char(wp as u32));
             0
         }
+        WM_SHOWWINDOW => {
+            trace_window(if wp != 0 { "WM_SHOWWINDOW shown" } else { "WM_SHOWWINDOW hidden" }, hwnd);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_SETFOCUS => {
+            trace_window("WM_SETFOCUS", hwnd);
+            focus(true);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_KILLFOCUS => {
+            trace_window("WM_KILLFOCUS", hwnd);
+            focus(false);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_SIZE => {
             if wp == SIZE_MINIMIZED {
+                trace_window("WM_SIZE SIZE_MINIMIZED", hwnd);
                 focus(false);
             }
             push(Event::Resized((lp & 0xFFFF) as u32, ((lp >> 16) & 0xFFFF) as u32));
@@ -778,6 +808,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_ACTIVATEAPP => {
             ALT_TAP.with(|t| t.set(false));
+            trace_window(if wp != 0 { "WM_ACTIVATEAPP active" } else { "WM_ACTIVATEAPP inactive" }, hwnd);
             focus(wp != 0);
             0
         }
@@ -804,6 +835,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             0
         }
         WM_DESTROY => {
+            trace_window("WM_DESTROY", hwnd);
             // keep the window as the user left it (fullscreen: the windowed placement it will return to)
             let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
             let kept = FULLSCREEN.with(|f| f.get());
@@ -844,6 +876,10 @@ impl Window {
     }
 
     fn create_with(title: &str, frame_w: u32, frame_h: u32, scale: u32, ui: u32, fullscreen: bool) -> Result<Window, String> {
+        Self::create_with_visibility(title, frame_w, frame_h, scale, ui, fullscreen, true)
+    }
+
+    fn create_with_visibility(title: &str, frame_w: u32, frame_h: u32, scale: u32, ui: u32, fullscreen: bool, show: bool) -> Result<Window, String> {
         dpi_aware();
         let (uw, uh) = (frame_w.max(1) as i32, frame_h.max(1) as i32);
         UNIT.with(|u| u.set((uw, uh)));
@@ -915,8 +951,10 @@ impl Window {
                     SetWindowPos(hwnd, null_mut(), x, y, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
             }
-            if reused.is_none() {
+            trace_window(&format!("CreateWindowEx {}x{} fullscreen={}", uw, uh, fullscreen || settings.fullscreen), hwnd);
+            if reused.is_none() && show {
                 ShowWindow(hwnd, SW_SHOW);
+                trace_window("ShowWindow SW_SHOW", hwnd);
             }
             if fullscreen || settings.fullscreen {
                 set_fullscreen(hwnd, true);
@@ -1012,6 +1050,33 @@ impl Window {
         VIEW.with(|v| v.set(view));
     }
 
+    /// Change the logical frame on this window without destroying or hiding it (menu ↔ game transitions).
+    pub fn set_frame_size(&self, w: u32, h: u32) {
+        let size = (w.max(1) as i32, h.max(1) as i32);
+        UNIT.with(|u| u.set(size));
+        let fullscreen = SETTINGS.with(|s| s.get().fullscreen);
+        if FULLSCREEN.with(|f| f.get().is_some()) != fullscreen {
+            // SAFETY: this Window owns a live HWND on this thread.
+            unsafe { set_fullscreen(self.hwnd, fullscreen) };
+        }
+        VIEW.with(|v| v.set(None));
+        FRAME.with(|f| *f.borrow_mut() = Frame { bgra: Vec::new(), w: 0, h: 0, ox: 0, oy: 0, cropped: false });
+        FRAME_GEN.with(|g| g.set(g.get().wrapping_add(1)));
+        trace_window(&format!("set_frame_size {}x{}", size.0, size.1), self.hwnd);
+        if self.is_open() {
+            // SAFETY: live window handle; force a repaint of the still-visible client while the new scene draws.
+            unsafe {
+                InvalidateRect(self.hwnd, null(), 0);
+                UpdateWindow(self.hwnd);
+            }
+        }
+    }
+
+    /// Record a named front-end transition when `OPENGOC_WINDOW_TRACE` is set.
+    pub fn trace_transition(&self, name: &str) {
+        trace_window(&format!("transition={name}"), self.hwnd);
+    }
+
     /// Client coordinates (of the mouse events) → frame coordinates (crate::display::to_frame).
     pub fn to_frame(&self, x: i32, y: i32) -> (i32, i32) {
         let mut client = RECT::default();
@@ -1082,6 +1147,7 @@ impl Window {
     /// Destroy the window (a [`Event::Closed`] follows from the next [`Window::poll_events`]).
     pub fn close(&self) {
         if self.alive.get() {
+            trace_window("DestroyWindow", self.hwnd);
             // SAFETY: live window handle owned by this thread.
             unsafe { DestroyWindow(self.hwnd) };
         }
@@ -1151,7 +1217,7 @@ pub fn sleep_ms(ms: u32) {
 
 #[cfg(test)]
 mod reuse_tests {
-    use super::reuse_show_cmd;
+    use super::{reuse_show_cmd, Event, Window};
 
     #[test]
     fn kept_window_state() {
@@ -1159,5 +1225,21 @@ mod reuse_tests {
         assert_eq!(reuse_show_cmd(1), 1);
         assert_eq!(reuse_show_cmd(2), 1); // minimised comes back normal
         assert_eq!(reuse_show_cmd(0), 1);
+    }
+
+    #[test]
+    fn menu_game_menu_frame_switch_reuses_the_window_without_minimizing() {
+        let old = super::display_settings();
+        super::set_display_settings(crate::display::Settings { fullscreen: false, ..old });
+        let win = Window::create_with_visibility("OpenGOC test", 640, 480, 1, 1, false, false).unwrap();
+        let hwnd = win.hwnd;
+        win.set_frame_size(1024, 768);
+        assert_eq!(win.hwnd, hwnd, "menu → game keeps the same HWND");
+        win.set_frame_size(640, 480);
+        assert_eq!(win.hwnd, hwnd, "game → menu keeps the same HWND");
+        assert_eq!(unsafe { super::IsIconic(hwnd) }, 0, "frame changes must not minimize the window");
+        assert!(!win.poll_events(false).contains(&Event::Focus(false)), "frame changes must not trigger focus loss");
+        drop(win);
+        super::set_display_settings(old);
     }
 }

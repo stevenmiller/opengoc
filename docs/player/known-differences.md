@@ -94,6 +94,10 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 
 The switch descriptions above summarize the implemented corrections, not a claim that each one's intent has been confirmed by a full playthrough. The technical register identifies which issues are emulator-confirmed, code-read, or still uncertain. In particular, `GZ3` addresses an original save-reader incompatibility; saves made before or without that fix may not have the same cross-version behavior.
 
+## Unresolved reports
+
+- On some PCs, at the default Native 640-wide frame, confirmation-box buttons (for example, after loading a save) cannot be clicked with the mouse. This is an unresolved report. Press Enter to answer, or choose a view size of 1280×720 or larger in the launcher.
+
 ## What has and has not been measured
 
 The exactness scoreboard's dated measurements are bounded comparisons, not an overall parity score:

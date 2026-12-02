@@ -2541,9 +2541,10 @@ enum Narration {
     Until(std::time::Instant),
 }
 
-/// Runs the front end in its own 640x480 window until a launch is chosen (or the window is closed: Quit). `mute`:
+/// Runs the front end in a 640x480 logical frame until a launch is chosen (or the window is closed: Quit). It may
+/// borrow the interactive process's existing window; `mute`:
 /// no sound device (the Overview's narrations are then timed waits) and no music.
-pub fn run(menu: &mut Menu, art: &Art, mute: bool) -> Launch {
+pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win32::Window>) -> Launch {
     use platform::win32::{Event, Window};
     // the settings kept between runs (prefs.rs): Advanced Options, the sound effects volume of the narrations
     crate::prefs::enable_store();
@@ -2575,7 +2576,17 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool) -> Launch {
     let mute_all = mute;
     let mute = mute || !menu.advanced[0];
     let (w, h) = (640, 480);
-    let Ok(win) = Window::create(crate::APP_NAME, w as u32, h as u32, 1, false) else { return Launch::Quit };
+    let owned = if reuse.is_none() {
+        match Window::create(crate::APP_NAME, w as u32, h as u32, 1, false) {
+            Ok(win) => Some(win),
+            Err(_) => return Launch::Quit,
+        }
+    } else {
+        None
+    };
+    let Some(win) = reuse.or(owned.as_ref()) else { return Launch::Quit };
+    win.set_frame_size(w as u32, h as u32);
+    win.trace_transition("menu");
     win.set_system_cursor(true);
     let mut frame = Frame::new(w, h);
     // the sound device, opened at the first narration or video
@@ -2802,11 +2813,11 @@ fn focus(music: &mut Option<crate::audio::MusicPlayer>, out: &Option<Option<plat
 
 /// The front end for `main`: `None` when the command line picks the game itself (`--save`, `--new`, `--png`,
 /// `--save-out`); `--menu-png out.png [--menu-click X,Y;…]` draws the menu headless and exits; otherwise the menu
-/// window runs and its choice is returned. `--game-over <code> --menu-page <page> [--hof-rank <k>]` (the restart
-/// after a game, gameover.rs) starts with the ending screen and that page. With the launch comes the screen
+/// window runs and its choice is returned. `--game-over <code> --menu-page <page> [--hof-rank <k>]` (the state set
+/// when returning from a game, gameover.rs) starts with the ending screen and that page. With the launch comes the screen
 /// resolution of Game Options (`App_frontend_leave` 0x72ADD0 reads it from the registry for every launch; here the
 /// menu's set-up, 640 by default), as a `--res` value ([`Picked`]).
-pub fn launch(g: &GameDir, art: &Art, args: &[String]) -> Option<(Launch, Picked)> {
+pub fn launch(g: &GameDir, art: &Art, args: &[String], reuse: Option<&platform::win32::Window>) -> Option<(Launch, Picked)> {
     let arg = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
     let num = |n: &str| arg(n).and_then(|v| v.parse::<u8>().ok());
     let menu = || {
@@ -2856,7 +2867,7 @@ pub fn launch(g: &GameDir, art: &Art, args: &[String]) -> Option<(Launch, Picked
     let flag = |n: &str| args.iter().any(|a| a == n);
     m.videos = !flag("--no-video");
     m.intro = m.videos && !flag("--no-intro") && num("--game-over").is_none();
-    let l = run(&mut m, art, flag("--mute"));
+    let l = run(&mut m, art, flag("--mute"), reuse);
     Some((l, m.picked()))
 }
 

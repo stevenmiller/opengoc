@@ -6,7 +6,11 @@ version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "launcher"
+name = "opengoc"
+path = "src/main.rs"
+
+[[bin]]
+name = "opengoc-mods"
 path = "src/main.rs"
 
 [dependencies]
