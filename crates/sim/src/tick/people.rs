@@ -1628,16 +1628,19 @@ fn slot_a0(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     }
 }
 
-/// `Gangster_check_release` 0x4DCC30 (slot `+0xA0` of gangsters, every 32 ticks; `+0x68` is always 0 here):
+/// The markerless branch of `Gangster_check_release` (0x4DCF55, slot `+0xA0`):
 /// with `+0x84` bit 7 set and no `+0xA4`, unless he is in the police's list `+0xB8` (its civilian part's
 /// `+0x70`) or the FBI's `+0xF8` (`+0xB0`): bit 7 is cleared on him and his squad, his orders are dropped and he
-/// returns to the gang's base (order 0x10 to 0x6E1350, slots `+0xC8`, `+0x80`). That return is a stub (counted).
+/// returns to the gang's nearest base with a fresh order (0x10, slots `+0xC8` and `+0x80`).
 /// Bit 7 of `+0x84` = taken (arrested or kidnapped), `+0xA4` = the taker: run 50 a raw scan for `OR 0x80` stored
 /// to `+0x84`: its setters are `Hood_give_up_to` 0x462DB0 (`+0xA4` = the kidnapper), `Gangster_kidnap_taken`
 /// 0x4E1790, `Gangster_answer_arrest` 0x4D9FB0, `Lieutenant_answer_arrest` 0x49A530 and `Hood_arrest` 0x6F8F90; so
 /// this is the release of a captive whose taker is gone and who is not in custody.
 fn gangster_check_release(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
-    if p.body.f_84 & 0x80 == 0 || w.obj(p.id).link("+0xA4").and_then(Ref::obj).is_some() {
+    if p.body.f_84 & 0x80 == 0
+        || r.markers.at_68.contains_key(&p.id)
+        || w.obj(p.id).link("+0xA4").and_then(Ref::obj).is_some()
+    {
         return;
     }
     let held = |l: Option<ObjId>, field: &str| {
@@ -1646,7 +1649,92 @@ fn gangster_check_release(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     if held(w.lists.t21, "+0x70") || held(w.lists.t22, "+0xB0") {
         return;
     }
-    r.stubs.hit("Gangster_check_release 0x4DCC30: released, back to base");
+    // This path deletes both queues and the current order before the squad receives its return order.
+    crate::patrol::answer::clear_queue_140(w, p.id);
+    if let Some(old) = &p.order {
+        r.markers.set_planned(p.id, old, false);
+        super::goal_pool::free_list(p.id, &p.goals);
+    }
+    for &m in w.obj(p.id).child_list("hoods") {
+        r.markers.at_68.remove(&m);
+    }
+    crate::actions::clear_links(w, p.id, &["route.+0x1C", "route.step"]);
+    p.order = Some(new_order(r.next_order_id));
+    super::pace::release(p, w, r);
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn unclaimed_captive_returns_with_his_squad() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let gang = w.gangs[0].boss;
+        let leader = w.obj(gang).child_list("t1f_a")[0];
+        let data = w.objects.iter().find(|o| o.class == Class::Hood).unwrap().data.clone();
+        let member = w.add_object(Class::Hood, data, Some((leader, "hoods")));
+        let mut p = Person::load(&w, leader).unwrap();
+        let mut member_p = Person::load(&w, member).unwrap();
+        member_p.body.life = 0;
+        member_p.body.f_84 |= 0x80;
+        member_p.store(&mut w);
+        p.body.f_84 |= 0x80;
+        crate::patrol::officer::set_link(&mut w, leader, "+0x74", Some(gang));
+        crate::patrol::officer::set_link(&mut w, leader, "+0xA4", None);
+        let mut old_serial = 73;
+        let mut old = new_order(&mut old_serial);
+        old.f_10 = 7;
+        p.order = Some(old.clone());
+        let route = Route { head: old, steps: vec![] };
+        let ObjData::T1F(lt) = &mut w.obj_mut(leader).data else { unreachable!() };
+        lt.base.base.base.routes.push(route.clone());
+        lt.base.routes.push(route);
+        crate::patrol::officer::set_link(&mut w, leader, "route.+0x1C", Some(member));
+
+        let mut st = super::super::TickState::new(&w);
+        let super::super::TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, opts, unsaved, markers, .. } = &mut st;
+        let d = TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &d, opts: opts.people, stubs, next_order_id, g_16f0: false, unsaved, markers };
+        let base = super::super::pace::gang_nearest_base(&w, gang, p.body.pos).unwrap();
+        let police = w.lists.t21.unwrap();
+        let fbi = w.lists.t22.unwrap();
+        crate::patrol::officer::set_link(&mut w, leader, "+0xA4", Some(police));
+        slot_a0(&mut p, &mut w, &mut r);
+        assert_ne!(p.body.f_84 & 0x80, 0);
+        crate::patrol::officer::set_link(&mut w, leader, "+0xA4", None);
+        let marker = r.markers.list.len();
+        r.markers.list.push(Default::default());
+        r.markers.at_68.insert(leader, marker);
+        slot_a0(&mut p, &mut w, &mut r);
+        assert_ne!(p.body.f_84 & 0x80, 0);
+        r.markers.at_68.remove(&leader);
+        for (agency, field) in [(police, "+0x70"), (fbi, "+0xB0")] {
+            w.obj_mut(agency).links.push(crate::world::Link {
+                field, at: [0; 3], target: Ref::To(leader),
+            });
+            slot_a0(&mut p, &mut w, &mut r);
+            assert_ne!(p.body.f_84 & 0x80, 0);
+            assert_eq!(p.order.as_ref().unwrap().f_10, 7);
+            w.obj_mut(agency).links.retain(|l| !(l.field == field && l.target == Ref::To(leader)));
+        }
+        slot_a0(&mut p, &mut w, &mut r);
+        assert_eq!(p.body.f_84 & 0x80, 0);
+        let new = p.order.as_ref().unwrap();
+        assert_eq!((new.f_10, &new.pos_14), (0x10, &pos_to(base)));
+        assert_ne!(new.f_04, 73);
+        let member_p = r.load(&w, member).unwrap();
+        assert_eq!(member_p.body.f_84 & 0x80, 0);
+        assert_eq!(member_p.order.unwrap().f_04, new.f_04);
+        assert!(w.obj(leader).link("route.+0x1C").and_then(Ref::obj).is_none());
+        let ObjData::T1F(lt) = &w.obj(leader).data else { unreachable!() };
+        assert!(lt.base.base.base.routes.is_empty());
+        assert!(lt.base.routes.is_empty());
+    }
 }
 
 /// Slot `+0x58` of a person (the pending message): civilians and most classes `Actor_deliver_pending` 0x5A3C70
