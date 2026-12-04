@@ -170,11 +170,12 @@ pub(super) struct CardSel {
 impl CardSel {
     /// `Org_jobcard_open` 0x5B1D70 for class `class` with the card's lieutenant `lt` (`+0x2E28`). `None` for the
     /// classes this module does not run (Set up business, the lawyer's / accountant's own cards).
-    pub fn open(w: &World, t: &TargetLists, class: u8, lt: Option<ObjId>) -> Option<CardSel> {
+    pub fn open(w: &World, t: &TargetLists, class: u8, lt: Option<ObjId>, plan: Option<&sim::order_issue::PlanLine>) -> Option<CardSel> {
         if class == 2 {
             return Some(CardSel::open_biz(w, t));
         }
-        let list = targets::class_list(class, 0x1D);
+        let recruit = plan.map_or(0x1D, |p| p.recruit_type);
+        let list = targets::class_list(class, recruit);
         if list.is_none() || class == 0x19 || class == 0x18 {
             return None;
         }
@@ -196,7 +197,7 @@ impl CardSel {
             recruit: 0,
             person: None,
             price: 0,
-            level: 2,
+            level: plan.filter(|_| class == 5).map_or(2, |p| p.money),
             rows: [None, None, None],
             go_to: None,
             confirm: false,
@@ -246,9 +247,9 @@ impl CardSel {
                 c.person_needed = true;
                 c.needs = true;
                 c.person_mode = true;
-                c.recruit = 0x1D;
+                c.recruit = recruit;
                 c.mode = Mode::Tiles;
-                c.rows[1] = Some(formats::tables::ui_text::exe(0x7A3FFC).into());
+                c.rows[1] = Some(formats::tables::ui_text::exe(if recruit == 0x1D { 0x7A3FFC } else { 0x7A4014 }).into());
                 // 0x5B1D70 -> 0x5BB4C0: rows 2 / 4 of the person type
                 c.recruit_rows();
             }
@@ -485,7 +486,10 @@ impl CardSel {
 
     /// 0x5B7AD0: the card after a change of the selection (see the module header).
     pub fn changed(&mut self, s: &mut Session) {
-        let me = s.world.values.g_505;
+        self.changed_with_quote(s, None);
+    }
+
+    fn changed_with_quote(&mut self, s: &mut Session, quote: Option<i32>) {
         if self.person_mode && anchors(&s.world, &self.sel) < 2 && self.class != 0xB {
             match first_bit(&self.sel) {
                 None => {
@@ -560,13 +564,13 @@ impl CardSel {
             // the cost panel `+0x3141` (a new order's card)
             self.cost = true;
             // vt +0xE0(game +0x505) of the first selected tile (a linked part answers its anchor's)
-            self.price = if (1..=10).contains(&k) {
+            self.price = quote.unwrap_or_else(|| {
+                if !(1..=10).contains(&k) {
+                    return 0;
+                }
                 let (ax, ay) = Ctx::new(&s.world, s.player()).fwd(x, y);
                 sim::gang_ai_handlers6::tile_value(&mut s.world, ax, ay)
-            } else {
-                0
-            };
-            let _ = me;
+            });
             if self.price != 0 {
                 self.rows[2] = Some(format!("Cost ${}", self.price));
             }
@@ -603,18 +607,17 @@ impl CardSel {
     /// always one of the three). 0x5BB570's second output (the hood skill names " (Arson)" .. for its argument,
     /// always 4) is not read by its callers.
     fn recruit_rows(&mut self) {
-        let (r2, r4) = match self.recruit {
-            0x1A => (formats::tables::ui_text::exe(0x7A42C8), ""),
-            0x1B => (formats::tables::ui_text::exe(0x7A42E0), ""),
-            0x1D => (formats::tables::ui_text::exe(0x7A423C), ""),
-            _ => ("Recruit", formats::tables::ui_text::exe(0x7A4230)),
-        };
+        let (r2, r4) = recruit_labels(self.recruit);
         self.rows[0] = Some(r2.into());
         self.rows[2] = Some(r4.into());
     }
 
     /// 0x5B85F0: the card's person (from the target table or a clipboard row; only on a person card).
     pub fn set_person(&mut self, s: &mut Session, p: Option<ObjId>) {
+        self.set_person_with_quote(s, p, None);
+    }
+
+    fn set_person_with_quote(&mut self, s: &mut Session, p: Option<ObjId>, quote: Option<i32>) {
         if !self.person_mode {
             return;
         }
@@ -658,13 +661,15 @@ impl CardSel {
         }
         match self.class {
             0xD | 0x19 => {
-                self.price = sim::tick::lawyer_orders::bribe_price(&s.world, p, s.player() as u8);
+                self.price = quote.unwrap_or_else(|| sim::tick::lawyer_orders::bribe_price(&s.world, p, s.player() as u8));
                 if self.price != 0 {
                     self.rows[2] = Some(format!("With ${}", self.price));
                 }
             }
             7 => {
-                self.price = s.world.obj(p).data.actor().map_or(0, |a| place_donation(&s.world, i32::from(a.f_3e), i32::from(a.f_3f)));
+                self.price = quote.unwrap_or_else(|| {
+                    s.world.obj(p).data.actor().map_or(0, |a| place_donation(&s.world, i32::from(a.f_3e), i32::from(a.f_3f)))
+                });
                 if self.price != 0 {
                     self.rows[2] = Some(format!("${}", self.price));
                 }
@@ -796,6 +801,14 @@ impl CardSel {
         }
         let _ = money;
         c
+    }
+}
+
+/// 0x5BB570 supplies the same type and prompt when placing or viewing a Recruit order.
+pub(super) fn recruit_labels(ty: u8) -> (&'static str, &'static str) {
+    match super::reports::recruit_text(ty) {
+        "" => ("Recruit", formats::tables::ui_text::exe(0x7A4230)),
+        name => (name, ""),
     }
 }
 
@@ -946,7 +959,7 @@ impl super::Organiser {
     /// 0x5B1D70 for the book-layout card of order `kind` (an order verb, Edit Order): the selection, the map
     /// windows' layers and select mode, the Territory overlay for Buy premises / Collect / Adjust protection /
     /// Patrol.
-    pub(super) fn card_open(&mut self, s: &Session, kind: u8) {
+    pub(super) fn card_open(&mut self, s: &Session, kind: u8, plan: Option<&sim::order_issue::PlanLine>) {
         self.ord.order = Some(kind);
         let class = super::reports::card_class(kind);
         // the card class `+0x2DD0` (run 35 N2: 0x5B9C00's bomb test reads it, also on a Retry Order)
@@ -956,7 +969,7 @@ impl super::Organiser {
         // Set up business: its panel's box (0x5424B0(1) -> 0x5FBB70) takes the focus only when no other edit box
         // has it (`DAT_007B3B80`: an open clipboard's box, the team name box; run 73 n)
         let other = self.edit_focus_but_biz();
-        self.ord.sel = CardSel::open(&s.world, &t, class, lt);
+        self.ord.sel = CardSel::open(&s.world, &t, class, lt, plan);
         // 0x5B1D70 does not reset the front `+0x3158` / `+0x315C`: the last card's stays (run 49 f6)
         if let Some(b) = self.ord.sel.as_mut().and_then(|c| c.biz.as_mut()) {
             b.front = self.biz_front;
@@ -1210,8 +1223,9 @@ impl super::Organiser {
             return;
         }
         let Some(mut c) = self.ord.sel.take() else { return };
+        // The viewed plan supplied its quote to 0x5B3440. Edit keeps it until the player picks again.
         if let Some(t) = p.target {
-            c.set_person(s, Some(t));
+            c.set_person_with_quote(s, Some(t), Some(p.money));
         } else if p.area_cells > 0 {
             // the plan's area as read before Edit removed the plan (owner play-test 3 P1: looked up after the
             // removal it was gone, and the card came up with no blocks selected; 0x5B5340 keeps the viewed
@@ -1228,7 +1242,7 @@ impl super::Organiser {
             let (x, y) = (i32::from(p.x), i32::from(p.y));
             gset(&mut c.sel, x, y);
             c.building(&s.world, x, y, true);
-            c.changed(s);
+            c.changed_with_quote(s, Some(p.money));
         }
         self.ord.sel = Some(c);
     }
@@ -1293,7 +1307,7 @@ mod tests {
         let mut seen = false;
         for &lt in &lts {
             let blocks = collect_taken_blocks(w, g, Some(lt));
-            let legacy = CardSel::open(w, &t, 4, Some(lt)).expect("the Collect protection card");
+            let legacy = CardSel::open(w, &t, 4, Some(lt), None).expect("the Collect protection card");
             assert!(legacy.taken.is_empty(), "Legacy: nothing greyed");
             let mut fan = legacy.clone();
             fan.exclude_taken(w, &blocks);
@@ -1336,7 +1350,7 @@ mod tests {
         let Some(s) = session() else { return };
         let t = TargetLists::build(&s.world, s.player());
         let lt = lieutenant(&s);
-        let mut c = CardSel::open(&s.world, &t, 0xB, lt).unwrap();
+        let mut c = CardSel::open(&s.world, &t, 0xB, lt, None).unwrap();
         assert_eq!(c.recruit, 0x1D);
         // run 58 h: rows 2 / 4 of the type (0x5BB4C0 -> 0x5BB570)
         assert_eq!((c.rows[0].as_deref(), c.rows[2].as_deref()), (Some(formats::tables::ui_text::exe(0x7A423C)), Some("")));
@@ -1359,7 +1373,7 @@ mod tests {
         let t = TargetLists::build(&s.world, s.player());
         let lt = lieutenant(&s);
         // Guard business (class 8): mode 1 on our buildings
-        let mut c = CardSel::open(&s.world, &t, 8, lt).unwrap();
+        let mut c = CardSel::open(&s.world, &t, 8, lt, None).unwrap();
         assert_eq!((c.mode, c.confirm, c.rows[1].as_deref()), (Mode::Location, false, Some(formats::tables::ui_text::exe(0x7A4058))));
         let (x, y) = targets::cells(&c.layer1)[0];
         assert!(c.roof_press(&s.world, x, y));
@@ -1377,7 +1391,7 @@ mod tests {
         assert!(!c.roof_press(&s.world, outside.0, outside.1));
 
         // Kill (class 0x16): mode 5, a tile of the target table gives its person
-        let mut c = CardSel::open(&s.world, &t, 0x16, lt).unwrap();
+        let mut c = CardSel::open(&s.world, &t, 0x16, lt, None).unwrap();
         assert_eq!((c.mode, c.rows[1].as_deref()), (Mode::Person, Some(formats::tables::ui_text::exe(0x7A4078))));
         if let Some((&(x, y), _)) = c.table.iter().filter(|(&(x, y), _)| gbit(&c.layer1, x, y)).min_by_key(|(k, _)| **k) {
             assert!(c.roof_press(&s.world, x, y));
@@ -1390,7 +1404,7 @@ mod tests {
         }
 
         // Extort (class 0xF): mode 3, a drag over layer-1 tiles selects them, the head's area is the tile grid
-        let mut c = CardSel::open(&s.world, &t, 0xF, lt).unwrap();
+        let mut c = CardSel::open(&s.world, &t, 0xF, lt, None).unwrap();
         assert_eq!((c.mode, c.rows[1].as_deref()), (Mode::Tiles, Some(formats::tables::ui_text::exe(0x7A4014))));
         let (x, y) = targets::cells(&c.layer1)[0];
         assert!(c.roof_release(&s.world, x - 2, y - 2, x + 2, y + 2));
@@ -1402,7 +1416,7 @@ mod tests {
         assert!(gbit(&area, x, y));
 
         // Patrol (class 9): mode 4, the lieutenant's area AND layer 1 pre-selected; the head's area is blocks
-        let c = CardSel::open(&s.world, &t, 9, lt).unwrap();
+        let c = CardSel::open(&s.world, &t, 9, lt, None).unwrap();
         assert_eq!(c.mode, Mode::Blocks);
         if let Some(ObjData::T1F(p)) = lt.map(|l| &s.world.obj(l).data) {
             for (x, y) in c.sel_cells() {
@@ -1417,7 +1431,7 @@ mod tests {
 
         // Buy premises (class 1) on the City Plan: a block with one selectable building selects it, one with
         // several zooms (message 0x16)
-        let mut c = CardSel::open(&s.world, &t, 1, lt).unwrap();
+        let mut c = CardSel::open(&s.world, &t, 1, lt, None).unwrap();
         let mut seen = (false, false);
         for (bx, by) in targets::cells(&c.layer1).into_iter().map(|(x, y)| (x / 5, y / 5)).collect::<std::collections::BTreeSet<_>>() {
             let before = c.sel.clone();
@@ -1437,7 +1451,7 @@ mod tests {
         assert!(seen.0, "no block with a single building to buy");
 
         // Go to (class 0xC): a street tile, "Go to <street>", the head at the mean cell
-        let mut c = CardSel::open(&s.world, &t, 0xC, lt).unwrap();
+        let mut c = CardSel::open(&s.world, &t, 0xC, lt, None).unwrap();
         let (x, y) = targets::cells(&c.layer1)[100];
         assert!(c.roof_press(&s.world, x, y));
         c.changed(&mut s);
@@ -1464,7 +1478,7 @@ mod tests {
             if !matches!(ty, 0x10 | 0x18 | 0x19 | 0x23) || !seen.insert(ty) {
                 continue;
             }
-            let mut c = CardSel::open(&s.world, &t, 0xD, lt).unwrap();
+            let mut c = CardSel::open(&s.world, &t, 0xD, lt, None).unwrap();
             assert!(!c.cost);
             c.set_person(&mut s, Some(p));
             let price = sim::tick::lawyer_orders::bribe_price(&s.world, p, me);
@@ -1962,7 +1976,7 @@ mod plan_view_tests {
                 gset(&mut area, bx, by);
             }
         }
-        let line = |kind: u8| sim::order_issue::PlanLine { id: 1, kind, men: 1, flags: 0, money: 0, x: -1, y: -1, area_cells: 1, target: None };
+        let line = |kind: u8| sim::order_issue::PlanLine { id: 1, kind, men: 1, flags: 0, money: 0, recruit_type: 0x1D, x: -1, y: -1, area_cells: 1, target: None };
         let want = |layer: Option<usize>| targets::cells(&shrunk_grid(w, &area, layer.map(|n| &t.grids[n])).unwrap());
         let ambush = plan_view_sel(w, &t, &line(0x17), Some(&area));
         assert_eq!(ambush, want(None));
