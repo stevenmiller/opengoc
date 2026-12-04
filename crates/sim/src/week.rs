@@ -2129,7 +2129,7 @@ fn week_end(run: &mut Run, opts: &WeekOptions) {
     run.step(0x660B70, "Objects_week", None, |w, _| match crate::objects_week::objects_week(w) {
         // run 35 M4: the saved fields after `Week_end` equal the emulated original's on the three shipped saves (tests/run35_week_fields.rs) (the religious leaders' squeal 0x468E30, run 35 M4)
         Some(r) if r.not_done.is_empty() => Status::Done,
-        Some(_) => Status::Partial("sim::objects_week: some weekly virtuals not implemented (type-0x23 followers / succession)"),
+        Some(_) => Status::Partial("sim::objects_week: some weekly virtuals not implemented"),
         None => Status::Stub("Objects_week needs the data-file tables (World::with_assets): the civilian weekly draws rand"),
     });
     run.step(0x663080, "Court_staff_top_up", None, |w, c| {
