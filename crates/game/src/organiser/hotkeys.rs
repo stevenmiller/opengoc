@@ -96,6 +96,7 @@ pub const FAN_VERB_KEYS: [(u32, u8, u8); 5] = [
 
 impl HotKey {
     /// The hot key of virtual key `vk` (the US-layout code of the key's position), Ctrl held or not.
+    #[cfg(test)]
     pub fn of(vk: u32, ctrl: bool) -> Option<HotKey> {
         Self::of_ed(vk, ctrl, false)
     }
@@ -122,6 +123,7 @@ impl HotKey {
     }
 
     /// The zone 0x593080 returns for it.
+    #[cfg(test)]
     pub fn zone(self) -> i32 {
         match self {
             HotKey::Nav(i) => 700 + i32::from(i),

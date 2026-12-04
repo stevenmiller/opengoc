@@ -25,7 +25,6 @@ pub const PAD: i32 = 6;
 /// The colours (0xRRGGBB): the port's own panel colours, not the game's palette.
 const BACK: u32 = 0x102030;
 const EDGE: u32 = 0xC8C8C8;
-const TITLE: u32 = 0xFFE070;
 const TEXT: u32 = 0xE8E8E8;
 const DIM: u32 = 0x808080;
 
@@ -35,7 +34,7 @@ pub const EVENTLOG_SETTINGS: [SettingSpec; 1] =
     [SettingSpec { key: "corner", label: "panel corner", values: &["top-right", "top-left", "bottom-right", "bottom-left"], default: 0 }];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Corner {
+pub(crate) enum Corner {
     TopRight,
     TopLeft,
     BottomRight,
@@ -98,12 +97,6 @@ pub struct EventLog {
 impl EventLog {
     pub fn new_boxed() -> Box<dyn Mod> {
         Box::new(EventLog { street_or_plan: false, corner: Corner::TopRight, top: 0, events: Vec::new(), frame: (0, 0) })
-    }
-
-    /// The rows to draw, newest last, and the scroll position actually used.
-    fn rows(&self) -> Vec<&str> {
-        let top = scroll_top(self.top, self.events.len(), ROWS);
-        self.events.iter().skip(top).take(ROWS).map(|e| e.text.as_str()).collect()
     }
 
     /// The place the host gave this panel this frame ([`WorldSnapshot::panels`]), if any.

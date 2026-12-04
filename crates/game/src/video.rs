@@ -68,10 +68,7 @@ impl Video {
         Some(Video { d: smk.into_decoder(), sound })
     }
 
-    pub fn size(&self) -> (u32, u32) {
-        (self.d.smk().width, self.d.smk().height)
-    }
-
+    #[cfg(test)]
     pub fn frames(&self) -> u32 {
         self.d.smk().frames
     }

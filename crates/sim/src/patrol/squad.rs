@@ -787,10 +787,10 @@ pub fn squad_tick(w: &mut World, r: &mut PeopleRun, st: &Street, id: ObjId, o: O
         // 0x7447xx / 0x581Fxx step it after the member's slot `+0x4C`) is shared with `Gangster_attack` 0x4C8520 on
         // this group and the squad open fire 0x7457B0 / 0x582EE0: such a walk inside the member's tick leaves it at
         // the end (the squad tick ends) or on a member (it goes on after him), as the gangsters' `people::squad_tick`
-        match crate::tick::people::squad_cursor_take(id) {
-            None => {}
-            Some(None) => break,
-            Some(Some(x)) => {
+        match crate::tick::people::squad_tick_cursor_action(o.fix_gq10, crate::tick::people::squad_cursor_take(id)) {
+            crate::tick::people::SquadTickCursorAction::Keep => {}
+            crate::tick::people::SquadTickCursorAction::End => break,
+            crate::tick::people::SquadTickCursorAction::After(x) => {
                 let now = members(w, id);
                 let Some(k) = now.iter().position(|&q| q == x) else { break };
                 squad = now[k + 1..].to_vec();

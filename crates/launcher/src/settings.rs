@@ -196,6 +196,27 @@ pub const VIEW_SIZES: [(&str, &str); 13] = [
 /// The UI scale choices (label, the value stored in `ui_scale`): 1x (the default, no argument) and 2x.
 pub const UI_SCALES: [(&str, &str); 2] = [("1x", ""), ("2x", "2")];
 
+/// Logical frame required by fixed-size 800-set organiser art and windows.
+pub const UI_MIN_LOGICAL: (i32, i32) = (800, 600);
+/// The launcher's concise status message when a stored 2x request cannot fit.
+pub const UI_SCALE_FALLBACK_NOTE: &str = "2x needs a view of at least 1600 x 1200; using 1x";
+
+/// Whether 2x would be reduced to 1x by the game's minimum logical-frame rule.
+pub fn ui_scale_needs_fallback(view_size: &str, ui_scale: &str) -> bool {
+    if ui_scale.trim() != "2" {
+        return false;
+    }
+    let Some((w, h)) = view_dimensions(view_size) else { return false };
+    w / 2 < UI_MIN_LOGICAL.0 || h / 2 < UI_MIN_LOGICAL.1
+}
+
+fn view_dimensions(view_size: &str) -> Option<(i32, i32)> {
+    let s = view_size.trim().to_ascii_lowercase();
+    let (w, h) = s.split_once('x')?;
+    let (w, h) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
 /// The label of a stored `ui_scale` value ("1x" for empty or 1, "2x" for 2).
 pub fn ui_scale_label(value: &str) -> &str {
     UI_SCALES.iter().find(|(_, v)| *v == value.trim()).map_or("1x", |(label, _)| label)
@@ -318,6 +339,25 @@ mod tests {
         // a value the game would not take resets the file to the defaults (like the other fields)
         assert_eq!(LauncherSettings::parse("ui_scale = 3
 ").ui_scale, "");
+    }
+
+    #[test]
+    fn two_x_is_only_offered_when_the_logical_frame_fits_800_by_600() {
+        assert!(!ui_scale_needs_fallback("", "2"), "native mode does not activate hi-res UI scale");
+        assert!(!ui_scale_needs_fallback("1920x1200", "2"));
+        assert!(!ui_scale_needs_fallback("2560x1440", "2"));
+        assert!(!ui_scale_needs_fallback("1280x720", ""));
+        for (_, view) in VIEW_SIZES.iter().skip(1) {
+            let fallback = ui_scale_needs_fallback(view, "2");
+            let (w, h) = view_dimensions(view).unwrap();
+            assert_eq!(fallback, (w / 2 < 800 || h / 2 < 600), "{view}");
+        }
+        assert!(ui_scale_needs_fallback("1280x720", "2"));
+        assert!(ui_scale_needs_fallback("1366x768", "2"));
+        assert!(ui_scale_needs_fallback("1440x900", "2"));
+        assert!(ui_scale_needs_fallback("1600x900", "2"));
+        assert!(ui_scale_needs_fallback("1920x1080", "2"));
+        assert!(ui_scale_needs_fallback("2560x1080", "2"));
     }
 
     #[test]

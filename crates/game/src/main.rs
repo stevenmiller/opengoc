@@ -2308,6 +2308,8 @@ fn street_click_done(s: &mut Session, ui: &mut Ui, art: &Art, r: street_balloons
             if mods_glue::hud_active() { ui.sel = None; ui.hud_follow = None; }
             return;
         }
+        // the selection only reaches the HUD (mods feature)
+        #[cfg_attr(not(feature = "mods"), allow(unused_variables))]
         street_balloons::Click::Act(street_orders::Act::Select(id, selected)) => {
             #[cfg(feature = "mods")]
             if mods_glue::hud_active() {
@@ -2727,9 +2729,12 @@ fn thread_cycles() -> u64 {
     }
 }
 
-/// Runs `n` ticks (stops at the week end, which runs the weekly turn and closes its box).
+/// Runs up to `n` ticks, dismissing ordinary week-end boxes but stopping at a game ending.
 fn run_ticks(s: &mut Session, n: u32) {
     for _ in 0..n {
+        if s.game_over.is_some() {
+            break;
+        }
         if s.tick() {
             s.close_week_box();
             s.hit_the_streets();
@@ -2955,13 +2960,14 @@ fn main() {
         },
         |a: &Attempt| {
             street_zoom = apply_edition(&args, edition, display_toml.as_deref(), headless);
-            mainmenu::start(&g, a.launch.clone(), seed).map(|o| o.unwrap_or_else(|| std::process::exit(0)))
+            let clock = (!headless).then_some(platform::win32::tick_count as fn() -> u32);
+            mainmenu::start(&g, a.launch.clone(), seed, clock).map(|o| o.unwrap_or_else(|| std::process::exit(0)))
         },
         |e| show_start_error(&args, e),
     )
     };
-    let mut menu_res: Option<String> = None;
-    let mut menu_ui: Option<edition::UiScale> = None;
+    let menu_res: Option<String>;
+    let menu_ui: Option<edition::UiScale>;
     let mut s = match menu_out {
         Ok(Some((a, s))) => {
             menu_res = (!direct).then_some(a.picked.res);
@@ -3025,7 +3031,8 @@ fn main() {
         let asked = uiscale::parse(&args, toml.as_deref()).unwrap_or(1);
         let k = uiscale::Scale::new((w, h), asked);
         if asked > k.k {
-            eprintln!("--ui-scale {asked}: {w}x{h} gives a {}x{} UI frame, under the 640x480 layout; using 1x", w / 2, h / 2);
+            let requested = (w / asked, h / asked);
+            eprintln!("UI scale {asked}x needs a logical frame of at least {}x{}; {w}x{h} gives {}x{}, using {}x", uiscale::MIN_LOGICAL.0, uiscale::MIN_LOGICAL.1, requested.0, requested.1, k.k);
         }
         k
     } else {
@@ -3174,6 +3181,9 @@ fn main() {
         // Write the live world (after --weeks / --ticks) to a save file, no window (save_out.rs).
         for _ in 0..arg(&args, "--weeks").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) {
             s.end_week();
+            if s.game_over.is_some() {
+                break;
+            }
             s.close_week_box();
             s.hit_the_streets();
         }
@@ -3185,6 +3195,10 @@ fn main() {
         // Snapshot without a window: optionally run weeks / ticks, scroll and click first.
         for _ in 0..arg(&args, "--weeks").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) {
             s.end_week();
+            if let Some(over) = s.game_over {
+                println!("Game over (ending {}).", over.code);
+                break;
+            }
             println!("{}", s.week_box.as_deref().unwrap_or(""));
             s.close_week_box();
             s.hit_the_streets();
@@ -3228,6 +3242,8 @@ fn main() {
             ui.view.sy = y;
             ui.view.clamp(&s.world);
         }
+        // `--mod-keys` and the mods' own draws take it by reference (mods feature only)
+        #[cfg_attr(not(feature = "mods"), allow(unused_mut))]
         let mut marks = plan::markers(&s.world);
         // The street view behind the strip's "Street View" button (a --click on it switches).
         ui.street = street_view(&g, &art, &s, w, h);
@@ -3253,7 +3269,7 @@ fn main() {
                 let t0 = Instant::now();
                 let c0 = thread_cycles();
                 let mut ticks = 0u64;
-                while !s.tick() {
+                while s.game_over.is_none() && !s.tick() {
                     ticks += 1;
                 }
                 let secs = t0.elapsed().as_secs_f64();
@@ -3262,7 +3278,7 @@ fn main() {
                 let bytes = save_out::file_bytes(&mut s).unwrap_or_else(|e| fail(e));
                 let h = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
                 println!("play-week {wk}: week {} hash {h:016x} ticks {ticks} {secs:.2} s {:.3} Mcycles/tick, seed {:#x}", s.world.week(), mcyc / ticks.max(1) as f64, s.world.rng.seed);
-                if wk == n {
+                if wk == n || s.game_over.is_some() {
                     if let Some(out) = arg(&args, "--play-out") {
                         std::fs::write(out, &bytes).unwrap_or_else(|e| fail(e.to_string()));
                     }
@@ -3281,7 +3297,7 @@ fn main() {
             let mut n = 0u64;
             let mut last = Instant::now();
             let mut c_last = c0;
-            while !s.tick() {
+            while s.game_over.is_none() && !s.tick() {
                 n += 1;
                 last = Instant::now();
                 c_last = thread_cycles();
@@ -3335,6 +3351,9 @@ fn main() {
                     s.world.week()
                 );
                 times.push(total);
+                if s.game_over.is_some() {
+                    break;
+                }
             }
             times.sort_by(f64::total_cmp);
             if let Some(m) = times.get(times.len() / 2) {

@@ -2,6 +2,15 @@
 
 OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
 
+## Latest changes (0.2.3)
+
+- Long games: the tested single-player campaigns were compared with the original week by week through week 43 with no differences at the checkpoints, and weekly processing now clears the same flags, tags and pending messages the original clears.
+- Endings and the Hall of Fame: every tested ending matched the original - 30 cases covering natural and constructed wins and losses for every ending, plus free games forced far beyond their usual length. The ending, the page returned to, the final rank, the complete save and the Hall of Fame file all matched, byte for byte for the file.
+- Corrections now included (each behind a switch): the free game's loss check, the mistyped Hall of Fame table entry, a new member's fear value, a paid gangster's carried-over skim, firebombs and burning projectiles around the impact, a walker's fourth waypoint, a route starting at a building without a usable door, a squad joining an arrest marker, a shot inside a squad turn, the weekly walk after a deserter, a breakaway gang's vehicles, a gangster answering the right opponent, repeated sighting-list entries, and the computer gangs' goal walk and bribe price. The endings fixes, the finished-game stop and the accountant's tax history are unconditional.
+- Not verified yet: campaigns much longer than the tested weeks, starts and rare situations outside the tested set (unusual organiser combinations, unusual fights between several gangs, hand-edited saves), every computer-gang decision, every display state and every audio path.
+
+The switch table below says which correction is behind which switch name.
+
 ## Original behavior and optional fixes
 
 Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (or check **Use original behavior** in the launcher) to restore original behavior for all switches; `--keep-bug ID` restores original behavior for one issue while leaving the other fixes enabled. The launcher checkbox is off by default. The older `--keep-bugs` and `keep_bugs = true` setting remain accepted as aliases.
@@ -103,12 +112,14 @@ The switch descriptions above summarize the implemented corrections, not a claim
 The exactness scoreboard's dated measurements are bounded comparisons, not an overall parity score:
 
 - All 20 original scenario and multiplayer-scenario starts and all four tutorial starts were field-equal in the measured comparison. Five generated-city starts retained five differences in five fields.
-- Week-end checkpoints were equal in 100 of 100 measured comparisons. This isolates the week-end routine; it is not the same as a complete played week.
-- Week-processing comparisons were equal in 59 of 61 measured rows. Two later rows for one scenario retained differences; 14 week rows across seven multiplayer scenarios were still pending in that measurement.
-- Tick coverage is partial. Some city and scenario checkpoints matched; a later-week save retained differences in eight fields.
+- Week-end checkpoints were equal in all 100 measured comparisons. This isolates the week-end routine; it is not the same as a complete played week.
+- Week-processing comparisons were equal in all 99 rows of the current scoreboard summary. The campaigns followed past week 32 add 36 more rows at weeks 33 to 38, all equal, so the tested single-player games were compared week by week into week 38.
+- The tracked weekly comparison baseline has 853 rows: 848 compare with no differences, and 5 keep small recorded differences (one week-end row and four ticked weeks, 1 to 4 fields each). A difference is only recorded once it is understood, and no row is above its baseline.
+- Tick coverage is partial. Some city and scenario checkpoints matched; a later-week save retained differences in eight fields, and the ticked weeks above are the remaining small differences.
+- Endings and scoring: on 30 tested cases (natural wins at the weeks where the tested campaigns end, constructed wins and losses for every ending, and free games forced far beyond their usual length) the ending code, the page returned to, the final rank, the complete save and the byte-for-byte Hall of Fame table all matched the original.
 - The measured Street, City Plan and selected UI image areas had no differing pixels in those comparisons. This does not cover every resolution, moving scene, organiser contents, or UI state.
 
-These results do not establish full campaign parity, every AI decision, all scenarios after many weeks, every save state, or every display and audio path. Audio parity remains in progress; some ambient loops and spatial-pitch conditions are not fully verified. Many UI states and organiser contents remain unmeasured. See the scoreboard for definitions, dates and evidence.
+These results do not establish full campaign parity, every AI decision, all scenarios after many weeks, every save state, or every display and audio path. Two limits matter most for players: the campaigns were followed to week 38, not to the end of every possible long game, and rare situations (unusual organiser states, unusual multi-gang fights, hand-edited save files) are reached neither by the fixed set of comparisons nor by the tests. Audio parity remains in progress; some ambient loops and spatial-pitch conditions are not fully verified. Many UI states and organiser contents remain unmeasured. See the scoreboard for definitions, dates and evidence.
 
 ## Saves and multiplayer
 

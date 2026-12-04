@@ -39,7 +39,7 @@
 //! box without a commit (0x686D80 / 0x687170); the callers of 0x687030 commit first (`Organiser::act`). The box is a
 //! window: drawn after the whole page (`team_draw_shown`). While it has the focus the clipboard opens without its
 //! box's focus (0x5FBB70, `ClipUi::held`). The Resources page's card shows the name as a static text
-//! ([`res_team_text`]).
+//! (`Org_text_new` 0x629CF0 on the member's `+0x13C4` record `+0x70`).
 
 use crate::gfx::{Art, Frame};
 use sim::world::{Class, ObjData, ObjId, World};
@@ -310,17 +310,6 @@ pub(super) fn promote_pool_reload(w: &mut World, g: ObjId, slot: usize) -> Optio
     let at = *lts.get(slot.min(lts.len().checked_sub(1)?))?;
     TeamEdit::load(w, at).commit(w);
     lts.last().copied()
-}
-
-/// The Resources page's lieutenant card: the team name as a static text (`Org_text_new` 0x629CF0 on member `+0x13C4`
-/// record `+0x70` = (95, 50), 195 x 21, colour 0x15; made by 0x531030 / 0x531170 with the holder's `+0x160`, the
-/// empty string 0x7B3B5C for a null one; no "No name", no cut).
-pub(super) fn res_team_text(f: &mut Frame, art: &Art, w: &World, lt: ObjId, ox: i32, oy: i32) {
-    let (Some(oa), Some(rec), Some(t)) = (crate::org_art::get(), res_rec(), stored(w, lt)) else { return };
-    let (x, y) = rec.at(f, ox, oy);
-    let prev = art.ink.replace(Some(oa.ink(rec.r800.ink[0].0)));
-    f.text(art, x, y, &t.iter().map(|&c| char::from(c)).collect::<String>());
-    art.ink.set(prev);
 }
 
 /// Member `+0x13C4` record `+0x70`.

@@ -192,6 +192,23 @@ pub struct LookLog {
     pub tiles: Vec<(i16, i16)>,
 }
 
+/// GB4's original linked check only reports true while the seen byte is zero; the fix trusts the linked list itself.
+fn gb4_linked(linked: bool, seen_zero: bool, fix_gb4: bool) -> bool {
+    linked && (fix_gb4 || seen_zero)
+}
+
+#[cfg(test)]
+mod gb4_tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_seen_entry_is_originally_readded_but_fix_blocks_it() {
+        assert!(!gb4_linked(true, false, false));
+        assert!(gb4_linked(true, false, true));
+        assert!(!gb4_linked(false, false, true));
+    }
+}
+
 /// `Hood_add_seen` 0x6F66E0 (behaviour.md "Noticing enemies"; the line of sight gates every case, checked in
 /// the disassembly: 0x6F6727 jumps to the end).
 pub fn add_seen(p: &Person, w: &mut World, r: &mut PeopleRun, t: ObjId, list: &mut SeenList<ObjId>) {
@@ -202,7 +219,11 @@ pub fn add_seen(p: &Person, w: &mut World, r: &mut PeopleRun, t: ObjId, list: &m
     // slot +0x40 "already linked": hoods 0x6F6AC0 only while the target's seen byte for our gang is 0 (so a
     // person our gang has seen lately is added again — the list fills with repeats); 0x1A / 0x1B 0x5A4060.
     let linked = list.listed().any(|q| q == t);
-    let linked = if matches!(p.body.class, 0x1C | 0x1D | 0x1F) { linked && seen_bytes(w, t)[usize::from(g)] == 0 } else { linked };
+    let linked = if matches!(p.body.class, 0x1C | 0x1D | 0x1F) {
+        gb4_linked(linked, seen_bytes(w, t)[usize::from(g)] == 0, r.opts.fix_gb4)
+    } else {
+        linked
+    };
     if linked {
         return;
     }
@@ -2040,7 +2061,7 @@ fn own_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         _ => return people::hood_tick(p, w, r),
     }
     let st = officer::Street::build(w);
-    let o = officer::OfficerOptions { fix_gb2: r.opts.fix_gb2, fix_gp4: r.opts.fix_gp4 };
+    let o = officer::OfficerOptions { fix_gb2: r.opts.fix_gb2, fix_gp4: r.opts.fix_gp4, fix_gq10: r.opts.fix_gq10 };
     if matches!(p.body.class, 0x12 | 0x14) {
         crate::patrol::squad::boss_step(p, w, r, &st, o, &mut false);
     } else {

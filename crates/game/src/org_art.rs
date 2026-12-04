@@ -140,10 +140,12 @@ impl Records640 {
         self.map.get(&(file, sprite, x, y)).copied()
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.map.len()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
@@ -432,10 +434,13 @@ pub mod ink {
     /// People lists (`+0x13E0 +0x202` the scrolled list 0x50E1E0 / 0x541FA0, `+0x13E4` rows) - 0x472F2B.
     pub const LIST: u8 = 87;
     /// The `+0x13E8` / `+0x13F0` detail pages (0x6004C0, 0x600940, 0x51F1A0) - 0x473B23.
+    #[cfg(test)]
     pub const DETAIL: u8 = 101;
     /// 0x6C7390: first two rows of each of its 6 blocks (the third row is `TEXT`) - red 0xCF231B.
+    #[cfg(test)]
     pub const HIGHLIGHT: u8 = 178;
     /// `+0x13C4 +0x4DA` (0x5FF5E0) - olive 0x4B4B13.
+    #[cfg(test)]
     pub const OLIVE: u8 = 136;
     /// The four gang colours (table 0x7AF9FC indexed by `Game_gang_colour(gang)`, `re/notes/run10_organiser_handover.md`):
     /// the override fg of the lawyer right page (`Org_draw_lawyer_right` 0x475DA0, `+0x39BC`) and the fixed colour of
@@ -444,6 +449,7 @@ pub mod ink {
 }
 
 /// (fg, bg) of the text record at `va` (bytes +8 / +9).
+#[cfg(test)]
 pub fn text_rec_colours(exe: &[u8], va: u32) -> Option<(u8, u8)> {
     pe_slice(exe, va + 8, 2).map(|b| (b[0], b[1]))
 }

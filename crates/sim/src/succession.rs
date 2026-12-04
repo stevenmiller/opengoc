@@ -277,7 +277,7 @@ fn split_hood(w: &World, o: ObjId, g: usize) -> Option<SplitHood> {
 ///    leader, an office is left and a slot is free.
 /// 6. Shares `pct = group hoods × 100 / hoods`; the successor takes `n × pct / 100` from the front of each sorted
 ///    list and `vehicles × pct / 100` vehicles of `+0x19C` at random (`rand() % count` each), weapons
-///    `+0x32C..+0x340` and cash; the breakaway gets the rest of the lists — but only **one** vehicle (bug GS1).
+///    `+0x32C..+0x340` and cash; the breakaway gets the rest of the lists — but only **one** vehicle (bug GX1).
 ///
 /// All steps are made on the World ([`new_gang`], [`gang_end`]); not modelled: the reports, the tiles'
 /// controllers (virtual `+0xAC`), the goal tree, the new gang's fields that 0x6D1410 does not set (copied from the
@@ -286,6 +286,12 @@ fn split_hood(w: &World, o: ObjId, g: usize) -> Option<SplitHood> {
 /// emulator case `succ` (0x6D1410 on gang 2 of `succ_in.bin`) compared as a whole save, every leaf
 /// (`r42e_gang_end::show_succ`): 0 differences (runs 45 E, 49 c, 49 c2).
 pub fn world_succession(w: &mut World, gi: usize) -> Option<SuccessionRun> {
+    world_succession_with_clock(w, gi, None)
+}
+
+/// [`world_succession`] with the live uptime for a gang the call creates (`Gang_ctor` writes `+0x824` from
+/// `GetTickCount`, 0x6CB406..0x6CB411; the emulator's stub is the deterministic 1000).
+pub fn world_succession_with_clock(w: &mut World, gi: usize, clock: Option<fn() -> u32>) -> Option<SuccessionRun> {
     let mut run = SuccessionRun::default();
     let g = w.gangs.get(gi)?.boss;
     let seed0 = w.rng.seed;
@@ -421,7 +427,7 @@ pub fn world_succession(w: &mut World, gi: usize) -> Option<SuccessionRun> {
     let mut old_tiles = std::mem::take(&mut w.gangs[gi].tiles);
     let explosives = w.tables.constants.start_explosives as u32;
     // 5. Successor in the old slot, then the breakaway in the first free slot.
-    let succ = new_gang(w, g, difficulty, explosives, &mut a_ids, &a, &mut old_tiles, gi, None);
+    let succ = new_gang(w, g, difficulty, explosives, &mut a_ids, &a, &mut old_tiles, gi, None, clock);
     run.successor_gang = succ.is_some();
     if succ.is_none() {
         for h in a_ids.drain(..) {
@@ -440,7 +446,7 @@ pub fn world_succession(w: &mut World, gi: usize) -> Option<SuccessionRun> {
     let gx9 = FIX_GX9.load(std::sync::atomic::Ordering::Relaxed) || slots != 4;
     let slot = (0..slots).find(|&i| free[i] && (i != gi || succ.is_none())).map(|i| if gx9 { i } else { i + 1 });
     let brk = match slot {
-        Some(s) => new_gang(w, g, difficulty, explosives, &mut b_ids, &b, &mut old_tiles, s, Some(succ)),
+        Some(s) => new_gang(w, g, difficulty, explosives, &mut b_ids, &b, &mut old_tiles, s, Some(succ), clock),
         None => None,
     };
     run.breakaway_gang = brk.is_some();
@@ -530,9 +536,8 @@ pub fn world_succession(w: &mut World, gi: usize) -> Option<SuccessionRun> {
             // index (2) not being the breakaway's (4), makes it the owner as well (case 0x1E: `+0x60` / `+0xB4`).
             // Run 42 E had left it out (its case had no breakaway share).
             share_tiles(w, &moved, ng);
-            // Bug GX1: only one vehicle.
-            if !vehicles.is_empty() {
-                let v = vehicles.remove(0);
+            // Bug GX1: the original loop stops after one vehicle by using the property-list cursor.
+            for v in breakaway_vehicles(&mut vehicles, FIX_GX1.load(std::sync::atomic::Ordering::Relaxed)) {
                 crate::actions::attach(w, v, ng, "vehicles");
             }
             set_money(w, ng, left_money, false);
@@ -563,6 +568,23 @@ pub fn world_succession(w: &mut World, gi: usize) -> Option<SuccessionRun> {
     w.reindex();
     run.draws = draws_since(seed0, w.rng.seed);
     Some(run)
+}
+
+static FIX_GX1: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the GX1 fix used by [`world_succession`]. Original behavior remains the simulation default.
+pub fn set_fix_gx1(on: bool) {
+    FIX_GX1.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn breakaway_vehicles(vehicles: &mut Vec<ObjId>, fix_gx1: bool) -> Vec<ObjId> {
+    if fix_gx1 {
+        std::mem::take(vehicles)
+    } else if vehicles.is_empty() {
+        Vec::new()
+    } else {
+        vec![vehicles.remove(0)]
+    }
 }
 
 static FIX_GX9: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -632,7 +654,7 @@ fn node_kinds(n: &formats::save::objects::person::TreeNode, out: &mut Vec<u32>) 
 /// `TODO`: the office's linked kind-3 tile (`+0x1DC`), the tiles' controllers (virtual `+0xAC`), 0x6E6F30 /
 /// 0x6E7310 / 0x677B40, the hostility virtual `+0x68`.
 #[allow(clippy::too_many_arguments)]
-fn new_gang(w: &mut World, g: ObjId, difficulty: u8, explosives: u32, ids: &mut Vec<ObjId>, group: &[SplitHood], tiles: &mut crate::world::GangTiles, slot: usize, office_ctrl: Option<Option<ObjId>>) -> Option<ObjId> {
+fn new_gang(w: &mut World, g: ObjId, difficulty: u8, explosives: u32, ids: &mut Vec<ObjId>, group: &[SplitHood], tiles: &mut crate::world::GangTiles, slot: usize, office_ctrl: Option<Option<ObjId>>, clock: Option<fn() -> u32>) -> Option<ObjId> {
     let li = pick_leader(group);
     let office = pick_office(w, &tiles.tiles_1fc);
     if let Some(o) = office {
@@ -664,7 +686,7 @@ fn new_gang(w: &mut World, g: ObjId, difficulty: u8, explosives: u32, ids: &mut 
     let size = w.map_size();
     let ObjData::Gang(old) = &w.obj(g).data else { return None };
     let mut d = old.clone();
-    fresh_gang(&mut d, init.as_ref(), id0, profile, slot, explosives, money, p4, ai, n, layout);
+    fresh_gang(&mut d, init.as_ref(), id0, profile, slot, explosives, money, p4, ai, n, layout, clock);
     // FL1 (run 82 ae): the new gang's grids at the city's size on a Fan large city (the old gang's may be a
     // template-size copy)
     size.fit_gang_grids(&mut d);
@@ -1044,6 +1066,7 @@ fn fresh_gang(
     ai: [bool; MAX_GANGS],
     n: usize,
     layout: formats::save::header::Layout,
+    clock: Option<fn() -> u32>,
 ) {
     let old_stance = d.stance;
     let old_dh = d.diplomacy_hostility;
@@ -1083,7 +1106,8 @@ fn fresh_gang(
     d.f_4ec = 0;
     d.ai_wants_car = 0;
     d.f_590 = 0;
-    d.f_824 = 1000;
+    // Gang_ctor 0x6CB406..0x6CB411: GetTickCount, 1000 under the emulator's stub
+    d.f_824 = clock.map_or(1000, |c| c());
     d.f_394 = [0; 0xF4];
     d.f_2bc = [0; 20];
     d.ai_hire_mask = 0;
@@ -1331,6 +1355,17 @@ fn draws_since(a: u32, b: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gx1_original_transfers_one_breakaway_vehicle_fixed_transfers_all_remaining() {
+        let mut original = vec![ObjId(1), ObjId(2), ObjId(3)];
+        assert_eq!(breakaway_vehicles(&mut original, false), vec![ObjId(1)]);
+        assert_eq!(original, vec![ObjId(2), ObjId(3)]);
+
+        let mut fixed = vec![ObjId(1), ObjId(2), ObjId(3)];
+        assert_eq!(breakaway_vehicles(&mut fixed, true), vec![ObjId(1), ObjId(2), ObjId(3)]);
+        assert!(fixed.is_empty());
+    }
 
     /// Golden values: the original 0x4FA550 and 0x6E7FD0 (identical results) run in the emulator on a
     /// fabricated 10-element list with the comparator 0x6D3860 and a fabricated gang position.

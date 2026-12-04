@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3
+
+- Long games: the weekly turn was compared with the original through week 43 for the tested single-player campaigns, with no differences at the week checkpoints; weekly processing now also clears the flags, tags and pending messages the original clears.
+- Endings and the Hall of Fame: all 30 tested ending cases match the original - ending, page returned to, final rank, complete save and Hall of Fame file bytes. A rejected score keeps the earlier rank, a finished game stays finished, and the Hall of Fame file is created or left alone the way the original does it.
+- Corrections now included, on by default (`--original-bugs` restores original behavior): the free game's loss check uses the right gangs; the mistyped net-worth table entry; new members' fear value; a paid gangster's carried-over skim; firebombs and burning projectiles reach the tiles around the impact once each; walkers keep their fourth waypoint; a route that starts in a building without a usable door fails; squads join and leave arrest markers with their leader; a shot inside a squad turn no longer skips the rest of the squad; the weekly walk continues after a deserter; a breakaway gang keeps every remaining vehicle; gangsters answer the right opponent; hoods stop re-adding people they already noticed; the computer gangs' goal walk and bribe price.
+- Fixed without a switch: a finished game stays finished (no extra week or week-end box), and a new accountant no longer inherits the previous accountant's tax history.
+- Not verified yet: campaigns much longer than the tested weeks, starts and rare situations outside the tested set, every computer-gang decision, every display state and every audio path.
+
 ## 0.2.2
 
 - Split the launcher in two: **OpenGOC.exe** (plain play) and **OpenGOC Mods.exe** (profiles and mods), sharing one settings file.

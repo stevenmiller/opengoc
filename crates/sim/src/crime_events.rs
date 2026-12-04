@@ -848,6 +848,51 @@ mod tests {
     }
 
     #[test]
+    fn gp1_gp2_gl1_path_opens_a_case_and_starts_a_trial() {
+        let mut w = W::new(&[hood(flag84::ARRESTED, true, 0)], &[false; 12], &[[0; 4]], &[[0; 4]]);
+        w.people[1].fear[0] = 200;
+        w.people[2].fear[0] = 200;
+        w.people[3].hostility[0] = 100;
+        let mut e = ev(0x12, state::INVESTIGATING, 1, 3, 3000, 0);
+        e.investigator = Some(99);
+        for witness in 1..=3 {
+            e.add_witness(witness, &mut w.people);
+        }
+        let fixes = DetectiveFixes { gp1: true, gp2: true, gp7: false };
+        let mut rng = GameRng::new(0x3039);
+        let investigation = detective_week(&mut e, &mut w.people, 99, 255, |_| false, 2, &mut rng, fixes);
+        assert_eq!(investigation, Investigation::Solved);
+        assert_eq!(e.witnesses, vec![3]); // GP1 withdraws the first two; GP2 tests after compaction.
+
+        let (log, _) = w.run(&mut e, 0x3039, false, true, 2);
+        assert_eq!(log, vec![Log::GoneToCourt]);
+        assert_eq!(e.state, state::IN_COURT);
+        assert_eq!(crate::court_week::sync(e.state, false), crate::court_week::Sync::Open);
+        let mut case = crate::court_week::CourtCase::new(e.id, true);
+        let mut trial_event = crate::trial::TrialEvent {
+            state: e.state,
+            kind: e.kind,
+            people: vec![crate::trial::Accused {
+                arrested: w.people[0].f84 & flag84::ARRESTED != 0,
+                gang: Some(w.people[0].gang()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            crate::trial::progress_case(
+                &mut case,
+                Some(&mut trial_event),
+                &crate::trial::COURT_CONSTS,
+                true,
+                |_| crate::trial::ACQUITTED,
+            ),
+            crate::trial::Progress::Trial,
+        );
+        assert_eq!((case.state, case.event), (1, e.id));
+    }
+
+    #[test]
     fn small_rules() {
         let mut people = vec![Person::default(); 3];
         let mut e = CrimeEvent::new(0x1A, 1, 100, 8);

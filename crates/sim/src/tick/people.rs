@@ -1445,6 +1445,8 @@ pub fn pick_destination(map: &Map, rng: &mut GameRng, from: Pos, max: u32) -> Op
 /// Options of the people tick (original bugs reproduced by default).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PeopleOptions {
+    /// BUGS.md GK1: a fourth used way-point is kept instead of replaced by a random destination.
+    pub fix_gk1: bool,
     /// BUGS.md GS1: the scan goal's target test (see [`goals::scan_due`]).
     pub fix_gs1: bool,
     /// BUGS.md GT1: `Gang_tick` updates the hoods of its lists `+0x13C` / `+0x15C` only in life state 1.
@@ -1454,6 +1456,12 @@ pub struct PeopleOptions {
     /// BUGS.md GB3: a hood dropping a person from his seen list un-counts him for gang 0 (tag `+0x51`), not
     /// for his own gang.
     pub fix_gb3: bool,
+    /// BUGS.md GB4: do not append a person already linked in a hood's seen list.
+    pub fix_gb4: bool,
+    /// BUGS.md GB7: a gangster spotted by another gang uses the sender as his opponent.
+    pub fix_gb7: bool,
+    /// BUGS.md GB8: a gangster whose hood died fights the officer he found, not the dead sender.
+    pub fix_gb8: bool,
     /// BUGS.md GO5: intimidating a witness looks his crime event up with the gangster instead of the witness.
     pub fix_go5: bool,
     /// BUGS.md GP6: a dead FBI leader's car goes to his successor and also into the FBI car pool `+0x118`.
@@ -1466,6 +1474,10 @@ pub struct PeopleOptions {
     /// BUGS.md GY1: `Group23_tick`'s member search ends at the list end once an event was handed out, instead of
     /// giving the next event to the last member (busy or not).
     pub fix_gy1: bool,
+    /// BUGS.md GQ10: nested squad walks cannot move the outer squad tick's iterator.
+    pub fix_gq10: bool,
+    /// BUGS.md GQ4: generic arrest/body markers include every member of a squad leader.
+    pub fix_gq4: bool,
 }
 
 /// Everything the class ticks need besides the world.
@@ -1659,7 +1671,7 @@ fn gangster_check_release(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 fn slot_58(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     if matches!(p.body.class, 0x12 | 0x14) {
         let st = crate::patrol::officer::Street::build(w);
-        let o = crate::patrol::officer::OfficerOptions { fix_gb2: r.opts.fix_gb2, fix_gp4: r.opts.fix_gp4 };
+        let o = crate::patrol::officer::OfficerOptions { fix_gb2: r.opts.fix_gb2, fix_gp4: r.opts.fix_gp4, fix_gq10: r.opts.fix_gq10 };
         crate::patrol::officer::deliver(p, w, r, &st, o);
         return;
     }
@@ -2518,10 +2530,10 @@ fn squad_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             // the squad's list cursor `+0x11C` / `+0x130` is shared: a loop over the same list inside the member's
             // tick (Hood_commit_crime 0x4DB700 on this leader, Gangster_attack 0x4C8520 on his group) leaves it at
             // the end, and the squad tick stops; left on a member, the squad tick goes on after that member
-            match squad_cursor_take(p.id) {
-                None => {}
-                Some(None) => break,
-                Some(Some(x)) => {
+            match squad_tick_cursor_action(r.opts.fix_gq10, squad_cursor_take(p.id)) {
+                SquadTickCursorAction::Keep => {}
+                SquadTickCursorAction::End => break,
+                SquadTickCursorAction::After(x) => {
                     let now = w.obj(p.id).child_list("hoods");
                     let Some(k) = now.iter().position(|&m| m == x) else { break };
                     squad = now[k + 1..].to_vec();
@@ -2532,6 +2544,24 @@ fn squad_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     }
     // run 64 a: into p (keeps its allocations; p is unchanged when he is no person)
     r.load_into(w, p.id, p);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SquadTickCursorAction {
+    Keep,
+    End,
+    After(ObjId),
+}
+
+pub(crate) fn squad_tick_cursor_action(fix_gq10: bool, cursor: Option<Option<ObjId>>) -> SquadTickCursorAction {
+    if fix_gq10 {
+        return SquadTickCursorAction::Keep;
+    }
+    match cursor {
+        None => SquadTickCursorAction::Keep,
+        Some(None) => SquadTickCursorAction::End,
+        Some(Some(id)) => SquadTickCursorAction::After(id),
+    }
 }
 
 thread_local! {
@@ -2942,6 +2972,18 @@ pub fn actor_tick(w: &mut World, id: ObjId, r: &mut PeopleRun) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GQ10's correction prevents a nested list walk from hijacking the outer squad tick iterator.
+    #[test]
+    fn gq10_nested_squad_walk_only_overrides_original_iterator_when_unfixed() {
+        let member = ObjId(42);
+        assert_eq!(squad_tick_cursor_action(false, None), SquadTickCursorAction::Keep);
+        assert_eq!(squad_tick_cursor_action(false, Some(None)), SquadTickCursorAction::End);
+        assert_eq!(squad_tick_cursor_action(false, Some(Some(member))), SquadTickCursorAction::After(member));
+        assert_eq!(squad_tick_cursor_action(true, None), SquadTickCursorAction::Keep);
+        assert_eq!(squad_tick_cursor_action(true, Some(None)), SquadTickCursorAction::Keep);
+        assert_eq!(squad_tick_cursor_action(true, Some(Some(member))), SquadTickCursorAction::Keep);
+    }
 
     /// `Actor_copy` 0x5A18C0's `+0x24` mask: bits 20-23 (tipped flags) and 30-31 (age) are not copied; the life
     /// state (27-29), bits 24-26, the lower fields and bit 15 are.

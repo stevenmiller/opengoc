@@ -657,10 +657,17 @@ pub(crate) fn clear_links(w: &mut World, id: ObjId, fields: &[&str]) {
     w.obj_mut(id).links.retain(|l| !fields.contains(&l.field));
 }
 
+fn actor_dtor_unsee(seen: &[ObjId], tags: u8, mut unsee: impl FnMut(ObjId, u8)) {
+    for (slot, &id) in seen.iter().enumerate() {
+        unsee(id, crate::tick::actor_message::seen_slot_tag(tags, slot));
+    }
+}
+
 /// Vtable slot `+8` of the person classes ("replaced / taken out of the world"), the chain lieutenant 0x49C150 ->
 /// gangster 0x4E05D0 -> Hood 0x6F98F0 -> HoodBase 0x4633C0 -> Civilian 0x5DC040 -> Actor 0x5A3830 -> Entity
-/// 0x7127B0: each person of his own seen list `+0x2C` is told "gang `+0x84 & 0x1F` lost me" (vt `+0x94`) and the
-/// count is cleared; `+0xBC`, `+0xC0`, `+0x74`, `+0x78`, `+0xA4`, `+0x68` and the route `+0x54` cleared; out of the
+/// 0x7127B0: Hood types 0x1C / 0x1D / 0x1F tell each person in their seen list `+0x2C` "gang `+0x84 & 0x1F` lost
+/// me" (vt `+0x94`); base Actors 0x0F use the per-slot two-bit gang tags in `+0x51`. Both clear the seen count;
+/// `+0xBC`, `+0xC0`, `+0x74`, `+0x78`, `+0xA4`, `+0x68` and the route `+0x54` cleared; out of the
 /// actor list `+0x27C`; **life state 3** (`+0x24 & ~0x20000000 | 0x18000000`); off his map tile; appended to game
 /// list `+0x24` (0x7127EE: `ECX = game + 0x24`, `List_append_unique`). The object is not freed: pointers to it stay
 /// valid (the save writer drops dead seen-list targets, the weekly fix follows the id) and it is saved in chunk 15,
@@ -673,10 +680,20 @@ pub(crate) fn clear_links(w: &mut World, id: ObjId, fields: &[&str]) {
 /// the HQ) and calls vt `+8` last, so this part finds nothing there. Not modelled: the order lists 0x4E05D0 /
 /// 0x49C150 free.
 pub(crate) fn retire(w: &mut World, id: ObjId) {
-    // the seen-list part is Hood 0x6F98F0's: only types 0x1C / 0x1D / 0x1F reach it (0x1A 0x4C13C0 and 0x1B
-    // 0x762300 call HoodBase 0x4633C0 directly; police 0x11..0x14, 0x15 / 0x16 / 0x18 / 0x19 / 0x23 and the actor
-    // 0x0F end in Civilian 0x5DC040 / Actor 0x5A3830; run 15), the others keep their +0x2C
-    if matches!(w.obj(id).class, Class::T1C | Class::Hood | Class::T1F) {
+    // Hood 0x6F98F0 notifies each seen person with its current gang (`+0x84 & 0x1F`). The base Actor dtor
+    // 0x5A3830 does the same for type 0x0F, using the two-bit gang tag for each `+0x2C` slot in `+0x51` (the
+    // captured Week_end calls at 0x5A3871: targets 0x1441 and 0x15AF, both tag 2). The other classes keep their list.
+    if w.obj(id).class == Class::Actor {
+        let tags = w.actor_tags.get(&id).copied().unwrap_or(0);
+        let seen: Vec<ObjId> = crate::patrol::officer::seen(w, id).listed().collect();
+        // GB3 does not apply to this generic Actor: it has no gang to substitute, so Actor_dtor stays tag-based.
+        actor_dtor_unsee(&seen, tags, |q, g| {
+            crate::tick::hood_goals::unseen_by_gang(w, q, g)
+        });
+        crate::patrol::officer::set_seen(w, id, &Default::default());
+        w.actor_tags.remove(&id);
+        w.wide_bits.seen_tags.remove(&id);
+    } else if matches!(w.obj(id).class, Class::T1C | Class::Hood | Class::T1F) {
         let g = (w.obj(id).data.hood_base().map_or(0xF, |h| h.flags) & 0x1F) as u8;
         let seen: Vec<ObjId> = crate::patrol::officer::seen(w, id).listed().collect();
         for q in seen {
@@ -1629,6 +1646,39 @@ mod tests {
             assert_eq!(w.obj(h).link("+0xC0"), None, "hood {h:?} +0xC0");
             assert_eq!(w.obj(h).owner, Some((gang, "hoods_a")), "hood {h:?} in the gang's pool");
         }
+    }
+
+    #[test]
+    fn actor_dtor_uses_each_slot_tag_to_decrement_its_gang_counter() {
+        // Fabricated Actor_dtor layout from the Week_end capture: +0x2C has these two targets and +0x51
+        // stores gang 2 in each slot. The existing unseen_by_gang path consumes the emitted tags.
+        let seen = [ObjId(0x1441), ObjId(0x15AF)];
+        let mut gang_counters = [0i32; 4];
+        gang_counters[2] = 2;
+        let mut notified = Vec::new();
+        actor_dtor_unsee(&seen, 0b0000_1010, |id, gang| {
+            notified.push((id, gang));
+            gang_counters[usize::from(gang)] -= 1;
+        });
+        assert_eq!(notified, [(ObjId(0x1441), 2), (ObjId(0x15AF), 2)]);
+        assert_eq!(
+            gang_counters[2], 0,
+            "both captured targets decrement gang 2"
+        );
+
+        let mut slot_counters = [0i32; 4];
+        slot_counters[1] = 1;
+        slot_counters[2] = 1;
+        let mut slot_tags = Vec::new();
+        actor_dtor_unsee(&seen, 0b0000_0110, |id, gang| {
+            slot_tags.push((id, gang));
+            slot_counters[usize::from(gang)] -= 1;
+        });
+        assert_eq!(slot_tags, [(ObjId(0x1441), 2), (ObjId(0x15AF), 1)]);
+        assert_eq!(
+            slot_counters[1..3], [0, 0],
+            "slot 1 decodes bits 2-3"
+        );
     }
 
     #[test]

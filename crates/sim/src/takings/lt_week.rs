@@ -36,6 +36,16 @@ pub struct LtCounts {
     pub squad_walks_cut: u32,
 }
 
+pub(super) fn next_weekly_member_index(list: &[ObjId], index: usize, member: ObjId, fix_gw6: bool) -> Option<usize> {
+    if list.get(index) == Some(&member) {
+        Some(index + 1)
+    } else if fix_gw6 || index == 0 {
+        Some(index)
+    } else {
+        None
+    }
+}
+
 thread_local! {
     static TRACE: std::cell::RefCell<Option<Vec<(String, u32)>>> = const { std::cell::RefCell::new(None) };
 }
@@ -111,7 +121,7 @@ fn fix_gw10() -> bool {
 }
 
 /// The hood-list weeklies of `Gang_week_update` 0x6CFB30 for gang `i` (with the business takings).
-pub fn gang_lists_week(w: &mut World, i: usize, fix_stale_skim: bool, out: &mut Booked) {
+pub fn gang_lists_week(w: &mut World, i: usize, fix_stale_skim: bool, fix_gw6: bool, out: &mut Booked) {
     let g = w.gangs[i].boss;
     // pool +0x13C: alive → vt +0x50 (HoodBase_week), else List_remove 0x4A1740 + vt +8
     for h in w.obj(g).child_list("hoods_a").to_vec() {
@@ -156,7 +166,7 @@ pub fn gang_lists_week(w: &mut World, i: usize, fix_stale_skim: bool, out: &mut 
     for f in ["t1f_a", "t1f_b"] {
         for l in w.obj(g).child_list(f).to_vec() {
             if owned_by(w, l, g, f) {
-                lieutenant_week(w, i, l, fix_stale_skim, out);
+                lieutenant_week(w, i, l, fix_stale_skim, fix_gw6, out);
             }
         }
     }
@@ -184,7 +194,7 @@ pub fn gang_lists_week(w: &mut World, i: usize, fix_stale_skim: bool, out: &mut 
                 member_week(w, h, out);
             }
         } else {
-            gangster_week(w, i, c, fix_stale_skim, out);
+            gangster_week(w, i, c, fix_stale_skim, fix_gw6, out);
         }
     }
     mark(w, || "gangsters".into());
@@ -213,7 +223,7 @@ mod schedule_tests {
 }
 
 /// Lieutenant week 0x48E140 (0x1F vt `+0x50`) of lieutenant `l` of gang `i`.
-pub fn lieutenant_week(w: &mut World, i: usize, l: ObjId, fix_stale_skim: bool, out: &mut Booked) {
+pub fn lieutenant_week(w: &mut World, i: usize, l: ObjId, fix_stale_skim: bool, fix_gw6: bool, out: &mut Booked) {
     let g = w.gangs[i].boss;
     out.lt.lieutenants += 1;
     // 0x5148F0, then vt +0x160 (0x49B700: tick::order_report; its plan walk counted as stubs)
@@ -259,11 +269,12 @@ pub fn lieutenant_week(w: &mut World, i: usize, l: ObjId, fix_stale_skim: bool, 
         if !w.is_removed(h) {
             crate::lt_squad::entry_week(w, l, h, out);
         }
-        if w.obj(l).child_list("hoods_a").get(k) == Some(&h) {
-            k += 1;
-        } else if k > 0 {
-            out.lt.squad_walks_cut += 1;
-            break;
+        match next_weekly_member_index(w.obj(l).child_list("hoods_a"), k, h, fix_gw6) {
+            Some(next) => k = next,
+            None => {
+                out.lt.squad_walks_cut += 1;
+                break;
+            }
         }
     }
     // +0x1E0: current order freed; not arrested → out of +0x1E0, into +0x1A0 unless not in a gang, +0xBC = 0, vt +0x50
@@ -325,7 +336,7 @@ pub fn lieutenant_week(w: &mut World, i: usize, l: ObjId, fix_stale_skim: bool, 
             continue;
         }
         let was_arrested = arrested(w, c);
-        gangster_week(w, i, c, fix_stale_skim, out);
+        gangster_week(w, i, c, fix_stale_skim, fix_gw6, out);
         detach(w, c);
         // his hoods +0x114: removed, +0xBC = 0; arrested → +0x1E0; in a gang → +0x1A0
         for h in w.obj(c).child_list("hoods").to_vec() {
@@ -400,7 +411,7 @@ pub fn lieutenant_week(w: &mut World, i: usize, l: ObjId, fix_stale_skim: bool, 
         // the gang's +0x15C, vt +8; +0x134 = 0. vt +8 sets life state 3 (Actor 0x5A3830), so the final booking
         // (inside `(+0x24 & 0x38000000) == 0`) is skipped: no booking here.
         release_squad(w, g, l);
-        gangster_week(w, i, l, fix_stale_skim, out);
+        gangster_week(w, i, l, fix_stale_skim, fix_gw6, out);
         if let ObjData::T1F(t) = &mut w.obj_mut(l).data {
             t.base.f_134 = 0;
         }
@@ -415,12 +426,12 @@ pub fn lieutenant_week(w: &mut World, i: usize, l: ObjId, fix_stale_skim: bool, 
         // +0xFC / +0x11C, vt +8 (life state 3: the final booking is skipped, cash booked once).
         lieutenant_booking(w, i, l, false, true, out);
         release_squad(w, g, l);
-        gangster_week(w, i, l, fix_stale_skim, out);
+        gangster_week(w, i, l, fix_stale_skim, fix_gw6, out);
         to_gangster(w, g, l);
         out.lt.to_gangster += 1;
         return;
     } else {
-        gangster_week(w, i, l, fix_stale_skim, out);
+        gangster_week(w, i, l, fix_stale_skim, fix_gw6, out);
     }
     if !owned_by(w, l, g, "t1f_a") && !owned_by(w, l, g, "t1f_b") {
         return; // left the gang inside the weekly
@@ -479,12 +490,9 @@ pub fn lieutenant_week(w: &mut World, i: usize, l: ObjId, fix_stale_skim: bool, 
 fn lieutenant_cars_week(w: &mut World, i: usize, cars: &[ObjId]) -> bool {
     let p = &crate::week::gang_data(w, i).pos_2d0;
     let at = crate::behaviour::Pos { x: p.x, y: p.y, sx: p.f_4 as i8, sy: p.f_5 as i8 };
-    let mut map = crate::map::Map::from_world(w);
-    for m in &w.tile_marks {
-        if let Some(mut t) = map.tile_mut(m.x.into(), m.y.into()) {
-            t.flags2c = (t.flags2c & !m.clear) | m.set;
-        }
-    }
+    // The original's Vehicle_leave_world (0x618CD0) has already released any retired cars' destination marks;
+    // include their deferred tile changes before this week's car stop searches.
+    let mut map = crate::tick::vehicle_leave::week_map(w);
     let before = map.flags2c_copy();
     let mut full = true;
     for &id in cars {
@@ -563,6 +571,19 @@ fn to_gangster(w: &mut World, g: ObjId, l: ObjId) {
 }
 
 #[cfg(test)]
+mod gw6_tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_member_cuts_the_original_walk_but_not_the_fix() {
+        let shifted = [ObjId(1), ObjId(3)];
+        assert_eq!(next_weekly_member_index(&shifted, 0, ObjId(1), false), Some(1));
+        assert_eq!(next_weekly_member_index(&shifted, 1, ObjId(2), false), None);
+        assert_eq!(next_weekly_member_index(&shifted, 1, ObjId(2), true), Some(1));
+    }
+}
+
+#[cfg(test)]
 mod dying_lieutenant_tests {
     use super::*;
 
@@ -597,7 +618,7 @@ mod dying_lieutenant_tests {
         }
         w.obj_mut(l).data.actor_mut().expect("lieutenant actor").bits_24b = 2;
 
-        lieutenant_week(&mut w, gang, l, false, &mut Booked::default());
+        lieutenant_week(&mut w, gang, l, false, false, &mut Booked::default());
 
         let ObjData::T1F(t) = &w.obj(l).data else { unreachable!() };
         assert_eq!(t.base.f_134, 0, "the dying lieutenant's own +0x134 is cleared before vt +8 retires him");

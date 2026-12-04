@@ -144,6 +144,8 @@ pub trait Handlers {
     fn swap_rng(&mut self, _rng: &mut crate::rng::GameRng) {}
     /// Called at the start of every [`expand`] (probe notes; default: nothing).
     fn on_expand(&self, _node: &GoalNode) {}
+    /// GA13: keep the shifted next child in this iteration after removing a finished child.
+    fn fix_ga13(&self) -> bool { false }
 }
 
 /// `GangTreeNode_expand` 0x6773F0.
@@ -169,6 +171,9 @@ pub fn expand(tree: &mut GoalTree, node: &mut GoalNode, h: &mut dyn Handlers) ->
                 tree.delete(c);
                 node.expanded = false;
                 all_kept = false;
+                if h.fix_ga13() {
+                    continue;
+                }
             }
             _ => {}
         }
@@ -251,8 +256,9 @@ pub fn win_game(tree: &mut GoalTree, node: &mut GoalNode, h: &mut dyn Handlers) 
 mod tests {
     use super::*;
 
-    struct Fixed(Vec<(u8, u8)>, Vec<u8>);
+    struct Fixed(Vec<(u8, u8)>, Vec<u8>, bool);
     impl Handlers for Fixed {
+        fn fix_ga13(&self) -> bool { self.2 }
         fn run(&mut self, _t: &mut GoalTree, n: &mut GoalNode) -> u8 {
             self.1.push(n.kind);
             self.0.iter().find(|(k, _)| *k == n.kind).map_or(1, |&(_, r)| r)
@@ -273,13 +279,29 @@ mod tests {
             c.expanded = false;
             root.children.push(c);
         }
-        let mut h = Fixed(vec![(7, 2)], vec![]);
+        let mut h = Fixed(vec![(7, 2)], vec![], false);
         let r = expand(&mut t, &mut root, &mut h);
         // 7 finished and was removed; 8 shifted into its slot and was skipped; 12 ran; the root did not run
         assert_eq!(h.1, vec![7, 12]);
         assert_eq!(root.children.iter().map(|c| c.kind).collect::<Vec<_>>(), vec![8, 12]);
         assert_eq!(r, 1);
         assert!(!t.has(7));
+    }
+
+    #[test]
+    fn ga13_fix_expands_the_child_shifted_into_a_finished_childs_slot() {
+        let mut t = tree();
+        let mut root = t.new_node(49);
+        root.expanded = true;
+        for k in [7, 8, 12] {
+            let mut c = t.new_node(k);
+            c.expanded = false;
+            root.children.push(c);
+        }
+        let mut h = Fixed(vec![(7, 2)], vec![], true);
+        expand(&mut t, &mut root, &mut h);
+        assert_eq!(h.1, vec![7, 8, 12]);
+        assert_eq!(root.children.iter().map(|c| c.kind).collect::<Vec<_>>(), vec![8, 12]);
     }
 
     #[test]
@@ -290,7 +312,7 @@ mod tests {
         for k in [7, 8] {
             root.children.push(t.new_node(k));
         }
-        let mut h = Fixed(vec![(7, 0)], vec![]);
+        let mut h = Fixed(vec![(7, 0)], vec![], false);
         let r = expand(&mut t, &mut root, &mut h);
         assert!(root.children.is_empty());
         assert_eq!(h.1, vec![7, 49]);

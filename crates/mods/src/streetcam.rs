@@ -34,7 +34,7 @@ pub const CAMERA_SETTINGS: [SettingSpec; 4] = [
 /// What the wheel does while the street view is shown: nothing (the zoom mod or the edition keeps it), a
 /// horizontal camera move, or a vertical one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Wheel {
+pub(crate) enum Wheel {
     Off,
     ScrollX,
     ScrollY,

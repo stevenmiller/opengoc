@@ -83,6 +83,7 @@ pub(super) struct LawCard {
 }
 
 /// The officials Bribe officials handles (`Lawyer_bribe_officials` 0x75F940 phase 0).
+#[cfg(test)]
 pub const BRIBE_TYPES: [u8; 6] = [0x11, 0x12, 0x15, 0x16, 0x20, 0x21];
 
 /// The order kinds of the eleven Employ Police kinds (`+0x3928 + k`, 0x5BB630).
@@ -557,7 +558,7 @@ impl Organiser {
         }
         if oi::lawyer_type(c.class) == 0x27 {
             // Go straight: game `+0x16D0` = 4 and 0x667D10 (`HallOfFame_add` for every human gang); state 10 → 11
-            s.game_over = crate::gameover::week_end(&mut s.world, Some(4));
+            s.game_over = crate::gameover::week_end(&mut s.world, Some(4), &mut s.hof_rank);
             self.law.card = None;
             self.msg = "Your gang goes straight.".into();
             return;

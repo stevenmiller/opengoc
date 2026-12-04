@@ -197,6 +197,7 @@ extern "system" {
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
     fn GetProcAddress(module: HINSTANCE, name: *const u8) -> *mut c_void;
+    fn GetTickCount() -> u32;
     fn Sleep(ms: u32);
 }
 
@@ -1207,6 +1208,12 @@ pub fn init_display(key: &'static str, args: &[String]) -> crate::display::Setti
     SETTINGS.with(|c| c.set(s));
     STORE_KEY.with(|k| k.set(Some(key)));
     s
+}
+
+/// The wrapping millisecond uptime used by the original's game constructors.
+pub fn tick_count() -> u32 {
+    // SAFETY: GetTickCount has no arguments or pointer results.
+    unsafe { GetTickCount() }
 }
 
 /// Sleep for `ms` milliseconds (frame pacing).

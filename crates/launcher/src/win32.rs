@@ -438,7 +438,6 @@ thread_local! {
     static CLASS_REGISTERED: Cell<bool> = const { Cell::new(false) };
     /// The view-size combo's choices are added once (they are the launcher's own list, not a profile's).
     static VIEW_COMBO_FILLED: Cell<bool> = const { Cell::new(false) };
-    static UI_SCALE_FILLED: Cell<bool> = const { Cell::new(false) };
     /// The font is owned by the process for the window's life (controls only borrow it).
     static FONT: Cell<HGDIOBJ> = const { Cell::new(null_mut()) };
 }
@@ -924,7 +923,13 @@ impl App {
     }
 
     fn status_text(&self) -> String {
-        if self.state.message.is_empty() {
+        if crate::settings::ui_scale_needs_fallback(&self.state.view_size, &self.state.ui_scale) {
+            if self.state.message.is_empty() {
+                crate::settings::UI_SCALE_FALLBACK_NOTE.to_string()
+            } else {
+                format!("{} | {}", crate::settings::UI_SCALE_FALLBACK_NOTE, self.state.message)
+            }
+        } else if self.state.message.is_empty() {
             self.state.support.message()
         } else {
             format!("{} | {}", self.state.support.message(), self.state.message)
@@ -973,13 +978,15 @@ impl App {
                     combo_add(c.view_combo, label);
                 }
             }
-            // the UI scale of the hi-res view (1x / 2x), then the current one
-            if UI_SCALE_FILLED.with(|f| !f.replace(true)) {
-                for (label, _) in crate::settings::UI_SCALES.iter() {
+            // A factor that would leave less than the 800x600 logical layout is unavailable at this view size.
+            let ui_scale_blocked = crate::settings::ui_scale_needs_fallback(&self.state.view_size, "2");
+            SendMessageW(c.ui_scale_combo, CB_RESETCONTENT, 0, 0);
+            for (label, value) in crate::settings::UI_SCALES.iter() {
+                if !ui_scale_blocked || *value != "2" {
                     combo_add(c.ui_scale_combo, label);
                 }
             }
-            let ui_scale = crate::settings::ui_scale_label(&self.state.ui_scale);
+            let ui_scale = if ui_scale_blocked { "1x" } else { crate::settings::ui_scale_label(&self.state.ui_scale) };
             if let Some(i) = crate::settings::UI_SCALES.iter().position(|(label, _)| *label == ui_scale) {
                 SendMessageW(c.ui_scale_combo, CB_SETCURSEL, i, 0);
             }
@@ -1182,6 +1189,8 @@ impl App {
                         if v != self.state.view_size {
                             self.state.view_size = v;
                             self.state.save_settings();
+                            self.sync();
+                            self.refresh_status();
                         }
                     }
                     None => {
@@ -1203,6 +1212,7 @@ impl App {
                     if *v != self.state.ui_scale {
                         self.state.ui_scale = (*v).to_string();
                         self.state.save_settings();
+                        self.refresh_status();
                     }
                 }
             }

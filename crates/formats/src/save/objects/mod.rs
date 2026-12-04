@@ -15,7 +15,7 @@ pub mod chunks;
 pub mod person;
 pub(crate) mod write;
 
-pub(crate) use write::{write_gang_bytes, Wr};
+pub(crate) use write::Wr;
 
 use crate::cur::Cur;
 use crate::{Error, Result};

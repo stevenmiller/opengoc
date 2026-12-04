@@ -431,6 +431,18 @@ mod tests {
     }
 
     #[test]
+    fn gc1_corrects_neighbor_tile_scan_while_original_keeps_repeated_center_hits() {
+        let at = Pos { x: 1, y: 1, sx: 80, sy: 48 };
+        let tile = |x, y| match (x, y) {
+            (1, 1) => vec![(ObjId(1), 0x1D, at)],
+            (2, 1) => vec![(ObjId(2), 0x1D, Pos { x: 2, y: 1, sx: 10, sy: 48 })],
+            _ => Vec::new(),
+        };
+        assert_eq!(reached(at, false, &tile), vec![ObjId(1); 9]);
+        assert_eq!(reached(at, true, &tile), vec![ObjId(1), ObjId(2)]);
+    }
+
+    #[test]
     fn patch_burns_out() {
         let mut p = Projectile {
             kind: 2,

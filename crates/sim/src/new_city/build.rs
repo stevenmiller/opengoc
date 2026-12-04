@@ -224,7 +224,18 @@ pub fn build(scenario: World, seed: u32) -> Result<NewCity, BuildError> {
 /// The id base of an owner whose creation the generator's log does not name (none on the compared seeds).
 pub const UNLOGGED_OWNER_ID: i32 = 1_000_000;
 
-pub fn build_with(mut scenario: World, seed: u32, settings: &NewGameSettings) -> Result<NewCity, BuildError> {
+pub fn build_with(scenario: World, seed: u32, settings: &NewGameSettings) -> Result<NewCity, BuildError> {
+    build_with_clock(scenario, seed, settings, None)
+}
+
+/// [`build_with`] with the live `GetTickCount` source for the gangs' Hall of Fame identities.
+/// With no clock, keep the deterministic time used by the original-side harness.
+pub fn build_with_clock(
+    mut scenario: World,
+    seed: u32,
+    settings: &NewGameSettings,
+    clock: Option<fn() -> u32>,
+) -> Result<NewCity, BuildError> {
     // the saved-game layout first (run 33 C): the prototypes below are copied into the new objects, whose actor
     // bit fields must have the saved form's 13 bytes, or the written save does not load back (chunk 5)
     crate::new_game::to_saved_layout(&mut scenario);
@@ -570,7 +581,7 @@ pub fn build_with(mut scenario: World, seed: u32, settings: &NewGameSettings) ->
     // face; as `Gang_apply_leader` 0x669210, which also writes the short name of 0x46BB10). No draws depend on
     // them; the original applies them before the HQ pass, which reads none of them.
     let ai: Vec<bool> = (0..gangs.len()).map(|g| settings.is_ai(g)).collect();
-    super::gangs::place_gangs(&mut w, &gang_proto, &people.gangs, &gangs, settings.money(), &people.profiles, &ai);
+    super::gangs::place_gangs(&mut w, &gang_proto, &people.gangs, &gangs, settings.money(), &people.profiles, &ai, clock);
     w.gang_difficulty = settings.gang_difficulty.clone();
     for (g, l) in settings.leaders.iter().enumerate() {
         if let Some(l) = l {

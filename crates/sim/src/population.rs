@@ -94,8 +94,19 @@ pub fn attribute_bases(
     hostility: (i32, i32),
     fear: (i32, i32),
 ) -> ([u8; 4], [u8; 4]) {
+    attribute_bases_with(rng, owner.map(|o| (o, o)), hostility, fear, false)
+}
+
+/// `fix_g7` uses the owner's fear bytes for fear bases; original mode duplicates hostility.
+pub fn attribute_bases_with(
+    rng: &mut GameRng,
+    owner: Option<([u8; 4], [u8; 4])>,
+    hostility: (i32, i32),
+    fear: (i32, i32),
+    fix_g7: bool,
+) -> ([u8; 4], [u8; 4]) {
     match owner {
-        Some(o) => (o, o),
+        Some((h, f)) => (h, if fix_g7 { f } else { h }),
         None => {
             let mut h = [0u8; 4];
             let mut f = [0u8; 4];
@@ -192,6 +203,8 @@ mod tests {
     #[test]
     fn attributes() {
         let mut r = GameRng::new(5);
+        assert_eq!(attribute_bases(&mut r, Some([5; 4]), (0, 256), (0, 128)), ([5; 4], [5; 4]));
+        assert_eq!(attribute_bases_with(&mut r, Some(([5; 4], [25; 4])), (0, 256), (0, 128), true), ([5; 4], [25; 4]));
         let bases = attribute_bases(&mut r, None, (0, 256), (0, 128));
         assert!(bases.1.iter().all(|&f| f < 128));
         let (h, f) = roll_attributes(&mut r, &([3; 4], [250; 4]));

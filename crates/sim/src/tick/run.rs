@@ -25,6 +25,8 @@ pub const WEEK_LENGTH: u32 = 720_000;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TickOptions {
     pub people: PeopleOptions,
+    /// Fix of BUGS.md GC1: check each neighboring impact tile once.
+    pub fix_gc1: bool,
 }
 
 /// Frame counts of the vehicle sprite table (game `+0x940`, `VehicleAndStreetFurnitureSprites*.dat`): sprite type
@@ -391,6 +393,7 @@ fn slow_people(w: &mut World, st: &mut TickState) {
     let TickState { map, anims, actions, sin, stubs, next_order_id, opts, unsaved, vehicle_anims, markers, clock, lod, .. } = st;
     let d = TickData { map, anims, actions, sin, vehicle_anims };
     let mut r = PeopleRun { d: &d, stubs, opts: opts.people, next_order_id, g_16f0: false, unsaved, markers };
+    r.markers.fix_gq4 = r.opts.fix_gq4;
 
     // B1 birds (+0xC4): birds_step above (Bird_tick 0x624CE0)
     // B2 type-7 effects: not modelled (empty after a load); B3–B5: in slow_half above
@@ -480,7 +483,7 @@ fn slow_people(w: &mut World, st: &mut TickState) {
         people::tick_object(w, id, &mut r);
     }
     // B15 projectiles (+0x23CC, the Type7219 objects): tick::projectile
-    super::projectile::world_step(w, &mut r, &|t, a, d| vehicle_anims.frames(t, a, d), false);
+    super::projectile::world_step(w, &mut r, &|t, a, d| vehicle_anims.frames(t, a, d), st.opts.fix_gc1);
     // B16 graveyard +0x1C4 (empty after a load; Gangster_die's gang-0xF squad members): slot +0x4C of each
     for id in w.lists.graveyard.clone() {
         crate::draw_probe::mark_obj(0x664A78, w, id);

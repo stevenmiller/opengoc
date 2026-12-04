@@ -73,10 +73,10 @@ impl NewsRec {
     }
 }
 
-/// The centring offset `+0x2C` of the newspaper's sub-headline text object `+0x3BB8`, which lives as long as the
-/// organiser object (made by 0x5FD8A0 when `+0x3BB0` is 0; the organiser itself lives one visit, run 49 f6, so the
-/// offset is the new object's after each visit; here kept per thread across visits: the window loop draws the
-/// organiser on one thread, the tests on their own).
+// The centring offset `+0x2C` of the newspaper's sub-headline text object `+0x3BB8`, which lives as long as the
+// organiser object (made by 0x5FD8A0 when `+0x3BB0` is 0; the organiser itself lives one visit, run 49 f6, so the
+// offset is the new object's after each visit; here kept per thread across visits: the window loop draws the
+// organiser on one thread, the tests on their own).
 thread_local! {
     static SUB_DX: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
 }
@@ -1215,7 +1215,7 @@ impl Organiser {
         self.rec_btn(f, oa, GRAPH, [24, 25, 26], 516, 481, usize::from(bar || weeks < 2), Some(PgBtn::GraphBar(true)));
         self.rec_btn(f, oa, GRAPH, [27, 28, 29], 560, 481, usize::from(!all), Some(PgBtn::GraphAll(false)));
         self.rec_btn(f, oa, GRAPH, [30, 31, 32], 604, 481, usize::from(all), Some(PgBtn::GraphAll(true)));
-        let (label, title) = GRAPH_CATS[cat];
+        let (_, title) = GRAPH_CATS[cat];
         f.text(art, ox + 146 + (511 - Frame::text_width(art, title)) / 2, oy + 70, title);
         // Legend: the gangs' names in the boxes (74 + 167 c, 543) by gang colour (game +0x214 + slot).
         let w = &s.world;

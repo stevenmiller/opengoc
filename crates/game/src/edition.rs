@@ -375,14 +375,6 @@ impl OrganiserSize {
             Self::Fill => Self::Original,
         }
     }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Original => "Original size",
-            Self::X125 => "1.25x",
-            Self::Fill => "Fill the window",
-        }
-    }
 }
 
 /// Fan edition rule (run 79 h): the organiser size of this run. Legacy: always Original (the file's line, the

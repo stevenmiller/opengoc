@@ -971,7 +971,7 @@ impl Organiser {
 
     /// 0x473A70: the business type panel on the clipboard's records (background, clip, the category tabs `+0x1BC`,
     /// page up / down when enabled, the 11 rows).
-    pub(super) fn biz_draw(&mut self, f: &mut Frame, art: &Art, s: &Session) {
+    pub(super) fn biz_draw(&mut self, f: &mut Frame, art: &Art, _s: &Session) {
         let Some(p) = self.biz().map(|b| b.panel.clone()).filter(|p| p.open) else { return };
         let (Some(oa), Some(cr), Some(r)) = (org_art::get(), clipboard::recs(), recs()) else { return };
         let (ox, oy) = (self.ox, self.oy);

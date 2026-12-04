@@ -23,9 +23,10 @@ A file is a problem when:
 The patterns are blunt on purpose. If a legitimate file trips one, add the exception to ALLOW with a reason, in the same
 commit. Needs no game and no network. Exit code 1 when anything is flagged.
 """
-import fnmatch, pathlib, re, subprocess, sys
+import fnmatch, os, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 
 # Paths (repo-relative, forward slashes) that never go public. A trailing "/" is a folder; anything else is an fnmatch pattern.
 KEEP_OUT = [
@@ -87,7 +88,7 @@ SELF = {'tools/public_guard.py'}
 
 
 def git(*args, binary=False):
-    r = subprocess.run(['git', *args], cwd=ROOT, capture_output=True)
+    r = subprocess.run(['git', *args], cwd=ROOT, capture_output=True, creationflags=NO_WINDOW)
     if r.returncode != 0:
         return b'' if binary else ''
     return r.stdout if binary else r.stdout.decode('utf-8', 'replace')

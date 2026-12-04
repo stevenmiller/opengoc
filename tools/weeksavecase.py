@@ -20,7 +20,8 @@ JUMPS = "J65fa4a:65fa4f J65fa55:65fa5a J65fa79:65fa7e J65fbe9:65fc21 J66071f:660
 
 def spec(kind, out, gangs=3):
     slot = lambda i: "g+%x*" % (0x1FC + 4 * i)
-    s = ["case ws_" + kind, "nodraws", "readpre #9008e4 4", "pre 65fa00 g", "readpre #9008e4 4"]
+    s = ["case ws_" + kind, "nodraws", "readpre #9008e4 4", "pre 65fa00 g",
+         "readpre g+16d0 1", "readpre g+16d1 1", "readpre g+16d4 4", "readpre #9008e4 4"]
     if kind == "proc":
         steps = [("6686c0", "g"), ("4f4c60", "g+2a0*"), ("57a260", "g+29c*"), ("6d6860", slot(0))]
         steps += [("6d6070", slot(i)) for i in range(1, gangs)]

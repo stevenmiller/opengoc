@@ -203,6 +203,11 @@ pub fn drop_dead_links<T: Copy>(list: &mut SeenList<T>, tag: &mut u8, keep: impl
     drop_dead_links_wide(list, tag, &mut 0, keep)
 }
 
+/// The 2-bit gang tag for one slot of `+0x51`, shared by list pruning and `Actor_dtor`.
+pub(crate) fn seen_slot_tag(tag: u8, slot: usize) -> u8 {
+    (tag >> (2 * slot)) & 3
+}
+
 /// [`drop_dead_links`] with the "plus 4" bits of the tags (run 82 z): a dropped slot's gang is its 2-bit tag plus 4
 /// when its bit of `hi` is set.
 pub fn drop_dead_links_wide<T: Copy>(list: &mut SeenList<T>, tag: &mut u8, hi: &mut u8, mut keep: impl FnMut(T) -> bool) -> Vec<(T, u8)> {
@@ -215,7 +220,7 @@ pub fn drop_dead_links_wide<T: Copy>(list: &mut SeenList<T>, tag: &mut u8, hi: &
             continue;
         }
         if let Some(p) = p {
-            out.push((p, ((*tag >> (2 * i)) & 3) | ((*hi >> i) & 1) << 2));
+            out.push((p, seen_slot_tag(*tag, i) | ((*hi >> i) & 1) << 2));
         }
         for k in i..3 {
             list.slots[k] = list.slots[k + 1];

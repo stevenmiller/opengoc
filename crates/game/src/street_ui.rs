@@ -124,6 +124,8 @@ pub fn zoom_step_fan(q: i32, n: i32) -> i32 {
 
 /// Smooth mode uses the edge-aware sprite scaler at fractional zooms; sharp mode repeats source pixels.
 /// Integer zooms and the existing area-filtered zoom-out path are unaffected.
+// The mod layer's street zoom asks it in a `mods` build, the tests always (so dead code outside them).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn sharp_fractional_zoom(q: i32, smooth: bool) -> bool {
     q > 4 && q % 4 != 0 && !smooth
 }

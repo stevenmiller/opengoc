@@ -482,9 +482,6 @@ pub fn msvc_qsort<T, F: FnMut(&T, &T) -> i32>(v: &mut [T], mut cmp: F) {
     }
 }
 
-/// Maximum number of draw items (0x1000 slots at game `+0x2F14`; an item is only kept while count + 1 < 0x1000).
-pub const MAX_ITEMS: usize = 0xFFF;
-
 /// The fields of a drawable object the street code reads.
 #[derive(Debug, Clone, Copy)]
 pub struct Drawable {

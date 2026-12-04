@@ -110,6 +110,11 @@ pub const LOSE_4CC_GANGS: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 2], [1
 
 /// 0x666F40. `crt` is the C runtime `rand` (drawn only for the jailed-boss ending).
 pub fn check_game_end(i: &EndInputs, crt: &mut CrtRng) -> Ending {
+    check_game_end_with(i, crt, false)
+}
+
+/// `check_game_end` with BUGS.md G4 corrected when `fix_g4` is set.
+pub fn check_game_end_with(i: &EndInputs, crt: &mut CrtRng, fix_g4: bool) -> Ending {
     let me = i.me;
     let n = i.gangs.len();
     let win = |code| Ending { code, gang_4e4: Some(20) };
@@ -155,7 +160,12 @@ pub fn check_game_end(i: &EndInputs, crt: &mut CrtRng) -> Ending {
     }
     // (a Fan game of other than four gangs, 2..3 since run 82 ab: every other gang; the copy-paste lists are the
     // original's four slots)
-    let lose_4cc = n != 4 && others().any(|g| i.gangs[g].f_4cc) || n == 4 && LOSE_4CC_GANGS[me].iter().any(|&g| i.gangs[g].f_4cc);
+    let lose_4cc = if fix_g4 {
+        others().any(|g| i.gangs[g].f_4cc)
+    } else {
+        n != 4 && others().any(|g| i.gangs[g].f_4cc)
+            || n == 4 && LOSE_4CC_GANGS[me].iter().any(|&g| i.gangs[g].f_4cc)
+    };
     if i.objective == Objective::Free && lose_4cc {
         return end(12);
     }
@@ -233,9 +243,18 @@ pub struct HofInputs {
 
 /// The Hall of Fame score, 0..=100.
 pub fn hof_score(i: &HofInputs) -> i32 {
+    hof_score_with(i, false)
+}
+
+/// `hof_score` with BUGS.md G5's net-worth threshold corrected when `fix_g5` is set.
+pub fn hof_score_with(i: &HofInputs, fix_g5: bool) -> i32 {
+    let mut worth_table = HOF_WORTH;
+    if fix_g5 {
+        worth_table[15] = 1_210_000;
+    }
     let mut s = hof_step(&HOF_BLOCKS, i.blocks)
         + hof_step(&HOF_PEOPLE, i.people)
-        + hof_step(&HOF_WORTH, i.worth)
+        + hof_step(&worth_table, i.worth)
         + hof_step(&HOF_CRIME, i.crime);
     if i.ending > 1 {
         if i.bonus == 0 {
@@ -264,6 +283,16 @@ pub struct HofEntry<T> {
 /// changed (no entry with a lower-or-equal score from another gang). An older entry of the same gang is removed
 /// first (the entries after it move up; the last one stays duplicated, then drops out at the insertion).
 pub fn hof_insert<T: Clone>(table: &mut [HofEntry<T>; 11], new: HofEntry<T>) -> Option<usize> {
+    hof_insert_with(table, new, |_, entry| entry)
+}
+
+/// Like [`hof_insert`], but build the inserted entry from the displaced row as well as the new entry.
+/// The binary Hall of Fame updates only part of the displaced row's bytes.
+pub fn hof_insert_with<T: Clone>(
+    table: &mut [HofEntry<T>; 11],
+    new: HofEntry<T>,
+    overlay: impl FnOnce(&HofEntry<T>, HofEntry<T>) -> HofEntry<T>,
+) -> Option<usize> {
     table.iter().position(|e| e.score <= new.score && e.gang_id != new.gang_id)?;
     if let Some(j) = table.iter().position(|e| e.gang_id == new.gang_id) {
         for k in j..10 {
@@ -271,10 +300,11 @@ pub fn hof_insert<T: Clone>(table: &mut [HofEntry<T>; 11], new: HofEntry<T>) -> 
         }
     }
     let k = table.iter().position(|e| e.score <= new.score)?;
+    let inserted = overlay(&table[k], new);
     for m in (k + 1..11).rev() {
         table[m] = table[m - 1].clone();
     }
-    table[k] = new;
+    table[k] = inserted;
     Some(k)
 }
 
@@ -361,6 +391,15 @@ mod tests {
     }
 
     #[test]
+    fn g4_fix_checks_every_other_gang_and_original_mode_keeps_the_copy_paste_bug() {
+        let mut i = base(2);
+        i.objective = Objective::Free;
+        i.gangs[3].f_4cc = true;
+        assert_eq!(check_game_end(&i, &mut CrtRng::default()).code, 0);
+        assert_eq!(check_game_end_with(&i, &mut CrtRng::default(), true).code, 12);
+    }
+
+    #[test]
     fn jailed_boss_uses_crt_rand() {
         let mut f = base(0);
         f.gangs[0].f_4cd = true;
@@ -379,6 +418,8 @@ mod tests {
         // 1 209 999 scores 16 because of the 121 000 typo (15 otherwise)
         let c3 = HofInputs { blocks: 2, people: 5, worth: 1_209_999, crime: 0, ending: 5, bonus: 1, free_game: true };
         assert_eq!(hof_score(&c3), 16);
+        assert_eq!(hof_score_with(&c3, true), 15);
+        assert_eq!(hof_score_with(&c3, false), hof_score(&c3));
         assert_eq!(ending_video(1), Some(2));
         assert_eq!(ending_video(7), Some(3));
         assert_eq!(ending_video(-1), None);

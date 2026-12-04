@@ -26,7 +26,7 @@ def spec(out, weeks, ticks, gangs, kind):
         lines += ["pre 663ef0 g"] * ticks
         if ticks:
             lines += ["readpre #9008e4 4"]
-        lines += ["pre 65fa00 g"]
+        lines += ["pre 65fa00 g", "readpre g+16d0 1", "readpre g+16d1 1"]
         if kind == "proc":
             lines += ["readpre #9008e4 4", "pre 6686c0 g", "pre 4f4c60 g+2a0*", "pre 57a260 g+29c*",
                       "pre 6d6860 g+1fc*"]

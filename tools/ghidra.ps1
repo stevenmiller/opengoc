@@ -27,11 +27,22 @@ if (-not $Write) { $argList += "-readOnly" }
 $argList += @("-scriptPath", "$root\tools\ghidra_scripts", "-postScript", $Script)
 if ($ScriptArgs) { $argList += $ScriptArgs }
 
-$log = & $headless $argList 2>&1
-# Show only what the script printed, plus errors.
-$name = [regex]::Escape($Script)
-foreach ($line in $log) {
-    $s = "$line"
-    if ($s -match "$name> (.*?)(\s+\(GhidraScript\))?\s*$") { $Matches[1] }
-    elseif ($s -match "ERROR|Exception") { $s }
+$stdout = [IO.Path]::GetTempFileName()
+$stderr = [IO.Path]::GetTempFileName()
+try {
+    # Keep Ghidra's Java console hidden and collect output for the same filtered report as before.
+    $quotedArgs = @($argList | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' })
+    $run = Start-Process -FilePath $headless -ArgumentList $quotedArgs -WindowStyle Hidden -Wait -PassThru `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $log = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr)
+    # Show only what the script printed, plus errors.
+    $name = [regex]::Escape($Script)
+    foreach ($line in $log) {
+        $s = "$line"
+        if ($s -match "$name> (.*?)(\s+\(GhidraScript\))?\s*$") { $Matches[1] }
+        elseif ($s -match "ERROR|Exception") { $s }
+    }
+    if ($run.ExitCode -ne 0) { throw "Ghidra exited with code $($run.ExitCode). See the errors above." }
+} finally {
+    Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
 }

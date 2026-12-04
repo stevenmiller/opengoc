@@ -43,6 +43,10 @@ pub struct Session {
     pub raw: Vec<formats::chunks::Chunk>,
     /// Set by a weekly turn that ended the game (gameover.rs; program state 11).
     pub game_over: Option<crate::gameover::GameOver>,
+    /// Runtime Hall of Fame rank (`+0x16D4`), initially absent for a new game object.
+    pub(crate) hof_rank: Option<usize>,
+    /// The live uptime for a gang built during a turn (`Gang_ctor` `+0x824`); absent in deterministic runs.
+    pub(crate) clock: Option<fn() -> u32>,
     /// The week processing (`Gang_human_turn` / `Gang_ai_turn`, the box `Organiser_close` 0x5FDDB0 opens) waits for
     /// The streets button ([`Session::hit_the_streets`]): set when a game is loaded or started (every game starts in
     /// the organiser, ui.md "Starting the game"; the saves are written before the processing) and by the weekly turn.
@@ -148,7 +152,7 @@ impl Session {
         }
         let fixes = crate::fixes::global();
         tick.opts = fixes.tick_options();
-        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: path, file_planes: false, file_milestones: false, raw, game_over: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch: Default::default() };
+        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: path, file_planes: false, file_milestones: false, raw, game_over: None, hof_rank: None, clock: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch: Default::default() };
         s.launch = crate::session_launch::LaunchBlock::after_saved_load(&s, Default::default());
         Ok(s)
     }
@@ -168,6 +172,7 @@ impl Session {
     /// saved-game loader, then `sim::new_game::start_tutorial` puts the default leader at the head of gang 0 and sets
     /// game `+0x2EC2` (`World::tutorial`: no autosave, the game stops after week 1 / 2). The front end's Tutorials
     /// page (0x639D00, mainmenu.rs) starts one with the menu's leader ([`Session::new_tutorial_with`]).
+    #[cfg(test)]
     pub fn new_tutorial(g: &GameDir, name: &str) -> Result<Session, String> {
         Session::new_tutorial_with(g, name, sim::new_game::LeaderDetails::default())
     }
@@ -214,7 +219,7 @@ impl Session {
     /// `at_week_end` runs on the world first when the week ends (the window loop closes the person popups there,
     /// `Popups_close_all` 0x753150, which untags their hoods; run 66 c, owner play-test 3 P14).
     pub fn tick_with(&mut self, at_week_end: impl FnOnce(&mut World)) -> bool {
-        if self.week_box.is_some() {
+        if self.game_over.is_some() || self.week_box.is_some() {
             return false;
         }
         // `Game_tick` runs on the sim thread (run 50 f5): `World::crt` is its C runtime generator, also when the tick
@@ -232,7 +237,7 @@ impl Session {
     /// Moves the clock to just before the end-of-week threshold, so the next tick ends the week the normal way
     /// (a front-end shortcut; the original has no such key).
     pub fn skip_to_week_end(&mut self) {
-        if self.week_box.is_none() {
+        if self.game_over.is_none() && self.week_box.is_none() {
             self.tick.clock.time = self.tick.clock.week_start.wrapping_add(WEEK_LENGTH - 60);
         }
     }
@@ -261,6 +266,9 @@ impl Session {
 
     /// The weekly turn (`Week_end` 0x65FA00 and the week-processing box), then the week-end box.
     pub fn end_week(&mut self) {
+        if self.game_over.is_some() {
+            return;
+        }
         // The box shows +0x2594 after Week_end increments it: the week number (WeekEndDialog_open 0x43DDB0, the
         // message box's open virtual 0x77E348) with the raw counter; Week_end adds 1 first (0x65FA35) and opens the
         // box later (Window_open, Week_end.c line 125), so it is the old counter + 1, as shown_week here.
@@ -270,24 +278,24 @@ impl Session {
         // them, World_cleanup_week 0x663A00 deletes them and clears the people's +0x68): sim::tick::week_turn.
         // the week processing comes when the organiser closes (hit_the_streets), as in the original
         // News_build comes when the organiser opens (close_week_box -> open_organiser)
-        let opts = WeekOptions { ai_turn: false, news_build: false, ..self.opts };
+        let opts = WeekOptions { ai_turn: false, news_build: false, clock: self.clock, ..self.opts };
         // `Week_end` runs on the main thread (the clock panel's update 0x74DF20 -> 0x5C3BC0 in `App_draw_frame`,
         // run 50 f6): its C runtime draws (the ending video 10 / 11, sounds) take that thread's generator
-        let tick = &mut self.tick;
-        let report = crate::crt::on_main(&mut self.world, |w| sim::tick::week_turn::end_week(w, tick, &opts));
+        let (tick, game_over, rank) = (&mut self.tick, &mut self.game_over, &mut self.hof_rank);
+        let report = crate::crt::on_main(&mut self.world, |w| {
+            sim::tick::week_turn::end_week_with_ending(w, tick, &opts, &mut |w, ending| {
+                *game_over = crate::gameover::week_end(w, ending, rank);
+            })
+        });
         // Fan "Gang merger" (run 82 ah): `--merger-answer` answers an offer to the player at once (merger_ui.rs)
         sim::gang_merger::auto_answer(&mut self.world);
-        self.processing_due = true;
-        // Week_end step 29: Hall of Fame entries, the ending (gameover.rs)
-        self.game_over = crate::crt::on_main(&mut self.world, |w| crate::gameover::week_end(w, report.ending));
-        let stubs = report.stubs().count();
-        let mut text = format!("Week {ended} has ended.");
-        if let Some(e) = report.ending {
-            text += &format!(" Game over (ending {e}).");
-        }
-        text += &format!(" ({} steps, {stubs} not reproduced yet)", report.steps.len());
+        // The app leaves state 10 when +0x16D0 is set (0x729B22); no week-end box can re-arm this game.
+        self.processing_due = self.game_over.is_none();
+        self.week_box = self.processing_due.then(|| {
+            let stubs = report.stubs().count();
+            format!("Week {ended} has ended. ({} steps, {stubs} not reproduced yet)", report.steps.len())
+        });
         self.last_report = Some(report);
-        self.week_box = Some(text);
     }
 
     /// OK / Enter on the week-end box (`WeekEndDialog_update` 0x43DE20): the new week starts at the current game
@@ -295,7 +303,7 @@ impl Session {
     /// whose `News_build` runs here: [`Self::open_organiser`]), and the streets button runs the week processing
     /// ([`Self::hit_the_streets`]) before the clock runs again.
     pub fn close_week_box(&mut self) {
-        if self.week_box.take().is_some() {
+        if self.week_box.take().is_some() && self.game_over.is_none() {
             // Fan "Gang merger" (run 82 ah): an offer still unanswered when the box closes (no dialog: a headless run)
             // is declined, before the organiser's newspaper
             sim::gang_merger::resolve(&mut self.world, false);
@@ -314,6 +322,9 @@ impl Session {
     /// 0x5C3C80 rewrites the Territory edge planes and the local gang's rival-claims grid `+0x53C`
     /// (`sim::plan_overlay::territory_edges`; saved state, no random numbers).
     pub fn open_organiser(&mut self) {
+        if self.game_over.is_some() {
+            return;
+        }
         self.world.refresh_index();
         let first_after_start = std::mem::take(&mut self.file_planes);
         if !first_after_start {
@@ -340,7 +351,7 @@ impl Session {
     /// counter cleared and the last-week report's entries emptied (0x437D70), so the next newspaper and lieutenant
     /// reports hold only the coming week (run 33 G: a skipped week showed the week before's hate-victims banner).
     pub fn hit_the_streets(&mut self) -> bool {
-        if !self.processing_due {
+        if self.game_over.is_some() || !self.processing_due {
             return false;
         }
         for step in 0..sim::week::week_processing_steps(&self.world) {
@@ -354,6 +365,9 @@ impl Session {
     /// (above), then each of the steps 0..7 runs `sim::tick::week_turn::week_processing_step` (0 the set-up and the
     /// human gang 0, 1..3 the human gangs, 4..7 the computer gangs). Returns whether the step ran.
     pub fn week_step(&mut self, step: u32) -> bool {
+        if self.game_over.is_some() {
+            return false;
+        }
         if step == 0 {
             if !std::mem::take(&mut self.processing_due) {
                 return false;

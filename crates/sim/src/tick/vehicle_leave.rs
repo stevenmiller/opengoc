@@ -34,16 +34,30 @@ pub fn apply(w: &mut World, st: &mut TickState) {
 /// (`w.vehicle_leaves`, not emptied; the turn bits taken as 0) and then the pending tile marks applied. The original
 /// frees a retired vehicle's tiles at once (0x618CD0), so a car placed later in `Week_end` (e.g. the police cars at
 /// the station) can stop where a deleted one stood.
-pub fn week_map(w: &World) -> crate::map::Map {
-    let mut map = crate::map::Map::from_world(w);
-    for &id in &w.vehicle_leaves {
-        leave_on_map(w, id, [0; 12], &mut map);
-    }
-    for m in &w.tile_marks {
+pub(crate) fn apply_week_map_changes(
+    map: &mut crate::map::Map,
+    leaves: impl FnOnce(&mut crate::map::Map),
+    marks: &[crate::police_car::TileMark],
+) {
+    leaves(map);
+    for m in marks {
         if let Some(mut t) = map.tile_mut(m.x.into(), m.y.into()) {
             t.flags2c = (t.flags2c & !m.clear) | m.set;
         }
     }
+}
+
+pub fn week_map(w: &World) -> crate::map::Map {
+    let mut map = crate::map::Map::from_world(w);
+    apply_week_map_changes(
+        &mut map,
+        |map| {
+            for &id in &w.vehicle_leaves {
+                leave_on_map(w, id, [0; 12], map);
+            }
+        },
+        &w.tile_marks,
+    );
     map
 }
 

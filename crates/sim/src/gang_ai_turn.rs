@@ -408,6 +408,8 @@ impl Handlers for WorldHandlers<'_> {
         crate::draw_probe::note(|| format!("E kind={} id={} data={:02x?} seed={:x}", node.kind, node.id, &node.data[..2], self.w.rng.seed));
     }
 
+    fn fix_ga13(&self) -> bool { self.fixes.ga13 }
+
     fn run(&mut self, tree: &mut GoalTree, node: &mut GoalNode) -> u8 {
         self.running.push((node.id, vec![]));
         let r = self.run_handler(tree, node);
@@ -1163,9 +1165,9 @@ impl WorldHandlers<'_> {
         }
         if imp >= 2 {
             if let Some(d) = da.filter(|&d| (!all_ours || hostility(self.w, d) > 100) && !subtree_has(node, 36)) {
-                // GA11: priced by the judge (a missing judge would be a NULL call in the original)
-                let Some(j) = judge else { return 1 };
-                let price = price_of(self.w, j);
+                // GA11: the original asks the judge for the price; the correction asks the DA instead.
+                let Some(payer) = ga11_price_person(judge, d, self.fixes.ga11) else { return 1 };
+                let price = price_of(self.w, payer);
                 let allowance = crate::week::gang_data(self.w, self.gi).allowance as i32;
                 if price < allowance {
                     crate::week::gang_data_mut(self.w, self.gi).allowance = (allowance - price) as _;
@@ -1706,6 +1708,29 @@ pub struct AiPlanFixes {
     /// GA9: A Case bribes / intimidates / kills the most hostile "ours" juror instead of the slot after the last
     /// juror (`WorldHandlers::a_case`).
     pub ga9: bool,
+    /// GA11: price a Bribe DA order using the DA's price rather than the judge's.
+    pub ga11: bool,
+    /// GA13: expand the next child after deleting a finished goal-tree child.
+    pub ga13: bool,
+}
+
+fn ga11_price_person(judge: Option<ObjId>, da: ObjId, fix_ga11: bool) -> Option<ObjId> {
+    if fix_ga11 { Some(da) } else { judge }
+}
+
+#[cfg(test)]
+mod ga11_tests {
+    use super::*;
+
+    #[test]
+    fn da_bribe_price_uses_the_original_judge_or_fixed_da() {
+        let judge = Some(ObjId(3));
+        let da = ObjId(7);
+        assert_eq!(ga11_price_person(judge, da, false), judge);
+        assert_eq!(ga11_price_person(judge, da, true), Some(da));
+        assert_eq!(ga11_price_person(None, da, false), None);
+        assert_eq!(ga11_price_person(None, da, true), Some(da));
+    }
 }
 
 /// [`ai_plan`] with bug-fix options.

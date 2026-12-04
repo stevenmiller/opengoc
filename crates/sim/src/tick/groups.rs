@@ -134,14 +134,15 @@ pub fn walker24_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
                     break;
                 }
             }
-            if at.x == -1 {
+            let waypoint_found = at.x != -1;
+            if !waypoint_found {
                 at.x = i16::from(home_x);
                 at.y = i16::from(home_y);
             }
             if let ObjData::T24(t) = &mut w.obj_mut(p.id).data {
                 t.f_90 = t.f_90 & 0xFFFF_0000 | (idx as u32 & 0xFFFF);
             }
-            if tries == 4 {
+            if walker24_random_destination(tries, waypoint_found, r.opts.fix_gk1) {
                 if let Some(d) = people::pick_destination(r.d.map, &mut w.rng, at, 100_000) {
                     at = d;
                 } else {
@@ -173,6 +174,11 @@ pub fn walker24_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         }
         _ => {}
     }
+}
+
+/// Whether `Walker24_tick` calls `Pos_random_destination` after its fourth way-point attempt (BUGS.md GK1).
+fn walker24_random_destination(tries: i32, waypoint_found: bool, fix_gk1: bool) -> bool {
+    tries == 4 && (!fix_gk1 || !waypoint_found)
 }
 
 // ------------------------------------------------------------------------------------------------------------
@@ -442,6 +448,20 @@ fn member_moves(p: &mut Person, w: &mut World, r: &mut PeopleRun, leader: Option
         if let Some(g) = p.goals.iter_mut().find(|g| g.kind() == 1 && g.b[0xA] == 1) {
             g.set_i16(8, n - 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod gk1_tests {
+    use super::walker24_random_destination;
+
+    #[test]
+    fn gk1_original_replaces_fourth_waypoint_but_fix_only_randomizes_when_none_found() {
+        assert!(walker24_random_destination(4, true, false));
+        assert!(walker24_random_destination(4, false, false));
+        assert!(!walker24_random_destination(4, true, true));
+        assert!(walker24_random_destination(4, false, true));
+        assert!(!walker24_random_destination(3, true, true));
     }
 }
 

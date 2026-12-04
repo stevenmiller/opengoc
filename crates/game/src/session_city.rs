@@ -19,7 +19,7 @@
 use crate::session::Session;
 use crate::setup::{Leader, Setup};
 use formats::GameDir;
-use sim::new_city::build::{build_with, NewGameSettings};
+use sim::new_city::build::{build_with_clock, NewGameSettings};
 use sim::tick::TickState;
 
 impl Session {
@@ -44,6 +44,10 @@ impl Session {
     /// [`Session::new_city_sized`] with `gangs` gang slots (run 82 y, Fan "up to 8 gangs": 4..=8; 4 = the
     /// original's new city; `game --new-city SEED --gangs N` or `gangs = N` in opengoc.toml).
     pub fn new_city_gangs(g: &GameDir, setup: &Setup, leader: &Leader, seed: u32, gang_difficulty: &[u8], size: sim::map_size::MapSize, gangs: usize) -> Result<Session, String> {
+        Self::new_city_with_clock(g, setup, leader, seed, gang_difficulty, size, gangs, None)
+    }
+
+    pub(crate) fn new_city_with_clock(g: &GameDir, setup: &Setup, leader: &Leader, seed: u32, gang_difficulty: &[u8], size: sim::map_size::MapSize, gangs: usize, clock: Option<fn() -> u32>) -> Result<Session, String> {
         // run 82 k (gate P9): only the base's world, source and chunk list are used; its tick state goes at once
         let Session { world: mut base_world, source: base_source, raw: base_raw, .. } = Session::load(g, "Scene1.dat")?;
         // the vehicle sprite table's direction counts: the street furniture's directions (run 32 I)
@@ -84,7 +88,7 @@ impl Session {
             ..NewGameSettings::single_player(0, 0)
         }
         .with_launch(setup.to_g25a8());
-        let nc = build_with(base_world, seed, &settings).map_err(|e| format!("new city: {e:?}"))?;
+        let nc = build_with_clock(base_world, seed, &settings, clock).map_err(|e| format!("new city: {e:?}"))?;
         let mut world = nc.world;
         // `Game_new_city` step 3: `Cart_load` 0x464A80 on `Data\Cart.txt` (the template's records are cleared by the
         // map, `new_city::template::set_city`); without the file the city keeps none, as before
@@ -125,13 +129,39 @@ impl Session {
         // (`new_city::template::set_city`): the start runs neither `Plan_territory_edges` 0x5C3C80 nor
         // `Organiser_open` 0x5FD8A0 before its first save (the emulator's generated-city save has them zero), so the
         // first organiser open keeps them, as a scenario start keeps its file's (`Session::file_planes`)
-        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, file_planes: true, file_milestones: false, raw: base_raw, game_over: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch })
+        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, file_planes: true, file_milestones: false, raw: base_raw, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn successive_cities_get_the_identity_from_their_own_constructor_clock() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let launch = |clock| Session::new_city_with_clock(&g, &Setup::default(), &Leader::default(), 1, &[], sim::map_size::MapSize::ORIGINAL, 4, Some(clock)).unwrap();
+        let first = launch(|| 73);
+        let second = launch(|| 79);
+        let ids = |s: &Session| (0..s.world.gang_count()).map(|i| sim::week::gang_data(&s.world, i).f_824).collect::<Vec<_>>();
+        assert_eq!(ids(&first), [73; 4]);
+        assert_eq!(ids(&second), [79; 4]);
+    }
+
+    /// `Gang_succession` 0x6D1410 builds its gang through `Gang_ctor`, so `+0x824` comes from the live clock there too.
+    #[test]
+    fn a_breakaway_gang_takes_its_identity_from_the_session_clock() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        fn clock() -> u32 { NEXT.fetch_add(1, Ordering::SeqCst) + 1 }
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let mut s = Session::new_city_with_clock(&g, &Setup::default(), &Leader::default(), 3, &[], sim::map_size::MapSize::ORIGINAL, 4, Some(clock)).unwrap();
+        let ids = |s: &Session| (0..s.world.gang_count()).map(|i| sim::week::gang_data(&s.world, i).f_824).collect::<Vec<_>>();
+        assert_eq!(ids(&s), [1, 2, 3, 4]);
+        sim::week::gang_data_mut(&mut s.world, 0).base.base.base.base.bits_24b = 1;
+        s.end_week();
+        assert!(ids(&s).iter().any(|&id| id > 4), "no gang took the clock: {:?}", ids(&s));
+    }
 
     /// Start Game of the New Game screen: a new city builds (seed 1, Opponents 1, a Territory short game, the leader
     /// "Earl") and its clock ticks.

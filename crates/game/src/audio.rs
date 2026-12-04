@@ -438,6 +438,7 @@ impl Audio {
     /// The **recording** backend ([`Backend::Record`]): no sound device is opened; every play call goes to the log
     /// ([`Audio::recorded`]) with its sound id and parameters, and its voices count as playing until
     /// [`Audio::end_voices`]. The sounds themselves still load from the install (the sample ids are Sound.dat's).
+    #[cfg(test)]
     pub fn open_recording(g: &GameDir) -> Result<Audio, String> {
         Audio::open_backend(g, Some(Recorder::default()))
     }
@@ -484,6 +485,7 @@ impl Audio {
 
     /// The recording backend's log since the last [`Audio::clear_recorded`]: every play call with its sound id and
     /// mixer parameters (empty on the device backend).
+    #[cfg(test)]
     pub fn recorded(&self) -> Vec<Play> {
         match &self.out {
             Backend::Record(rec) => rec.log.borrow().clone(),
@@ -492,6 +494,7 @@ impl Audio {
     }
 
     /// Forget the recorded calls and end every recorded voice (the device backend ignores it).
+    #[cfg(test)]
     pub fn clear_recorded(&self) {
         if let Backend::Record(rec) = &self.out {
             rec.log.borrow_mut().clear();
@@ -500,6 +503,7 @@ impl Audio {
     }
 
     /// Every recorded voice has finished (the next frame's `is_playing` answers false).
+    #[cfg(test)]
     pub fn end_voices(&self) {
         if let Backend::Record(rec) = &self.out {
             rec.voices.borrow_mut().clear();
@@ -770,12 +774,12 @@ pub fn construction_voice(free: bool, rng: &mut CrtRng) -> Option<(i32, i32)> {
 }
 
 /// One call the music layer made ([`Tracks::Rec`]'s log): the test's view of the MCI player, which needs a device.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrackCmd {
     /// `play "<file>"` with the MCI volume (0..1000).
     Play(String, u32),
     SetVolume(u32),
-    Stop,
     Pause,
     Resume,
 }
@@ -784,6 +788,7 @@ pub enum TrackCmd {
 /// call is logged, and a track plays until [`MusicPlayer::end_track`] (the MCI player polls for its end each frame).
 enum Tracks {
     Mci(Music),
+    #[cfg(test)]
     Rec { log: std::cell::RefCell<Vec<TrackCmd>>, playing: std::cell::Cell<bool> },
 }
 
@@ -791,6 +796,7 @@ impl Tracks {
     fn play(&mut self, path: &std::path::Path, volume: u32) -> Result<(), String> {
         match self {
             Tracks::Mci(m) => m.play(path, volume),
+            #[cfg(test)]
             Tracks::Rec { log, playing } => {
                 log.borrow_mut().push(TrackCmd::Play(path.display().to_string(), volume));
                 playing.set(true);
@@ -802,6 +808,7 @@ impl Tracks {
     fn set_volume(&mut self, v: u32) {
         match self {
             Tracks::Mci(m) => m.set_volume(v),
+            #[cfg(test)]
             Tracks::Rec { log, .. } => log.borrow_mut().push(TrackCmd::SetVolume(v)),
         }
     }
@@ -809,6 +816,7 @@ impl Tracks {
     fn is_playing(&mut self) -> bool {
         match self {
             Tracks::Mci(m) => m.is_playing(),
+            #[cfg(test)]
             Tracks::Rec { playing, .. } => playing.get(),
         }
     }
@@ -816,6 +824,7 @@ impl Tracks {
     fn pause(&mut self) {
         match self {
             Tracks::Mci(m) => m.pause(),
+            #[cfg(test)]
             Tracks::Rec { log, .. } => log.borrow_mut().push(TrackCmd::Pause),
         }
     }
@@ -823,17 +832,8 @@ impl Tracks {
     fn resume(&mut self) {
         match self {
             Tracks::Mci(m) => m.resume(),
+            #[cfg(test)]
             Tracks::Rec { log, .. } => log.borrow_mut().push(TrackCmd::Resume),
-        }
-    }
-
-    fn stop(&mut self) {
-        match self {
-            Tracks::Mci(m) => m.stop(),
-            Tracks::Rec { log, playing } => {
-                log.borrow_mut().push(TrackCmd::Stop);
-                playing.set(false);
-            }
         }
     }
 }
@@ -865,12 +865,14 @@ impl MusicPlayer {
 
     /// A **recording** player ([`Tracks::Rec`]): no MCI device and no files needed; every call is logged
     /// ([`MusicPlayer::recorded`]) and a track plays until [`MusicPlayer::end_track`].
+    #[cfg(test)]
     pub fn new_recording(g: &GameDir, layer: u8) -> MusicPlayer {
         let rec = Tracks::Rec { log: std::cell::RefCell::new(Vec::new()), playing: std::cell::Cell::new(false) };
         MusicPlayer { music: rec, level: crate::prefs::get().music_level(), layer, game: g.clone(), started: false, paused: false, recording: true }
     }
 
     /// The recording player's log ([`Tracks::Rec`]; empty on the MCI one).
+    #[cfg(test)]
     pub fn recorded(&self) -> Vec<TrackCmd> {
         match &self.music {
             Tracks::Rec { log, .. } => log.borrow().clone(),
@@ -879,6 +881,7 @@ impl MusicPlayer {
     }
 
     /// The recorded track has ended (the MCI poll 0x704E10 sees the stop): the next frame's update picks the next.
+    #[cfg(test)]
     pub fn end_track(&self) {
         if let Tracks::Rec { playing, .. } = &self.music {
             playing.set(false);
@@ -886,6 +889,7 @@ impl MusicPlayer {
     }
 
     /// Forget the recorded calls.
+    #[cfg(test)]
     pub fn clear_recorded(&self) {
         if let Tracks::Rec { log, .. } = &self.music {
             log.borrow_mut().clear();

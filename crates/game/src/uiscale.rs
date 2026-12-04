@@ -9,25 +9,21 @@
 //! layout as a `frame / k` window (so every window is `k` times as big on screen, centred like a scaled window) with
 //! the street's own tile scale.
 //!
-//! The scale is an integer, 1 (default) or 2. 2x is accepted only while the logical frame is at least the game's
-//! biggest own frame (1024x768), so the windows and the organiser always have their original room: 2560x1440 gives
-//! 1280x720 (refused - 720 is under 768? no: the rule is each side at least the 640 set's *layout* size, see
-//! [`MIN_LOGICAL`]); 3840x2160 gives 1920x1080. A refused scale stays 1x and the program prints why.
+//! The scale is an integer, 1 (default) or 2. A requested factor is accepted only if its logical frame is at least
+//! 800x600: that is the smallest frame used by the fixed-size 800 organiser art and windows. If the requested factor
+//! would make the logical frame smaller, the largest factor that fits is used and the program prints why.
 //!
 //! With no `--ui-scale` (or `1`) the module is inert: [`Scale::none`] has `k == 1`, the frame is the view size, no
 //! UI layer is allocated and every drawing call is the same call as before, so the parity renders are unchanged.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
-/// The smallest logical frame a 2x UI is accepted for: 640x480, the smallest frame the game's own art is laid out
-/// for (the 640 set). Anything smaller and a window or the organiser would be cut off.
-pub const MIN_LOGICAL: (i32, i32) = (640, 480);
+/// The minimum logical frame for a scaled UI: 800x600 is the organiser's fixed-size art and the baseline for other
+/// fixed-size windows. The 640x480 native mode is handled separately by its dedicated 640 art set.
+pub const MIN_LOGICAL: (i32, i32) = (800, 600);
 
 /// The largest UI scale the option accepts (2: 4K's own HUD is already large enough at 2x; larger is out of scope).
 pub const MAX_SCALE: i32 = 2;
-
-/// A UI scale of 1: no UI layer, the frame is drawn exactly as before.
-pub const NONE: Scale = Scale { k: 1, frame: (0, 0), logical: (0, 0) };
 
 /// The UI scale of one run: the factor and the two frame sizes it implies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +48,7 @@ impl Scale {
         Scale { k, frame: (w, h), logical: (w / k, h / k) }
     }
 
-    /// No UI scale at all ([`NONE`] with the frame filled in): the inert case the no-flag path uses.
+    /// No UI scale at all (factor 1 with the frame filled in): the inert case the no-flag path uses.
     pub fn none(frame: (i32, i32)) -> Scale {
         Scale { k: 1, frame, logical: frame }
     }
@@ -64,16 +60,19 @@ impl Scale {
 
     /// A frame point in the UI layer's (logical) pixels: `x / k` (floor). The inverse of [`Scale::physical`] up
     /// to the pixel within a block: hit tests take the logical point they drew the control at.
+    #[cfg(test)]
     pub fn logical_point(self, (x, y): (i32, i32)) -> (i32, i32) {
         (x.div_euclid(self.k), y.div_euclid(self.k))
     }
 
     /// A UI-layer point back in frame pixels (the block's top-left).
+    #[cfg(test)]
     pub fn physical(self, (x, y): (i32, i32)) -> (i32, i32) {
         (x * self.k, y * self.k)
     }
 
     /// A UI-layer rectangle (x, y, w, h) in frame pixels.
+    #[cfg(test)]
     pub fn physical_rect(self, (x, y, w, h): (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
         (x * self.k, y * self.k, w * self.k, h * self.k)
     }
@@ -103,8 +102,8 @@ pub fn smooth() -> bool {
     SMOOTH.load(Ordering::Relaxed)
 }
 
-/// A reusable UI layer, one per thread: the layer is the same size every frame, so it is allocated once and only
-/// emptied between frames (allocating and zeroing 4-18 MB a frame was most of the 2x cost, `--bench-frames`).
+// A reusable UI layer, one per thread: the layer is the same size every frame, so it is allocated once and only
+// emptied between frames (allocating and zeroing 4-18 MB a frame was most of the 2x cost, `--bench-frames`).
 std::thread_local! {
     static LAYER: std::cell::RefCell<Option<crate::gfx::Frame>> = const { std::cell::RefCell::new(None) };
 }
@@ -191,9 +190,19 @@ mod tests {
         assert_eq!((s.k, s.logical), (2, (1280, 720)));
         assert!(s.active());
         assert_eq!(Scale::new((3840, 2160), 2).logical, (1920, 1080));
-        // too small for 2x: the logical frame would be under the 640 set's layout
-        assert_eq!(Scale::new((1280, 720), 2).k, 1);
-        assert_eq!(Scale::new((1024, 768), 2).k, 1);
+        // A scaled logical frame must fit the fixed 800x600 organiser and window layout.
+        for frame in [(1280, 720), (1366, 768), (1440, 900), (1600, 900), (1920, 1080), (2560, 1080)] {
+            let s = Scale::new(frame, 2);
+            assert_eq!(s.k, 1, "{frame:?}");
+            assert_eq!(s.logical, frame);
+        }
+        for frame in [(1600, 1200), (1920, 1200), (2560, 1440)] {
+            let s = Scale::new(frame, 2);
+            assert_eq!(s.k, 2, "{frame:?}");
+            assert!(s.logical.0 >= MIN_LOGICAL.0 && s.logical.1 >= MIN_LOGICAL.1);
+        }
+        assert_eq!(Scale::new((640, 480), 2).k, 1);
+        assert_eq!(Scale::new((800, 600), 2).k, 1);
         // odd frames: floor division, and 2x still only where both sides fit
         let o = Scale::new((2561, 1441), 2);
         assert_eq!((o.k, o.logical), (2, (1280, 720)));

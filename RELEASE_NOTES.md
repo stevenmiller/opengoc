@@ -1,3 +1,47 @@
+# OpenGOC 0.2.3
+
+## What's new in 0.2.3
+
+- **Longer games match the original more closely.** The weekly turn was compared with the original week after week for the tested single-player campaigns, through week 43, with no field differences at the week checkpoints. Weekly processing now also clears the same flags, tags and pending messages the original clears.
+- **Endings and the Hall of Fame match the original on every tested path.** Every way a game can end was compared on 30 tested cases: natural wins at the weeks where the tested campaigns end, constructed wins and losses for every ending, and free games forced far beyond their usual length. The ending, the page returned to, the final rank, the complete save and the Hall of Fame file all matched, byte for byte for the file.
+- **More of the original's behaviour matched in long games**, including court cases, police work, the computer gangs' plans and the organiser's routines.
+
+## Corrections in this build
+
+**Scoring, endings and saving** (no switch; the port now does what the original does)
+
+- A game's final score is recorded at the moment the original records it, so the Hall of Fame entry and the rank are right; a score the table rejects keeps the rank from an earlier week.
+- The Hall of Fame file is created, updated and preserved the way the original does it, including when the file is missing or too short.
+- A finished game stays finished: no extra week and no week-end box.
+- A new accountant no longer inherits the previous accountant's tax history.
+
+**Gameplay corrections** (each can be switched off, and **Use original behavior** restores all of them)
+
+- The free game's loss check looks at the right gangs.
+- The Hall of Fame net-worth table no longer contains a mistyped entry.
+- New gang members take their fear from the fear value, as the original intended, instead of the hostility byte.
+- A gangster who is paid in full no longer carries last week's skimmed amount into the takings.
+- A thrown firebomb or burning projectile reaches people on the tiles around the impact, and each of them only once.
+- Walkers keep their fourth waypoint instead of being sent to a random place.
+- A route that starts in a building without a usable door is reported as failed instead of quietly succeeding.
+- A whole squad joins and leaves an arrest or body marker together with its leader.
+- A shot fired during a squad's turn no longer skips the rest of the squad for that frame.
+- The weekly turn keeps going down a squad after a member deserts, instead of skipping everyone behind him.
+- A breakaway gang takes all of the old gang's remaining vehicles, not just one.
+- A gangster who spots a rival gang reacts to the sender, and a gangster whose hood died goes after the officer he saw instead of the dead hood.
+- Hoods stop adding people they have already noticed to their sighting list again.
+- The computer gangs no longer skip the child after a finished one in their goal list.
+- A district attorney's bribe is priced from the district attorney, not from the judge.
+
+## Still not verified in 0.2.3
+
+- Campaigns much longer than the tested weeks, and starts outside the tested set.
+- Rare situations: unusual organiser combinations, unusual fights between several gangs, and save files edited by hand.
+- Every computer-gang decision, every display state and every audio path.
+- Multiplayer is still unavailable.
+
+The 0.2.2 notes below still apply.
+
 # OpenGOC 0.2.2
 
 ## What's new in 0.2.2

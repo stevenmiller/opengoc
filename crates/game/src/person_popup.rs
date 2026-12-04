@@ -87,15 +87,6 @@ fn strip_size(art: &Art) -> (i32, i32) {
     art.icons.get(STRIP - 1).map_or((128, 24), |s| (i32::from(s.w), i32::from(s.h)))
 }
 
-/// The strip's height for the layout (frame 3's, 24).
-fn strip_h() -> i32 {
-    if strip_on() {
-        24
-    } else {
-        0
-    }
-}
-
 /// Star glyphs of the abilities panel (0x4ABAF0): 0x8E a whole star, 0x8D a half one.
 const STAR: char = '\u{8E}';
 const HALF: char = '\u{8D}';
@@ -398,7 +389,7 @@ pub fn stats_rows(s: &Session, id: ObjId) -> Vec<(&'static str, String)> {
 /// [`stats_rows`]; the Fan edition (`fan`, docs/fan_qol.md) adds the weekly wage `+0x7E` as a last row "Wage".
 pub fn stats_rows_fan(s: &Session, id: ObjId, fan: bool) -> Vec<(&'static str, String)> {
     const TBL: [u8; 16] = [1, 2, 2, 3, 3, 4, 4, 5, 6, 7, 8, 8, 8, 9, 10, 10];
-    let LABELS: [(&str, usize); 10] = [(formats::tables::ui_text::exe(0x79BFFC), 9), (formats::tables::ui_text::exe(0x79C00C), 3), (formats::tables::ui_text::exe(0x79C018), 7), ("Fists", 1), ("Knives", 8), ("Arson", 0), (formats::tables::ui_text::exe(0x79C03C), 5), (formats::tables::ui_text::exe(0x79C048), 6), ("Driving", 2), ("Stealth", 4)];
+    let labels: [(&str, usize); 10] = [(formats::tables::ui_text::exe(0x79BFFC), 9), (formats::tables::ui_text::exe(0x79C00C), 3), (formats::tables::ui_text::exe(0x79C018), 7), ("Fists", 1), ("Knives", 8), ("Arson", 0), (formats::tables::ui_text::exe(0x79C03C), 5), (formats::tables::ui_text::exe(0x79C048), 6), ("Driving", 2), ("Stealth", 4)];
     let stars = |n: u8| {
         let mut t: String = std::iter::repeat_n(STAR, usize::from(n / 2)).collect();
         if n & 1 == 1 {
@@ -413,7 +404,7 @@ pub fn stats_rows_fan(s: &Session, id: ObjId, fan: bool) -> Vec<(&'static str, S
     let mut rows = vec![(formats::tables::ui_text::exe(0x79BFDC), stars(TBL[usize::from(a.intelligence >> 4)]))];
     if kind(&s.world, id) >= 0x1C {
         if let Some(sk) = a.skills {
-            rows.extend(LABELS.iter().map(|&(l, i)| (l, stars(TBL[usize::from(sk[i] >> 2).min(15)]))));
+            rows.extend(labels.iter().map(|&(l, i)| (l, stars(TBL[usize::from(sk[i] >> 2).min(15)]))));
         }
     }
     if fan {

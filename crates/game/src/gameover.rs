@@ -74,17 +74,22 @@ pub fn fan_ending(code: u8) -> Option<FanEnding> {
 /// started from a tutorial (game `+0x2EC2`, `World::tutorial`) stops in week 1 / 2 with code 1 (`+0x16D0`) and
 /// page 6 (`+0x16D1`, the Tutorials page), skipping `GameEnd_check` and `HallOfFame_add` (`sim::game_end::early_stop`;
 /// the simulation reports that stop as ending 1, which `GameEnd_check` never gives).
-pub fn week_end(w: &mut sim::world::World, ending: Option<u8>) -> Option<GameOver> {
+pub fn week_end(w: &mut sim::world::World, ending: Option<u8>, rank: &mut Option<usize>) -> Option<GameOver> {
     if w.tutorial && ending == Some(1) {
         return Some(GameOver { code: 1, page: 6, rank: None });
     }
     let code = ending.unwrap_or(0);
-    let rank = crate::hof::week_end(w, code);
+    finish_week(code, rank, crate::hof::week_end(w, code))
+}
+
+fn finish_week(code: u8, rank: &mut Option<usize>, inserted: Option<usize>) -> Option<GameOver> {
+    // A failed insertion never writes +0x16D4. A previous week's rank still selects the return page.
+    *rank = inserted.or(*rank);
     if code == 0 {
         return None;
     }
     let page = rank.and_then(|r| sim::game_end::ending_video(r as i32)).unwrap_or(0);
-    Some(GameOver { code, page, rank })
+    Some(GameOver { code, page, rank: *rank })
 }
 
 /// Arguments for the returned front end, with the previous game's selection removed.
@@ -125,6 +130,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rejected_final_score_keeps_the_previous_weeks_rank() {
+        let mut rank = None;
+        assert_eq!(finish_week(0, &mut rank, Some(1)), None);
+        assert_eq!(finish_week(6, &mut rank, None), Some(GameOver { code: 6, page: 2, rank: Some(1) }));
+        let mut next_game_rank = None;
+        assert_eq!(finish_week(6, &mut next_game_rank, None), Some(GameOver { code: 6, page: 0, rank: None }));
+    }
+
+    #[test]
     fn names_and_args() {
         assert_eq!(ending_name(5), Some(formats::tables::ui_text::exe(0x7C0700)));
         assert_eq!(ending_name(1), None);
@@ -159,8 +173,24 @@ mod tests {
         assert_eq!(restart_args(&args, Some(o))[..3], ["--no-intro".to_string(), "--game-over".to_string(), o.code.to_string()]);
     }
 
-    /// A port-generated city takes the same `Week_end` → game-over handoff: set a trivially met block objective,
-    /// finish one week, and ensure the end state reaches the front-end session.
+    /// The recording callback must see the defeated boss before the remainder of the turn dissolves the gang.
+    #[test]
+    fn scores_the_human_gang_before_succession() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let mut s = crate::session::Session::new_city(&g, &Default::default(), &Default::default(), 3).unwrap();
+        sim::week::gang_data_mut(&mut s.world, 0).base.base.base.base.bits_24b = 1;
+        let mut before = None;
+        let opts = sim::week::WeekOptions { ai_turn: false, news_build: false, ..s.opts };
+        sim::tick::week_turn::end_week_with_ending(&mut s.world, &mut s.tick, &opts, &mut |w, ending| {
+            assert_eq!(ending, Some(8));
+            assert!(!sim::week::gang_alive(w, 0));
+            before = crate::hof::entry_of(w, 0, 8).map(|(e, _)| e.data.people());
+        });
+        let (after, _) = crate::hof::entry_of(&mut s.world, 0, 8).unwrap();
+        assert!(before.unwrap() > after.data.people());
+    }
+
+    /// A trivially met block objective ends the session instead of offering the next week.
     #[test]
     fn generated_city_win_reaches_game_over() {
         let Ok(g) = formats::GameDir::locate(&[]) else { return };
@@ -176,5 +206,16 @@ mod tests {
         let over = s.game_over.expect("generated-city win must reach game over");
         assert_eq!(over.code, 6);
         assert!(ending_name(over.code).is_some());
+        assert!(s.week_box.is_none());
+        assert!(!s.processing_due);
+        let ended = (s.world.week(), s.tick.clock.time, s.world.rng.seed);
+        s.close_week_box();
+        assert!(!s.hit_the_streets());
+        assert!(!s.week_step(0));
+        s.skip_to_week_end();
+        assert!(!s.tick());
+        s.end_week();
+        assert_eq!((s.world.week(), s.tick.clock.time, s.world.rng.seed), ended);
+        assert_eq!(s.game_over, Some(over));
     }
 }

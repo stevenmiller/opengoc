@@ -579,6 +579,7 @@ impl Organiser {
     }
 
     /// The top box's text, for scripts and tests.
+    #[cfg(test)]
     pub fn box_text(&self) -> Option<&str> {
         self.boxes.last().map(|b| b.text.as_str())
     }

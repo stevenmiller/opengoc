@@ -1186,7 +1186,7 @@ impl Organiser {
 
     /// The right-page groups (gang buttons of Deaths / Other Gangs, prisoner actions, order verbs), drawn after the
     /// right page.
-    pub(super) fn rep_draw_right(&mut self, f: &mut Frame, art: &Art, s: &Session) {
+    pub(super) fn rep_draw_right(&mut self, f: &mut Frame, _art: &Art, s: &Session) {
         let (Some(oa), Some(r)) = (org_art::get(), recs()) else { return };
         let (ox, oy) = (self.ox, self.oy);
         let w = &s.world;

@@ -44,20 +44,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import source_text_scan as scan  # noqa: E402
 
 EXIT_OK, EXIT_HITS, EXIT_ERROR = 0, 1, 2
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 CORPUS_SUFFIXES = {'.xtx', '.dat', '.idx', '.exe', '.hor', '.ver', '.txt'}
 CACHE_NAME = 'opengoc-scan-gate'
 
 
 def git(repo: Path, *args: str) -> str:
     """stdout of a git command, stripped; raises RuntimeError with its stderr when it fails."""
-    proc = subprocess.run(['git', '-C', str(repo)] + list(args), capture_output=True, text=True)
+    proc = subprocess.run(['git', '-C', str(repo)] + list(args), capture_output=True, text=True, creationflags=NO_WINDOW)
     if proc.returncode != 0:
         raise RuntimeError('git %s: %s' % (' '.join(args), (proc.stderr or proc.stdout).strip()))
     return proc.stdout.strip()
 
 
 def repo_root(start: Path) -> Path:
-    proc = subprocess.run(['git', '-C', str(start), 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
+    proc = subprocess.run(['git', '-C', str(start), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, creationflags=NO_WINDOW)
     if proc.returncode != 0:
         raise RuntimeError('not a git work tree: %s' % start)
     return Path(proc.stdout.strip())
@@ -170,7 +171,7 @@ def read_sources(repo: Path, rels: list[str], branch: str | None, log,
         if Path(rel).suffix.lower() not in scan.TEXT_EXTS:
             continue
         if branch:
-            proc = subprocess.run(['git', '-C', str(repo), 'show', '%s:%s' % (branch, rel)], capture_output=True)
+            proc = subprocess.run(['git', '-C', str(repo), 'show', '%s:%s' % (branch, rel)], capture_output=True, creationflags=NO_WINDOW)
             if proc.returncode != 0:
                 log('scan gate: %s: not in %s (deleted or renamed)' % (rel, branch))
                 continue

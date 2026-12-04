@@ -178,11 +178,14 @@ pub fn apply_members(w: &mut World, n: i32, start_explosives: i32) {
 
 /// Puts the four gangs into `w` (objects of class `Gang`, slots `w.gangs[0..4]`) with the starting money `money`
 /// (game `+0x25C0`), the `Gang_ctor` profiles and `GangIsAi` per gang; returns their ids.
-pub fn place_gangs(w: &mut World, proto: &GangProto, inits: &[HoodBaseInit], starts: &[GangStart], money: i32, profiles: &[u8], ai: &[bool]) -> Vec<ObjId> {
+pub fn place_gangs(w: &mut World, proto: &GangProto, inits: &[HoodBaseInit], starts: &[GangStart], money: i32, profiles: &[u8], ai: &[bool], clock: Option<fn() -> u32>) -> Vec<ObjId> {
     w.gangs.clear();
     let mut ids = vec![];
     for (slot, (init, start)) in inits.iter().zip(starts).enumerate() {
         let mut d = gang_object_with(&proto.gang, init, start, slot, money, Some(profiles[slot]));
+        if let Some(clock) = clock {
+            d.f_824 = clock();
+        }
         // FL1 (run 82 ae): the template's 40 x 32 grids at the city's size on a Fan large city
         w.map_size().fit_gang_grids(&mut d);
         // each gang object's own route: `Gang_ctor` 0x6CAB20 runs the person init (`Person_init` 0x4A4380 -> one order

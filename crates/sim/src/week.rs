@@ -47,14 +47,20 @@ pub struct WeekOptions {
     pub fix_gl2: bool,
     /// Fix of BUGS.md GL3 in the conviction step: the convicted hood copy is jailed instead of the retired old object.
     pub fix_gl3: bool,
+    /// Fix of BUGS.md G4 in the free-game loss check: test every gang other than the player.
+    pub fix_g4: bool,
+    /// Fix of BUGS.md G7: take new residents' fear bases from the owner's fear, not hostility.
+    pub fix_g7: bool,
     /// Fix of the kind-7 profit quirk 0x55F540 (extra cost and shares from record `[+0x9D0 + type]`, `sim::legal_week`).
     pub fix_k7_record: bool,
     /// Fix of BUGS.md GP5 (`patrol::alloc::AllocFixes::gp5`): a cell with several gangs is processed once.
     pub fix_gp5: bool,
-    /// Fixes of the computer gangs' planning (BUGS.md GA2-GA7, GA10, GA12, GA15-GA17, GA22, GA23, GO3).
+    /// Fixes of the computer gangs' planning (BUGS.md GA2-GA7, GA10-GA13, GA15-GA17, GA22, GA23, GO3).
     pub ai: crate::gang_ai_turn::AiPlanFixes,
     /// Fix of BUGS.md G8 (`takings::book_takings`): no stale skim kept back again.
     pub fix_g8: bool,
+    /// Fix of BUGS.md GW6: continue squad walks past a member who deserts during his weekly.
+    pub fix_gw6: bool,
     /// Fix of BUGS.md GE1 (`news::build_with`): the newspaper-office filter covers only the columns near the office.
     pub fix_ge1: bool,
     /// Fixes of BUGS.md GP1 / GP2 / GP7 (`police_week::detectives_week_with`).
@@ -69,11 +75,14 @@ pub struct WeekOptions {
     /// Run step 8 of the week-processing box, the goods ledgers (`sim::goods_ledger`), after the AI turns. The game
     /// session turns it on; off by default because the emulator chains behind the week goldens stop after step 7.
     pub goods_ledgers: bool,
+    /// Live `GetTickCount` for a gang built during the turn (`Gang_ctor` +0x824; `sim::succession`). `None` keeps the
+    /// deterministic 1000 the original-side harness stubs it to.
+    pub clock: Option<fn() -> u32>,
 }
 
 impl Default for WeekOptions {
     fn default() -> Self {
-        WeekOptions { auto_continue: false, ai_turn: true, fix_ga1: false, fix_gn1: false, fix_gl1: false, fix_gl2: false, fix_gl3: false, fix_k7_record: false, fix_gp5: false, ai: Default::default(), fix_g8: false, fix_ge1: false, detective: Default::default(), fix_gw5: false, news_build: true, goods_ledgers: false }
+        WeekOptions { auto_continue: false, ai_turn: true, fix_ga1: false, fix_gn1: false, fix_gl1: false, fix_gl2: false, fix_gl3: false, fix_g4: false, fix_g7: false, fix_k7_record: false, fix_gp5: false, ai: Default::default(), fix_g8: false, fix_gw6: false, fix_ge1: false, detective: Default::default(), fix_gw5: false, news_build: true, goods_ledgers: false, clock: None }
     }
 }
 
@@ -779,13 +788,13 @@ fn must_go(w: &World, i: usize) -> bool {
 /// records, kind-2 byte, business takings and the hood-list weeklies (`sim::takings`), wages (`hoods::gang_pay_wages`),
 /// HQ check, intel records, captives (`sim::captive_week`), `Gang_fix_member_links` 0x6DF710 at the end. A gang out
 /// of the game (`+0x4CD`) takes [`gang_week_out_of_game`].
-pub fn gang_week_update(w: &mut World, i: usize, c: &mut WeekCounts, fix_g8: bool) -> Status {
+pub fn gang_week_update(w: &mut World, i: usize, c: &mut WeekCounts, fix_g8: bool, fix_gw6: bool) -> Status {
     // The out-of-game branch (decomp l. 44) tests only +0x4CD; the in-play branch needs +0x4CD clear and the life
     // flags +0x24 & 0x38000000 clear (0x6D0491..0x6D04A7, both failures jump to the area trim 0x6D1335, which runs
     // for every gang; decided run 47 V2). Gang 3 of the saved games (flags set, alive byte 0) so keeps its stale
     // +0x528 = 45 and +0x518 in every save.
     if gang_data(w, i).out_of_game != 0 {
-        return gang_week_out_of_game(w, i, fix_g8);
+        return gang_week_out_of_game(w, i, fix_g8, fix_gw6);
     }
     if gang_out_flags(gang_data(w, i)) {
         trim_lieutenant_areas(w, i);
@@ -822,7 +831,7 @@ pub fn gang_week_update(w: &mut World, i: usize, c: &mut WeekCounts, fix_g8: boo
     let owners = crate::fix_refs_people::gangster_msgs_week_owners_of(w, i);
     w.week_msg_owners.extend(owners);
     // Hood list weeklies, takings part only (`Gangster_week` 0x4C3AA0 / lieutenant week 0x48E140; G8 reproduced).
-    crate::takings::book_takings(w, i, fix_g8);
+    crate::takings::book_takings(w, i, fix_g8, fix_gw6);
     // The accountant's and the lawyer's vt +0x50 (0x4BEF30 / 0x75C870, sim::gang_week_update).
     crate::gang_week_update::staff_week(w, i);
     let recruit_missing = crate::gang_week_update::new_recruit_needed(w, i)
@@ -980,10 +989,10 @@ pub fn gang_week_update(w: &mut World, i: usize, c: &mut WeekCounts, fix_g8: boo
 /// 5. the accountant `+0x488` and the lawyer `+0x48C` (vt `+0x50`, `staff_week`);
 /// 6. `Gang_fix_member_links` 0x6DF710;
 /// 7. as for every gang: the lieutenants' areas AND-ed with the presence grid ([`trim_lieutenant_areas`]).
-pub fn gang_week_out_of_game(w: &mut World, i: usize, fix_g8: bool) -> Status {
+pub fn gang_week_out_of_game(w: &mut World, i: usize, fix_g8: bool, fix_gw6: bool) -> Status {
     crate::captive_week::captives_week_out_of_game(w, i);
     crate::gang_week_update::vehicles_week(w, i);
-    crate::takings::book_takings(w, i, fix_g8);
+    crate::takings::book_takings(w, i, fix_g8, fix_gw6);
     crate::gang_week_update::staff_week(w, i);
     crate::gang_member_links::gang_fix_member_links(w, w.gangs[i].boss);
     trim_lieutenant_areas(w, i);
@@ -1554,7 +1563,7 @@ fn last_history_row(w: &World, g: usize) -> game_end::HistoryRow {
 /// local player's gang `+0x505`: `Game_load` 0x450F80 sets `+0x210` = slot `+0x1FC + 4 * (+0x505)` (switch on
 /// `+0x505`, run 48 d); only the GX9 breakaway's alive byte can corrupt it (run 50 c3: `crate::player_pointer`,
 /// the player's gang then read a few bytes below the real object, emulator case succ3).
-fn game_end_check(w: &mut World) -> game_end::Ending {
+fn game_end_check(w: &mut World, fix_g4: bool) -> game_end::Ending {
     let me = usize::from(w.values.g_505).min(3);
     let set = w.game.settings.g_25a8;
     // Bug GX9 (run 50 c3): the breakaway's "slot 4" alive byte over the low byte of `+0x210`: the player's gang is
@@ -1599,7 +1608,7 @@ fn game_end_check(w: &mut World) -> game_end::Ending {
     };
     // The game's +0x4E4 bonus for some endings is not kept (the field is not saved), except through the GX9 pointer,
     // where it lands on saved bytes of the gang (emulator case succ3: personality bytes 1..4).
-    let e = game_end::check_game_end(&inp, &mut w.crt);
+    let e = game_end::check_game_end_with(&inp, &mut w.crt, fix_g4);
     if let (Some(s), Some(v)) = (shift, e.gang_4e4) {
         crate::player_pointer::write_u32(gang_data_mut(w, me), s, 0x4E4, v as u32);
     }
@@ -1941,6 +1950,16 @@ pub fn drop_t23_event_entries(w: &mut World, deleted: &[ObjId]) -> usize {
 
 /// Runs one week on the world: `Week_end` 0x65FA00, then (with `opts.ai_turn`) the week-processing screen.
 pub fn run_week(world: &mut World, opts: &WeekOptions) -> WeekReport {
+    run_week_with_ending(world, opts, &mut |_, _| {})
+}
+
+/// Run the normal weekly turn, with the front end's score writer at the same point as `HallOfFame_add`
+/// (0x667DA0): after the end checks but before deferred human-gang succession.
+pub fn run_week_with_ending(
+    world: &mut World,
+    opts: &WeekOptions,
+    at_ending: &mut dyn FnMut(&mut World, Option<u8>),
+) -> WeekReport {
     let pair_trace = std::env::var_os("WF_TRACE_PAIRS").is_some();
     let pair_snapshot = |w: &World| -> Vec<(usize, Option<u32>, u32, usize)> {
         w.objects.iter().enumerate().filter_map(|(i, o)| match &o.data {
@@ -1965,7 +1984,7 @@ pub fn run_week(world: &mut World, opts: &WeekOptions) -> WeekReport {
     world.week_news.clear();
     world.week_msg_owners.clear();
     let mut run = Run { w: world, rep: WeekReport::default() };
-    week_end(&mut run, opts);
+    week_end(&mut run, opts, at_ending);
     // News_build 0x596640 runs when the organiser opens after Week_end (0x5FD8A0 from Organiser_open, before "Hit the
     // streets!" and its week processing; run 34 H): kinds 0x13 / 0x14 come from `World::week_news`.
     if opts.news_build {
@@ -1993,7 +2012,7 @@ pub fn run_week_processing(world: &mut World, opts: &WeekOptions) -> WeekReport 
     run.rep
 }
 
-fn week_end(run: &mut Run, opts: &WeekOptions) {
+fn week_end(run: &mut Run, opts: &WeekOptions, at_ending: &mut dyn FnMut(&mut World, Option<u8>)) {
     // 1. Week counter; +0x86F8 = 0 (not in the World).
     run.step(0x65FA00, "Week_end: week counter +0x2594 += 1", None, |w, _| {
         w.game.city.g_2594 = w.game.city.g_2594.wrapping_add(1);
@@ -2084,7 +2103,7 @@ fn week_end(run: &mut Run, opts: &WeekOptions) {
                     continue;
                 }
             }
-            run.step(0x6D1410, "Gang_succession (AI gang)", Some(i), |w, _| succession_status(w, i));
+            run.step(0x6D1410, "Gang_succession (AI gang)", Some(i), |w, _| succession_status(w, i, opts.clock));
             if must_go(run.w, i) {
                 run.step(0x65FA00, "Week_end: AI gang out (alive byte +0x20C = 0)", Some(i), |w, _| {
                     set_gang_alive(w, i, false);
@@ -2325,7 +2344,8 @@ fn week_end(run: &mut Run, opts: &WeekOptions) {
             Status::Done
         });
         let fix_g8 = opts.fix_g8;
-        run.step(0x6CFB30, "Gang_week_update", Some(i), move |w, c| gang_week_update(w, i, c, fix_g8));
+        let fix_gw6 = opts.fix_gw6;
+        run.step(0x6CFB30, "Gang_week_update", Some(i), move |w, c| gang_week_update(w, i, c, fix_g8, fix_gw6));
     }
     // 19.
     if let Some(fbi) = run.w.lists.t22 {
@@ -2412,7 +2432,7 @@ fn week_end(run: &mut Run, opts: &WeekOptions) {
             Status::Partial("spawning type 0x24 (0x663480) needs the data-file tables (World::with_assets): draws rand")
         }
     });
-    run.step(0x661160, "Population_week", None, |w, _| match crate::population_week::population_week(w) {
+    run.step(0x661160, "Population_week", None, |w, _| match crate::population_week::population_week_with(w, opts.fix_g7) {
         Ok(_) => Status::Done, // run 35 M4: the saved fields after `Week_end` equal the emulated original's on the three shipped saves (tests/run35_week_fields.rs)
         Err(crate::population_week::PopulationError::NoAssets) => {
             Status::Stub("Population_week needs the data-file tables (World::with_assets): draws rand")
@@ -2446,7 +2466,7 @@ fn week_end(run: &mut Run, opts: &WeekOptions) {
     } else {
         let mut code = 0;
         run.step(0x666F40, "GameEnd_check", None, |w, _| {
-            code = game_end_check(w).code;
+            code = game_end_check(w, opts.fix_g4).code;
             // Fan "Hold the city" / "A rival holds the city" (run 82 z, `crate::hold_city`; both off by default and
             // never on in the Legacy edition): only when the original's checks end nothing
             if code == 0 {
@@ -2465,12 +2485,13 @@ fn week_end(run: &mut Run, opts: &WeekOptions) {
             }
         }
     }
+    at_ending(run.w, run.rep.ending);
     // 30.
     for (i, &p) in pending.iter().enumerate() {
         if p {
             run.step(0x6D1410, "Gang_succession (human gang, deferred)", Some(i), |w, _| {
                 set_gang_alive(w, i, true);
-                let st = succession_status(w, i);
+                let st = succession_status(w, i, opts.clock);
                 if must_go(w, i) {
                     set_gang_alive(w, i, false);
                 }
@@ -2483,8 +2504,8 @@ fn week_end(run: &mut Run, opts: &WeekOptions) {
 /// `Gang_succession` 0x6D1410 via [`crate::succession::world_succession`]: the decision, the lieutenants'
 /// dissolution, the sorts, the hood split, the successor / breakaway gang objects with their shares and
 /// `Gang_end` 0x6E01B0 ([`crate::succession::gang_end`]); its saved effects equal the original's (run 50 c3).
-fn succession_status(w: &mut World, i: usize) -> Status {
-    match crate::succession::world_succession(w, i) {
+fn succession_status(w: &mut World, i: usize, clock: Option<fn() -> u32>) -> Status {
+    match crate::succession::world_succession_with_clock(w, i, clock) {
         // run 50 c3: not qualified, qualified but too small, new gangs made: the saved fields after `Week_end` equal
         // the emulated original's (emulator cases elim (tests/run50c_withdraw.rs), succ, succ2, succ3
         // (tests/run50c2_week_cases.rs): 0 differences; the GX9 pointer of succ3: `crate::player_pointer`)

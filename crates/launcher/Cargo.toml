@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "opengoc-mods"
-path = "src/main.rs"
+path = "src/main_mods.rs"
 
 [dependencies]
 # The registry and the profile files only (docs/mods-design.md §3). No game, no external crates.

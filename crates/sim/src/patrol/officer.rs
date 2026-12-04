@@ -30,6 +30,8 @@ pub struct OfficerOptions {
     pub fix_gb2: bool,
     /// Proposed GP4: the police re-acquire a lone hood with the FBI's test.
     pub fix_gp4: bool,
+    /// BUGS.md GQ10: nested squad walks cannot move the outer squad tick's iterator.
+    pub fix_gq10: bool,
 }
 
 /// The force of a class type byte: 0x11 / 0x12 police, 0x13 / 0x14 FBI.

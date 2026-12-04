@@ -65,9 +65,9 @@ fn byte(v: crate::gang_slots::GangBytes, g: u32) -> u8 {
 
 /// Books the week's business takings of gang `i`'s gangsters and lieutenants into the gang (`+0x4F0`, `+0x4F4`,
 /// cash `+0x514`). `fix_stale_skim`: BUGS.md G8 (false = original).
-pub fn book_takings(w: &mut World, i: usize, fix_stale_skim: bool) -> Booked {
+pub fn book_takings(w: &mut World, i: usize, fix_stale_skim: bool, fix_gw6: bool) -> Booked {
     let mut out = Booked::default();
-    lt_week::gang_lists_week(w, i, fix_stale_skim, &mut out);
+    lt_week::gang_lists_week(w, i, fix_stale_skim, fix_gw6, &mut out);
     out
 }
 
@@ -108,7 +108,7 @@ pub(crate) fn lieutenant_booking(w: &mut World, i: usize, l: ObjId, set: bool, c
 }
 
 /// `Gangster_week` 0x4C3AA0 on a 0x1C (or the 0x1C part of a 0x1F, called from the lieutenant week).
-pub(crate) fn gangster_week(w: &mut World, i: usize, c: ObjId, fix_stale_skim: bool, out: &mut Booked) {
+pub(crate) fn gangster_week(w: &mut World, i: usize, c: ObjId, fix_stale_skim: bool, fix_gw6: bool, out: &mut Booked) {
     let (home, running) = match &w.obj(c).data {
         ObjData::T1C(t) => {
             let a = &t.base.base.base.base.base;
@@ -141,11 +141,12 @@ pub(crate) fn gangster_week(w: &mut World, i: usize, c: ObjId, fix_stale_skim: b
         let mut k = 0usize;
         while let Some(&h) = w.obj(c).child_list("hoods").get(k) {
             member_week(w, h, out);
-            if w.obj(c).child_list("hoods").get(k) == Some(&h) {
-                k += 1;
-            } else if k > 0 {
-                out.gangster_walks_cut += 1;
-                break;
+            match lt_week::next_weekly_member_index(w.obj(c).child_list("hoods"), k, h, fix_gw6) {
+                Some(next) => k = next,
+                None => {
+                    out.gangster_walks_cut += 1;
+                    break;
+                }
             }
         }
         return;

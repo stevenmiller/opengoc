@@ -13,7 +13,9 @@
 //! - [`settings`] — the launcher's own small settings file (game folder, program, last profile);
 //! - [`layout`] — the control geometry (pure, unit tested);
 //! - [`win32`] — the window itself (standard Win32 controls) and the off-screen self-test frame.
+//! - [`entry`] — the entry point both executables share.
 
+pub mod entry;
 pub mod layout;
 pub mod launch;
 pub mod safe_mode;

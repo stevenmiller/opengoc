@@ -68,13 +68,18 @@ Bonus, only if game `+0x16D0 > 1`: gang `+0x4E4` == 0 → −5 if objective 0; `
 Clamp to 0..100.
 
 Table: `Data\Hall Of Fame.dat`, 11 entries of 0x68 bytes read raw through `TextFile` (missing → written with
-defaults by `HallOfFame_write_default`). Entry: `+0x00` score, `+0x04` blocks, `+0x08` people, `+0x0C` net worth,
+defaults by `HallOfFame_write_default`, and that call records no entry for the gang; a file that opens but cannot
+supply 11 rows is left unchanged). Entry: `+0x00` score, `+0x04` blocks, `+0x08` people, `+0x0C` net worth,
 `+0x10` gang `+0x4D0`, `+0x14` / `+0x22` / `+0x30` names (gang vtable `+0x70(15)`, `+0x74(15)`, `+0x12C`), `+0x40..`
-face bytes (from gang `+0x28`, `+0x3C`, `+0x3D`, `+0x70`, `+0x24`, `+0x40`), `+0x60` gang id (`+0x824`), `+0x64` 0.
+face bytes (from gang `+0x28`, `+0x3C`, `+0x3D`, `+0x70`, `+0x24`, `+0x40`), `+0x60` gang id (`+0x824`, `GetTickCount`
+at `Gang_ctor` 0x6CB406..0x6CB411, for the new city's gangs and for a successor / breakaway gang), `+0x64` 0.
 Insertion: nothing happens unless some entry has `score ≤ new` and another gang id; an older entry of the same
 gang is removed (later entries move up); the new entry goes before the first entry with `score ≤ new` (later
-entries move down, the last drops out); the file is rewritten. If the gang is the player's (`+0x210`), its rank goes to game `+0x16D4` and global 0x80CB94. Rust uses ordered
-entry removal/insertion, covered by `hall_of_fame_insert` and `game::hof::table_defaults_and_insert`.
+entries move down, the last drops out); the file is rewritten. If the gang is the player's (`+0x210`), its rank goes to game `+0x16D4` and global 0x80CB94. Only an accepted entry writes `+0x16D4`: a rejected score leaves the
+previous week's rank in place, which still selects the page (`+0x16D1`, see `ending_video`) after a later ending.
+Rust uses ordered entry removal/insertion, covered by `hall_of_fame_insert` and
+`game::hof::table_defaults_and_insert`; the open/read and retention rules by
+`a_truncated_table_is_not_treated_as_missing` and `rejected_final_score_keeps_the_previous_weeks_rank`.
 
 **Emulator comparison (lane-ai 2026-11-29).** `EmuWeek.java <install> city1.01(emulator save) 667da0 Ag200
 Hp7012d0:4:68` runs `HallOfFame_add` for gang slot 1 on a loaded game and dumps each 0x68-byte row the routine
@@ -95,3 +100,7 @@ options for this probe.
   `check_game_end` (test `golden_endings`, `jailed_boss_uses_crt_rand`).
 - `0x667DA0` score: jump hook `J667f18:514d82` stores ESI (the clamped score) to 0x7C48AC; three input sets gave
   42, 16, 16 = `hof_score` (test `hall_of_fame_score`; the third shows the typo).
+- The whole weekly path with the human `HallOfFame_add` call left enabled, on 30 constructed states (one per end type,
+  including the tutorial stop, all codes 2..15, the free game at weeks 207..209, a generated city's live win and a
+  table with an older entry of the same gang): end code `+0x16D0`, page `+0x16D1`, rank `+0x16D4`, the serialized
+  save and the written table are equal to the original's (`docs/status/endings.md`, 2026-12-04).

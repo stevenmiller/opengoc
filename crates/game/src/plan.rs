@@ -133,6 +133,7 @@ pub fn gang_mark_palette<'a>(w: &World, ctl: Option<ObjId>, rgb: &'a [u32; 256])
 /// The centre tiles' controllers (tile `+0x2C` of block tile 12) by block, for [`gang_mark`].
 /// (Run 82 j: the City Plan's draw reads each block in view through `World::tile_links.find`, the same answer; the
 /// test below compares the two.)
+#[cfg(test)]
 pub fn centre_controllers(w: &World) -> std::collections::HashMap<usize, ObjId> {
     w.tile_links.iter().filter(|l| l.tile == 12).filter_map(|l| Some((l.block as usize, l.f_2c.obj()?))).collect()
 }

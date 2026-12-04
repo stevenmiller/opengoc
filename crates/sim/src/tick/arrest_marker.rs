@@ -139,6 +139,8 @@ pub fn manpower(w: &World, ty: u8) -> i32 {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Markers {
     pub list: Vec<Marker>,
+    /// GQ4: corrected squad membership for the generic arrest/body marker.
+    pub(crate) fix_gq4: bool,
     /// `+0x68` of the people: the index of their marker.
     pub at_68: BTreeMap<ObjId, usize>,
     /// Global 0x79D000 (disassembly run 47 V): 0 from `Game_ctor` (0x651CAA, `XOR EDX,EDX`); saved and loaded only
@@ -383,16 +385,22 @@ impl Marker {
     /// (`LEA EAX,[ESP+0x14]` at 0x521A4B: the member loaded into ECX at 0x521A46 is overwritten): the members never
     /// leave, the repeated removes find nothing (BUGS.md GQ4). Only the squad list's cursor is left at its end, which
     /// the World does not keep (run 34 piece I; was a counted stub "member walk").
-    pub fn remove(&mut self, _w: &World, _stubs: &mut Stubs, id: ObjId) {
-        self.people.retain(|&x| x != id);
+    pub fn remove(&mut self, w: &World, _stubs: &mut Stubs, id: ObjId) {
+        self.remove_opt(w, id, false);
+    }
+
+    fn remove_opt(&mut self, w: &World, id: ObjId, fix_gq4: bool) {
+        marker_remove_people(&mut self.people, id, &marker_squad_members(w, id), fix_gq4);
     }
 
     /// Slot `+8` (0x521BE0): the person joins the list (once). The same member walk as [`Marker::remove`] adds the
     /// person again instead of each member (0x521C5B, `List_add_unique` finds him: BUGS.md GQ4).
-    pub fn add(&mut self, _w: &World, _stubs: &mut Stubs, id: ObjId) {
-        if !self.people.contains(&id) {
-            self.people.push(id);
-        }
+    pub fn add(&mut self, w: &World, _stubs: &mut Stubs, id: ObjId) {
+        self.add_opt(w, id, false);
+    }
+
+    fn add_opt(&mut self, w: &World, id: ObjId, fix_gq4: bool) {
+        marker_add_people(&mut self.people, id, &marker_squad_members(w, id), fix_gq4);
     }
 
     /// Slot `+0x10` (0x521E10). Empty list → done. Otherwise the people list is walked with its own cursor `+0x30`
@@ -408,7 +416,7 @@ impl Marker {
     /// policeman copied from a retired officer), he is put back and the walk ends; he is handled again next tick.
     /// With more people on the list the walk reaches him again at the end, forever: **original bug GQ3**
     /// (`docs/BUGS.md`, code-read); here the walk stops there and a counted stub is hit.
-    pub fn tick(&mut self, w: &mut World, stubs: &mut Stubs) {
+    pub fn tick(&mut self, w: &mut World, stubs: &mut Stubs, fix_gq4: bool) {
         if self.people.is_empty() {
             self.done = true;
             return;
@@ -426,16 +434,16 @@ impl Marker {
                     }
                 }
                 Some(2) => {
-                    self.remove(w, stubs, id);
+                    self.remove_opt(w, id, fix_gq4);
                     (cur, adv) = removed_at(i, self.people.len(), adv);
                 }
                 Some(3) => {
                     let gid = w.obj(id).data.game_id();
-                    self.remove(w, stubs, id);
+                    self.remove_opt(w, id, fix_gq4);
                     (cur, adv) = removed_at(i, self.people.len(), adv);
                     w.refresh_index();
                     if let Some(new) = gid.and_then(|g| w.lookup(g)).filter(|&x| !w.is_removed(x)) {
-                        self.add(w, stubs, new);
+                        self.add_opt(w, new, fix_gq4);
                         if cur.is_none() {
                             (cur, adv) = (Some(0), true);
                         }
@@ -461,6 +469,34 @@ impl Marker {
 
 /// The people-list cursor after 0x523E30 removed the entry under it (at `i`, `len` entries left): the previous
 /// entry, or at the head the new head (None when the list is now empty) with the advance flag cleared.
+fn marker_add_people(people: &mut Vec<ObjId>, id: ObjId, members: &[ObjId], fix_gq4: bool) {
+    add_marker_person(people, id);
+    if fix_gq4 {
+        for &member in members {
+            add_marker_person(people, member);
+        }
+    }
+}
+
+fn marker_remove_people(people: &mut Vec<ObjId>, id: ObjId, members: &[ObjId], fix_gq4: bool) {
+    people.retain(|&x| x != id && (!fix_gq4 || !members.contains(&x)));
+}
+
+fn add_marker_person(people: &mut Vec<ObjId>, id: ObjId) {
+    if !people.contains(&id) {
+        people.push(id);
+    }
+}
+
+fn marker_squad_members(w: &World, leader: ObjId) -> Vec<ObjId> {
+    let field = match w.obj(leader).data.entity().map(|e| e.kind) {
+        Some(0x12 | 0x14) => "members",
+        Some(0x1C | 0x1F) => "hoods",
+        _ => return Vec::new(),
+    };
+    w.obj(leader).child_list(field).to_vec()
+}
+
 fn removed_at(i: usize, len: usize, adv: bool) -> (Option<usize>, bool) {
     if i > 0 {
         (Some(i - 1), adv)
@@ -480,12 +516,12 @@ impl Markers {
     /// the free-spot search 0x608B00 = `Pos_spiral_to_street`, the serial) and `Spot_reset` 0x60BE90(at, 2) on the
     /// marker's spot (three draws). Run 35 B: both were missing (busy week Week 25.011 tick 5212, a burnt man's
     /// body: five draws).
-    pub fn body(&mut self, w: &mut World, stubs: &mut Stubs, map: &crate::map::Map, id: ObjId, at: Pos) {
+    pub fn body(&mut self, w: &mut World, _stubs: &mut Stubs, map: &crate::map::Map, id: ObjId, at: Pos) {
         if let Some(old) = self.at_68.get(&id).copied() {
-            self.list[old].remove(w, stubs, id);
+            self.list[old].remove_opt(w, id, self.fix_gq4);
         }
         let mut m = Marker { mode: 3, ..Marker::default() };
-        m.add(w, stubs, id);
+        m.add_opt(w, id, self.fix_gq4);
         m.spot.pos = at;
         crate::path::spiral_to_street(map, &mut w.rng, &mut m.spot.pos);
         m.serial = self.next_serial;
@@ -497,17 +533,17 @@ impl Markers {
 
     /// The detective's / FBI agent's arrest (0x748C20): his old marker is done and loses him, a new marker
     /// goes on the list and to his `+0x68`, placed at the hood (0x5214F0: spot position, serial) with him in it.
-    pub fn arrest(&mut self, w: &mut World, stubs: &mut Stubs, map: &crate::map::Map, officer: ObjId, at: Pos) {
+    pub fn arrest(&mut self, w: &mut World, _stubs: &mut Stubs, map: &crate::map::Map, officer: ObjId, at: Pos) {
         if let Some(old) = self.at_68.get(&officer).copied() {
             self.list[old].done = true;
-            self.list[old].remove(w, stubs, officer);
+            self.list[old].remove_opt(w, officer, self.fix_gq4);
         }
         let mut m = Marker::default();
         m.spot.pos = at;
         crate::path::spiral_to_street(map, &mut w.rng, &mut m.spot.pos);
         m.serial = self.next_serial;
         self.next_serial = self.next_serial.wrapping_add(1);
-        m.add(w, stubs, officer);
+        m.add_opt(w, officer, self.fix_gq4);
         let k = self.push(m);
         self.at_68.insert(officer, k);
     }
@@ -523,18 +559,18 @@ impl Markers {
             if self.list[k].squad.is_some() {
                 self.squad_tick(w, next_order_id, k);
             } else {
-                self.list[k].tick(w, stubs);
+                self.list[k].tick(w, stubs, self.fix_gq4);
             }
         }
     }
 
     /// Slot `+8` of any marker: 0x521BE0 ([`Marker::add`]) or, for a street-order marker, 0x522510
     /// ([`Self::squad_add`]).
-    pub fn slot_add(&mut self, w: &World, stubs: &mut Stubs, k: usize, id: ObjId) {
+    pub fn slot_add(&mut self, w: &World, _stubs: &mut Stubs, k: usize, id: ObjId) {
         if self.list[k].squad.is_some() {
             self.squad_add(w, k, id);
         } else {
-            self.list[k].add(w, stubs, id);
+            self.list[k].add_opt(w, id, self.fix_gq4);
         }
     }
 
@@ -554,11 +590,11 @@ impl Markers {
 
     /// Slot `+4` of any marker: 0x5219D0 ([`Marker::remove`]) or, for a street-order marker, 0x522570
     /// ([`Self::squad_remove`]).
-    pub fn slot_remove(&mut self, w: &mut World, stubs: &mut Stubs, k: usize, id: ObjId) {
+    pub fn slot_remove(&mut self, w: &mut World, _stubs: &mut Stubs, k: usize, id: ObjId) {
         if self.list[k].squad.is_some() {
             self.squad_remove(w, k, id);
         } else {
-            self.list[k].remove(w, stubs, id);
+            self.list[k].remove_opt(w, id, self.fix_gq4);
         }
     }
 
@@ -987,6 +1023,22 @@ pub fn street_no_order(p: &mut super::people::Person, w: &mut World, r: &mut sup
 
 #[cfg(test)]
 mod tests {
+    /// GQ4: correction adds and removes each squad member; original mode touches only the leader.
+    #[test]
+    fn gq4_marker_membership_switch() {
+        let (leader, a, b) = (ObjId(1), ObjId(2), ObjId(3));
+        let members = [a, b, a];
+        let mut people = Vec::new();
+        marker_add_people(&mut people, leader, &members, false);
+        assert_eq!(people, vec![leader]);
+        marker_add_people(&mut people, leader, &members, true);
+        assert_eq!(people, vec![leader, a, b]);
+        marker_remove_people(&mut people, leader, &members, false);
+        assert_eq!(people, vec![a, b]);
+        marker_remove_people(&mut people, leader, &members, true);
+        assert!(people.is_empty());
+    }
+
     /// 0x5215D0: the people of the listed markers, in list order, flat; an unlisted marker writes nothing.
     #[test]
     fn saved_people_of_the_listed_markers() {

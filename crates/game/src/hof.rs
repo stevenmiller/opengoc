@@ -14,13 +14,17 @@
 //! default entries (all 11 default = Clear disabled, front end `+0x9E8`).
 
 use formats::GameDir;
-use sim::game_end::{hof_insert, hof_score, HofEntry, HofInputs};
+use sim::game_end::{hof_insert_with, HofEntry, HofInputs};
+#[cfg(test)]
+use sim::game_end::hof_score;
 use sim::world::{ObjData, World};
+use std::io;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub const ENTRY: usize = 0x68;
 pub const COUNT: usize = 11;
+const INSTALLED_TABLE: &str = "Data/Hall Of Fame.dat";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -41,10 +45,19 @@ fn cstr(b: &[u8]) -> String {
 }
 
 fn put_str(b: &mut [u8], s: &str) {
-    let n = b.len();
-    b.fill(0);
-    for (i, c) in s.bytes().take(n - 1).enumerate() {
-        b[i] = c;
+    // TextReader maps one file byte to one char; encoding it as UTF-8 would change the stored name.
+    let max = b.len() - 1;
+    for (slot, c) in b.iter_mut().take(max).zip(s.chars()) {
+        *slot = u8::try_from(u32::from(c)).unwrap_or(b'?');
+    }
+}
+
+/// Copy a name as bytes, up to and including its terminator. The rest of the destination is not written.
+fn put_name(dst: &mut [u8], src: &[u8]) {
+    let len = src.iter().position(|&c| c == 0).unwrap_or(src.len()).min(dst.len());
+    dst[..len].copy_from_slice(&src[..len]);
+    if len < dst.len() {
+        dst[len] = 0;
     }
 }
 
@@ -149,7 +162,7 @@ impl Table {
         std::fs::read(own_path())
             .ok()
             .and_then(|d| Table::parse(&d))
-            .or_else(|| g.read("Data/Hall Of Fame.dat").ok().and_then(|d| Table::parse(&d)))
+            .or_else(|| g.read(INSTALLED_TABLE).ok().and_then(|d| Table::parse(&d)))
             .unwrap_or_else(|| Table::defaults(g))
     }
 
@@ -210,7 +223,12 @@ pub fn ending_bonus(code: u8) -> i32 {
 }
 
 /// The new entry and score inputs of gang `i` (`HallOfFame_add` 0x667DA0 up to the insertion).
+#[cfg(test)]
 pub fn entry_of(w: &mut World, i: usize, ending: u8) -> Option<(HofEntry<Entry>, HofInputs)> {
+    entry_of_with(w, i, ending, false)
+}
+
+pub fn entry_of_with(w: &mut World, i: usize, ending: u8, fix_g5: bool) -> Option<(HofEntry<Entry>, HofInputs)> {
     let boss = w.gangs.get(i)?.boss;
     // 0x6DEAE0: blocks whose presence byte `+0x6A + gang` is set
     let blocks = w.game.city.blocks.iter().filter(|b| b.v_6a[i] != 0).count() as i32;
@@ -234,7 +252,7 @@ pub fn entry_of(w: &mut World, i: usize, ending: u8) -> Option<(HofEntry<Entry>,
         bonus: if i == me { ending_bonus(ending) } else { 0 },
         free_game,
     };
-    let score = hof_score(&inp);
+    let score = sim::game_end::hof_score_with(&inp, fix_g5);
     // 0x667DA0 stores the plain counters in the entry (`local_4b4[i*0x1a + 1..3] = local_24 / local_20 / local_1c`
     // = 0x6DEAE0 / 0x6D8B80 / 0x6DD2A0 alone); only the score uses the sums with the gang's records `+0x4D4..`
     // `+0x4DC` (emulator check on `city1.01`: the written row holds 8 blocks / 11 people / 20105, the base counts,
@@ -245,16 +263,16 @@ pub fn entry_of(w: &mut World, i: usize, ending: u8) -> Option<(HofEntry<Entry>,
     wr(&mut raw, 8, people);
     wr(&mut raw, 0xC, worth);
     wr(&mut raw, 0x10, g.f_4d0 as i32);
-    put_str(&mut raw[0x14..0x22], &cstr(&g.first_name));
-    put_str(&mut raw[0x22..0x30], &cstr(&g.second_name));
-    put_str(&mut raw[0x30..0x40], &cstr(&g.nick_name));
+    put_name(&mut raw[0x14..0x22], &g.first_name);
+    put_name(&mut raw[0x22..0x30], &g.second_name);
+    put_name(&mut raw[0x30..0x40], &g.nick_name);
     raw[0x40] = byte(sex_i) & 1 | 0x80;
     raw[0x41] = byte(group_i) & 0xF;
     raw[0x42] = a.face;
     raw[0x43] = a.face_part;
     raw[0x45] = g.base.nickname;
     wr(&mut raw, 0x48, 0x1E);
-    wr(&mut raw, 0x4C, face as i32);
+    wr(&mut raw, 0x4C, (face | 0x8000) as i32);
     wr(&mut raw, 0x50, a.game_id as i32);
     wr(&mut raw, 0x60, g.f_824 as i32);
     // run 82 j: a Fan large city's size (Entry::city); the original's size leaves the bytes 0, as before
@@ -271,25 +289,70 @@ pub fn entry_of(w: &mut World, i: usize, ending: u8) -> Option<(HofEntry<Entry>,
 pub fn insert(t: &mut Table, e: HofEntry<Entry>) -> Option<usize> {
     let mut arr: [HofEntry<Entry>; COUNT] =
         std::array::from_fn(|k| HofEntry { score: t.entries[k].score(), gang_id: t.entries[k].gang_id(), data: t.entries[k].clone() });
-    let r = hof_insert(&mut arr, e)?;
+    let r = hof_insert_with(&mut arr, e, |slot, mut entry| {
+        // 0x667DA0 writes into the selected row after shifting it down. Unwritten padding and
+        // the high half of the face word remain from that row (after any old entry was removed).
+        let data = &entry.data.raw;
+        let mut raw = slot.data.raw;
+        for span in [0..0x14, 0x40..0x46, 0x48..0x4E, 0x50..0x54, 0x60..ENTRY] {
+            raw[span.clone()].copy_from_slice(&data[span]);
+        }
+        for span in [0x14..0x22, 0x22..0x30, 0x30..0x40] {
+            put_name(&mut raw[span.clone()], &data[span]);
+        }
+        if entry.data.city().is_some() {
+            raw[0x5E..0x60].copy_from_slice(&data[0x5E..0x60]);
+        }
+        entry.data.raw = raw;
+        entry
+    })?;
     t.entries = arr.into_iter().map(|h| h.data).collect();
     Some(r)
 }
 
-/// `Week_end` step 29: `HallOfFame_add` for every human gang (players byte `+0x5FC + g` == 0). Returns the
-/// player's (`+0x505`) new rank (global 0x80CB94 / game `+0x16D4`). The table is read and written only when
-/// recording is on ([`enable_recording`]); the rank is computed either way.
+/// A missing table can be created, but a file that opened and could not supply eleven rows is left alone.
+fn table_for_update(
+    own: io::Result<Vec<u8>>,
+    installed: impl FnOnce() -> io::Result<Vec<u8>>,
+) -> io::Result<Option<Table>> {
+    let bytes = match own {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => installed(),
+        own => own,
+    };
+    match bytes {
+        Ok(bytes) => Table::parse(&bytes).map(Some).ok_or_else(|| io::ErrorKind::InvalidData.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// `Week_end` step 29: `HallOfFame_add` for every human gang. Returns the player's new rank if inserted; callers
+/// keep the existing rank when no entry qualifies. The table is only read and written when recording is on.
 pub fn week_end(w: &mut World, ending: u8) -> Option<usize> {
     let me = usize::from(w.values.g_505);
     let g = GameDir::new(recording()?);
-    let mut t = Table::load(&g);
+    // The install copy only stands in for the first game, when the game's own file does not exist yet; the original
+    // opens one path and a failed open writes the defaults instead of an entry.
+    let installed = || g.read(INSTALLED_TABLE).map_err(|_| io::Error::from(io::ErrorKind::NotFound));
+    let table = table_for_update(std::fs::read(own_path()), installed).ok()?;
+    let mut missing = table.is_none();
+    let mut t = table.unwrap_or_else(|| Table::defaults(&g));
     let mut rank = None;
     let mut changed = false;
     for i in 0..w.gang_count() {
         if w.values.per_player[i] != 0 {
             continue;
         }
-        let Some((e, _)) = entry_of(w, i, ending) else { continue };
+        if missing {
+            // 0x667DA0 calls the default writer if open failed, then returns without inserting this entry.
+            if let Err(e) = t.save() {
+                eprintln!("Hall of Fame: {e}");
+                return None;
+            }
+            missing = false;
+            continue;
+        }
+        let Some((e, _)) = entry_of_with(w, i, ending, crate::fixes::global().has("G5")) else { continue };
         if let Some(r) = insert(&mut t, e) {
             changed = true;
             if i == me {
@@ -314,6 +377,35 @@ mod tests {
         wr(&mut raw, 0, score);
         wr(&mut raw, 0x60, gang);
         HofEntry { score, gang_id: gang, data: Entry { raw } }
+    }
+
+    #[test]
+    fn a_truncated_table_is_not_treated_as_missing() {
+        let absent = || Err(io::ErrorKind::NotFound.into());
+        assert!(table_for_update(absent(), absent).unwrap().is_none());
+        assert_eq!(table_for_update(Ok(vec![0; ENTRY]), || panic!("must not fall back"))
+            .err().unwrap().kind(), io::ErrorKind::InvalidData);
+        assert!(table_for_update(absent(), || Ok(vec![0; ENTRY * COUNT])).unwrap().is_some());
+    }
+
+    #[test]
+    fn insertion_preserves_unwritten_bytes_of_the_displaced_row() {
+        let mut entries: Vec<_> = (0..COUNT).map(|k| entry(30 - k as i32, k as i32 + 1).data).collect();
+        // Remove the old entry first; the insertion slot will now hold the following row.
+        entries[4].raw[0x16] = 0xA5;
+        entries[4].raw[0x4E] = 0x5A;
+        entries[4].raw[0x54] = 0xB6;
+        let displaced = entries[4].clone();
+        let mut table = Table { entries };
+        let mut new = entry(26, 2);
+        put_name(&mut new.data.raw[0x14..0x22], &[0xE9, 0, 0xFF]);
+        wr(&mut new.data.raw, 0x4C, 0x8001);
+        assert_eq!(insert(&mut table, new), Some(3));
+        assert_eq!(&table.entries[3].raw[0x14..0x17], &[0xE9, 0, 0xA5]);
+        assert_eq!(&table.entries[3].raw[0x4C..0x4F], &[1, 0x80, 0x5A]);
+        assert_eq!(table.entries[3].raw[0x54], 0xB6);
+        assert_eq!(table.entries[4], displaced);
+        assert_eq!(table.entries.iter().filter(|e| e.gang_id() == 2).count(), 1);
     }
 
     /// The table round-trips, the defaults come from `DefaultHST.xtx` (11 entries, all default, scores falling),

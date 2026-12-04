@@ -91,7 +91,7 @@ pub fn on_message(p: &mut Person, w: &mut World, r: &mut PeopleRun, from: Option
                 return;
             };
             let st = crate::patrol::officer::Street::build(w);
-            let o = crate::patrol::officer::OfficerOptions { fix_gb2: r.opts.fix_gb2, fix_gp4: r.opts.fix_gp4 };
+            let o = crate::patrol::officer::OfficerOptions { fix_gb2: r.opts.fix_gb2, fix_gp4: r.opts.fix_gp4, fix_gq10: r.opts.fix_gq10 };
             if handler(p.body.class) == Handler::Boss {
                 crate::patrol::messages::boss_message(p, w, r, &st, f, code, o);
             } else {
@@ -719,9 +719,14 @@ pub enum LookFight<T> {
 
 /// The dispatch of code 0x15 (0x4CA464..0x4CA4D1) by the found enemy `(class, enemy, his gangster +0xBC)`:
 /// 0x11–0x14 → [`LookFight::Officers`] with the sender; 0x1C / 0x1F → the enemy; 0x1D → his gangster; else nothing.
-pub fn look_fight<T>(sender: T, enemy: Option<(u8, T, Option<T>)>) -> LookFight<T> {
+pub fn look_fight<T: Copy>(sender: T, enemy: Option<(u8, T, Option<T>)>) -> LookFight<T> {
+    look_fight_with(sender, enemy, false)
+}
+
+/// `fix_gb8` passes the officer found by the look-around to the officer-fight routine.
+pub fn look_fight_with<T: Copy>(sender: T, enemy: Option<(u8, T, Option<T>)>, fix_gb8: bool) -> LookFight<T> {
     match enemy {
-        Some((0x11..=0x14, _, _)) => LookFight::Officers(sender),
+        Some((0x11..=0x14, officer, _)) => LookFight::Officers(if fix_gb8 { officer } else { sender }),
         Some((0x1C | 0x1F, e, _)) => LookFight::Gang(Some(e)),
         Some((0x1D, _, g)) => LookFight::Gang(g),
         _ => LookFight::Nothing,
@@ -736,13 +741,34 @@ fn look_around_message(p: &mut Person, w: &mut World, r: &mut PeopleRun, from: O
     super::hood_goals::prune_and_look(p, w, r);
     let enemy = super::hood_goals::find_enemy(p, w, r, None);
     let enemy = enemy.and_then(|e| w.obj(e).class.type_id().map(|c| (c, Some(e), link(w, e, "+0xBC").map(Some))));
-    match look_fight(from, enemy) {
+    match look_fight_with(from, enemy, r.opts.fix_gb8) {
         LookFight::Nothing => {}
         LookFight::Officers(Some(s)) => super::gangster_orders::fight_officers(p, w, r, s),
         LookFight::Officers(None) => r.stubs.hit("Gangster_fight_officers with no sender (the original crashes)"),
         LookFight::Gang(Some(Some(g))) => super::gangster_orders::fight_gang(p, w, r, g, 0, 0),
         // No gangster `+0xBC`: 0x4CA710 with other = 0 returns at once (0x4CA737).
         LookFight::Gang(_) => {}
+    }
+}
+
+fn gb7_other(self_id: ObjId, sender: ObjId, fix_gb7: bool) -> ObjId {
+    if fix_gb7 { sender } else { self_id }
+}
+
+#[cfg(test)]
+mod gang_fight_fix_tests {
+    use super::*;
+
+    #[test]
+    fn gb7_uses_self_in_original_mode_and_sender_when_fixed() {
+        assert_eq!(gb7_other(ObjId(2), ObjId(9), false), ObjId(2));
+        assert_eq!(gb7_other(ObjId(2), ObjId(9), true), ObjId(9));
+    }
+
+    #[test]
+    fn gb8_fights_the_officer_only_when_fixed() {
+        assert_eq!(look_fight_with(ObjId(2), Some((0x11, ObjId(9), None)), false), LookFight::Officers(ObjId(2)));
+        assert_eq!(look_fight_with(ObjId(2), Some((0x11, ObjId(9), None)), true), LookFight::Officers(ObjId(9)));
     }
 }
 
@@ -792,7 +818,8 @@ fn gangster_spotted(p: &mut Person, w: &mut World, r: &mut PeopleRun, from: Opti
     }
     // BUGS.md GB7: the original passes *himself* as the other gang's man; the table type is the sender's order type
     let typ = his_order.as_ref().map_or(0, |o| o.f_10);
-    super::gangster_orders::fight_gang(p, w, r, p.id, typ, code);
+    let other = gb7_other(p.id, f, r.opts.fix_gb7);
+    super::gangster_orders::fight_gang(p, w, r, other, typ, code);
     if code == 0x14 && p.body.f_84 & 0x1F != 0xF {
         // 0x481000, then 0x4386E0(me, him, his order head)
         if let Some(f) = from {

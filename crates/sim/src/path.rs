@@ -924,7 +924,14 @@ fn vehicle_destination_window(map: &Map, from: Option<Pos>) -> (i32, i32, i32, i
 /// so far stay in the list either way). With two buildings the end's door result replaces the start's (BUGS.md
 /// GM2); [`plan_with`] can fix that.
 pub fn plan(list: &mut GoalList, map: &Map, rng: &mut GameRng, from: Pos, to: Pos, run: u8, look: u8) -> bool {
-    plan_with(list, map, rng, from, to, run, look, false)
+    plan_with(list, map, rng, from, to, run, look, FIX_GM2.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+static FIX_GM2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the GM2 correction used by [`plan`]. Original behavior remains the simulation default.
+pub fn set_fix_gm2(on: bool) {
+    FIX_GM2.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// [`plan`] with the option `fix_gm2`: a start building without a usable door makes the result 0 too.
@@ -1222,5 +1229,35 @@ mod tests {
             let mut rng = GameRng::new(7);
             assert_eq!(plan_with(&mut list, &map, &mut rng, from, to, 0, 0, fix), want);
         }
+    }
+
+    /// Vehicle_leave_world (0x618CD0) releases the removed vehicle's destination mark before a later stop search.
+    /// A fabricated two-road-tile layout keeps the candidate valid but its road-side tile reserved until the leave.
+    #[test]
+    fn retired_vehicle_releases_road_side_destination_before_stop_search() {
+        let mut map = Map::from_spec("size 4 4");
+        for (x, flags) in [(11, 0), (12, 0x60)] {
+            let mut t = map.tile_mut(x, 10).unwrap();
+            t.kind = kind::STREET;
+            t.street_kind = 0;
+            t.flags2c = flags;
+        }
+        let start = Pos { x: 10, y: 10, sx: 0x30, sy: 0x30 };
+        let mut rng = GameRng::new(7);
+        assert!(!find_stop_spiral(&map, &mut rng, 4, 16, None, start).0, "the reservation blocks the only kerb");
+
+        crate::tick::vehicle_leave::apply_week_map_changes(
+            &mut map,
+            |map| {
+                crate::tick::vehicle::slots::leave_world(
+                    &crate::tick::vehicle::slots::SlotState::default(), start, &[], (12, 10), map,
+                );
+            },
+            &[],
+        );
+        assert_eq!(map.tile(12, 10).unwrap().flags2c & 0xE0, 0, "retirement releases the reservation bits");
+        let (found, stop) = find_stop_spiral(&map, &mut rng, 4, 16, None, start);
+        assert!(found);
+        assert_eq!((stop.x, stop.y), (11, 10));
     }
 }

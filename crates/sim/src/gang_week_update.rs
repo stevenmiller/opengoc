@@ -775,12 +775,9 @@ fn staff_car_week(w: &mut World, i: usize, person: ObjId, out: &mut StaffWeek) {
     }
     let p = &crate::week::gang_data(w, i).pos_2d0;
     let at = crate::behaviour::Pos { x: p.x, y: p.y, sx: p.f_4 as i8, sy: p.f_5 as i8 };
-    let mut map = crate::map::Map::from_world(w);
-    for m in &w.tile_marks {
-        if let Some(mut t) = map.tile_mut(m.x.into(), m.y.into()) {
-            t.flags2c = (t.flags2c & !m.clear) | m.set;
-        }
-    }
+    // The original's Vehicle_leave_world (0x618CD0) releases a retired vehicle's destination marks immediately.
+    // Include those deferred releases before the staff cars search for stops, just as the other weekly car paths do.
+    let mut map = crate::tick::vehicle_leave::week_map(w);
     let before = map.flags2c_copy();
     for id in cars {
         if id.index() >= w.objects.len() || w.is_removed(id) {

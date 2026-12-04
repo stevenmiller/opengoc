@@ -18,7 +18,9 @@
 //! on a null object (`this` from `+0x371C` / `+0x3904`, disassembly 0x5B9CAF / 0x5B9E08) and crashes on the null
 //! page (bug GU11, run 35 N3); here nothing happens.
 
-use super::confirm::{Ask, Slot};
+use super::confirm::Ask;
+#[cfg(test)]
+use super::confirm::Slot;
 use super::reports::{retry_done, retry_head};
 use super::{player_gang, Organiser, Session};
 use sim::order_issue as oi;
@@ -26,6 +28,7 @@ use sim::world::ObjId;
 
 impl Organiser {
     /// The the repeat box box of 0x5B9C00 (`+0x3178`) is up.
+    #[cfg(test)]
     pub(super) fn box_up_3178(&self) -> bool {
         self.boxes.iter().any(|b| b.slot == Slot::H3178)
     }
@@ -80,7 +83,7 @@ impl Organiser {
         let is_go_straight = matches!(&s.world.obj(staff).data, sim::world::ObjData::T1B(p) if p.items.last().is_some_and(|it| it.head.f_10 == 0x27));
         if is_go_straight {
             // Go straight: game `+0x16D0` = 4 and 0x667D10, the game over (law_card.rs)
-            s.game_over = crate::gameover::week_end(&mut s.world, Some(4));
+            s.game_over = crate::gameover::week_end(&mut s.world, Some(4), &mut s.hof_rank);
             self.msg = "Your gang goes straight.".into();
             return;
         }

@@ -11,6 +11,12 @@ SPEC.loader.exec_module(week_chain_spec)
 
 
 class WeekChainSpecTests(unittest.TestCase):
+    def test_week_end_emits_the_ending_code_and_menu_page(self):
+        text = week_chain_spec.spec("/private/out", weeks=1, ticks=0, gangs=4, kind="proc")
+        lines = text.splitlines()
+        end = lines.index("pre 65fa00 g")
+        self.assertEqual(lines[end + 1:end + 3], ["readpre g+16d0 1", "readpre g+16d1 1"])
+
     def test_ai_slot_calls_match_the_supplied_gang_count(self):
         for gang_count in (1, 2, 3, 4, 8):
             with self.subTest(gang_count=gang_count):

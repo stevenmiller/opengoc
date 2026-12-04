@@ -181,6 +181,7 @@ impl Session {
         ns.world.game.city.g_86d4 = self.world.game.city.g_86d4;
         ns.launch = l.clone();
         ns.launch_leader = self.launch_leader.clone();
+        ns.clock = self.clock;
         // nothing reseeds the C runtime generator
         ns.world.crt = self.world.crt.clone();
         Ok(ns)

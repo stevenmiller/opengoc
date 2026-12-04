@@ -64,6 +64,7 @@ pub fn street_zoom(view_size: Option<(i32, i32)>) -> Option<i32> {
 }
 
 /// Whether `--view-size` is in use (the prototype's switch; the design doc's "off by default").
+#[cfg(test)]
 pub fn active(view_size: Option<(i32, i32)>) -> bool {
     view_size.is_some()
 }

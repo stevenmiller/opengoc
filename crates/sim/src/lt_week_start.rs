@@ -228,12 +228,9 @@ pub fn place_vehicles(w: &mut World, lt: ObjId, at: Pos) -> usize {
     if cars.is_empty() {
         return 0;
     }
-    let mut map = crate::map::Map::from_world(w);
-    for m in &w.tile_marks {
-        if let Some(mut t) = map.tile_mut(m.x.into(), m.y.into()) {
-            t.flags2c = (t.flags2c & !m.clear) | m.set;
-        }
-    }
+    // The original's Vehicle_leave_world (0x618CD0) releases retired vehicles' destination marks before the AI
+    // hands out these cars; include those deferred leaves as well as the pending marks in this working map.
+    let mut map = crate::tick::vehicle_leave::week_map(w);
     let before = map.flags2c_copy();
     let mut placed = 0;
     for &c in &cars {

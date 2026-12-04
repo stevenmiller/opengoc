@@ -13,7 +13,7 @@
 use crate::behaviour::{building_enterable, StreetMap, TileView};
 use crate::map::Map;
 use crate::person::{hoodbase_init, PersonWorld};
-use crate::population::{attribute_bases, roll_attributes};
+use crate::population::roll_attributes;
 use crate::rng::GameRng;
 use crate::world::{AssetViews, Class, GameList, ObjData, ObjId, PersonKit, Ref, World};
 use formats::save::city::TileBody;
@@ -389,6 +389,9 @@ fn store(w: &mut World, tmpl: &ObjData, n: &NewHood) -> ObjId {
         }
     });
     let mut d = tmpl.clone();
+    if let ObjData::T1A(p) = &mut d {
+        clear_new_accountant_history(&mut p.tax_cut_history, &mut p.tax_cut_index);
+    }
     if let ObjData::T1B(p) = &mut d {
         // `Population_week` 0x661160 allocates a fresh type 0x1B with empty bribe/order records.
         clear_new_lawyer_bribes(&mut p.f_124, &mut p.pairs);
@@ -498,9 +501,26 @@ fn clear_new_lawyer_bribes(f_124: &mut u32, pairs: &mut Vec<formats::save::objec
     pairs.clear();
 }
 
+/// `Accountant_ctor` 0x4BED80 zeroes `+0xB0..+0xEF` and `+0xF0`; a population hire must not inherit the template's ring.
+fn clear_new_accountant_history(history: &mut [u8; 64], index: &mut u8) {
+    *history = [0; 64];
+    *index = 0;
+}
+
 #[cfg(test)]
 mod new_lawyer_tests {
     use super::*;
+
+    #[test]
+    fn new_accountant_has_no_inherited_tax_history() {
+        let mut history = [0xE4; 64];
+        let mut index = 6;
+
+        clear_new_accountant_history(&mut history, &mut index);
+
+        assert_eq!(history, [0; 64]);
+        assert_eq!(index, 0);
+    }
 
     #[test]
     fn new_lawyer_has_no_inherited_bribe_pairs() {
@@ -597,25 +617,30 @@ fn idle_other(w: &World, o: ObjId, t: u8) -> bool {
 /// `Population_week` 0x661160 on the World. Errors leave the World partly updated and the generator behind
 /// the original's.
 pub fn population_week(w: &mut World) -> Result<PopulationWeek, PopulationError> {
+    population_week_with(w, false)
+}
+
+/// `Population_week` with the G7 fear-source correction; original mode is available via [`population_week`].
+pub fn population_week_with(w: &mut World, fix_g7: bool) -> Result<PopulationWeek, PopulationError> {
     let assets = w.assets.clone().ok_or(PopulationError::NoAssets)?;
     let kit = w.person_kit().ok_or(PopulationError::NoAssets)?;
     let mut cx = Ctx { kit, views: assets.views(), hc: hood_consts(w) };
     let mut rep = PopulationWeek::default();
-    let res = run(w, &mut cx, &mut rep);
+    let res = run(w, &mut cx, &mut rep, fix_g7);
     w.store_person_kit(&cx.kit);
     res.map(|_| rep)
 }
 
-fn run(w: &mut World, cx: &mut Ctx, rep: &mut PopulationWeek) -> Result<(), PopulationError> {
+fn run(w: &mut World, cx: &mut Ctx, rep: &mut PopulationWeek, fix_g7: bool) -> Result<(), PopulationError> {
     let mut occ = Occupants::new(w);
     pool_refill(w, cx, &mut occ, rep)?;
     let map = w.place_map_shared();
     let streets = Streets(&map);
     let ti = TileIndex::new(w);
     let (tw, th) = (map.tiles_w(), map.tiles_h());
-    let owner_attr = |w: &World, r: Ref| -> Option<[u8; 4]> {
+    let owner_attr = |w: &World, r: Ref| -> Option<([u8; 4], [u8; 4])> {
         match r {
-            Ref::To(o) => Some(w.obj(o).data.actor().map_or([0; 4], |a| a.hostility.orig4())),
+            Ref::To(o) => Some(w.obj(o).data.actor().map_or(([0; 4], [0; 4]), |a| (a.hostility.orig4(), a.fear.orig4()))),
             _ => None,
         }
     };
@@ -639,7 +664,7 @@ fn run(w: &mut World, cx: &mut Ctx, rep: &mut PopulationWeek) -> Result<(), Popu
             rep.visited.push((x as i16, y as i16, kind, business, w.rng.seed));
             // the building owner: virtual +0xA8 = +0x2C (kind 8: of its anchor, which is this tile)
             let owner = ti.key(x, y).and_then(|k| links.get(&k).copied()).and_then(|r| owner_attr(w, r));
-            let bases = attribute_bases(&mut w.rng, owner, (hb, hr), (fb, fr));
+            let bases = crate::population::attribute_bases_with(&mut w.rng, owner, (hb, hr), (fb, fr), fix_g7);
             let Some((need, t)) = housing(kind, business) else { continue };
             let (bx, by) = (x as i16, y as i16);
             if !building_enterable(&mut w.rng, &streets, bx, by) {

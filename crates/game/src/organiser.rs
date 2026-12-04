@@ -51,7 +51,6 @@ mod retry;
 mod hotkeys;
 mod emu78i;
 mod emu80g;
-pub use hotkeys::HotKey;
 /// The game's corrupt-save text (0x7B_DA28), used by the in-game Load and the front end's failed-start box.
 pub(crate) use confirm::corrupt_text;
 use resdrag::ResOp;
@@ -2625,6 +2624,7 @@ impl Organiser {
     /// The offer `+0x4138` of a Lieutenants-page editor whose Increase / Decrease are live: the card's (zones
     /// 0xA0 / 0xA1, 0x5E6C20 with no record check) or the squad hood's when his record is the shown one (0xA2 /
     /// 0xA3 need the shown record's flag `+0x30`).
+    #[cfg(test)]
     fn left_offer(&self, s: &Session) -> Option<i32> {
         let (e, v) = self.pay_edit?;
         let live = if self.pay_squad { self.sel == Some(e) } else { self.card_lt(s) == Some(e) };
@@ -2969,7 +2969,6 @@ impl Organiser {
             // on the original's own Options page at 640 (sprite 4 of the 640 bank there, a 1.000 template match).
             // With the 800 constants mapped down (map(408 + 255) = 530, y 0) the whole tile differed (2,316 pixels).
             let small = f.small;
-            let mut nav_boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
             for (side, file, x0) in [(0u8, org_art::file::LT_LEFT, 51), (1, org_art::file::LT_RIGHT, 408)] {
                 let common = crate::org_rec::common();
                 let group = common.map(|c| if side == 0 { &c.nav_left } else { &c.nav_right });

@@ -422,11 +422,6 @@ impl Canvas {
         }
     }
 
-    /// The zoom in quarters (4 without [`Zoom`]).
-    pub fn q(&self) -> i32 {
-        self.zoom.as_ref().map_or(4, |z| z.q)
-    }
-
     /// A `sw`×`sh` block of indices at (x, y); 0 is transparent. Run 81 a: kept and drawn at the drawing's end
     /// ([`Canvas::flush`], in the same order).
     fn blit(&mut self, pix: &[u8], sw: i32, sh: i32, x: i32, y: i32, src: Src) {

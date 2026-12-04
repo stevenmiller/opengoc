@@ -22,13 +22,14 @@ use std::sync::OnceLock;
 /// Every bug ID with a switch (the others in BUGS.md are fixed only by a function argument in `sim`, not yet
 /// reachable from the front end).
 pub const SWITCHES: &[&str] = &[
-    "GA1", "GN1", "GL1", "K7", "GS1", "GT1", "GB2", "GB3", "GO5", "GP4", "GP5", "GP6", "GU3",
+    "GA1", "GN1", "GL1", "G4", "G5", "G7", "GC1", "K7", "GS1", "GT1", "GB2", "GB3", "GO5", "GP4", "GP5", "GP6", "GU3",
     "GA2", "GA3", "GA4", "GA5", "GA6", "GA7", "GA10", "GA12", "GA15", "GA16", "GA17", "GA22",
     "GA23", "GO3", "G8", "GE1", "GP1", "GP2", "GA14", "GA19", "GA21", "GX4", "GX5", "GL2", "GL3",
     "GW5", "OD1", "GU4", "GP7", "GA26", "GU5", "GL4", "GA27", "GM3", "GX7", "GZ1", "GU2", "GU9",
     "GU10", "GU12", "GY1", "GA9", "GX9", "GX10", "GX11", "GL5", "GX12", "NC1", "NC2", "GW10",
     "GU13", "GU14", "GX13", "GU15", "GU16", "GU18", "GU19", "GU20", "GL6", "GP8", "GW12", "GU22",
-    "GU23", "GU24", "GU25", "GU27", "GU28", "GZ3",
+    "GU23", "GU24", "GU25", "GU27", "GU28", "GZ3", "GA11", "GA13", "GB4", "GB7", "GB8", "GW6",
+    "GM2", "GK1", "GX1", "GQ10", "GQ4",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -130,6 +131,8 @@ impl FixSet {
             fix_gl1: self.has("GL1"),
             fix_gl2: self.has("GL2"),
             fix_gl3: self.has("GL3"),
+            fix_g4: self.has("G4"),
+            fix_g7: self.has("G7"),
             fix_k7_record: self.has("K7"),
             fix_gp5: self.has("GP5"),
             ai: AiPlanFixes {
@@ -151,6 +154,8 @@ impl FixSet {
                 ga19: self.has("GA19"),
                 ga21: self.has("GA21"),
                 ga9: self.has("GA9"),
+                ga11: self.has("GA11"),
+                ga13: self.has("GA13"),
             },
             fix_g8: self.has("G8"),
             fix_ge1: self.has("GE1"),
@@ -160,6 +165,7 @@ impl FixSet {
                 gp7: self.has("GP7"),
             },
             fix_gw5: self.has("GW5"),
+            fix_gw6: self.has("GW6"),
             // week-processing step 8 (sim::goods_ledger), run 35 N6
             goods_ledgers: true,
             ..WeekOptions::default()
@@ -168,15 +174,22 @@ impl FixSet {
 
     pub fn tick_options(&self) -> TickOptions {
         let mut o = TickOptions::default();
+        o.fix_gc1 = self.has("GC1");
+        o.people.fix_gk1 = self.has("GK1");
         o.people.fix_gs1 = self.has("GS1");
         o.people.fix_gt1 = self.has("GT1");
         o.people.fix_gb2 = self.has("GB2");
         o.people.fix_gb3 = self.has("GB3");
+        o.people.fix_gb4 = self.has("GB4");
+        o.people.fix_gb7 = self.has("GB7");
+        o.people.fix_gb8 = self.has("GB8");
         o.people.fix_go5 = self.has("GO5");
         o.people.fix_gp4 = self.has("GP4");
         o.people.fix_gp6 = self.has("GP6");
         o.people.fix_od1 = self.has("OD1");
         o.people.fix_gy1 = self.has("GY1");
+        o.people.fix_gq10 = self.has("GQ10");
+        o.people.fix_gq4 = self.has("GQ4");
         o
     }
 }
@@ -212,8 +225,10 @@ pub fn init(args: &[String], _edition: crate::edition::Edition) {
     sim::gang_ai_turn::set_fix_ga26(f.has("GA26"));
     sim::order_run::set_fix_ga27(f.has("GA27"));
     sim::tick::goals::set_fix_gm3(f.has("GM3"));
+    sim::path::set_fix_gm2(f.has("GM2"));
     sim::car_riders::set_fix_gx7(f.has("GX7"));
     sim::captive_week::set_fix_gz1(f.has("GZ1"));
+    sim::succession::set_fix_gx1(f.has("GX1"));
     sim::succession::set_fix_gx9(f.has("GX9"));
     sim::police_week::set_fix_gx10(f.has("GX10"));
     sim::world::set_fix_gx11(f.has("GX11"));
@@ -247,14 +262,18 @@ mod tests {
     #[test]
     fn cli_and_toml_reach_options() {
         let f = FixSet::parse(
-            &a(&["x", "--fix-bug", "gu3,ga1", "--fix-bug", "GS1"]),
+            &a(&["x", "--fix-bug", "gu3,ga1", "--fix-bug", "GS1,GK1"]),
             Some("game_dir = \"x\"\nfix_bugs = [\"GP5\", \"GL1\"]\n"),
         );
         assert!(f.has("GU3") && f.has("GP5"));
         let w = f.week_options();
         assert!(w.fix_ga1 && w.fix_gl1 && w.fix_gp5 && !w.fix_gn1);
         let t = f.tick_options();
-        assert!(t.people.fix_gs1 && !t.people.fix_gt1);
+        assert!(t.people.fix_gs1 && t.people.fix_gk1 && !t.people.fix_gt1);
+        assert!(FixSet::parse(&a(&["--fix-bug", "GQ10"]), None).tick_options().people.fix_gq10);
+        assert!(!FixSet::original().tick_options().people.fix_gq10);
+        assert!(FixSet::parse(&a(&["--fix-bug", "GQ4"]), None).tick_options().people.fix_gq4);
+        assert!(!FixSet::original().tick_options().people.fix_gq4);
         assert!(f.unknown().is_empty());
         let g = FixSet::parse(
             &a(&["--fix-bug", "ga2,GA17,go3,g8,ge1,gp2"]),
@@ -278,6 +297,10 @@ mod tests {
                 && !g.fix_gw5
         );
         let all = FixSet::all().week_options();
+        assert!(all.fix_g7);
+        assert!(!FixSet::original().week_options().fix_g7);
+        assert!(FixSet::all().tick_options().fix_gc1);
+        assert!(!FixSet::original().tick_options().fix_gc1);
         assert!(
             all.ai.ga4
                 && all.ai.ga22
@@ -313,6 +336,14 @@ mod tests {
             FixSet::parse(&a(&["--fix-bug", "ga26"]), None).has("GA26")
                 && FixSet::all().has("GA26")
         );
+        let a2 = FixSet::parse(&a(&["--fix-bug", "ga11,ga13"]), None).week_options();
+        assert!(a2.ai.ga11 && a2.ai.ga13);
+        assert!(!FixSet::original().week_options().ai.ga11 && !FixSet::original().week_options().ai.ga13);
+        let t = FixSet::parse(&a(&["--fix-bug", "gb4,gb7,gb8"]), None).tick_options();
+        assert!(t.people.fix_gb4 && t.people.fix_gb7 && t.people.fix_gb8);
+        assert!(!FixSet::original().tick_options().people.fix_gb4);
+        assert!(FixSet::parse(&a(&["--fix-bug", "gw6"]), None).week_options().fix_gw6);
+        assert!(!FixSet::original().week_options().fix_gw6);
         assert!(
             FixSet::parse(&a(&["--fix-bug", "ga27"]), None).has("GA27")
                 && FixSet::all().has("GA27")

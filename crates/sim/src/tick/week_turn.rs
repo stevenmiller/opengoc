@@ -6,7 +6,7 @@
 //! starts them itself inside `Gang_ai_plan` 0x6D4690, run 34 C).
 
 use super::TickState;
-use crate::week::{run_week, WeekOptions, WeekReport};
+use crate::week::{run_week_with_ending, WeekOptions, WeekReport};
 use crate::world::World;
 
 /// `Week_end` 0x65FA00 and the week-processing box on the World, with the tick state's unsaved parts:
@@ -19,6 +19,16 @@ use crate::world::World;
 ///   ([`super::arrest_marker::Markers::week_cleanup`]). Nothing in the rest of the turn reads the markers, so this
 ///   runs after [`run_week`].
 pub fn end_week(w: &mut World, st: &mut TickState, opts: &WeekOptions) -> WeekReport {
+    end_week_with_ending(w, st, opts, &mut |_, _| {})
+}
+
+/// [`end_week`] with the front end's callback for recording the final counters before human succession.
+pub fn end_week_with_ending(
+    w: &mut World,
+    st: &mut TickState,
+    opts: &WeekOptions,
+    at_ending: &mut dyn FnMut(&mut World, Option<u8>),
+) -> WeekReport {
     let pair_trace = std::env::var_os("WF_TRACE_PAIRS").is_some();
     let pair_state = |w: &World| -> Vec<(usize, Option<u32>, u32, usize)> {
         w.objects.iter().enumerate().filter_map(|(i, o)| match &o.data {
@@ -50,7 +60,7 @@ pub fn end_week(w: &mut World, st: &mut TickState, opts: &WeekOptions) -> WeekRe
     if pair_trace { check("gangster_msgs_week_fix", w); }
     let marks = st.markers.week_before(w);
     if pair_trace { check("week_before", w); }
-    let report = run_week(w, opts);
+    let report = run_week_with_ending(w, opts, at_ending);
     if pair_trace { check("run_week", w); }
     // the owners were collected at each gang's Gang_week_update step
     let msg_owners = std::mem::take(&mut w.week_msg_owners);

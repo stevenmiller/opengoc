@@ -239,6 +239,8 @@ fn add_owner(w: &mut World, bi: usize, k: usize, o: &crate::new_business::ActorI
     a.base.pos.x = tx as i16;
     a.base.pos.y = ty as i16;
     a.tick_counter = o.b44;
+    // Actor_init 0x5A2CD0 resets the pending-message code; it is not part of the template actor.
+    a.f_4c = 0;
     a.hostility = crate::gang_slots::GangBytes::from_le_bytes(o.hostility);
     a.fear = crate::gang_slots::GangBytes::from_le_bytes(o.fear);
     a.attitude = crate::gang_slots::GangBytes::from_le_bytes(o.attitude);
@@ -1397,4 +1399,26 @@ pub fn lot_charity(w: &mut World, bi: usize, k: usize) -> Option<Option<crate::w
         crate::tile_controller::set_controller(w, bi, k, Some(id));
     }
     Some(owner)
+}
+
+#[cfg(test)]
+mod owner_message_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the game install and city1.01 save"]
+    fn built_business_owner_does_not_inherit_prototype_message() {
+        let game = formats::GameDir::locate(&[]).expect("selected game install");
+        let tables = formats::tables::Tables::load(&game).expect("game tables");
+        let save = formats::save::parse(&std::fs::read(game.path("Saved Games/city1.01")).expect("city1.01 save"))
+            .expect("parse city1.01");
+        let mut w = World::from_save(save, tables).after_game_load();
+        let proto = *w.lists.actors.first().expect("actor prototype");
+        w.obj_mut(proto).data.actor_mut().unwrap().f_4c = 9;
+        let owner = add_owner(&mut w, 0, 0, &crate::new_business::ActorInit { id: 9008, ..Default::default() })
+            .expect("new owner actor");
+        assert_eq!(w.obj(owner).data.actor().unwrap().f_4c, 0, "Actor_init clears the template's pending message");
+        assert!(w.obj(owner).link("+0x48").is_none(), "the new owner has no message sender");
+        assert_eq!(w.obj(proto).data.actor().unwrap().f_4c, 9, "the prototype remains unchanged");
+    }
 }

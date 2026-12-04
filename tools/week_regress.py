@@ -50,6 +50,7 @@ import sys
 import tempfile
 
 GAME = os.environ.get("OPENGOC_GAME_DIR", "")
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 DIFF = re.compile(r"(?m)^(\d+) differences in (\d+) fields")
 TICK = re.compile(r"(?m)^== tick (\d+) \(.*?\): (\d+) differences in (\d+) fields")
 
@@ -60,7 +61,7 @@ def run(exe, test, env, quiet=True):
     e.setdefault("OPENGOC_GAME_DIR", GAME)
     e.setdefault("RUST_TEST_THREADS", "2")
     args = [exe, "--ignored", test, "--nocapture"]
-    r = subprocess.run(args, env=e, capture_output=True, text=True, errors="replace")
+    r = subprocess.run(args, env=e, capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW)
     out = (r.stdout or "") + (r.stderr or "")
     if not quiet and r.returncode:
         sys.stderr.write(out[-2000:])

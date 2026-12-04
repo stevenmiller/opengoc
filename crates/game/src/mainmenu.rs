@@ -2821,7 +2821,7 @@ pub fn launch(g: &GameDir, art: &Art, args: &[String], reuse: Option<&platform::
     let arg = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
     let num = |n: &str| arg(n).and_then(|v| v.parse::<u8>().ok());
     let menu = || {
-        let mut m = match (num("--game-over"), num("--menu-page")) {
+        let m = match (num("--game-over"), num("--menu-page")) {
             (None, None) => Menu::new(g),
             (c, p) => Menu::after_game(g, c.unwrap_or(0), p.unwrap_or(0), num("--hof-rank").map(usize::from)),
         };
@@ -2888,19 +2888,22 @@ impl Menu {
 /// Builds the session of a launch (`App_start_game` 0x72BA90 by launch mode); `Ok(None)` for Exit. Games started
 /// here record the Hall of Fame (hof.rs).
 /// `seed`: the new city's generator seed (`None`: from the time, as the original).
-pub fn start(g: &GameDir, l: Launch, seed: Option<u32>) -> Result<Option<crate::session::Session>, String> {
+/// `clock`: the live uptime for the new gangs, omitted for deterministic snapshots.
+pub fn start(g: &GameDir, l: Launch, seed: Option<u32>, clock: Option<fn() -> u32>) -> Result<Option<crate::session::Session>, String> {
     use crate::session::Session;
     hof::enable_recording(g);
-    Ok(Some(match l {
+    let mut s = match l {
         Launch::Quit => return Ok(None),
         Launch::Save(p) => Session::load(g, &p.to_string_lossy())?,
         Launch::Scenario { title, leader } => Session::new_game_with(g, &title, &leader)?,
         Launch::Tutorial { file, leader } => Session::start_tutorial(g, &file, &leader)?,
         Launch::NewCity { setup, leader } => {
             let seed = seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() as u32));
-            Session::new_city(g, &setup, &leader, seed)?
+            Session::new_city_with_clock(g, &setup, &leader, seed, &[], sim::map_size::MapSize::ORIGINAL, sim::gang_slots::ORIGINAL_GANGS, clock)?
         }
-    }))
+    };
+    s.clock = clock;
+    Ok(Some(s))
 }
 
 /// `--menu-png out.png [--menu-click X,Y;…]`: the front end drawn headless after the given clicks (press + release);

@@ -859,6 +859,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 let (pt, notches) = arg.split_once(' ').unwrap_or((arg, "1"));
                 let Some((x, y)) = pair(pt) else { return Err(format!("line {}: bad point", n + 1)) };
                 let notches: i32 = notches.trim().parse().map_err(|e| format!("line {}: {e}", n + 1))?;
+                #[cfg_attr(not(feature = "mods"), allow(unused_mut))]
                 let mut mods_took = false;
                 if crate::wheel_on_street(s, ui, art, w, h, x, y) {
                     #[cfg(feature = "mods")]
@@ -894,7 +895,9 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                     Some((a, b)) => (a.trim(), Some(b.trim())),
                     None => (arg.trim(), None),
                 };
+                #[cfg_attr(not(feature = "mods"), allow(unused_variables))]
                 let (Some((x, y)), Some((x2, y2))) = (pair(a), b.and_then(pair).or(Some((0, 0)))) else { return Err(format!("line {}: bad point", n + 1)) };
+                #[cfg_attr(not(feature = "mods"), allow(unused_mut))]
                 let mut took = false;
                 #[cfg(feature = "mods")]
                 {
