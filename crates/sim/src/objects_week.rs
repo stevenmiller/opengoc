@@ -595,6 +595,8 @@ fn t23_week(w: &mut World, o: ObjId, map: &Map, _rep: &mut ObjectsWeek) -> bool 
     // ctor: 0) and the route's deleting dtor `+0x54`. The `+0x68` object is the person's map marker (game list
     // `+0x2A8`, `tick::arrest_marker`): its vt +4 0x5219D0 only takes him off the marker's people list (no draws);
     // the port does that for every retired person in `Markers::week_before` / `week_after` (run 49 d6).
+    // 0x6F0347..0x6F03A3 empties the group's pending scene list. The police and FBI still own the cases.
+    crate::actions::clear_links(w, o, &["+0x9C"]);
     for &m in &members {
         if dead(w, m) {
             crate::actions::clear_links(w, m, &["+0x70"]);
@@ -645,6 +647,51 @@ fn t23_week(w: &mut World, o: ObjId, map: &Map, _rep: &mut ObjectsWeek) -> bool 
     w.place_on_map(o);
     // the tail of 0x6F0320: the member loop of 0x6EFA50
     crate::regroup::fill_members(w, o).is_some()
+}
+
+#[cfg(test)]
+mod scene_queue_tests {
+    use super::*;
+    use crate::tick::crime_commit::announce;
+    use crate::world::Class;
+    use formats::save::objects::{person::CrimeEvent, BitGrid, Pos};
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn weekly_regroup_drops_pending_scenes_but_keeps_the_cases() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables).with_assets(crate::world::GameAssets::default());
+        let leader = w.lists.t23[0];
+        assert_eq!(life(&w, leader), 0);
+        assert_eq!(w.obj(leader).child_list("members").len(), 8);
+        let ObjData::T23(group) = &mut w.obj_mut(leader).data else { unreachable!() };
+        group.grid = BitGrid { w: 1, h: 1, data: vec![0x80].into() };
+        let police = w.lists.t21.unwrap();
+        let scenes = [91, 92].map(|event_id| {
+            let event = CrimeEvent {
+                pos: Pos { x: 2, y: 2, f_4: 32, f_5: 32 }, crime_type: 0x17, event_id,
+                bits_14a: 0, bits_14b: 2, bits_14c: 0, evidence: 8, weeks_left: 3,
+                owner: 0, f_07: 0, room: 15,
+            };
+            let id = w.add_object(Class::CrimeEvent, ObjData::CrimeEvent(Box::new(event)), Some((police, "events")));
+            assert!(announce(&mut w, leader, id));
+            id
+        });
+        let pending = |w: &World| w.obj(leader).links.iter()
+            .filter(|l| l.field == "+0x9C").filter_map(|l| l.target.obj()).collect::<Vec<_>>();
+        assert_eq!(pending(&w), scenes);
+
+        let map = w.place_map_shared();
+        assert!(t23_week(&mut w, leader, &map, &mut ObjectsWeek::default()));
+        assert!(pending(&w).is_empty(), "old scenes would be assigned again on the next group tick");
+        for id in scenes {
+            assert!(w.obj(police).child_list("events").contains(&id));
+            let ObjData::CrimeEvent(e) = &w.obj(id).data else { unreachable!() };
+            assert_eq!((e.bits_14c, e.evidence, e.weeks_left), (1, 8, 3));
+        }
+    }
 }
 
 /// The tram's weekly (vtable `+0x34` of type 0x08 = 0x622790, `Week_end` step 23 on game list `+0x21C`): the vehicle

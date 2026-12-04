@@ -1915,7 +1915,7 @@ fn crime_events_week(w: &mut World, owner: ObjId, c: &mut WeekCounts, fix_gw5: b
 
 /// Fix of BUGS.md GW5: takes the `deleted` crime events out of the event list `+0x9C` of every type-0x23 object
 /// (entries renumbered in list order). The original leaves them there (`CrimeEvent_dtor` 0x723040 does not unlink
-/// them; only `Group23_tick` 0x6EFCE0 removes entries). Returns the number of entries dropped.
+/// them; the group removes dispatched entries and clears its queue at its weekly reset). Returns the number dropped.
 pub fn drop_t23_event_entries(w: &mut World, deleted: &[ObjId]) -> usize {
     let mut n = 0;
     for t in w.lists.t23.clone() {
