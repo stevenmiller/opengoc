@@ -270,6 +270,8 @@ pub struct PlanLine {
     pub men: u8,
     pub flags: u16,
     pub money: i32,
+    /// Route +0x24, the person type on a Recruit card.
+    pub recruit_type: u8,
     pub x: i16,
     pub y: i16,
     pub area_cells: u32,
@@ -288,6 +290,7 @@ pub fn plan_lines(w: &World, lt: ObjId) -> Vec<PlanLine> {
             men: p.head.f_11,
             flags: world::plan_flags(p),
             money: p.head.f_20.0 as i32,
+            recruit_type: p.head.f_24,
             x: p.head.pos_14.x,
             y: p.head.pos_14.y,
             area_cells: p.head.grid_28.data.iter().map(|b| b.count_ones()).sum(),
