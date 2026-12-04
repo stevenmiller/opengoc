@@ -128,8 +128,7 @@ pub struct NetWorthParts {
     pub advisors: i32,
     /// List entries whose tile could not be found or has an unexpected kind (valued 0).
     pub unknown_tiles: u32,
-    /// Linked parts (kinds 3/9 with `a != -1`) met in `+0x1DC`; their anchor (`+0x6C`) is not resolved here and
-    /// they are valued as the part itself (not reached: none in 15 084 `+0x1DC` entries of 487 saves, run 49 d5).
+    /// Linked business parts in `+0x1DC` valued through their anchor.
     pub linked_parts: u32,
     /// Legal records with `+0x64 == 0` (the original would divide by zero; valued with income 0).
     pub div_zero: u32,
@@ -315,16 +314,18 @@ pub fn gang_net_worth(w: &mut World, i: usize, ctrl_of: CtrlOf) -> NetWorthParts
             p.unknown_tiles += 1;
             continue;
         };
-        let tile = &w.game.city.blocks[bi].tiles[k];
-        if (tile.kind == 3 || tile.kind == 9) && tile.a != -1 {
+        // A construction order can put a part in the property list. Its value virtual (0x6B77C0)
+        // forwards to the anchor, including the controller lookup and the profit cache write.
+        let (ab, ak) = crate::tile_sale::virtual_tile(w, bi, k);
+        if (ab, ak) != (bi, k) {
             p.linked_parts += 1;
         }
-        let v = match tile.kind {
+        let v = match w.game.city.blocks[ab].tiles[ak].kind {
             3 | 9 => {
-                let (c, owner, share) = ctrl_of(w, bi, k);
-                legal_tile_value(w, bi, k, c, owner, share, &mut p)
+                let (c, owner, share) = ctrl_of(w, ab, ak);
+                legal_tile_value(w, ab, ak, c, owner, share, &mut p)
             }
-            _ => other_value(w, bi, k, &mut p),
+            _ => other_value(w, ab, ak, &mut p),
         };
         p.legal = p.legal.wrapping_add(v);
     }
@@ -425,6 +426,57 @@ pub fn gang_avg_9c(w: &World, gang: ObjId) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn net_worth_values_a_linked_business_at_its_anchor() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let (block, part, anchor) = w.game.city.blocks.iter().enumerate().find_map(|(bi, b)| {
+            b.tiles.iter().enumerate().find_map(|(k, t)| {
+                let (_, anchor) = crate::tile_sale::virtual_tile(&w, bi, k);
+                (matches!(t.kind, 3 | 9) && k != anchor).then_some((bi, k, anchor))
+            })
+        }).expect("multi-tile business");
+        // Isolate last week's profit in the valuation. Old income and costs also make the cache write observable.
+        let e = &mut w.game.economy;
+        let record = &mut e.businesses[0];
+        record.lv_min = 0;
+        record.lv_max = 0;
+        record.i_58[0] = 0;
+        record.i_58[3] = 1;
+        record.b_3c[4] = 0;
+        record.b_3c[6] = 0;
+        record.b_3c[8] = 0;
+        record.b_3c[9] = 0;
+        e.running_costs[0][0] = 0;
+        for (k, profit) in [(part, 10), (anchor, 1000)] {
+            match &mut w.game.city.blocks[block].tiles[k].body {
+                TileBody::Kind3 { building, k3 } | TileBody::Kind9 { building, k3, .. } => {
+                    building.bits_28 |= 0x10;
+                    building.bits_38_a = 0;
+                    k3.b_44 = 0;
+                    k3.w_56 = profit;
+                    k3.w_58[2] = 80;
+                    k3.w_58[3] = 25;
+                }
+                _ => panic!("expected business tiles"),
+            }
+        }
+        let entry = crate::tile_controller::list_pos(&w, block, part);
+        w.gangs[0].tiles.tiles_1dc = vec![entry];
+        let worth = crate::week::net_worth(&mut w, 0);
+        assert_eq!(worth.linked_parts, 1);
+        assert_eq!(worth.legal, 3000);
+        for (k, expected) in [(part, 10), (anchor, 55)] {
+            match &w.game.city.blocks[block].tiles[k].body {
+                TileBody::Kind3 { k3, .. } | TileBody::Kind9 { k3, .. } => assert_eq!(k3.w_56, expected),
+                _ => unreachable!(),
+            }
+        }
+    }
 
     #[test]
     fn values() {
