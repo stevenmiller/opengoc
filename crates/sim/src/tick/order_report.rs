@@ -380,13 +380,22 @@ fn take_over(w: &mut World, p: &Person, o: &RouteHead) {
 const REPORTED_TYPES: [u8; 9] = [0x1F, 0x43, 0x44, 0x4F, 0x66, 0x67, 0x6E, 0x8B, 0x8E];
 
 /// `Report_business_bought` 0x439050 (ECX = the game report `0x7C0038`, list `+0x428`..): a kind-13 entry (`+0`
-/// = 0, x, y, the byte `g`) when the tile at (x, y) is kind 3 with a business type in [`REPORTED_TYPES`] or a
-/// kind-7 soup kitchen (`Charity_type` 0). `Report_business_built` 0x439260 is its kind-14 twin (no byte; called
-/// by build 0x4CD2E0).
+/// = 0, x, y, the byte `g`) when the tile at (x, y), or its kind-3/9 anchor, has a reported business type in
+/// [`REPORTED_TYPES`] or is a kind-7 soup kitchen (`Charity_type` 0). Linked kind-3/9 parts forward the type lookup
+/// to their anchor, but the entry keeps the original x/y. `Report_business_built` 0x439260 is its kind-14 twin (no
+/// byte; called by build 0x4CD2E0).
 fn report_business(w: &mut World, x: u16, y: u16, g: u8, kind13: bool) {
     use formats::save::report::{Entry, EntryData};
     let Some((bi, k)) = tile_idx(w, i32::from(x), i32::from(y)) else { return };
-    let ok = match &w.game.city.blocks[bi].tiles[k].body {
+    let tile = &w.game.city.blocks[bi].tiles[k];
+    let body = if (tile.kind == 3 || tile.kind == 9) && (0..5).contains(&tile.a) && (0..5).contains(&tile.b) {
+        // A linked kind-3/9 tile forwards its business-type virtual to the anchor; the report still stores the part's
+        // input coordinates (original 0x439050 reads and writes the same short pair).
+        &w.game.city.blocks[bi].tiles[(tile.b * 5 + tile.a) as usize].body
+    } else {
+        &tile.body
+    };
+    let ok = match body {
         TileBody::Kind3 { k3, .. } => REPORTED_TYPES.contains(&k3.b_44),
         TileBody::Kind7 { v_44, .. } => v_44[0] == 0,
         _ => false,
@@ -396,6 +405,13 @@ fn report_business(w: &mut World, x: u16, y: u16, g: u8, kind13: bool) {
         let data = if kind13 { EntryData::Kind13 { d: x, e: y, b: g } } else { EntryData::Plain { d: x, e: y } };
         w.game.report.entries.push(Entry { kind: if kind13 { 13 } else { 14 }, v0: 0, data });
     }
+}
+
+/// Coordinates passed to `Report_business_bought` 0x439050: `Order_buy_finish` passes its raw route `+0x14` shorts,
+/// even though it uses `Tile_anchor` coordinates for the preceding tile lookup. The original writer copies these
+/// shorts directly to the kind-13 entry's `d/e` bytes (`FUN_00439050`).
+fn buy_kind13_report_xy(pos: &formats::save::objects::Pos) -> (u16, u16) {
+    (pos.x as u16, pos.y as u16)
 }
 
 /// Gang cash `+0x514` -= `price`, `+0x508` += `price` (the purchase).
@@ -448,7 +464,8 @@ fn church_priest(w: &mut World, x: u16, y: u16, g: u8) {
 /// - closed (vt `+0xDC`, bit 4 of `+0x28`): `Building_remove_destroyed` 0x557AF0 (3 draws;
 ///   [`crate::building_remove::remove_destroyed`]), vt `+0xD8(1)`, the price paid, controller of the new tile = the
 ///   gang (vt `+0xAC`);
-/// - kind 3 / 9: the report entry 0x439050 (kind 13), the church's priest ([`church_priest`]), the price paid and
+/// - kind 3 / 9: the report entry 0x439050 (kind 13) uses the raw route `+0x14` coordinates (not the transformed
+///   `Tile_anchor` lookup coordinates), the church's priest ([`church_priest`]), the price paid and
 ///   written to the report's order head `+0x4A` (`i16`; the write reaches the head the report copies, not the saved
 ///   route: the ticked loop's saved routes keep `-1` on both sides), the tile on gang list `+0x1DC`, controller = `p` (vt `+0xAC`), `p`'s
 ///   `+0x150` bit 0 and home `+0x3E/+0x3F` = the tile;
@@ -501,7 +518,8 @@ fn buy_result(w: &mut World, _stubs: &mut Stubs, p: &Person, o: &mut RouteHead) 
     }
     match t.kind {
         3 | 9 => {
-            report_business(w, x, y, g, true);
+            let (report_x, report_y) = buy_kind13_report_xy(&o.pos_14);
+            report_business(w, report_x, report_y, g, true);
             if church {
                 church_priest(w, x, y, g);
             }
@@ -1029,4 +1047,63 @@ fn plan_report(w: &mut World, stubs: &mut Stubs, lp: &Person, plan: &Plan, targe
         }
     };
     report(w, stubs, o, r, lp, None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{buy_kind13_report_xy, report_business};
+    use formats::save::city::TileBody;
+    use formats::save::objects::Pos;
+    use formats::GameDir;
+
+    fn world() -> Option<crate::world::World> {
+        let dir = std::env::var_os("GANGSTERS_DIR")
+            .or_else(|| std::env::var_os("OPENGOC_GAME_DIR"))
+            .map(std::path::PathBuf::from)?;
+        let game = GameDir::new(dir);
+        let tables = formats::tables::Tables::load(&game).ok()?;
+        let save = formats::save::parse(&std::fs::read(game.path("Saved Games/Week 11.011")).ok()?).ok()?;
+        Some(crate::world::World::from_save(save, tables).after_game_load())
+    }
+
+    #[test]
+    fn buy_kind13_report_uses_raw_order_position() {
+        let pos = Pos { x: 43, y: 42, f_4: 0, f_5: 0 };
+        assert_eq!(buy_kind13_report_xy(&pos), (43, 42));
+
+        // The original passes signed route shorts to Map_tile_at; negative coordinates must not wrap into the map.
+        let outside = Pos { x: -1, y: 42, f_4: 0, f_5: 0 };
+        assert_eq!(buy_kind13_report_xy(&outside), (u16::MAX, 42));
+    }
+
+    #[test]
+    fn kind13_part_lookup_uses_anchor_type_but_keeps_input_xy() {
+        let Some(mut w) = world() else { return };
+        let Some(mut anchor_body) = w.game.city.blocks.iter().flat_map(|b| &b.tiles).find_map(|t| {
+            matches!(&t.body, TileBody::Kind3 { .. }).then(|| t.body.clone())
+        }) else {
+            return;
+        };
+        let TileBody::Kind3 { k3, .. } = &mut anchor_body else { unreachable!() };
+        k3.b_44 = 0x1F;
+        let mut part_body = anchor_body.clone();
+        let TileBody::Kind3 { k3, .. } = &mut part_body else { unreachable!() };
+        k3.b_44 = 0x80;
+
+        // Synthetic linked tile: (1,0) is a part whose anchor is (0,0), in the same block.
+        let block = &mut w.game.city.blocks[0];
+        block.tiles[0].kind = 3;
+        block.tiles[0].a = -1;
+        block.tiles[0].b = -1;
+        block.tiles[0].body = anchor_body;
+        block.tiles[1].kind = 3;
+        block.tiles[1].a = 0;
+        block.tiles[1].b = 0;
+        block.tiles[1].body = part_body;
+
+        report_business(&mut w, 1, 0, 2, true);
+        let entry = w.game.report.entries.last().expect("kind-13 entry for linked business part");
+        assert_eq!(entry.kind, 13);
+        assert_eq!(entry.data, formats::save::report::EntryData::Kind13 { d: 1, e: 0, b: 2 });
+    }
 }

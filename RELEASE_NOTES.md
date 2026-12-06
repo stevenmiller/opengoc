@@ -1,6 +1,12 @@
-# OpenGOC 0.2.3
+# OpenGOC 0.2.4
 
-## What's new in 0.2.3
+## What's new in 0.2.4
+
+- **Six fixes from a community contributor** (thank you, Kevin Wood, `woodk123`): a hood with no gang no longer borrows another gang's attitudes when its wage demand is worked out; a church group whose leader was marked dead still does its weekly reset; a captive squad that nobody holds is sent back to its base; a business with linked tiles is valued as a whole in net worth; a group's pending crime scenes are cleared at the week end; and editing a lieutenant's queued order keeps its settings and quoted price.
+- **Closer to the original in long games:** several more places where the port's results drifted from the original after many weeks were found and fixed, including how reports are merged, where people choose to walk, and how vehicles pick a stop. Five tested single-player campaigns now match the original week after week through week 56, including a campaign that ends in a win with the correct Hall of Fame entry.
+- **Honest limit:** when a game is played continuously for many weeks without ever reloading, a few starts still drift from the original after about week 7 to 10. Those are being tracked down one by one; see the known-differences guide.
+
+## Also in 0.2.3
 
 - **Longer games match the original more closely.** The weekly turn was compared with the original week after week for the tested single-player campaigns, through week 43, with no field differences at the week checkpoints. Weekly processing now also clears the same flags, tags and pending messages the original clears.
 - **Endings and the Hall of Fame match the original on every tested path.** Every way a game can end was compared on 30 tested cases: natural wins at the weeks where the tested campaigns end, constructed wins and losses for every ending, and free games forced far beyond their usual length. The ending, the page returned to, the final rank, the complete save and the Hall of Fame file all matched, byte for byte for the file.

@@ -845,9 +845,11 @@ pub fn lane_spot(map: &Map, rng: &mut GameRng, p: &mut Pos) {
 /// As the civilians' 0x606840 (`behaviour::destination_threshold`, sides, density) but: `x = rand() % (5w − 10) + 5`,
 /// `y = rand() % (5h − 10) + 5`, both drawn again while `from` is given and both are within 9 tiles of it; tile kind
 /// 1..=11 (slot `+0x20`), slot `+0x88` without 0x4C0, slot `+0xC8` 0, then [`road_door`] on a copy (its moves are
-/// dropped). The result keeps the building tile, sub-tile (0x30, 0x30). Like 0x606840 the original loops until a
-/// tile was found (BUGS.md GB1); here `None` after `max` attempts, and at once (no draws) on a map without the
-/// door table (`locations.dat` not loaded: no building has a door).
+/// dropped). A density-accepted candidate returns immediately. Otherwise, the original keeps the last suitable
+/// candidate and, once its wrapping byte counter is greater than 99, returns that fallback; with no suitable
+/// candidate it keeps searching (BUGS.md GB1). This port uses `max` as a safety cap and returns the last fallback
+/// after that many attempts (or `None` if none was found); it returns at once, without draws, if the door table is
+/// absent (`locations.dat` not loaded: no building has a door).
 ///
 /// Fan large city (run 82 g, docs/fan_large_city_step6.md "P5"): with `from` given on a large city the draws are the
 /// same but inside a window of the original city's size (200 × 160 tiles, [`vehicle_destination_window`]) round
@@ -862,6 +864,8 @@ pub fn random_vehicle_destination(map: &Map, rng: &mut GameRng, from: Option<Pos
     let mut found = None;
     let mut attempts: u8 = 0;
     for _ in 0..max {
+        // Original 0x606AF0 checks its u8 counter before each candidate. Keep the wrapping increment below: if
+        // the first suitable fallback appears after counter wrap, search until the counter again exceeds 99.
         if attempts > 99 && found.is_some() {
             return found;
         }
@@ -877,9 +881,8 @@ pub fn random_vehicle_destination(map: &Map, rng: &mut GameRng, from: Option<Pos
             }
         }
         let mut accept = false;
-        let ok = map.tile(x.into(), y.into()).is_some_and(|t| {
-            (1..12).contains(&(t.kind as i8)) && ((t.bits38 >> 3) & 0xFFFF_07FF) & 0x4C0 == 0 && t.bits38 & 7 == 0
-        }) && road_door(map, rng, &mut Pos { x, y, sx: 0x30, sy: 0x30 });
+        let ok = vehicle_destination_tile_eligible(map, x, y)
+            && road_door(map, rng, &mut Pos { x, y, sx: 0x30, sy: 0x30 });
         if ok {
             let side_ok = cross
                 || from.is_none_or(|f| {
@@ -900,6 +903,15 @@ pub fn random_vehicle_destination(map: &Map, rng: &mut GameRng, from: Option<Pos
         }
     }
     found
+}
+
+/// The original calls the tile's `+0x20`, `+0x88` and `+0xC8` virtuals before checking its road door. Linked kind-3 / 9
+/// tiles forward those virtuals to their anchor (`Map::virtual_tile`); applying the raw part's flags could call the
+/// door finder on a tile the original rejects.
+fn vehicle_destination_tile_eligible(map: &Map, x: i16, y: i16) -> bool {
+    map.virtual_tile(i32::from(x), i32::from(y)).is_some_and(|t| {
+        (1..12).contains(&(t.kind as i8)) && ((t.bits38 >> 3) & 0xFFFF_07FF) & 0x4C0 == 0 && t.bits38 & 7 == 0
+    })
 }
 
 /// The draw ranges of [`random_vehicle_destination`]: (x modulus, y modulus, x offset, y offset). The original's
@@ -1128,6 +1140,80 @@ mod tests {
             assert!(n < 1_000_000);
         }
         n
+    }
+
+    fn vehicle_destination_map() -> Map {
+        Map::from_spec(include_str!("path_maps/town4.txt"))
+    }
+
+    #[test]
+    fn vehicle_destination_returns_density_accepted_candidate_immediately() {
+        let mut map = vehicle_destination_map();
+        for block in &mut map.blocks {
+            block.density = 200;
+        }
+        let mut rng = GameRng::new(3039);
+        let from = Pos { x: 0, y: 0, sx: 48, sy: 48 };
+        assert_eq!(
+            random_vehicle_destination(&map, &mut rng, Some(from), 100),
+            Some(Pos { x: 11, y: 7, sx: 48, sy: 48 }),
+        );
+        assert_eq!(draw_count(3039, &rng), 16, "the accepted candidate must return without another search");
+    }
+
+    #[test]
+    fn vehicle_destination_tile_gate_uses_linked_anchor_flags() {
+        let mut map = Map::from_spec("size 2 1");
+        {
+            let mut part = map.tile_mut(2, 2).unwrap();
+            part.kind = 3;
+            part.bits38 = 0x800;
+            part.anchor = Some((3, 3));
+        }
+        {
+            let mut anchor = map.tile_mut(3, 3).unwrap();
+            anchor.kind = 3;
+            anchor.bits38 = 0x200;
+        }
+
+        let raw = map.tile(2, 2).unwrap();
+        assert!((1..12).contains(&(raw.kind as i8)));
+        assert_eq!(((raw.bits38 >> 3) & 0xFFFF_07FF) & 0x4C0, 0);
+        assert_eq!(raw.bits38 & 7, 0);
+        assert!(!vehicle_destination_tile_eligible(&map, 2, 2));
+    }
+
+    #[test]
+    fn vehicle_destination_exhaustion_returns_fallback_after_byte_counter_wrap() {
+        let mut map = Map::from_spec("size 4 4");
+        map.doors = vec![[-1; 4]; 2];
+        map.doors[1][3] = 0;
+        map.quarters[0] = 1;
+        for y in 0..map.tiles_h() {
+            for x in 0..map.tiles_w() {
+                map.tile_mut(x, y).unwrap().kind = 0;
+            }
+        }
+        {
+            let mut t = map.tile_mut(14, 10).unwrap();
+            t.kind = 1;
+            t.building_type = 1;
+        }
+        {
+            let mut t = map.tile_mut(15, 10).unwrap();
+            t.kind = kind::STREET;
+            t.flags28 = 2;
+            t.street_kind = 0;
+        }
+
+        // Seed 401's first suitable candidate is on attempt 257. The original u8 counter has wrapped by then,
+        // so it continues through attempt 356 (counter 100) and returns that fallback when max is exhausted.
+        let mut rng = GameRng::new(401);
+        assert_eq!(
+            random_vehicle_destination(&map, &mut rng, None, 356),
+            Some(Pos { x: 14, y: 10, sx: 48, sy: 48 }),
+        );
+        assert!(draw_count(401, &rng) > 700, "must continue past the first counter wrap");
     }
 
     /// Every case of `path_maps/cases.txt` against the original's results in `path_maps/golden.txt` (made by

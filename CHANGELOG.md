@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+
+- Six contributed fixes (thanks to Kevin Wood, woodk123): wage demand for a hood with no gang, the weekly reset of a church group whose leader is marked dead, release of an unclaimed captive squad, net-worth value of a business with linked tiles, clearing a group's pending crime scenes at the week end, and keeping settings and quotes when editing a lieutenant's queued order.
+- Closer to the original in long games: report merging, the choice of walking destinations, vehicle stops and the search for them, and linked-tile handling now follow the original; five tested single-player campaigns match week after week through week 56, including one that ends in a win with the right Hall of Fame entry.
+- Known: continuous play for many weeks without reloading still drifts from the original after about week 7 to 10 on a few starts.
+
 ## 0.2.3
 
 - Long games: the weekly turn was compared with the original through week 43 for the tested single-player campaigns, with no differences at the week checkpoints; weekly processing now also clears the flags, tags and pending messages the original clears.

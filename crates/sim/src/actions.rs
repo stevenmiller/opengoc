@@ -235,12 +235,14 @@ pub fn wage_inputs(w: &World, id: ObjId, g: u8) -> Option<WageInputs> {
     let h = o.data.hood_base()?;
     let a = &h.base.base.base;
     let skills = hood_part(&o.data).map(|p| p.skills);
-    let gi = usize::from(g & 3);
+    // The attitude getters return zero for a gang outside the active columns (including 15, no gang).
+    let gi = usize::from(g);
+    let (hostility, fear) = if gi < w.gang_bytes() { (a.hostility[gi], a.fear[gi]) } else { (0, 0) };
     Some(WageInputs {
         class,
         abilities: Abilities { intelligence: h.intelligence, skills },
-        hostility: a.hostility[gi],
-        fear: a.fear[gi],
+        hostility,
+        fear,
     })
 }
 
@@ -1555,6 +1557,43 @@ mod tests {
         assert_eq!(team_name_text(b"James".to_vec()), b"James' team\0");
         assert_eq!(team_name_text(b"Bob".to_vec()), b"Bob's team\0");
         assert_eq!(team_name_text(Vec::new()), b"'s team\0");
+    }
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn wage_demand_before_and_after_hiring() {
+        use crate::gang_slots::GangBytes;
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let template = w.list(GameList::Hoods).iter().chain(w.list(GameList::MixedA))
+            .find(|&&id| w.obj(id).class == Class::Hood).expect("hood template");
+        let mut data = w.obj(*template).data.clone();
+        let hood = hood_part_mut(&mut data).unwrap();
+        hood.skills = [0; 10];
+        hood.base.intelligence = 0;
+        hood.base.flags = 15;
+        hood.base.wage_demanded = 0;
+        let actor = &mut hood.base.base.base.base;
+        actor.hostility = GangBytes::from_le_bytes([12, 28, 44, 60, 76, 92, 108, 124]);
+        actor.fear = GangBytes::from_le_bytes([4, 8, 12, 16, 20, 24, 28, 32]);
+        let gang = w.gangs[2].boss;
+        let id = w.add_object(Class::Hood, data, Some((gang, "any")));
+
+        assert_eq!(demand_now(&w, id), 50);
+        assert_eq!(demand_kept(&w, id, HoodClass::Lieutenant), 100);
+        for (g, expected) in [(0, 52), (1, 55), (2, 58), (3, 61), (4, 50), (15, 50)] {
+            assert_eq!(demand_formula(&wage_inputs(&w, id, g).unwrap()), expected, "gang {g}");
+        }
+        assert_eq!(hire(&mut w, gang, id, Hire::Pool), Ok(id));
+        let h = w.obj(id).data.hood_base().unwrap();
+        assert_eq!((h.flags & 31, h.wage_paid, h.wage_demanded), (2, 58, 58));
+
+        w.gangs.resize(8, w.gangs[0].clone());
+        for (g, expected) in [(4, 64), (7, 73), (15, 50)] {
+            assert_eq!(demand_formula(&wage_inputs(&w, id, g).unwrap()), expected, "Fan gang {g}");
+        }
     }
 
     /// Golden values from `Gang_add_member` 0x6D8D10 run in the emulator on fabricated people with the real vtables

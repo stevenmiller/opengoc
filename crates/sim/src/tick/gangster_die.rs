@@ -436,11 +436,7 @@ pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHe
         // lt_week, the lieutenant's meeting order with flag 0x20 reported by `Lieutenant_week`)
         w.order_serial = w.order_serial.wrapping_add(1);
         let id = o.f_04 as u16;
-        let found = w.game.report.entries.iter_mut().find(|e| {
-            (e.kind == 0 || e.kind == 7)
-                && matches!(&e.data, EntryData::WithList { object, .. }
-                    if object.w_0 == id && object.bitmaps[0].firsts != 0 && object.bitmaps[0].firsts == o.grid_28.w)
-        });
+        let found = find_order_report(&mut w.game.report.entries, id);
         match found {
             Some(e) => {
                 if let EntryData::WithList { object, v4, items, .. } = &mut e.data {
@@ -481,10 +477,11 @@ pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHe
                     let k = w.game.report.entries.len() as u32;
                     w.game_links.push(crate::world::Link { field: "report.object", at: [k, 0, 0], target: crate::world::Ref::To(t) });
                 }
+                let (d, e) = report_person_xy(w, p);
                 w.game.report.entries.push(Entry {
                     kind,
                     v0: gid,
-                    data: EntryData::WithList { object, v4: result, items: list.to_vec(), d: crate::map_size::coord_of(p.body.pos.x).0, e: crate::map_size::coord_of(p.body.pos.y).0 },
+                    data: EntryData::WithList { object, v4: result, items: list.to_vec(), d, e },
                 });
             }
         }
@@ -498,7 +495,23 @@ pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHe
     let _ = stubs;
 }
 
+/// `LastWeekReport_add_order_result` reads the actor's `+4/+6` from the live object. Order finishing can update that
+/// position in `World` after the `Person` snapshot was loaded, so do not use the stale `p.body.pos` there.
+fn report_person_xy(w: &World, p: &Person) -> (u16, u16) {
+    let (x, y) = w.obj(p.id).data.actor().map_or((p.body.pos.x, p.body.pos.y), |a| (a.base.pos.x, a.base.pos.y));
+    (crate::map_size::coord_of(x).0, crate::map_size::coord_of(y).0)
+}
+
 /// The original `0x437DC0` merge removes scan-list nodes whose game id (`+0`) is already in the report record.
+fn find_order_report(entries: &mut [Entry], serial: u16) -> Option<&mut Entry> {
+    // 0x437DC0 first selects by serial alone. A zero or mismatched first-grid width then drops the new copy;
+    // it does not append a second entry for the same order.
+    entries.iter_mut().find(|e| {
+        (e.kind == 0 || e.kind == 7)
+            && matches!(&e.data, EntryData::WithList { object, .. } if object.w_0 == serial)
+    })
+}
+
 fn merge_report_items(recorded: &mut Vec<[u8; 8]>, scan: &mut Vec<[u8; 8]>) {
     let recorded_ids: Vec<[u8; 4]> = recorded.iter().map(|item| item[..4].try_into().unwrap()).collect();
     let mut additions = Vec::new();
@@ -554,12 +567,75 @@ fn grid_or(dst: &mut [u8], src: &[u8]) {
 mod tests {
     use super::*;
 
+    fn test_world() -> Option<World> {
+        let dir = std::env::var_os("GANGSTERS_DIR")
+            .or_else(|| std::env::var_os("OPENGOC_GAME_DIR"))
+            .map(std::path::PathBuf::from)?;
+        let game = formats::GameDir::new(dir);
+        let tables = formats::tables::Tables::load(&game).ok()?;
+        let save = formats::save::parse(&std::fs::read(game.path("Saved Games/Week 11.011")).ok()?).ok()?;
+        Some(World::from_save(save, tables).after_game_load())
+    }
+
+    #[test]
+    fn report_result_uses_live_actor_position_after_order_finish() {
+        let Some(mut w) = test_world() else { return };
+        let id = w.objects.iter().enumerate().find_map(|(i, o)| {
+            matches!(o.data, ObjData::T1C(_) | ObjData::T1F(_)).then_some(ObjId(i as u32))
+        }).expect("saved person");
+        let p = Person::load(&w, id).unwrap();
+        let old = (p.body.pos.x, p.body.pos.y);
+        let live = w.obj_mut(id).data.actor_mut().unwrap();
+        live.base.pos.x = old.0.wrapping_add(1);
+        live.base.pos.y = old.1.wrapping_add(2);
+
+        assert_eq!(report_person_xy(&w, &p), (crate::map_size::coord_of(old.0.wrapping_add(1)).0, crate::map_size::coord_of(old.1.wrapping_add(2)).0));
+    }
+
     #[test]
     fn successor_first_living() {
         assert_eq!(successor(&[]), Succession::None);
         assert_eq!(successor(&[1, 2, 4]), Succession::None);
         assert_eq!(successor(&[2, 0, 0]), Succession::Member(1));
         assert_eq!(successor(&[0]), Succession::Member(0));
+    }
+
+    #[test]
+    fn mp8_duplicate_order_is_claimed_even_when_existing_first_grid_width_is_zero() {
+        use formats::save::names_used::PairBitmap;
+
+        // MP8 index 30: kind 7, actor 8246, order serial 16636, first grid width 0. Actor 8587 later reports
+        // the same order; 0x437DC0 claims this serial then drops the new copy instead of appending it.
+
+        let object = ReportObject {
+            flags: [0; 2],
+            w_0: 16636,
+            w_2: 16636,
+            global_79d59c: 0,
+            w_4: 0,
+            b_c: 0,
+            b_d: 0,
+            v_1c: 0,
+            b_20: 0,
+            b_45: 0,
+            b_44: 0,
+            b_e: 0,
+            bitmaps: [
+                PairBitmap { firsts: 0, lasts: 0, bytes: vec![] },
+                PairBitmap { firsts: 0, lasts: 0, bytes: vec![] },
+            ],
+            rec_10: Rec6::default(),
+            rec_46: Rec6::default(),
+        };
+        let mut entries = vec![Entry {
+            kind: 7,
+            v0: 8246,
+            data: EntryData::WithList { object, v4: 0, items: vec![], d: 0, e: 0 },
+        }];
+
+        let found = find_order_report(&mut entries, 16636)
+            .expect("serial match must claim the existing entry");
+        assert!(matches!(&found.data, EntryData::WithList { object, .. } if object.bitmaps[0].firsts == 0));
     }
 
     #[test]

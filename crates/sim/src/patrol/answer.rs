@@ -217,6 +217,10 @@ pub(crate) fn clear_queue(w: &mut World, id: ObjId) {
 /// on `+0x88`, then (after the order is deleted) on the 0x1C / 0x1F list `+0x140` (`routes_140`).
 fn clear_queues_flee(w: &mut World, id: ObjId) {
     clear_queue(w, id);
+    clear_queue_140(w, id);
+}
+
+pub(crate) fn clear_queue_140(w: &mut World, id: ObjId) {
     let o = w.obj_mut(id);
     match &mut o.data {
         ObjData::T1C(t) => t.routes.clear(),

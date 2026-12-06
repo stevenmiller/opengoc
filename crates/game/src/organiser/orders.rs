@@ -272,12 +272,12 @@ impl Organiser {
         self.ord.person = self.shown_card(s);
         // a new card: the last order's answer ("Order given.") is not this one's (run 34)
         self.ord.msg.clear();
+        self.ord.target = 0;
+        self.ord.picked = None;
+        self.ord.priced = false;
+        self.ord.edit_of = None;
         if let Some(i) = oi::CARD_KINDS.iter().position(|&(k, _)| k == kind) {
             self.ord.kind = i;
-            self.ord.target = 0;
-            self.ord.picked = None;
-            self.ord.priced = false;
-            self.ord.edit_of = None;
         }
     }
 

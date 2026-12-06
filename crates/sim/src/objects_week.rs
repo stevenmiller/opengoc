@@ -579,13 +579,13 @@ fn owner_hostility_drift(w: &mut World, map: &Map, person: ObjId, cx: i16, cy: i
 /// `+0x7C`): dead ones deleted, the others 0x702E70 and moved to the leader's position `+0xCC`; the hostility
 /// loop over the owners within ±50 tiles ([`owner_hostility_drift`], as in type 0x18); the leader moves to `+0xCC`; then new
 /// followers until there are 8 (0x702640 + `Person19_init` 0x702710, draws: [`crate::regroup::fill_members`]).
-/// Returns false when the leader is dead (succession, not implemented) or followers are missing without assets.
+/// The opening reset (0x702E70) clears the leader's life state before the later succession check.
+/// Dead followers are still tested before their own resets.
 fn t23_week(w: &mut World, o: ObjId, map: &Map, _rep: &mut ObjectsWeek) -> bool {
     let members = w.obj(o).child_list("members").to_vec();
     let dead = |w: &World, m: ObjId| w.obj(m).data.actor().is_some_and(|a| a.bits_24b == 2);
-    let leader_dead = w.obj(o).data.actor().is_some_and(|a| a.bits_24b == 2);
     let alive: Vec<ObjId> = members.iter().copied().filter(|&m| !dead(w, m)).collect();
-    if leader_dead || (alive.len() < 8 && w.assets.is_none()) {
+    if alive.len() < 8 && w.assets.is_none() {
         return false;
     }
     // dead followers: 0x6702B0 (out of the members list) and virtual +8: for the 0x19 follower (vtable 0x781E58)
@@ -595,6 +595,8 @@ fn t23_week(w: &mut World, o: ObjId, map: &Map, _rep: &mut ObjectsWeek) -> bool 
     // ctor: 0) and the route's deleting dtor `+0x54`. The `+0x68` object is the person's map marker (game list
     // `+0x2A8`, `tick::arrest_marker`): its vt +4 0x5219D0 only takes him off the marker's people list (no draws);
     // the port does that for every retired person in `Markers::week_before` / `week_after` (run 49 d6).
+    // 0x6F0347..0x6F03A3 empties the group's pending scene list. The police and FBI still own the cases.
+    crate::actions::clear_links(w, o, &["+0x9C"]);
     for &m in &members {
         if dead(w, m) {
             crate::actions::clear_links(w, m, &["+0x70"]);
@@ -647,6 +649,51 @@ fn t23_week(w: &mut World, o: ObjId, map: &Map, _rep: &mut ObjectsWeek) -> bool 
     crate::regroup::fill_members(w, o).is_some()
 }
 
+#[cfg(test)]
+mod scene_queue_tests {
+    use super::*;
+    use crate::tick::crime_commit::announce;
+    use crate::world::Class;
+    use formats::save::objects::{person::CrimeEvent, BitGrid, Pos};
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn weekly_regroup_drops_pending_scenes_but_keeps_the_cases() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables).with_assets(crate::world::GameAssets::default());
+        let leader = w.lists.t23[0];
+        assert_eq!(life(&w, leader), 0);
+        assert_eq!(w.obj(leader).child_list("members").len(), 8);
+        let ObjData::T23(group) = &mut w.obj_mut(leader).data else { unreachable!() };
+        group.grid = BitGrid { w: 1, h: 1, data: vec![0x80].into() };
+        let police = w.lists.t21.unwrap();
+        let scenes = [91, 92].map(|event_id| {
+            let event = CrimeEvent {
+                pos: Pos { x: 2, y: 2, f_4: 32, f_5: 32 }, crime_type: 0x17, event_id,
+                bits_14a: 0, bits_14b: 2, bits_14c: 0, evidence: 8, weeks_left: 3,
+                owner: 0, f_07: 0, room: 15,
+            };
+            let id = w.add_object(Class::CrimeEvent, ObjData::CrimeEvent(Box::new(event)), Some((police, "events")));
+            assert!(announce(&mut w, leader, id));
+            id
+        });
+        let pending = |w: &World| w.obj(leader).links.iter()
+            .filter(|l| l.field == "+0x9C").filter_map(|l| l.target.obj()).collect::<Vec<_>>();
+        assert_eq!(pending(&w), scenes);
+
+        let map = w.place_map_shared();
+        assert!(t23_week(&mut w, leader, &map, &mut ObjectsWeek::default()));
+        assert!(pending(&w).is_empty(), "old scenes would be assigned again on the next group tick");
+        for id in scenes {
+            assert!(w.obj(police).child_list("events").contains(&id));
+            let ObjData::CrimeEvent(e) = &w.obj(id).data else { unreachable!() };
+            assert_eq!((e.bits_14c, e.evidence, e.weeks_left), (1, 8, 3));
+        }
+    }
+}
+
 /// The tram's weekly (vtable `+0x34` of type 0x08 = 0x622790, `Week_end` step 23 on game list `+0x21C`): the vehicle
 /// ahead `+0x148` = 0 (a saved reference) and the passenger list `+0x164` freed (rebuilt by the tick); the way-points
 /// at the front of the queue `+0x114` are dropped while their kind is 4 (0x5F22A0 is an empty destructor); target,
@@ -682,4 +729,47 @@ pub fn tram_reset(v: &mut formats::save::objects::vehicle::Vehicle, top: u8) {
     v.f_128 = u32::MAX;
     v.bits_140 = 0;
     v.f_144 = 0x0C;
+}
+
+#[cfg(test)]
+mod church_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn dead_church_leader_runs_the_group_week() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables).with_assets(crate::world::GameAssets::default());
+        let leader = *w.list(GameList::T23).first().expect("church group");
+        let members = w.obj(leader).child_list("members").to_vec();
+        assert_eq!(members.len(), 8);
+        let home = match &w.obj(leader).data {
+            ObjData::T23(p) => p.pos.clone(),
+            _ => panic!("expected a church leader"),
+        };
+        for &id in members.iter().chain([&leader]) {
+            let actor = w.obj_mut(id).data.actor_mut().unwrap();
+            actor.bits_24b = if id == leader { 2 } else { 0 };
+            actor.base.f_11 = 9;
+            actor.base.pos.x = home.x + 1;
+        }
+
+        let serial = w.order_serial;
+        let rng = w.rng.seed;
+        let map = w.place_map_shared();
+        assert!(t23_week(&mut w, leader, &map, &mut ObjectsWeek::default()));
+        assert_eq!(w.obj(leader).child_list("members"), members);
+        assert!(w.list(GameList::T23).contains(&leader));
+        for &id in members.iter().chain([&leader]) {
+            let c = w.obj(id).data.civilian().unwrap();
+            assert_eq!(c.base.base.bits_24b, 0);
+            assert_eq!(c.base.base.base.f_11, 2);
+            assert_eq!(c.base.base.base.pos, home);
+            assert!(c.base.route.as_ref().unwrap().steps.is_empty());
+        }
+        assert_eq!(w.order_serial, serial.wrapping_add(9));
+        assert_eq!(w.rng.seed, rng);
+    }
 }

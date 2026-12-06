@@ -1,0 +1,45 @@
+{
+  "format": "human-action-cases-v1",
+  "purpose": "One original order-issue call per loaded-world case; pair each output with the same case from the port runner.",
+  "emulator": "tools/oracle/EmuWeekSaveLoop.java",
+  "baseline": "Each case starts from the loop's post-load snapshot. Do not run a second case from a mutated prior case.",
+  "unresolved_runner_work": [
+    "Resolve the loaded save's player gang, selected lieutenant, and first eligible target to original object addresses.",
+    "Prepare and validate the per-row card / area bitmap writes from the binding values.",
+    "After the direct issue call, run the original week-end / processing path and gamesave before reporting parity."
+  ],
+  "direct_spec_protocol": {
+    "runner": "EmuOrg.java",
+    "snapshot": "EmuOrg opens the organiser after load; `case` restores that post-load snapshot before each row.",
+    "regular_order_call": "Set the card state on $org, set the selected lieutenant pointer at $org+0x2e2c, then `func 5b9c00`, `this $org`, `end`; this directly executes the original confirm routine, which constructs the head via 5b8dc0 and calls 48f860.",
+    "accountant_call": "Set card mode 2 and selected accountant at $org+0x2e2c, then directly call 5b9c00 with this=$org; it constructs the head and calls 4c0390.",
+    "lawyer_call": "Set card mode 3 and selected lawyer at $org+0x2e2c, then directly call 5b9c00 with this=$org; it constructs the head and calls 760a70.",
+    "squad_call": "Select the hood and destination lieutenant in the organiser's existing member lists, then directly call 67f9a0 with this=$org.",
+    "sale_call": "Directly call 686740 with this=$org and the selected tile x/y arguments.",
+    "bindings": "Object IDs, tile coordinates, and area bitmap bytes are selected at runtime from the copied save and supplied to the private spec; none are committed."
+  },
+  "common_original_path": {
+    "confirm": "0x5B9C00 (Org_jobcard_confirm)",
+    "card_to_head": "0x5B8DC0 (Order_from_card)",
+    "add_plan": "0x48F860 (Lieutenant_add_plan / OrgMsg_add_plan path)",
+    "accountant_add": "0x4C0390 (Accountant_give_order)",
+    "lawyer_add": "0x760A70 (Lawyer_job_add)",
+    "note": "These are the statically read native call paths. The per-case UI/card memory preparation remains private and must use the binding values for the selected copied save."
+  },
+  "cases": [
+    {"id":"setup-illegal","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x02","target":"first eligible setup location","card_fields":{"group":"illegal-business (2)","business_type":"first table-backed entry","amount":"one UI money step"},"port":"order_issue::issue / plans::world::give_order"},
+    {"id":"hit","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x1A","target":"first eligible rival person","port":"order_issue::issue / plans::world::give_order"},
+    {"id":"bribe","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x0D","target":"first eligible official","card_fields":{"amount":"one UI money step"},"port":"order_issue::issue / plans::world::give_order"},
+    {"id":"raid","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x15","target":"first eligible building","port":"order_issue::issue / plans::world::give_order"},
+    {"id":"protection","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x05","target":"selected lieutenant's saved block grid","card_fields":{"level":"non-default valid level"},"port":"plans::world::give_order / order_run::adjust_protection"},
+    {"id":"squad","direct_call":{"func":"0x67F9A0","this":"$org"},"routine":"OrgMove_hod","target":"selected hood and destination lieutenant (organiser selection indices)","port":"actions::assign"},
+    {"id":"sell","direct_call":{"func":"0x686740","this":"$org","args":["tile_x","tile_y"]},"routine":"building-window sale sender","target":"first eligible business tile","port":"buildings::sell"},
+    {"id":"accountant-audit","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":2},"card_class":"0x18","target":"selected player's lieutenant","port":"order_issue::issue_audit / accountant_orders::give_order"},
+    {"id":"lawyer-bribe","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":3},"card_class":"0x19","target":"first eligible official","port":"order_issue::lawyer_head / lawyer_give"},
+    {"id":"lawyer-police","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":3},"card_class":"0x1A","target":"selected lieutenant's tile grid","port":"order_issue::lawyer_head / lawyer_give"},
+    {"id":"lawyer-straight","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":3},"card_class":"0x1B","target":"none","port":"order_issue::lawyer_head / lawyer_give"},
+    {"id":"lawyer-campaign","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":3},"card_class":"0x1C","target":"none","port":"order_issue::lawyer_head / lawyer_give"},
+    {"id":"lawyer-withdraw","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":3},"card_class":"0x1D","target":"none","port":"order_issue::lawyer_head / lawyer_give"},
+    {"id":"lawyer-crime","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":3},"card_class":"0x1E","target":"none","port":"order_issue::lawyer_head / lawyer_give"}
+  ]
+}

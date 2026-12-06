@@ -361,7 +361,7 @@ fn building_name(w: &World, x: i32, y: i32) -> String {
 
 /// 0x5BB570's first string (the recruit order's person type `+0x20`); its second string (the hood's skill, by
 /// the argument 4 = " (Stealth)") is not used by the job card.
-fn recruit_text(ty: u8) -> &'static str {
+pub(super) fn recruit_text(ty: u8) -> &'static str {
     match ty {
         0x1A => formats::tables::ui_text::exe(0x7A42C8),
         0x1B => formats::tables::ui_text::exe(0x7A42E0),
@@ -1530,7 +1530,7 @@ impl Organiser {
                 if let Some(&kind) = self.rep.cat.and_then(|c| VERB_KINDS[usize::from(c)].get(usize::from(i))) {
                     self.ord_open_kind(s, kind);
                     // 0x5B1D70: the card's selection on the map windows (cardsel.rs)
-                    self.card_open(s, kind);
+                    self.card_open(s, kind, None);
                     // 0x5E5E70 (zones 0x2E7..0x2F1): with right page 5 `Organiser_set_pages(0, 2)`
                     if self.page == Page::Lieutenants && self.pool_on {
                         self.pool_on = false;

@@ -65,6 +65,8 @@ pub mod player_pointer;
 pub mod gang_week;
 pub mod gang_week_update;
 pub mod human_turn;
+#[cfg(test)]
+mod human_action_rows;
 pub mod lt_squad;
 pub mod lt_week_start;
 pub mod goods;

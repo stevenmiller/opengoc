@@ -174,10 +174,29 @@ pub fn rows(s: &Session, lt: ObjId, kind: u8, target: Option<oi::Target>) -> [St
     let mut r: [String; 4] = Default::default();
     r[0] = crate::names::parts(w, lt).map(|(_, n, l)| format!("\"{n}\" {l}")).unwrap_or_default();
     r[1] = super::reports::class_name(super::reports::card_class(kind)).to_string();
-    if oi::target_class(kind) != TargetClass::None && target.is_some() {
+    if target.is_some() {
         r[2] = target_text(s, target);
     }
     r
+}
+
+fn viewed_order_rows(s: &Session, who: ObjId, p: &oi::PlanLine) -> [String; 4] {
+    let mut text = rows(s, who, p.kind, plan_target(&s.world, p));
+    if text[2].is_empty() && p.area_cells > 0 {
+        text[2] = format!("{} cells", p.area_cells);
+    }
+    match p.kind {
+        5 => text[3] = super::cardsel::level_row(p.money).unwrap_or_default().into(),
+        8 if p.money != 0 => text[3] = format!("${}", p.money),
+        15 => {
+            let (label, prompt) = super::cardsel::recruit_labels(p.recruit_type);
+            text[1] = label.into();
+            text[3] = prompt.into();
+        }
+        _ if p.money > 0 => text[3] = format!("{} ${}", if p.kind == 17 { "With" } else { "Cost" }, p.money),
+        _ => {}
+    }
+    text
 }
 
 impl Organiser {
@@ -500,26 +519,28 @@ impl Organiser {
     pub(super) fn view_edit(&mut self, s: &mut Session) {
         let (Some(lt), Some(_)) = (self.lt, self.ord.view) else { return };
         let Some(p) = oi::plan_lines(&s.world, lt).into_iter().nth(self.card_index) else { return };
-        let Some(k) = oi::CARD_KINDS.iter().position(|&(k, _)| k == p.kind) else {
+        if !super::reports::VERB_KINDS.iter().any(|verbs| verbs.contains(&p.kind)) {
             self.ord.msg = "This order cannot be edited here.".into();
             return;
-        };
+        }
         self.ord.view = None;
-        self.ord.kind = k;
+        if let Some(k) = oi::CARD_KINDS.iter().position(|&(kind, _)| kind == p.kind) {
+            self.ord.kind = k;
+        }
         self.ord.men = p.men.max(1);
         // the card's option bytes as they are on the viewed card (0x5B5340 leaves `+0x2DB5..+0x2DB8`)
         self.ord.flags = (p.flags & !(flag::PRIORITY | flag::WAIT | flag::REPEAT | flag::PUBLIC)) | self.ord.view_flags;
-        self.ord.money = if p.money > 0 { p.money } else { oi::MONEY_STEP };
+        self.ord.money = p.money;
+        self.ord.priced = matches!(p.kind, 6 | 17) && p.money != 0;
         self.ord.picked = plan_target(&s.world, &p);
         self.ord.edit_of = Some(p.id);
         let g = super::player_gang(s);
         // the plan's area before the removal (card_restore)
         let area = super::cardsel::plan_area(&s.world, lt, self.card_index);
         s.with_serial(|w, n| oi::cancel(w, g, lt, p.id, n));
-        self.price_target(s);
         self.ord.msg.clear();
         // 0x5B5340: the new-order card of the plan's class with its target as the selection (cardsel.rs)
-        self.card_open(s, p.kind);
+        self.card_open(s, p.kind, Some(&p));
         self.card_restore(s, &p, area.as_ref());
     }
 
@@ -570,13 +591,7 @@ impl Organiser {
         org_rec::draw_spr(f, oa, r.manpower, men - 1, ox, oy);
         btn(self, f, r.next, if i + 1 >= plans.len() { 2 } else { 0 }, Some(OrdBtn::View(1)));
         btn(self, f, r.prev, if i == 0 { 2 } else { 0 }, Some(OrdBtn::View(-1)));
-        let mut rws = rows(s, self.ord.person.unwrap_or(lt), p.kind, plan_target(&s.world, p));
-        if rws[2].is_empty() && p.area_cells > 0 {
-            rws[2] = format!("{} cells", p.area_cells);
-        }
-        if p.money > 0 {
-            rws[3] = format!("{} ${}", if p.kind == 17 { "With" } else { "Cost" }, p.money);
-        }
+        let rws = viewed_order_rows(s, self.ord.person.unwrap_or(lt), p);
         let prev_ink = art.ink.get();
         for (rec, t) in r.rows.iter().zip(rws) {
             art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
@@ -722,6 +737,144 @@ mod tests {
             assert_eq!(option_rec(k as u8), OptRec::Off, "{k:?}");
             assert_eq!(allowed_flags(k as u8) & (flag::PUBLIC | flag::REPEAT), 0);
         }
+    }
+
+    fn scene2_orders() -> (Session, Organiser, ObjId) {
+        let game = formats::test_game_dir().expect("select an installed game");
+        crate::names::init(&game);
+        let s = Session::new_game(&game, "Scene2.dat").expect("load Scene2");
+        let lt = s.world.obj(super::super::player_gang(&s)).child_list("t1f_a")[0];
+        let mut o = Organiser::new();
+        o.lt = Some(lt);
+        (s, o, lt)
+    }
+
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn edit_book_orders_uses_the_lieutenants_verbs() {
+        let (mut s, mut o, lt) = scene2_orders();
+        let mut refused = Vec::new();
+        for kind in [5, 8, 0x17, 0x1F] {
+            let card = sim::plans::world::OrderCard::new(kind);
+            let (index, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+            o.view_open(&s, lt, index);
+            o.ord_click(&mut s, OrdBtn::Edit);
+            if o.ord.view.is_some() {
+                refused.push(kind);
+            } else {
+                assert_eq!(o.ord.order, Some(kind));
+                assert!(oi::plan_lines(&s.world, lt).is_empty(), "the old plan is removed on Edit");
+            }
+        }
+        assert!(refused.is_empty(), "Edit refused order kinds {refused:?}");
+    }
+
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn edit_book_orders_retains_the_recruit_type_and_search_area() {
+        let (mut s, mut o, lt) = scene2_orders();
+        let targets = o.targets_for(&s);
+        for (ty, list) in [(0x1A, 0x10), (0x1B, 0x11), (0x1D, 0xF)] {
+            let mut card = sim::plans::world::OrderCard::new(15);
+            card.f_24 = ty;
+            let mut area = sim::plans::grid(sim::plans::TILES.0, sim::plans::TILES.1);
+            let (x, y) = super::super::targets::cells(&targets.grids[list])[0];
+            sim::plans::gset(&mut area, x, y);
+            super::super::law_card::grow_buildings(&s.world, &mut area);
+            sim::plans::world::keep_anchor_tiles(&s.world, &mut area);
+            card.area = Some(area);
+            let (index, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+            o.view_open(&s, lt, index);
+            o.ord_click(&mut s, OrdBtn::Edit);
+            let sel = o.ord.sel.as_ref().expect("editable Recruit card");
+            assert_eq!((sel.recruit, sel.list), (ty, Some(list)));
+            assert_eq!(sel.layer1, targets.grids[list]);
+            assert!(sel.confirm, "recruit {ty:#x} at ({x}, {y})");
+            o.ord_click(&mut s, OrdBtn::Give);
+            let sim::world::ObjData::T1F(l) = &s.world.obj(lt).data else { unreachable!() };
+            let head = &l.plans_a[index].head;
+            assert_eq!(head.f_24, ty);
+            assert_eq!(Some(&head.grid_28), card.area.as_ref());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn edit_book_orders_retains_the_protection_level() {
+        let (mut s, mut o, lt) = scene2_orders();
+        let targets = o.targets_for(&s);
+        let (x, y) = super::super::targets::cells(&targets.grids[0x16])[0];
+        let mut card = sim::plans::world::OrderCard::new(5);
+        card.money = 3;
+        let mut area = sim::plans::grid(sim::plans::BLOCKS.0, sim::plans::BLOCKS.1);
+        sim::plans::gset(&mut area, x / 5, y / 5);
+        card.area = Some(area);
+        let (index, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+        o.view_open(&s, lt, index);
+        o.ord_click(&mut s, OrdBtn::Edit);
+        let sel = o.ord.sel.as_mut().expect("editable Adjust protection card");
+        assert_eq!(sel.level, 3);
+        sel.level_step(-1);
+        o.ord_click(&mut s, OrdBtn::Give);
+        let line = &oi::plan_lines(&s.world, lt)[index];
+        assert_eq!((line.kind, line.money, line.area_cells), (5, 2, 1));
+    }
+
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn edit_book_orders_view_shows_the_saved_settings() {
+        let (mut s, mut o, lt) = scene2_orders();
+        let mut card = sim::plans::world::OrderCard::new(8);
+        let recipient = o.targets_for(&s).lists[0xC][0];
+        card.target = Some(recipient);
+        card.money = 1234;
+        let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+        let donation = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i]);
+
+        let mut card = sim::plans::world::OrderCard::new(15);
+        card.f_24 = 0x1B;
+        let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+        let recruit = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i]);
+
+        let mut card = sim::plans::world::OrderCard::new(5);
+        card.money = 0;
+        let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+        let protection = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i]);
+        assert_eq!(
+            (donation[2].as_str(), donation[3].as_str(), recruit[1].as_str(), protection[3].as_str()),
+            (target_text(&s, Some(Target::Person(recipient))).as_str(), "$1234", formats::tables::ui_text::exe(0x7A42E0), super::super::cardsel::level_text(0)),
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn edit_book_orders_keeps_quotes_until_a_new_target_is_picked() {
+        let (mut s, mut o, lt) = scene2_orders();
+        let targets = o.targets_for(&s);
+        let mut amounts = Vec::new();
+        for (kind, list, quote) in [(6, 4, 1234), (17, 0xD, 1234), (8, 0xC, 0)] {
+            let mut card = sim::plans::world::OrderCard::new(kind);
+            let (x, y) = super::super::targets::cells(&targets.grids[list])[0];
+            card.money = quote;
+            if kind == 6 {
+                card.pos = sim::behaviour::Pos { x: x as i16, y: y as i16, sx: 48, sy: 48 };
+            } else {
+                card.target = Some(targets.lists[list][0]);
+            }
+            let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+            o.view_open(&s, lt, i);
+            o.ord_click(&mut s, OrdBtn::Edit);
+            if let Some(sel) = &mut o.ord.sel {
+                amounts.push((kind, sel.price));
+                if let Some(target) = card.target {
+                    sel.set_person(&mut s, Some(target));
+                } else {
+                    sel.changed(&mut s);
+                }
+                assert_ne!(sel.price, quote, "a new pick obtains the current quote for order {kind}");
+            }
+        }
+        assert_eq!(amounts, [(6, 1234), (17, 1234), (8, 0)]);
     }
 
     fn exe() -> Option<Vec<u8>> {

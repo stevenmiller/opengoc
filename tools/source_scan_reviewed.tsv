@@ -532,3 +532,5 @@ crates/game/src/robustness_tests.rs	654171647baa	load-robustness test reads the 
 crates/game/src/robustness_tests.rs	529e33460b80	load-robustness test reads the install's state files; "Multiplayer Scenarios" is a folder name, not game text
 crates/sim/src/tick/hood_goals.rs	569a79fa684e	test reads a fixture from the Saved Games install folder; path component only, not game text
 tools/screen_walk.py	d4050415b3e6	screen resolution label used as a frame name; not game text
+crates/sim/src/human_action_rows.rs	26752f2002d6	an ordinary English word used as a test-case id (protection); not game text
+tools/human_action_cases.py	54857fa8797f	an ordinary English word used as a binding key (manpower); not game text
