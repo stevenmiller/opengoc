@@ -1570,6 +1570,16 @@ mod tests {
         assert_eq!(got, vec![9, 8, 7, 5, 3, 2, 1]);
     }
 
+    /// Emulated 0x4A1FB0 / 0x4A3BF0, comparator 0x493AE0, six plans tied on all fields.
+    #[test]
+    fn rand_sort_tied_plan_criteria_match_original() {
+        let mut list = vec![0usize, 1, 2, 3, 4, 5];
+        let mut rng = GameRng::new(0x12345678);
+        rand_sort(&mut list, &mut rng, &mut |_, _| 0);
+        assert_eq!(list, vec![5, 4, 3, 2, 1, 0]);
+        assert_eq!(rng.seed, 0xB3E97B5B);
+    }
+
     #[test]
     fn travel_and_grid_centre() {
         let a = Pos { x: 10, y: 10, sx: 0x30, sy: 0x30 };

@@ -203,6 +203,10 @@ impl World {
                 }
                 self.tile_people.dirty.mark(o);
                 all.push(o);
+                let detached_vehicles = dtor_vehicle_children(&mut self.objects[o.index()]);
+                for vehicle in detached_vehicles {
+                    crate::vehicle_retire::retire_vehicle(self, vehicle, false);
+                }
                 stack.extend(self.objects[o.index()].children.iter().flat_map(|c| c.ids.iter().copied()));
                 // a truck / car / tram leaves the map first (vtable slot +8, 0x618CD0); not again for one already
                 // retired into game list +0x24 (`crate::vehicle_retire`, deleted by World_cleanup_week). Run 50 b
@@ -299,6 +303,15 @@ impl World {
     }
 }
 
+/// `Detective_dtor` 0x74D360 / `FbiLeader_dtor` 0x589810 call the owned car's virtual `+8` and clear its pointer;
+/// they do not delete the car. These references are represented as `vehicle` child lists in the World.
+fn dtor_vehicle_children(owner: &mut Object) -> Vec<ObjId> {
+    if !matches!(owner.class, Class::T12 | Class::T14) {
+        return Vec::new();
+    }
+    owner.children.iter_mut().find(|c| c.field == "vehicle").map_or_else(Vec::new, |c| std::mem::take(&mut c.ids))
+}
+
 /// The back-link cleared by `CrimeEvent_dtor` 0x723040 (`owner` is +0x20: 0 police, nonzero FBI).
 fn clear_crime_event_investigator(owner: u32, investigator: &mut Object) {
     let field = if owner == 0 { "+0xC0" } else { "+0xBC" };
@@ -312,6 +325,26 @@ mod crime_event_dtor_tests {
 
     fn object() -> Object {
         Object { class: Class::Plain, game_id: None, owner: None, data: ObjData::Plain(Box::new(Entity { f_0e: 0, f_10: 0, f_0f: 0, f_0c: 0, f_11: 0, kind: 1, pos: Pos { x: 0, y: 0, f_4: 0, f_5: 0 } })), children: vec![], links: vec![] }
+    }
+
+    #[test]
+    fn detective_destructors_retire_owned_cars_instead_of_deleting_them() {
+        let mut detective = object();
+        detective.class = Class::T12;
+        detective.children = vec![ChildList { field: "vehicle", ids: vec![ObjId(9)] }, ChildList { field: "events", ids: vec![ObjId(10)] }];
+        assert_eq!(dtor_vehicle_children(&mut detective), [ObjId(9)]);
+        assert!(detective.child_list("vehicle").is_empty());
+        assert_eq!(detective.child_list("events"), [ObjId(10)]);
+
+        let mut leader = object();
+        leader.class = Class::T14;
+        leader.children = vec![ChildList { field: "vehicle", ids: vec![ObjId(11)] }];
+        assert_eq!(dtor_vehicle_children(&mut leader), [ObjId(11)]);
+
+        let mut other = object();
+        other.children = vec![ChildList { field: "vehicle", ids: vec![ObjId(12)] }];
+        assert!(dtor_vehicle_children(&mut other).is_empty());
+        assert_eq!(other.child_list("vehicle"), [ObjId(12)]);
     }
 
     #[test]

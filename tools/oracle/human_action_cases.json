@@ -11,9 +11,9 @@
   "direct_spec_protocol": {
     "runner": "EmuOrg.java",
     "snapshot": "EmuOrg opens the organiser after load; `case` restores that post-load snapshot before each row.",
-    "regular_order_call": "Set the card state on $org, set the selected lieutenant pointer at $org+0x2e2c, then `func 5b9c00`, `this $org`, `end`; this directly executes the original confirm routine, which constructs the head via 5b8dc0 and calls 48f860.",
-    "accountant_call": "Set card mode 2 and selected accountant at $org+0x2e2c, then directly call 5b9c00 with this=$org; it constructs the head and calls 4c0390.",
-    "lawyer_call": "Set card mode 3 and selected lawyer at $org+0x2e2c, then directly call 5b9c00 with this=$org; it constructs the head and calls 760a70.",
+    "regular_order_call": "Set card state on $org and the selected lieutenant pointer at $org+0x2e2c; call 5b8dc0 with this=$org to build the active card at +0x3ad4, then call 5b9c00 with this=$org to confirm and dispatch through 48f860.",
+    "accountant_call": "Set card mode 2 and selected accountant at $org+0x2e2c; call 5b8dc0 to build the active card, then call 5b9c00 with this=$org to dispatch through 4c0390.",
+    "lawyer_call": "Set card mode 3 and selected lawyer at $org+0x2e2c; call 5b8dc0 to build the active card, then call 5b9c00 with this=$org to dispatch through 760a70.",
     "squad_call": "Select the hood and destination lieutenant in the organiser's existing member lists, then directly call 67f9a0 with this=$org.",
     "sale_call": "Directly call 686740 with this=$org and the selected tile x/y arguments.",
     "bindings": "Object IDs, tile coordinates, and area bitmap bytes are selected at runtime from the copied save and supplied to the private spec; none are committed."
@@ -28,9 +28,9 @@
   },
   "cases": [
     {"id":"setup-illegal","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x02","target":"first eligible setup location","card_fields":{"group":"illegal-business (2)","business_type":"first table-backed entry","amount":"one UI money step"},"port":"order_issue::issue / plans::world::give_order"},
-    {"id":"hit","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x1A","target":"first eligible rival person","port":"order_issue::issue / plans::world::give_order"},
+    {"id":"hit","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x16","target":"first eligible rival person","port":"order_issue::issue / plans::world::give_order"},
     {"id":"bribe","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x0D","target":"first eligible official","card_fields":{"amount":"one UI money step"},"port":"order_issue::issue / plans::world::give_order"},
-    {"id":"raid","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x15","target":"first eligible building","port":"order_issue::issue / plans::world::give_order"},
+    {"id":"raid","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x10","target":"first eligible building","port":"order_issue::issue / plans::world::give_order"},
     {"id":"protection","direct_call":{"func":"0x5B9C00","this":"$org","card_mode":1},"card_class":"0x05","target":"selected lieutenant's saved block grid","card_fields":{"level":"non-default valid level"},"port":"plans::world::give_order / order_run::adjust_protection"},
     {"id":"squad","direct_call":{"func":"0x67F9A0","this":"$org"},"routine":"OrgMove_hod","target":"selected hood and destination lieutenant (organiser selection indices)","port":"actions::assign"},
     {"id":"sell","direct_call":{"func":"0x686740","this":"$org","args":["tile_x","tile_y"]},"routine":"building-window sale sender","target":"first eligible business tile","port":"buildings::sell"},

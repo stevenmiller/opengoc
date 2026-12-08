@@ -120,6 +120,16 @@ fn fix_gw10() -> bool {
     FIX_GW10.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The original's gang +0x1BC replacement copy is added back to the same gang before its virtual +0x50. Keep the
+/// gang pointer even when a stale/dead source entry has already lost its saved +0x74 link.
+fn gangster_to_pool_hood(w: &mut World, g: ObjId, c: ObjId) -> Option<ObjId> {
+    let h = crate::actions::convert_to_hood(w, c)?;
+    drop_links(w, h, &["+0xBC", "+0xC0"]);
+    crate::patrol::officer::set_link(w, h, "+0x74", Some(g));
+    attach(w, h, g, "hoods_a");
+    Some(h)
+}
+
 /// The hood-list weeklies of `Gang_week_update` 0x6CFB30 for gang `i` (with the business takings).
 pub fn gang_lists_week(w: &mut World, i: usize, fix_stale_skim: bool, fix_gw6: bool, out: &mut Booked) {
     let g = w.gangs[i].boss;
@@ -187,9 +197,7 @@ pub fn gang_lists_week(w: &mut World, i: usize, fix_stale_skim: bool, fix_gw6: b
             if fix_gw10() {
                 gangster_hoods_to_pool(w, g, c);
             }
-            if let Some(h) = convert_to_hood(w, c) {
-                drop_links(w, h, &["+0xBC", "+0xC0"]);
-                attach(w, h, g, "hoods_a");
+            if let Some(h) = gangster_to_pool_hood(w, g, c) {
                 out.lt.gangsters_to_hood += 1;
                 member_week(w, h, out);
             }
@@ -586,6 +594,48 @@ mod gw6_tests {
 #[cfg(test)]
 mod dying_lieutenant_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the game install and a fixture save (WF_FILE is accepted)"]
+    fn gangster_replacement_in_pool_keeps_its_gang_pointer() {
+        use formats::GameDir;
+        use std::path::PathBuf;
+
+        let game = std::env::var_os("GANGSTERS_DIR").map_or_else(
+            || GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(PathBuf::new())),
+            |p| GameDir::new(PathBuf::from(p)),
+        );
+        let save = if let Some(path) = std::env::var_os("WF_FILE") {
+            let bytes = std::fs::read(path).expect("fixture save");
+            let chunks = formats::chunks::parse(&bytes).expect("fixture container");
+            let packed = formats::save::write::write_packed(&chunks).expect("packed fixture");
+            formats::save::parse(&packed).expect("save")
+        } else {
+            let bytes = std::fs::read(game.path("Saved Games/Week 10.012")).expect("fixture save");
+            formats::save::parse(&bytes).expect("save")
+        };
+        let tables = formats::tables::Tables::load(&game).expect("tables");
+        let mut w = World::from_save(save, tables).after_game_load();
+        let (g, c) = w
+            .gangs
+            .iter()
+            .map(|g| g.boss)
+            .find_map(|g| {
+                w.obj(g)
+                    .child_list("t1c")
+                    .iter()
+                    .copied()
+                    .find(|&c| matches!(w.obj(c).data, ObjData::T1C(_)))
+                    .map(|c| (g, c))
+            })
+            .expect("fixture has a gang gangster");
+        crate::patrol::officer::set_link(&mut w, c, "+0x74", None);
+
+        let h = gangster_to_pool_hood(&mut w, g, c).expect("hood copy");
+
+        assert_eq!(w.obj(h).owner, Some((g, "hoods_a")));
+        assert_eq!(w.obj(h).link("+0x74").and_then(Ref::obj), Some(g));
+    }
 
     #[test]
     fn dying_lieutenant_clears_current_takings_before_retirement() {

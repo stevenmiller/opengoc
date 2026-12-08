@@ -33,6 +33,15 @@ def render(binding):
 
     if "selected_id" in binding:
         lines += [f"let selected @{hx(binding['selected_id'])}", f"w $org+2e2c $selected 4"]
+    verify_issue = binding.get("verify_issue", False)
+    card_call = call["func"].lower() == "0x5b9c00"
+    if verify_issue and (not card_call or call.get("card_mode") != 1 or "selected_id" not in binding):
+        raise ValueError("verify_issue currently requires a mode-1 card and selected_id")
+    if card_call:
+        lines.append("readpre #79d59c 4")
+        if verify_issue:
+            sid = hx(binding["selected_id"])
+            lines += [f"countlistpre @{sid}+200 4", "readpre #79be28 4"]
     if "card_mode" in call:
         lines.append(f"w $org+3170 {call['card_mode']:x} 4")
     if "card_class" in row:
@@ -45,7 +54,8 @@ def render(binding):
     if "amount" in binding:
         lines.append(f"w $org+3144 {hx(binding['amount'])} 4")
     if "manpower" in binding:
-        lines.append(f"w $org+2e30 {hx(binding['manpower'])} 4")
+        # Org_jobcard_head reads the UI slider at +0x2DBA and stores value + 1 in RouteHead +0x0D.
+        lines.append(f"w $org+2dba {hx(int(binding['manpower']) - 1)} 1")
     for offset, item in binding.get("writes", {}).items():
         lines.append(f"w $org+{hx(offset)} {hx(item['value'])} {int(item['size'])}")
     if "area_hex" in binding:
@@ -54,6 +64,10 @@ def render(binding):
             raise ValueError("area_hex must contain whole bytes")
         lines.append(f"fill $org+2dd8* {data}")
 
+    if call["func"].lower() == "0x5b9c00":
+        # Org_jobcard_confirm copies the active card at +0x3AD4; the stubbed-open pilot must first
+        # build it through the same statically decoded Org_jobcard_head routine.
+        lines.append("pre 5b8dc0 $org")
     lines.append(f"func {hx(call['func'])}")
     lines.append(f"this {call['this']}")
     for arg in call.get("args", []):
@@ -63,6 +77,11 @@ def render(binding):
             lines.append(f"arg {int(binding['tile'][1]):x}")
         else:
             lines.append(f"arg {arg}")
+    if card_call:
+        lines.append("read #79d59c 4")
+        if verify_issue:
+            sid = hx(binding["selected_id"])
+            lines += [f"countlist @{sid}+200 4", "read #79be28 4"]
     lines += ["end", f"gamesave {out}"]
     return "\n".join(lines) + "\n"
 

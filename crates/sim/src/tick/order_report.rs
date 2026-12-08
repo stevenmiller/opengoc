@@ -547,6 +547,15 @@ fn buy_result(w: &mut World, _stubs: &mut Stubs, p: &Person, o: &mut RouteHead) 
     1
 }
 
+/// 0x4C7DE0 keeps its default report result when `Order_build_finish` fails; only a nonzero finish result becomes 1.
+fn build_order_report_result(build: u32, dflt: u32) -> u32 {
+    if build == 0 {
+        dflt
+    } else {
+        1
+    }
+}
+
 /// `Order_build_finish` 0x4CD2E0 (order 9 phase 8; helper run13 "build"): a dying person (`+0x24` & 0x38000000)
 /// → 1. `Building_construct` 0x556110 (`crate::building_construct`) at route `+0x14` with kind `+0x48`, type
 /// `+0x49`; then always `Report_business_built` 0x439260 (kind-14 entry); construction failed → 0.
@@ -829,7 +838,7 @@ fn current_order(w: &mut World, stubs: &mut Stubs, p: &Person, o: &mut RouteHead
             report_collect(w, stubs, o, p);
             return;
         }
-        9 if sub == 8 && cash_ok() => build_result(w, stubs, p, o),
+        9 if sub == 8 && cash_ok() => build_order_report_result(build_result(w, stubs, p, o), dflt),
         0xE | 0x17 => 1,
         0xF => {
             let t = w.obj(p.id).links.iter().find(|l| l.field == "route.+0x1C").and_then(|l| l.target.obj());
@@ -1051,7 +1060,7 @@ fn plan_report(w: &mut World, stubs: &mut Stubs, lp: &Person, plan: &Plan, targe
 
 #[cfg(test)]
 mod tests {
-    use super::{buy_kind13_report_xy, report_business};
+    use super::{build_order_report_result, buy_kind13_report_xy, report_business};
     use formats::save::city::TileBody;
     use formats::save::objects::Pos;
     use formats::GameDir;
@@ -1064,6 +1073,13 @@ mod tests {
         let tables = formats::tables::Tables::load(&game).ok()?;
         let save = formats::save::parse(&std::fs::read(game.path("Saved Games/Week 11.011")).ok()?).ok()?;
         Some(crate::world::World::from_save(save, tables).after_game_load())
+    }
+
+    #[test]
+    fn failed_build_keeps_default_current_order_result() {
+        assert_eq!(build_order_report_result(0, 2), 2);
+        assert_eq!(build_order_report_result(0, 4), 4);
+        assert_eq!(build_order_report_result(1, 2), 1);
     }
 
     #[test]

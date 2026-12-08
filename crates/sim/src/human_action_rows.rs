@@ -81,6 +81,149 @@ fn escape_json(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+fn bytes_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[usize::from(b >> 4)] as char);
+        out.push(HEX[usize::from(b & 0x0f)] as char);
+    }
+    out
+}
+
+fn tile_bitmap_bytes(width: usize, height: usize, x: usize, y: usize) -> Vec<u8> {
+    assert!(x < width && y < height, "selected tile outside native grid");
+    assert_eq!((width * height) % 8, 0, "native grid must be byte-aligned");
+    let mut bytes = vec![0; width * height / 8];
+    let bit = y * width + x;
+    bytes[bit >> 3] |= 0x80 >> (bit & 7);
+    bytes
+}
+
+fn selected_tile_bitmap(w: &World, x: u16, y: u16) -> String {
+    let blocks_w = w.game.city.blocks_w as usize;
+    let blocks_h = w.game.city.blocks.len().div_ceil(blocks_w);
+    bytes_hex(&tile_bitmap_bytes(
+        blocks_w * 5,
+        blocks_h * 5,
+        usize::from(x),
+        usize::from(y),
+    ))
+}
+
+fn write_private_binding(w: &World, action: &str) {
+    let Some(path) = std::env::var_os("HUMAN_BINDING_OUT") else {
+        return;
+    };
+    let g = actions::gang_of_player(w, usize::from(w.values.g_505));
+    let lt = selected_lt(w, g, action);
+    let selected = match action {
+        "accountant-audit" => *w
+            .obj(g)
+            .child_list("t1a")
+            .first()
+            .expect("case needs an accountant"),
+        "lawyer-bribe" | "lawyer-police" | "lawyer-straight" | "lawyer-campaign"
+        | "lawyer-withdraw" | "lawyer-crime" => *w
+            .obj(g)
+            .child_list("t1b")
+            .first()
+            .expect("case needs a lawyer"),
+        _ => lt,
+    };
+    let mut fields = vec![
+        format!("\"action\":\"{}\"", action),
+        format!(
+            "\"selected_id\":\"{:x}\"",
+            w.obj(selected).game_id.expect("selected game id")
+        ),
+        format!("\"manpower\":1"),
+        format!(
+            "\"output\":\"{}\"",
+            escape_json(&std::env::var("HUMAN_ORIG_OUT").expect("HUMAN_ORIG_OUT"))
+        ),
+    ];
+    let mut writes = Vec::new();
+    match action {
+        "setup-illegal" => {
+            let Target::Building { x, y, .. } = target(w, g, 9, TargetClass::Building) else {
+                unreachable!()
+            };
+            fields.push(format!("\"tile\":[{x},{y}]"));
+            fields.push(format!(
+                "\"area_hex\":\"{}\"",
+                selected_tile_bitmap(w, x, y)
+            ));
+            fields.push("\"amount\":500".to_owned());
+            fields.push("\"verify_issue\":true".to_owned());
+            writes.extend([
+                "\"3154\":{\"value\":2,\"size\":1}".to_owned(),
+                "\"3150\":{\"value\":0,\"size\":1}".to_owned(),
+                "\"3158\":{\"value\":0,\"size\":4}".to_owned(),
+                "\"315c\":{\"value\":0,\"size\":4}".to_owned(),
+            ]);
+        }
+        "hit" => {
+            let Target::Person(id) = target(w, g, 26, TargetClass::Person) else {
+                unreachable!()
+            };
+            fields.push(format!(
+                "\"target_id\":\"{:x}\"",
+                w.obj(id).game_id.expect("target game id")
+            ));
+            fields.push("\"verify_issue\":true".to_owned());
+        }
+        "bribe" | "lawyer-bribe" => {
+            let Target::Person(id) = target(w, g, 17, TargetClass::Person) else {
+                unreachable!()
+            };
+            fields.push(format!(
+                "\"target_id\":\"{:x}\"",
+                w.obj(id).game_id.expect("target game id")
+            ));
+            fields.push("\"amount\":500".to_owned());
+            if action == "bribe" {
+                fields.push("\"verify_issue\":true".to_owned());
+            }
+        }
+        "raid" => {
+            let Target::Building { x, y, .. } = target(w, g, 21, TargetClass::Building) else {
+                unreachable!()
+            };
+            fields.push(format!("\"tile\":[{x},{y}]"));
+            fields.push(format!(
+                "\"area_hex\":\"{}\"",
+                selected_tile_bitmap(w, x, y)
+            ));
+            fields.push("\"verify_issue\":true".to_owned());
+        }
+        "protection" | "lawyer-police" => {
+            let ObjData::T1F(p) = &w.obj(lt).data else {
+                unreachable!()
+            };
+            fields.push(format!("\"area_hex\":\"{}\"", bytes_hex(&p.grid.data)));
+            if action == "protection" {
+                fields.push("\"verify_issue\":true".to_owned());
+                writes.push("\"313c\":{\"value\":3,\"size\":4}".to_owned());
+            }
+        }
+        "accountant-audit" => {
+            fields.push(format!(
+                "\"target_id\":\"{:x}\"",
+                w.obj(lt).game_id.expect("audit target id")
+            ));
+        }
+        "lawyer-campaign" => fields.push("\"amount\":500".to_owned()),
+        "lawyer-straight" | "lawyer-withdraw" | "lawyer-crime" => {}
+        _ => panic!("unknown card binding {action}"),
+    }
+    if !writes.is_empty() {
+        fields.push(format!("\"writes\":{{{}}}", writes.join(",")));
+    }
+    let json = format!("{{{}}}", fields.join(","));
+    std::fs::write(path, json).expect("write private direct-call binding");
+}
+
 fn target(w: &World, g: ObjId, kind: u8, class: TargetClass) -> Target {
     let t = oi::candidates(w, g, kind, 1)
         .into_iter()
@@ -272,6 +415,13 @@ fn lawyer_rows_map_to_the_six_native_job_types() {
 }
 
 #[test]
+fn native_single_tile_bitmap_uses_msb_first_row_major_bits() {
+    assert_eq!(tile_bitmap_bytes(8, 1, 0, 0), [0x80]);
+    assert_eq!(tile_bitmap_bytes(8, 1, 3, 0), [0x10]);
+    assert_eq!(tile_bitmap_bytes(8, 1, 7, 0), [0x01]);
+}
+
+#[test]
 fn hit_case_selects_the_first_lieutenant_with_weapon_stock() {
     let lieutenants = [ObjId(1), ObjId(2), ObjId(3)];
     assert_eq!(
@@ -311,30 +461,13 @@ fn run_one_action_and_the_following_week() {
     )
     .unwrap();
     w.rng = GameRng::new(seed);
-    if action == "hit" {
-        if let Some(path) = std::env::var_os("HUMAN_BINDING_OUT") {
-            let g = actions::gang_of_player(&w, usize::from(w.values.g_505));
-            let lt = selected_lt(&w, g, &action);
-            let target = match target(&w, g, 26, TargetClass::Person) {
-                Target::Person(id) => id,
-                _ => unreachable!(),
-            };
-            let lt_id = w.obj(lt).game_id.expect("selected lieutenant game id");
-            let target_id = w.obj(target).game_id.expect("target game id");
-            let output = std::env::var("HUMAN_ORIG_OUT").expect("HUMAN_ORIG_OUT");
-            let binding = format!(
-                r#"{{"action":"hit","selected_id":"{lt_id:x}","target_id":"{target_id:x}","manpower":1,"writes":{{"2db9":{{"value":0,"size":1}}}},"output":"{}"}}"#,
-                escape_json(&output)
-            );
-            std::fs::write(path, binding).expect("write private direct-call binding");
-        }
-    }
+    write_private_binding(&w, &action);
     apply(&mut w, &action);
     if let Some(path) = std::env::var_os("HUMAN_PRE_OUT") {
         let pre = w.game_save(raw.clone());
         let chunks = formats::save::write_chunks::chunks(&pre);
-        let packed = formats::save::write::write_packed(&chunks).expect("pack pre-week save");
-        std::fs::write(path, packed).expect("write pre-week port save");
+        let container = formats::save::write::container(&chunks);
+        std::fs::write(path, container).expect("write pre-week port container");
     }
     let opts = WeekOptions {
         goods_ledgers: true,

@@ -1562,6 +1562,14 @@ mod tests {
         assert_eq!(p[usize::from(FAN_MARK_INDEX[3])], crate::gang_colour::recolour_rgb(0xFF0000, 7));
     }
 
+    /// Emulated 0x6FE000 / 0x541860: six records with equal names end as [1,2,3,4,5,0].
+    #[test]
+    fn qsort_equal_names_match_original() {
+        let mut rows = [0usize, 1, 2, 3, 4, 5];
+        msvc_qsort(&mut rows, |_: &usize, _: &usize| 0);
+        assert_eq!(rows, [1, 2, 3, 4, 5, 0]);
+    }
+
     #[test]
     fn qsort_sorts_total_orders_like_std() {
         let mut v: Vec<i32> = (0..200).map(|i| (i * 7919 + 13) % 101).collect();

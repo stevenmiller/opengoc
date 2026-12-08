@@ -1422,6 +1422,31 @@ mod tests {
         assert_eq!(keys, vec![(-1, -1), (10, 20), (380, 300), (399, 319), (5000, 3)]);
     }
 
+    /// Original head insertion, unlink, cross-tile move, and explicit same-tile set-position sequence.
+    #[test]
+    fn fabricated_move_sequence_preserves_tile_order_rules() {
+        let (a, b, c) = (ObjId(1), ObjId(2), ObjId(3));
+        let mut t = TilePeople::default();
+        assert!(t.join(a, 10, 20));
+        assert!(t.join(b, 10, 20));
+        assert!(t.join(c, 10, 20));
+        assert_eq!(t.at(10, 20), &[c, b, a]);
+
+        // A tile-boundary walk unlinks from the old list and joins the new list's head.
+        t.leave(b);
+        assert!(t.join(b, 11, 20));
+        assert_eq!(t.at(10, 20), &[c, a]);
+        assert_eq!(t.at(11, 20), &[b]);
+
+        // An explicit set-position to the same tile also unlinks/rejoins, moving the entity to the head.
+        t.leave(b);
+        assert!(t.join(b, 10, 20));
+        assert_eq!(t.at(10, 20), &[b, c, a]);
+        t.leave(c);
+        assert!(t.join(c, 10, 20));
+        assert_eq!(t.at(10, 20), &[c, b, a]);
+    }
+
     /// Run 67 b: [`TileList`] (in place up to [`INLINE`] ids, then on the heap) against a plain vector under
     /// head insertions, removals and moves to the heap; it is no bigger than a vector.
     #[test]

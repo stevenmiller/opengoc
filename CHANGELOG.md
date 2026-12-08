@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+- Two tested scenarios now match the original exactly across eight weeks of continuous play.
+- Fixed: the gang link of a gangster hired from the pool; the reported result of a failed building order; clearing of new accountants; retiring of detectives' and FBI agents' cars.
+- Known: other starts still drift after several weeks of continuous play; player orders are not yet verified against the original.
+
 ## 0.2.4
 
 - Six contributed fixes (thanks to Kevin Wood, woodk123): wage demand for a hood with no gang, the weekly reset of a church group whose leader is marked dead, release of an unclaimed captive squad, net-worth value of a business with linked tiles, clearing a group's pending crime scenes at the week end, and keeping settings and quotes when editing a lieutenant's queued order.

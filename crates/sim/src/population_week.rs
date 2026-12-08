@@ -390,7 +390,7 @@ fn store(w: &mut World, tmpl: &ObjData, n: &NewHood) -> ObjId {
     });
     let mut d = tmpl.clone();
     if let ObjData::T1A(p) = &mut d {
-        clear_new_accountant_history(&mut p.tax_cut_history, &mut p.tax_cut_index);
+        clear_new_accountant_state(&mut p.tax_cut_history, &mut p.tax_cut_index, &mut p.f_10c, &mut p.keeps_cut);
     }
     if let ObjData::T1B(p) = &mut d {
         // `Population_week` 0x661160 allocates a fresh type 0x1B with empty bribe/order records.
@@ -495,31 +495,36 @@ fn store(w: &mut World, tmpl: &ObjData, n: &NewHood) -> ObjId {
     w.add_object(class, d, None)
 }
 
+/// Clears Type1A_ctor 0x4BED80's history ring and state fields on a copied template.
+fn clear_new_accountant_state(history: &mut [u8; 64], index: &mut u8, last_order_week: &mut u32, keeps_cut: &mut u8) {
+    *history = [0; 64];
+    *index = 0;
+    *last_order_week = 0;
+    *keeps_cut = 0;
+}
+
 /// Initializes the two fields of a new type 0x1B that must not inherit its template's bribe/order state.
 fn clear_new_lawyer_bribes(f_124: &mut u32, pairs: &mut Vec<formats::save::objects::person::Type1BPair>) {
     *f_124 = 0;
     pairs.clear();
 }
 
-/// `Accountant_ctor` 0x4BED80 zeroes `+0xB0..+0xEF` and `+0xF0`; a population hire must not inherit the template's ring.
-fn clear_new_accountant_history(history: &mut [u8; 64], index: &mut u8) {
-    *history = [0; 64];
-    *index = 0;
-}
 
 #[cfg(test)]
 mod new_lawyer_tests {
     use super::*;
 
     #[test]
-    fn new_accountant_has_no_inherited_tax_history() {
+    fn new_accountant_has_no_inherited_constructor_state() {
         let mut history = [0xE4; 64];
         let mut index = 6;
+        let mut last_order_week = 1234;
+        let mut keeps_cut = 1;
 
-        clear_new_accountant_history(&mut history, &mut index);
+        clear_new_accountant_state(&mut history, &mut index, &mut last_order_week, &mut keeps_cut);
 
         assert_eq!(history, [0; 64]);
-        assert_eq!(index, 0);
+        assert_eq!((index, last_order_week, keeps_cut), (0, 0, 0));
     }
 
     #[test]

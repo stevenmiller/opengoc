@@ -262,7 +262,9 @@ try {
     $status = Invoke-Native $git.Source @('-C', $clone, 'status', '--porcelain') $repo
     Require-NativeSuccess $status 'Checking the staged release candidate'
     if ($status.Output.Count -eq 0) { throw 'The public candidate is identical to the release repository tree; refusing an empty release commit.' }
-    $commit = Invoke-Native $git.Source @('-C', $clone, '-c', ('user.name=' + $releaseName), '-c', ('user.email=' + $releaseEmail), 'commit', '-m', ('Release OpenGOC ' + $tag)) $repo
+    # Contributors whose ported changes ship in releases; GitHub lists them from these trailers.
+    $coauthors = @('Co-authored-by: Kevin Wood <16917568+woodk123@users.noreply.github.com>')
+    $commit = Invoke-Native $git.Source @('-C', $clone, '-c', ('user.name=' + $releaseName), '-c', ('user.email=' + $releaseEmail), 'commit', '-m', ('Release OpenGOC ' + $tag), '-m', ($coauthors -join "`n")) $repo
     Require-NativeSuccess $commit 'Creating the neutral-identity release commit'
     $tagResult = Invoke-Native $git.Source @('-C', $clone, '-c', ('user.name=' + $releaseName), '-c', ('user.email=' + $releaseEmail), 'tag', '-a', $tag, '-m', ('OpenGOC ' + $tag)) $repo
     Require-NativeSuccess $tagResult 'Creating the neutral-identity release tag'

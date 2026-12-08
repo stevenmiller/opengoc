@@ -534,3 +534,5 @@ crates/sim/src/tick/hood_goals.rs	569a79fa684e	test reads a fixture from the Sav
 tools/screen_walk.py	d4050415b3e6	screen resolution label used as a frame name; not game text
 crates/sim/src/human_action_rows.rs	26752f2002d6	an ordinary English word used as a test-case id (protection); not game text
 tools/human_action_cases.py	54857fa8797f	an ordinary English word used as a binding key (manpower); not game text
+crates/sim/src/human_action_rows.rs	fe5567e8d769	the hexadecimal digit alphabet; not game text
+tools/test_human_action_cases.py	54857fa8797f	an ordinary English word used as a binding key (manpower); not game text

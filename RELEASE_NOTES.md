@@ -1,6 +1,12 @@
-# OpenGOC 0.2.4
+# OpenGOC 0.2.5
 
-## What's new in 0.2.4
+## What's new in 0.2.5
+
+- **Long continuous play is much closer to the original.** Two tested scenarios now match it exactly across eight weeks played straight through, without reloading. Both had drifted badly from week 4 and week 7.
+- Fixed: a gangster hired from the pool keeps its link to the gang; a failed building order is reported as the original reports it; new accountants start fully cleared; detectives' and FBI agents' cars are retired as in the original.
+- **Honest limit:** other starts still drift from the original after several weeks of continuous play, and player orders have not yet been compared with the original.
+
+## Also in 0.2.4
 
 - **Six fixes from a community contributor** (thank you, Kevin Wood, `woodk123`): a hood with no gang no longer borrows another gang's attitudes when its wage demand is worked out; a church group whose leader was marked dead still does its weekly reset; a captive squad that nobody holds is sent back to its base; a business with linked tiles is valued as a whole in net worth; a group's pending crime scenes are cleared at the week end; and editing a lieutenant's queued order keeps its settings and quoted price.
 - **Closer to the original in long games:** several more places where the port's results drifted from the original after many weeks were found and fixed, including how reports are merged, where people choose to walk, and how vehicles pick a stop. Five tested single-player campaigns now match the original week after week through week 56, including a campaign that ends in a win with the correct Hall of Fame entry.

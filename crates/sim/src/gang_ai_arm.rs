@@ -347,6 +347,18 @@ mod tests {
         }
     }
 
+    /// 0x4A3EC0 with lieutenant comparator 0x4959D0: alternating scores contain equal-score ties.
+    #[test]
+    fn lieutenant_sort_ties_match_original() {
+        let scores = [5, 3, 5, 3, 5, 3];
+        let mut rng = GameRng::new(0x9008E4);
+        let got = list_sort((0..scores.len()).collect(), &mut rng, &|p: &usize, n: &usize| {
+            score_compare(scores[*n], scores[*p])
+        });
+        assert_eq!(got, vec![0, 4, 2, 3, 1, 5]);
+        assert_eq!(rng.seed, 0xEB447E7E);
+    }
+
     #[test]
     fn arm_sort_ascending() {
         let scores = [7, 1, 7, 3, 0];
