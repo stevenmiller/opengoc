@@ -186,7 +186,7 @@ pub fn save_description(path: &std::path::Path) -> String {
 /// before, only the install's folder was read, so the port's own saves (all 10 slots and the autosaves) were
 /// missing from the Load Game page.
 pub fn scan_saves(g: &GameDir) -> Vec<SaveEntry> {
-    scan_saves_in(&[PathBuf::from("Saved Games"), g.path("Saved Games")])
+    scan_saves_in(&[crate::session::user_data_path("Saved Games"), g.path("Saved Games")])
 }
 
 /// [`scan_saves`] over the folders `dirs` in order (a slot takes the first folder that has a file for it; a folder
@@ -2545,7 +2545,7 @@ enum Narration {
 /// borrow the interactive process's existing window; `mute`:
 /// no sound device (the Overview's narrations are then timed waits) and no music.
 pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win32::Window>) -> Launch {
-    use platform::win32::{Event, Window};
+    use platform::window::{Event, Window};
     // the settings kept between runs (prefs.rs): Advanced Options, the sound effects volume of the narrations
     crate::prefs::enable_store();
     menu.advanced = crate::prefs::get().advanced;

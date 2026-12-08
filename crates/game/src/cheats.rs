@@ -83,8 +83,9 @@ fn scan_held(scan: u32) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = scan;
-        false
+        // D, A, R, T by position: the scan codes' US letters
+        let vk = match scan { 0x20 => b'D', 0x1E => b'A', 0x13 => b'R', 0x14 => b'T', _ => return false };
+        platform::win32::key_held(u32::from(vk))
     }
 }
 

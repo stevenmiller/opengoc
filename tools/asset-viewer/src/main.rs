@@ -7,7 +7,7 @@
 //! F11 or Alt+Enter fullscreen. The window title names the file and what is shown.
 
 use formats::{bmp, pal::Palette, people, spr, tyl, vehicles, GameDir};
-use platform::win32::{Event, Window};
+use platform::window::{Event, Window};
 
 const W: usize = 1024;
 const H: usize = 768;

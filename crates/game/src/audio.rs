@@ -717,6 +717,15 @@ impl Audio {
         }
     }
 
+    /// The loading screen is gone: its construction noises end with it (owner report: the port's load is so short that
+    /// the clips otherwise play out into the game). TODO(verify): the original's release of the loading screen's
+    /// buffers.
+    pub fn construction_stop(&mut self) {
+        for v in self.construction_voices.iter_mut().filter_map(Option::take) {
+            self.out.stop(v);
+        }
+    }
+
     /// The Volume panel's Test button (0x5EBCF0 zone 0x8B): `Sound\Test.wav` through `Snd_play_wav_file` 0x7301E0
     /// (flags 0x17, frequency 22050, volume and pan 0: full volume, centre), looping until pressed again or the panel
     /// closes (0x703A20 → 0x730CB0). Flag 0x10 is the loop (run 35 E): 0x7301E0 stores it in the stream record

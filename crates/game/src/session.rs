@@ -13,6 +13,22 @@ use sim::week::{self, WeekOptions, WeekReport};
 use sim::world::{GameAssets, World};
 use std::path::{Path, PathBuf};
 
+/// Per-user writable data. Unix builds follow XDG; Windows keeps the existing working-directory behavior.
+pub(crate) fn user_data_path(rel: &str) -> PathBuf {
+    #[cfg(unix)]
+    let mut root = std::env::var_os("XDG_DATA_HOME")
+        .filter(|p| Path::new(p).is_absolute())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from).map(|p| p.join(".local/share")))
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(unix)]
+    root.push("opengoc");
+    #[cfg(not(unix))]
+    let mut root = PathBuf::new();
+    for part in rel.split(['/', '\\']) { root.push(part); }
+    root
+}
+
 /// Week length game `+0x86E4` (not saved; set by the game set-up, docs/systems/tick.md).
 pub const WEEK_LENGTH: u32 = 720_000;
 
@@ -74,7 +90,7 @@ pub fn find_save(g: &GameDir, name: &str) -> Option<PathBuf> {
     if p.is_file() {
         return Some(p.to_path_buf());
     }
-    let own = Path::new("Saved Games").join(name);
+    let own = crate::session::user_data_path("Saved Games").join(name);
     if own.is_file() {
         return Some(own);
     }

@@ -831,7 +831,7 @@ pub(crate) fn autosave(s: &mut Session) -> Result<Option<PathBuf>, String> {
     }
     let week = s.world.week();
     let slot = if week & 1 == 0 { 11 } else { 12 };
-    let dir = PathBuf::from("Saved Games");
+    let dir = crate::session::user_data_path("Saved Games");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let own = dir.canonicalize().ok();
     let install = org_art::game_dir().and_then(|g| g.path("Saved Games").canonicalize().ok());
@@ -875,7 +875,7 @@ fn load_button_state(own: &std::path::Path, install: Option<&std::path::Path>, s
 
 pub(super) fn slot_files(slot: usize) -> Vec<PathBuf> {
     let install = org_art::game_dir().map(|g| g.path("Saved Games"));
-    slot_files_in(slot, std::path::Path::new("Saved Games"), install.as_deref())
+    slot_files_in(slot, &crate::session::user_data_path("Saved Games"), install.as_deref())
 }
 
 /// 0x703F80's cut of trailing spaces from the name `+0x4240`: from the last character back while it is a space,
@@ -894,7 +894,7 @@ pub(super) fn trim_save_name(name: &str) -> String {
 /// 0x703F80: the slot's old file deleted (only in the front end's own `Saved Games`, not the install's), the game
 /// written as `Saved Games\<name>.0<slot>` (`name`: the Save panel's name, trailing spaces cut).
 pub(super) fn save_slot(s: &mut Session, k: usize, name: &str) -> Result<PathBuf, String> {
-    let dir = PathBuf::from("Saved Games");
+    let dir = crate::session::user_data_path("Saved Games");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let out = dir.join(format!("{name}.0{}", k + 1));
     let own = dir.canonicalize().ok();
@@ -1450,7 +1450,7 @@ impl Organiser {
         // record's sprite bytes and its position): the 640 set numbers the faces differently from the 800 set
         // (`rec_btn_rec`).
         let load_state = load_button_state(
-            std::path::Path::new("Saved Games"),
+            &crate::session::user_data_path("Saved Games"),
             org_art::game_dir().map(|g| g.path("Saved Games")).as_deref(),
             p == OptPanel::Load,
         );

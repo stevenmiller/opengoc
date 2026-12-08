@@ -15,6 +15,22 @@ Windows SmartScreen may warn that this is an unrecognised app. To continue, sele
 
 Known original bugs are fixed by default. To reproduce the original's behaviour exactly, tick **Use original behavior** in the launcher (or start `game.exe --original-bugs`).
 
+## Linux
+
+The Linux build is early. Download `OpenGOC-<version>-linux-x86_64.tar.gz` from the release page, unpack it (`tar -xzf`), and in the `opengoc-linux` folder point the program at a Windows game installation you own (it is only read). A Linux launcher is not included yet:
+
+```sh
+./opengoc --game-exe "/path/to/game-executable" --game-dir "/path/to/game-install"
+```
+
+It starts fullscreen; add `--windowed` for a window, or press F11 or Alt+Enter to switch.
+
+The equivalent source build is `cargo run --release -p game -- --game-exe "/path/to/game-executable" --game-dir "/path/to/game-install"`. For headless rendering, use `--png frame.png` with the desired game options. The program never writes into the selected installation. Saves and the Hall of Fame go under `${XDG_DATA_HOME:-$HOME/.local/share}/opengoc/Saved Games`.
+
+On Ubuntu/Debian with X11 or WSLg, install the runtime dependencies with `sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 libpulse0 fonts-liberation`. Menu text uses Arial or a similar installed font; `OPENGOC_FONT` and `OPENGOC_FONT_BOLD` can name a font file. A running PulseAudio-compatible server enables sound and MP3 music; without one the game can run silently. No original game data is included or redistributed.
+
+Create a portable CLI tarball from the repository with `tools/package_linux.sh`; it contains the game executable and documentation, not game assets or runtime system libraries.
+
 ## Selecting your game executable
 
 Select the executable file in the launcher, or start the game with its full path and install folder:

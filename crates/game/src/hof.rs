@@ -142,7 +142,7 @@ fn recording() -> Option<PathBuf> {
 
 /// The table the game writes.
 pub fn own_path() -> PathBuf {
-    PathBuf::from("Saved Games").join("Hall Of Fame.dat")
+    crate::session::user_data_path("Saved Games/Hall Of Fame.dat")
 }
 
 impl Table {

@@ -55,8 +55,7 @@ pub fn vk_held(vk: i32) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = vk;
-        false
+        platform::win32::key_held(vk as u32)
     }
 }
 

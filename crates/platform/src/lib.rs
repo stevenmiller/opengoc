@@ -9,8 +9,16 @@ pub mod png;
 pub mod registry;
 #[cfg(windows)]
 pub mod gdifont;
+#[cfg(unix)]
+#[path = "unix_gdifont.rs"]
+pub mod gdifont;
 #[cfg(windows)]
 pub mod win32;
+#[cfg(unix)]
+#[path = "unix_window.rs"]
+pub mod win32;
+/// Backend-neutral name for the window/event contract. Kept alongside `win32` for source compatibility.
+pub use win32 as window;
 
 /// Modifier bits or-ed into [`win32::Event::Key`] codes (virtual-key code in the low 16 bits).
 pub const KEY_CTRL: u32 = 1 << 16;

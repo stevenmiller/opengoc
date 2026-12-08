@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+- Native Linux build (x86-64, command line, no launcher): window, sound, music, per-user saves.
+- Fixed: clicking organiser pop-up box buttons at the 640-wide view.
+- Fixed: loading-screen construction noises playing on into the game.
+
 ## 0.2.5
 
 - Two tested scenarios now match the original exactly across eight weeks of continuous play.

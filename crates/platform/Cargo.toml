@@ -6,3 +6,10 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+
+[target.'cfg(unix)'.dependencies]
+winit = "0.29.15"
+softbuffer = "0.4.6"
+minimp3 = "0.5"
+skrifa = "0.31"
+ab_glyph_rasterizer = "0.1"

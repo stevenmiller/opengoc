@@ -164,6 +164,10 @@ impl Mixer {
 
 #[cfg(windows)]
 pub use device::{AudioOut, Music};
+#[cfg(unix)]
+mod unix_device;
+#[cfg(unix)]
+pub use unix_device::{AudioOut, Music};
 
 #[cfg(windows)]
 mod device {

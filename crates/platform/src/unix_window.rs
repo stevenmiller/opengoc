@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Winit + softbuffer window backend. Coordinates and frame scaling use the shared display module.
+use crate::display::{self, ButtonGate, Presenter, Settings};
+use std::cell::{Cell, RefCell};
+use std::num::NonZeroU32;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, Event as WinitEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::platform::pump_events::EventLoopExtPumpEvents;
+use winit::platform::x11::EventLoopBuilderExtX11;
+use winit::window::{Fullscreen, WindowBuilder};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Key(u32), Click(i32, i32, bool), Mouse(i32, i32, u8), Release(i32, i32, bool),
+    Middle(i32, i32, bool), Move(i32, i32), Char(u32), Wheel(i32, i32, i32),
+    Resized(u32, u32), Focus(bool), CloseRequested, Closed,
+}
+
+thread_local! {
+    static LOOP: RefCell<Option<EventLoop<()>>> = const { RefCell::new(None) };
+    static SETTINGS: Cell<Settings> = Cell::new(Settings::default());
+    /// The keys down now, by virtual-key code (the game polls Ctrl, Space and others, as `GetKeyState`).
+    static HELD: RefCell<[bool; 256]> = const { RefCell::new([false; 256]) };
+}
+
+/// Whether virtual key `vk` is down, as of the events read so far.
+pub fn key_held(vk: u32) -> bool {
+    HELD.with(|h| h.borrow().get(vk as usize).copied().unwrap_or(false))
+}
+
+pub struct TimerResolution;
+impl TimerResolution { pub fn new() -> Self { Self } }
+
+struct State {
+    window: Arc<winit::window::Window>,
+    _context: softbuffer::Context<Arc<winit::window::Window>>,
+    surface: softbuffer::Surface<Arc<winit::window::Window>, Arc<winit::window::Window>>,
+    events: Vec<Event>,
+    frame: Vec<u32>,
+    frame_w: u32,
+    frame_h: u32,
+    view: Option<(i32, i32, i32, i32)>,
+    settings: Settings,
+    presenter: Presenter,
+    mouse: (i32, i32),
+    buttons: u8,
+    gate: ButtonGate,
+    wheel: bool,
+    ask_close: bool,
+    open: bool,
+    focused: bool,
+    mods: ModifiersState,
+}
+
+pub struct Window { state: Rc<RefCell<State>> }
+
+impl Window {
+    pub fn create(title: &str, frame_w: u32, frame_h: u32, scale: u32, fullscreen: bool) -> Result<Self, String> {
+        let settings = display_settings();
+        let scale = scale.max(1);
+        Self::create_inner(title, frame_w, frame_h, frame_w.saturating_mul(scale), frame_h.saturating_mul(scale), fullscreen, settings)
+    }
+
+    pub fn create_ui(title: &str, frame_w: u32, frame_h: u32, ui: u32, fullscreen: bool) -> Result<Self, String> {
+        let ui = ui.max(1);
+        Self::create_inner(title, frame_w, frame_h, frame_w.saturating_mul(ui), frame_h.saturating_mul(ui), fullscreen, display_settings())
+    }
+
+    fn create_inner(title: &str, frame_w: u32, frame_h: u32, client_w: u32, client_h: u32, fullscreen: bool, settings: Settings) -> Result<Self, String> {
+        LOOP.with(|cell| {
+            if cell.borrow().is_none() {
+                let mut builder = EventLoopBuilder::<()>::with_user_event();
+                builder.with_x11();
+                let event_loop = builder.build().map_err(|e| format!("event loop: {e}"))?;
+                *cell.borrow_mut() = Some(event_loop);
+            }
+            let event_loop = cell.borrow();
+            let target = event_loop.as_ref().ok_or("event loop unavailable")?;
+            let window = Arc::new(WindowBuilder::new().with_title(title.to_owned())
+                .with_inner_size(LogicalSize::new(client_w.max(1), client_h.max(1)))
+                .with_resizable(true).build(target).map_err(|e| format!("create window: {e}"))?);
+            // a 1x request opens at 2x when the monitor has room: 640x480 is tiny on a modern screen
+            if client_w == frame_w && client_h == frame_h {
+                if let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) {
+                    let m = monitor.size();
+                    let (w, h) = display::initial_client(frame_w as i32, frame_h as i32, 192,
+                        (m.width * 9 / 10) as i32, (m.height * 9 / 10) as i32, settings.mode);
+                    let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(w as u32, h as u32));
+                }
+            }
+            if fullscreen || settings.fullscreen { window.set_fullscreen(Some(Fullscreen::Borderless(None))); }
+            let context = softbuffer::Context::new(window.clone()).map_err(|e| format!("create software context: {e}"))?;
+            let surface = softbuffer::Surface::new(&context, window.clone()).map_err(|e| format!("create software surface: {e}"))?;
+            let state = State {
+                window, _context: context, surface, events: Vec::new(), frame: vec![0; (frame_w as usize).saturating_mul(frame_h as usize)],
+                frame_w, frame_h, view: None, settings, presenter: Presenter::default(), mouse: (0, 0), buttons: 0,
+                gate: ButtonGate::default(), wheel: false, ask_close: false, open: true, focused: true,
+                mods: ModifiersState::empty(),
+            };
+            Ok(Self { state: Rc::new(RefCell::new(state)) })
+        })
+    }
+
+    pub fn is_open(&self) -> bool { self.state.borrow().open }
+    pub fn set_title(&self, title: &str) { self.state.borrow().window.set_title(title); }
+    pub fn present(&self, bgra: Vec<u32>, w: u32, h: u32) { self.state.borrow_mut().present(&bgra, w, h); }
+    pub fn present_px(&self, px: &[u32], w: u32, h: u32) -> bool { self.state.borrow_mut().present(px, w, h) }
+    pub fn set_view(&self, view: Option<(i32, i32, i32, i32)>) { self.state.borrow_mut().view = view; }
+    pub fn set_frame_size(&self, w: u32, h: u32) {
+        let mut state = self.state.borrow_mut();
+        state.frame_w = w.max(1); state.frame_h = h.max(1);
+        let len = (state.frame_w as usize).saturating_mul(state.frame_h as usize);
+        state.frame.resize(len, 0);
+    }
+    pub fn trace_transition(&self, _name: &str) {}
+    pub fn to_frame(&self, x: i32, y: i32) -> (i32, i32) { self.state.borrow().to_frame(x, y) }
+    pub fn cursor_frame_pos(&self) -> Option<(i32, i32)> { Some(self.state.borrow().to_frame(self.state.borrow().mouse.0, self.state.borrow().mouse.1)) }
+    pub fn enable_wheel(&self) { self.state.borrow_mut().wheel = true; }
+    pub fn ask_before_close(&self) { self.state.borrow_mut().ask_close = true; }
+    pub fn set_system_cursor(&self, on: bool) { self.state.borrow().window.set_cursor_visible(on); }
+    pub fn poll_events(&self, wait: bool) -> Vec<Event> {
+        let state = self.state.clone();
+        LOOP.with(|cell| {
+            let mut loop_ref = cell.borrow_mut();
+            if let Some(event_loop) = loop_ref.as_mut() {
+                let timeout = if wait { Some(Duration::from_millis(15)) } else { Some(Duration::ZERO) };
+                let _ = event_loop.pump_events(timeout, |event, target| {
+                    target.set_control_flow(ControlFlow::Poll);
+                    if let WinitEvent::WindowEvent { window_id, event } = event {
+                        let mut s = state.borrow_mut();
+                        if window_id == s.window.id() { s.handle(event); }
+                    }
+                });
+            }
+        });
+        std::mem::take(&mut self.state.borrow_mut().events)
+    }
+    pub fn close(&self) { self.state.borrow_mut().open = false; self.state.borrow().window.set_visible(false); }
+}
+
+impl State {
+    fn current_view(&self, fw: i32, fh: i32) -> (i32, i32, i32, i32) {
+        self.view.map(|(x, y, w, h)| (x.max(0).min(fw), y.max(0).min(fh), w.max(1).min(fw), h.max(1).min(fh))).unwrap_or((0, 0, fw, fh))
+    }
+    fn client_layout(&self) -> (display::Layout, i32, i32, i32, i32) {
+        let size = self.window.inner_size();
+        let (fw, fh) = (self.frame_w as i32, self.frame_h as i32);
+        let (ox, oy, vw, vh) = self.current_view(fw, fh);
+        (display::layout(size.width as i32, size.height as i32, vw, vh, self.settings.mode), ox, oy, vw, vh)
+    }
+    fn to_frame(&self, x: i32, y: i32) -> (i32, i32) {
+        let (layout, ox, oy, vw, vh) = self.client_layout();
+        let (x, y) = display::to_frame(layout, vw, vh, x, y);
+        (x + ox, y + oy)
+    }
+    fn present(&mut self, pixels: &[u32], w: u32, h: u32) -> bool {
+        if w == 0 || h == 0 { return false; }
+        let needed = w as usize * h as usize;
+        if pixels.len() < needed { return false; }
+        self.frame_w = w; self.frame_h = h;
+        self.frame.clear(); self.frame.extend_from_slice(&pixels[..needed]);
+        let size = self.window.inner_size();
+        if size.width == 0 || size.height == 0 { return false; }
+        let (ox, oy, vw, vh) = self.current_view(w as i32, h as i32);
+        let layout = display::layout(size.width as i32, size.height as i32, vw, vh, self.settings.mode);
+        let frame = &self.frame;
+        let src: Vec<u32> = (oy..oy + vh).flat_map(|y| {
+            let start = y as usize * w as usize + ox as usize;
+            frame[start..start + vw as usize].iter().copied()
+        }).collect();
+        let sampling = self.settings.sampling();
+        let scaled = self.presenter.present(&src, vw as usize, vh as usize, layout.w as usize, layout.h as usize, sampling).to_vec();
+        if self.surface.resize(NonZeroU32::new(size.width).unwrap(), NonZeroU32::new(size.height).unwrap()).is_err() { return false; }
+        let Ok(mut buffer) = self.surface.buffer_mut() else { return false; };
+        buffer.fill(0);
+        for row in 0..layout.h as usize {
+            let dst = (layout.y as usize + row) * size.width as usize + layout.x as usize;
+            let src = row * layout.w as usize;
+            for (out, &p) in buffer[dst..dst + layout.w as usize].iter_mut().zip(&scaled[src..src + layout.w as usize]) {
+                *out = p & 0x00ff_ffff;
+            }
+        }
+        buffer.present().is_ok()
+    }
+    fn handle(&mut self, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => {
+                if self.ask_close { self.events.push(Event::CloseRequested); }
+                else { self.open = false; self.events.push(Event::Closed); }
+            }
+            WindowEvent::Resized(size) => self.events.push(Event::Resized(size.width, size.height)),
+            WindowEvent::Focused(on) => { if !on { HELD.with(|h| h.borrow_mut().fill(false)); } if self.focused != on { self.focused = on; self.events.push(Event::Focus(on)); } }
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.mouse = (position.x as i32, position.y as i32);
+                self.events.push(Event::Mouse(self.mouse.0, self.mouse.1, self.gate.held(self.buttons)));
+                self.events.push(Event::Move(self.mouse.0, self.mouse.1));
+            }
+            WindowEvent::MouseInput { state, button, .. } => self.mouse_button(state, button),
+            WindowEvent::MouseWheel { delta, .. } if self.wheel => {
+                let d = match delta { MouseScrollDelta::LineDelta(_, y) => (y * 120.0) as i32, MouseScrollDelta::PixelDelta(p) => (p.y / 3.0) as i32 };
+                self.events.push(Event::Wheel(self.mouse.0, self.mouse.1, d));
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let code = physical_key(event.physical_key);
+                if code != 0 {
+                    HELD.with(|h| if let Some(k) = h.borrow_mut().get_mut(code as usize) { *k = event.state == ElementState::Pressed });
+                }
+                if event.state == ElementState::Pressed {
+                    let mut mods = 0;
+                    if self.mods.control_key() { mods |= crate::KEY_CTRL; }
+                    if self.mods.shift_key() { mods |= crate::KEY_SHIFT; }
+                    if self.mods.alt_key() { mods |= crate::KEY_ALT; }
+                    if event.repeat { mods |= crate::KEY_REPEAT; }
+                    self.special_key(code, mods);
+                    if code != 0 { self.events.push(Event::Key(code | mods)); }
+                    if let Some(text) = event.text { for c in text.chars() { self.events.push(Event::Char(c as u32)); } }
+                }
+            }
+            WindowEvent::RedrawRequested => {}
+            _ => {}
+        }
+    }
+    fn mouse_button(&mut self, state: ElementState, button: MouseButton) {
+        let (bit, right, middle) = match button { MouseButton::Left => (1, false, false), MouseButton::Right => (2, true, false), MouseButton::Middle => (4, false, true), _ => return };
+        match state {
+            ElementState::Pressed => {
+                self.buttons |= bit;
+                if middle { self.events.push(Event::Middle(self.mouse.0, self.mouse.1, true)); return; }
+                let inside = { let (l, _, _, _, _) = self.client_layout(); display::inside(l, self.mouse.0, self.mouse.1) };
+                if self.gate.press(bit, inside) {
+                    self.events.push(Event::Mouse(self.mouse.0, self.mouse.1, self.buttons));
+                    self.events.push(Event::Click(self.mouse.0, self.mouse.1, right));
+                }
+            }
+            ElementState::Released => {
+                self.buttons &= !bit;
+                if middle { self.events.push(Event::Middle(self.mouse.0, self.mouse.1, false)); return; }
+                if self.gate.release(bit) {
+                    self.events.push(Event::Mouse(self.mouse.0, self.mouse.1, self.buttons));
+                    if !right { self.events.push(Event::Release(self.mouse.0, self.mouse.1, self.mods.shift_key())); }
+                }
+            }
+        }
+    }
+    fn special_key(&mut self, key: u32, mods: u32) {
+        if key == 0x7a && mods & crate::KEY_CTRL != 0 {
+            self.settings.mode = self.settings.mode.next();
+            set_display_settings(self.settings);
+        } else if key == 0x7a && mods & crate::KEY_SHIFT != 0 {
+            self.settings.next_sampling();
+            set_display_settings(self.settings);
+        } else if key == 0x7a || (key == 0x0d && mods & crate::KEY_ALT != 0) {
+            let current = self.window.fullscreen().is_some();
+            self.window.set_fullscreen(if current { None } else { Some(Fullscreen::Borderless(None)) });
+            self.settings.fullscreen = !current;
+            set_display_settings(self.settings);
+        }
+    }
+}
+
+fn physical_key(key: PhysicalKey) -> u32 {
+    let PhysicalKey::Code(k) = key else { return 0; };
+    match k {
+        KeyCode::Escape => 0x1b, KeyCode::Enter | KeyCode::NumpadEnter => 0x0d, KeyCode::Tab => 0x09, KeyCode::Backspace => 0x08,
+        KeyCode::ArrowLeft => 0x25, KeyCode::ArrowUp => 0x26, KeyCode::ArrowRight => 0x27, KeyCode::ArrowDown => 0x28,
+        KeyCode::Home => 0x24, KeyCode::End => 0x23, KeyCode::PageUp => 0x21, KeyCode::PageDown => 0x22,
+        KeyCode::Insert => 0x2d, KeyCode::Delete => 0x2e, KeyCode::Space => 0x20,
+        KeyCode::F1 => 0x70, KeyCode::F2 => 0x71, KeyCode::F3 => 0x72, KeyCode::F4 => 0x73, KeyCode::F5 => 0x74, KeyCode::F6 => 0x75,
+        KeyCode::F7 => 0x76, KeyCode::F8 => 0x77, KeyCode::F9 => 0x78, KeyCode::F10 => 0x79, KeyCode::F11 => 0x7a, KeyCode::F12 => 0x7b,
+        KeyCode::KeyA => b'A' as u32, KeyCode::KeyB => b'B' as u32, KeyCode::KeyC => b'C' as u32, KeyCode::KeyD => b'D' as u32,
+        KeyCode::KeyE => b'E' as u32, KeyCode::KeyF => b'F' as u32, KeyCode::KeyG => b'G' as u32, KeyCode::KeyH => b'H' as u32,
+        KeyCode::KeyI => b'I' as u32, KeyCode::KeyJ => b'J' as u32, KeyCode::KeyK => b'K' as u32, KeyCode::KeyL => b'L' as u32,
+        KeyCode::KeyM => b'M' as u32, KeyCode::KeyN => b'N' as u32, KeyCode::KeyO => b'O' as u32, KeyCode::KeyP => b'P' as u32,
+        KeyCode::KeyQ => b'Q' as u32, KeyCode::KeyR => b'R' as u32, KeyCode::KeyS => b'S' as u32, KeyCode::KeyT => b'T' as u32,
+        KeyCode::KeyU => b'U' as u32, KeyCode::KeyV => b'V' as u32, KeyCode::KeyW => b'W' as u32, KeyCode::KeyX => b'X' as u32,
+        KeyCode::KeyY => b'Y' as u32, KeyCode::KeyZ => b'Z' as u32,
+        KeyCode::Digit0 => b'0' as u32, KeyCode::Digit1 => b'1' as u32, KeyCode::Digit2 => b'2' as u32, KeyCode::Digit3 => b'3' as u32,
+        KeyCode::Digit4 => b'4' as u32, KeyCode::Digit5 => b'5' as u32, KeyCode::Digit6 => b'6' as u32, KeyCode::Digit7 => b'7' as u32,
+        KeyCode::Digit8 => b'8' as u32, KeyCode::Digit9 => b'9' as u32,
+        // punctuation by position, as the Windows backend reports it (`crate::key_by_position`)
+        KeyCode::Semicolon => 0xba, KeyCode::Equal => 0xbb, KeyCode::Comma => 0xbc, KeyCode::Minus => 0xbd,
+        KeyCode::Period => 0xbe, KeyCode::Slash => 0xbf, KeyCode::Backquote => 0xc0, KeyCode::BracketLeft => 0xdb,
+        KeyCode::Backslash => 0xdc, KeyCode::BracketRight => 0xdd, KeyCode::Quote => 0xde,
+        KeyCode::Numpad0 => 0x60, KeyCode::Numpad1 => 0x61, KeyCode::Numpad2 => 0x62, KeyCode::Numpad3 => 0x63,
+        KeyCode::Numpad4 => 0x64, KeyCode::Numpad5 => 0x65, KeyCode::Numpad6 => 0x66, KeyCode::Numpad7 => 0x67,
+        KeyCode::Numpad8 => 0x68, KeyCode::Numpad9 => 0x69, KeyCode::NumpadMultiply => 0x6a, KeyCode::NumpadAdd => 0x6b,
+        KeyCode::NumpadSubtract => 0x6d, KeyCode::NumpadDecimal => 0x6e, KeyCode::NumpadDivide => 0x6f,
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => 0x10, KeyCode::ControlLeft | KeyCode::ControlRight => 0x11,
+        KeyCode::AltLeft | KeyCode::AltRight => 0x12,
+        _ => 0,
+    }
+}
+
+pub fn message_box(title: &str, message: &str) { eprintln!("{title}: {message}"); }
+pub fn desktop_size() -> Option<(i32, i32, u32)> { None }
+pub fn display_settings() -> Settings { SETTINGS.with(Cell::get) }
+pub fn set_display_settings(s: Settings) { SETTINGS.with(|c| c.set(s)); }
+pub fn init_display(key: &'static str, args: &[String]) -> Settings {
+    // Linux has no launcher: start fullscreen unless --windowed asks otherwise (F11 / Alt+Enter toggles)
+    let mut s = Settings::from_stored(|name| crate::registry::read_dword(key, name));
+    s.fullscreen = true;
+    let s = s.with_args(args);
+    set_display_settings(s);
+    s
+}
+pub fn tick_count() -> u32 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u32 }
+pub fn sleep_ms(ms: u32) { std::thread::sleep(Duration::from_millis(ms as u64)); }

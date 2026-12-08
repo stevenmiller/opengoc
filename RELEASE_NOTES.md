@@ -1,6 +1,12 @@
-# OpenGOC 0.2.5
+# OpenGOC 0.2.6
 
-## What's new in 0.2.5
+## What's new in 0.2.6
+
+- **First native Linux build** (x86-64). It is early: it has been played only under WSL on one PC, has no launcher, and has not been tried on a desktop Linux install. See the Linux section of the README for the libraries it needs and how to start it.
+- Fixed: at the 640-wide view, pop-up boxes in the organiser (for example "Are you sure?" when loading) could not be clicked where their buttons are drawn.
+- Fixed: the construction noises of the loading screen carried on into the game.
+
+## Also in 0.2.5
 
 - **Long continuous play is much closer to the original.** Two tested scenarios now match it exactly across eight weeks played straight through, without reloading. Both had drifted badly from week 4 and week 7.
 - Fixed: a gangster hired from the pool keeps its link to the gang; a failed building order is reported as the original reports it; new accountants start fully cleared; detectives' and FBI agents' cars are retired as in the original.
@@ -87,7 +93,7 @@ For profiles and optional mods, run **OpenGOC Mods.exe** instead.
 
 - Multiplayer is unavailable. Multiplayer-scenario files can be used as offline starts where supported; there is no network multiplayer.
 - OpenGOC is not fully equivalent to the original game. Some later-week simulation results differ in tested scenarios, including police/squad behavior and gang-vehicle or city-tile state. The AI and long campaigns have not been exhaustively verified.
-- On some PCs, at the default Native 640-wide frame, confirmation-box buttons (for example, after loading a save) cannot be clicked with the mouse. This is an unresolved report. Press Enter to answer, or choose a view size of 1280×720 or larger in the launcher.
+- The Linux build has had little testing and has no launcher or mod manager screen of its own; settings are given on the command line.
 - Some organiser content and display states still differ. Rendering checks cover selected views, sizes and states, not every screen or situation.
 - Some ambient sound behavior and spatial pitch details are not fully verified. A few original audio behaviors remain absent or uncertain.
 - The bug-correction switches address specific documented issues, not every known or reported issue. Corrections can change simulation outcomes; use original behavior when you need to compare against the original game.

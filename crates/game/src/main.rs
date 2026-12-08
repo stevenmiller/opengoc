@@ -117,7 +117,7 @@ mod winframe;
 use formats::GameDir;
 use gfx::{Art, Frame};
 use plan::{Marker, Selection, View};
-use platform::win32::{Event, Window};
+use platform::window::{Event, Window};
 use session::Session;
 use std::time::{Duration, Instant};
 
@@ -2704,7 +2704,7 @@ fn ctrl_held() -> bool {
     }
     #[cfg(not(windows))]
     {
-        false
+        platform::win32::key_held(0x11)
     }
 }
 
@@ -3762,6 +3762,9 @@ fn main() {
             a.construction_tick();
         }
         l.finish(&win, &mut anim_frame, Duration::from_secs(1));
+        if let Some(a) = &mut sound {
+            a.construction_stop();
+        }
     }
     // `App_start_game` 0x72BA90 stops the CD for the city video, then plays `CurrentTrack`
     if let Some(a) = &mut sound {

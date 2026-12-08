@@ -641,7 +641,10 @@ impl Organiser {
     /// last: per box the rest of the frame (it takes the clicks it covers), the close box (zone 400) and the
     /// buttons; the newest box's zones are found first.
     pub(super) fn box_draw(&mut self, f: &mut Frame, art: &Art) {
-        let small = f.small;
+        // the zones follow the organiser's layout, not the frame's flag: `draw_pages` leaves `f.small` off, and zones
+        // stored in 640 pixels would then be hit-tested as virtual ones (the buttons answered up and left of the art)
+        let small = self.small;
+        let was = f.small;
         let (sw, sh) = if self.small { (640, 480) } else { (f.w, f.h) };
         self.box_screen = (sw, sh);
         let bd = Borders::of(art);
@@ -668,7 +671,7 @@ impl Organiser {
             if let Some(t) = &b.title {
                 crate::winframe::draw_title(f, art, mb.x, mb.y, mb.w, mb.style, t, 1, 0);
             }
-            f.small = small;
+            f.small = was;
             let r = v(mb.x, mb.y, mb.w + bd.left + bd.right, mb.h + bd.title + bd.edge);
             zones.push((r.0, r.1, r.2, r.3, Btn::BoxFrame(b.id)));
             let r = v(mb.x + bd.left, mb.y + bd.edge, 0x19, bd.title - bd.edge);
@@ -1784,7 +1787,7 @@ mod tests {
     /// window's frame→client→frame conversion before the organiser sees them.
     #[test]
     fn box_buttons_answer_through_mouse_path_at_640_and_1024() {
-        let Some((art, mut s)) = setup() else { return };
+        let Some((art, mut s)) = generated_setup() else { return };
 
         for (w, h) in [(640, 480), (1024, 768)] {
             let mut o = Organiser::open();
@@ -1807,6 +1810,9 @@ mod tests {
                     let id = o.boxes.last().unwrap().id;
                     // `centre` returns frame pixels even though 640 button zones are stored in virtual coordinates.
                     let (px, py) = centre(&o, |b| b == Btn::BoxBtn(id, button)).unwrap();
+                    // the zone is where the button is drawn (the art's own hit test, in frame pixels)
+                    let drawn = o.box_layout(o.boxes.last().unwrap(), &art, w, h);
+                    assert_eq!(drawn.hit(&art, px, py), Some(usize::from(button)), "{ask:?} zone off the art at {w}x{h}");
                     let client = platform::display::frame_to_client(layout, w, h, px, py);
                     let down = platform::display::to_frame(layout, w, h, client.0, client.1);
                     assert_eq!(down, (px, py), "frame {w}x{h}");
