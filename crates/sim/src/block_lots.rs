@@ -251,7 +251,11 @@ pub fn lot_build(w: &mut World, bi: usize, row: usize, col: usize, t: u8) -> Lot
                 }
             } else if ti < g.first[1] {
                 if let Some(s) = anchor {
-                    delete(w, bi, s);
+                    // Measured (Scenario multiplayer start, a size-8 record over an owned business): the original
+                    // keeps the old anchor's owner alive and in the gang's tile list while the builder's new part
+                    // takes the slot, i.e. the pointer is overwritten without the destructor (a leak), as in the
+                    // branch below; `delete` here retired the owner.
+                    forget_links(w, bi, s);
                     empty[s] = true;
                 }
                 // 0x5534A0 / 0x5532D0 / 0x553670 fill only the NULL slots; other tiles stay
@@ -389,7 +393,9 @@ fn kind6_block(w: &mut World, bi: usize) {
             t.a = -1;
             t.b = -1;
             t.base.b_7 = 6;
+            t.base.b_8 = 0; // fresh: Tile_ctor 0x61ED70 zeroes the hot-spot flag +8
             t.base.sub_count = 0; // fresh: Tile_ctor 0x61ED70 zeroes the sub list +0x20 / +0x24
+            t.base.b_8 = 0; // and the hot-spot flag +8
             t.base.subs.clear();
             if !look.pieces.is_empty() {
                 t.base.path_words = look.pieces.clone();

@@ -414,9 +414,11 @@ fn person_phase1(p: &mut Person, w: &mut World, r: &mut PeopleRun, t: ObjId, f: 
         return;
     }
     if kill {
-        // Order_plan as type 3 (a shoot goal on him); the type stays 0x1A. +0x50 is not written before the call
-        // (a second plan clears the goals, but the step runs with an empty goal list)
+        // Order_plan as type 3 (a shoot goal on him): the type is 3 while the order is copied to the squad, so the
+        // hoods keep 3, and his own goes back to 0x1A after the calls (0x4D6E40). +0x50 is not written before the
+        // call (a second plan clears the goals, but the step runs with an empty goal list)
         r.markers.plan(p.id, p.order.as_ref());
+        set_order_type(p, 3);
         p.goals.clear();
         let mut g = Goal::new(3);
         g.set_u32(8, handle(t));
@@ -424,6 +426,7 @@ fn person_phase1(p: &mut Person, w: &mut World, r: &mut PeopleRun, t: ObjId, f: 
         p.order.as_mut().unwrap().f_20 = formats::save::objects::Wide(0);
         super::gangster_orders::copy_order_to_squad(p, w, r);
         super::hood_goals::start_goal(p, w, r);
+        set_order_type(p, KILL);
         return;
     }
     match reaction(w, r, p, t) {
@@ -463,6 +466,12 @@ fn person_phase1(p: &mut Person, w: &mut World, r: &mut PeopleRun, t: ObjId, f: 
             }
             set_phase(p, 2);
         }
+    }
+}
+
+fn set_order_type(p: &mut Person, t: u8) {
+    if let Some(o) = p.order.as_mut() {
+        o.f_10 = t;
     }
 }
 

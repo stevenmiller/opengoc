@@ -287,7 +287,7 @@ fn make_gangster(w: &mut World, h: ObjId, lt: ObjId, next_order_id: &mut i16) ->
     // 0x495C00: `List_remove` when `+0xBC` is set, then the old hood's vtable +8: retired, not freed
     // (life state 3, game list +0x24; run 14, was `remove_object`)
     actions::detach(w, h);
-    actions::retire(w, h);
+    actions::retire_later(w, h);
     let new = w.add_object(crate::world::Class::T1C, ObjData::T1C(Box::new(t)), None);
     actions::copy_flags64(w, new);
     w.obj_mut(new).links.extend(links);

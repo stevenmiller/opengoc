@@ -230,7 +230,16 @@ fn boss_die(w: &mut World, r: &mut PeopleRun, d: ObjId) {
     set_link(w, d, if fbi { "+0xBC" } else { "+0xC0" }, None);
 }
 
-/// Car slot `+0x40` = `Vehicle_park` 0x615730 ([`crate::vehicle_route::park_with`]) on the car `c` of the World.
+/// A truck or car with its model (the template index: a car's kind, 3 for a truck).
+fn road_vehicle(d: &ObjData) -> Option<(&formats::save::objects::vehicle::Vehicle, usize)> {
+    match d {
+        ObjData::Car(car) => Some((&car.base, usize::from(car.kind))),
+        ObjData::Truck(truck) => Some((&truck.base, 3)),
+        _ => None,
+    }
+}
+
+/// Car slot `+0x40` (the same function in the car and truck vtables, 0x780560 / 0x780728) = `Vehicle_park` 0x615730 ([`crate::vehicle_route::park_with`]) on the car `c` of the World.
 /// The map is read-only in the people tick: the park runs on a copy (only when it can get past its early returns;
 /// the tile marks queued so far in this tick applied first) and its `+0x2C` changes are queued in
 /// [`World::tile_marks`] for the end of the tick. Nobody reads them stale (run 51 a): in the people tick the tile
@@ -249,12 +258,11 @@ pub fn park_car(w: &mut World, r: &mut PeopleRun, c: ObjId) {
     let to_pos = |p: &formats::save::objects::Pos| crate::behaviour::Pos { x: p.x, y: p.y, sx: p.f_4 as i8, sy: p.f_5 as i8 };
     let sv_pos = |p: crate::behaviour::Pos| formats::save::objects::Pos { x: p.x, y: p.y, f_4: p.sx as u8, f_5: p.sy as u8 };
     let (mut v, me_class) = {
-        let ObjData::Car(car) = &w.obj(c).data else { return };
-        let b = &car.base;
+        let Some((b, model)) = road_vehicle(&w.obj(c).data) else { return };
         let v = crate::vehicle_route::ParkVehicle {
             pos: to_pos(&b.base.pos),
             heading: b.f_48[2],
-            dirs: w.values.vehicle_templates.get(usize::from(car.kind) * 11).copied().unwrap_or(16),
+            dirs: w.values.vehicle_templates.get(model * 11).copied().unwrap_or(16),
             flags54: unpack_54(b.b_0),
             flags60: unpack_60(b.b_1),
             flags158: unpack_158(b.bits_158),
@@ -282,8 +290,8 @@ pub fn park_car(w: &mut World, r: &mut PeopleRun, c: ObjId) {
         let before = map.clone();
         let turns = w.drive_kit.as_ref().and_then(|k| k.slot_turns.get(&c).copied()).unwrap_or([0; 12]);
         let s = {
-            let ObjData::Car(car) = &w.obj(c).data else { return };
-            vs::load_slots(&car.base, &w.obj(c).links, &map, turns)
+            let Some((b, _)) = road_vehicle(&w.obj(c).data) else { return };
+            vs::load_slots(b, &w.obj(c).links, &map, turns)
         };
         // the router reads the game tables (a copy: the slot calls' Junction_leave writes the junctions)
         let game = w.game.clone();
@@ -315,8 +323,11 @@ pub fn park_car(w: &mut World, r: &mut PeopleRun, c: ObjId) {
     }
     w.tile_people.dirty.mark(c);
     let ob = &mut w.objects[c.index()];
-    let ObjData::Car(car) = &mut ob.data else { return };
-    let b = &mut car.base;
+    let b = match &mut ob.data {
+        ObjData::Car(car) => &mut car.base,
+        ObjData::Truck(truck) => &mut truck.base,
+        _ => return,
+    };
     if let Some(s) = &slot_state {
         // the stopping gap of Vehicle_fill_slots (+0x54 bits 3–6), as the vehicle tick
         b.b_0 = crate::tick::vehicle_run::pack_54((unpack_54(b.b_0) & !0x78) | (s.flags_54 & 0x78));
@@ -579,5 +590,24 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod park_tests {
+    use super::*;
+
+    /// A truck parks like a car, with its own template (model 3).
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn trucks_are_road_vehicles_too() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let w = World::from_save(save, tables);
+        let truck = w.objects.iter().find(|o| matches!(o.data, ObjData::Truck(_))).expect("a truck");
+        assert_eq!(road_vehicle(&truck.data).map(|v| v.1), Some(3));
+        let car = w.objects.iter().find(|o| matches!(o.data, ObjData::Car(_))).expect("a car");
+        assert!(road_vehicle(&car.data).is_some());
     }
 }

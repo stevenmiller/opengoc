@@ -48,6 +48,20 @@ pub struct VehicleWeek {
     pub marks: u32,
 }
 
+fn leave_junction_on_set_pos(
+    junction: i32,
+    mut flags_140: u32,
+    new_tile: Option<u32>,
+    mut leave: impl FnMut(i32, &mut u32),
+) -> (i32, u32) {
+    if junction >= 0 && flags_140 & 0x80 != 0 && new_tile.is_none_or(|f| f & 0x10 == 0) {
+        leave(junction, &mut flags_140);
+        (-1, flags_140)
+    } else {
+        (junction, flags_140)
+    }
+}
+
 fn pos_of(p: &formats::save::objects::Pos) -> Pos {
     Pos { x: p.x, y: p.y, sx: p.f_4 as i8, sy: p.f_5 as i8 }
 }
@@ -166,13 +180,10 @@ pub fn vehicle_week(w: &mut World, map: &mut Map, id: ObjId) -> bool {
         // `+0x140` bit 7) whose new tile is no junction tile (none, or `+0x2C` bit 4 clear) leaves it
         // (`Junction_leave` 0x47C910 on the queue `Junction_clear_week` emptied in step 22), `+0x128` = -1
         let new_tile = map.tile(at.x.into(), at.y.into()).map(|t| t.flags2c);
-        if s.junction >= 0 && s.flags_140 & 0x80 != 0 && new_tile.is_none_or(|f| f & 0x10 == 0) {
-            let mut f = s.flags_140;
+        (s.junction, s.flags_140) = leave_junction_on_set_pos(s.junction, s.flags_140, new_tile, |j, flags| {
             let mut jw = JWorld { game: &mut w.game, glinks: &mut w.game_links, objects: &mut w.objects };
-            jw.call(JOp::Leave, s.junction, id, &mut f);
-            s.flags_140 = f;
-            s.junction = -1;
-        }
+            jw.call(JOp::Leave, j, id, flags);
+        });
         let bridge = map.block_of(at.x, at.y).is_some_and(|b| (0x22..=0x25).contains(&b.kind));
         f54 = if bridge { f54 | 1 } else { f54 & !1 };
         v.base.pos = sv_pos(at);
@@ -442,6 +453,15 @@ pub(crate) fn place_pool_car(w: &mut World, map: &mut Map, id: ObjId, at: Pos) -
     v.f_64.0[7] = w.game.city.g_16f4;
     w.game.city.g_16f4 = w.game.city.g_16f4.wrapping_add(1);
     let placed = Pos { x: stop.x, y: stop.y, sx: sub.0, sy: sub.1 };
+    // `Car0D_place_at` reaches `Vehicle_set_pos` before its tail clears `+0x128` / `+0x140`.
+    // Preserve that call's `Junction_leave`: doing the reset first loses the queued vehicle and leaves its lane masks claimed.
+    let links = w.obj(id).links.clone();
+    let s = load_slots(&v, &links, map, [0; 12]);
+    let new_tile = map.tile(placed.x.into(), placed.y.into()).map(|t| t.flags2c);
+    let _ = leave_junction_on_set_pos(s.junction, s.flags_140, new_tile, |j, flags| {
+        let mut jw = JWorld { game: &mut w.game, glinks: &mut w.game_links, objects: &mut w.objects };
+        jw.call(JOp::Leave, j, id, flags);
+    });
     let mut f54 = unpack_54(v.b_0);
     let bridge = map.block_of(placed.x, placed.y).is_some_and(|b| (0x22..=0x25).contains(&b.kind));
     f54 = if bridge { f54 | 1 } else { f54 & !1 };
@@ -495,4 +515,27 @@ pub(crate) fn place_pool_car(w: &mut World, map: &mut Map, id: ObjId, at: Pos) -
     // the new id is what references to the car save from now on
     w.sync_game_id(id);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::leave_junction_on_set_pos;
+
+    #[test]
+    fn set_pos_calls_leave_before_clearing_an_active_junction() {
+        let mut calls = Vec::new();
+        let (junction, flags) = leave_junction_on_set_pos(3, 0xC0, Some(0), |j, f| {
+            calls.push(j);
+            *f &= !0x40;
+        });
+        assert_eq!(calls, vec![3]);
+        assert_eq!(junction, -1);
+        assert_eq!(flags, 0x80);
+
+        let (junction, _) = leave_junction_on_set_pos(3, 0x80, Some(0x10), |j, _| calls.push(j));
+        assert_eq!(junction, 3);
+        let (junction, _) = leave_junction_on_set_pos(-1, 0x80, Some(0), |j, _| calls.push(j));
+        assert_eq!(junction, -1);
+        assert_eq!(calls, vec![3]);
+    }
 }

@@ -185,16 +185,18 @@ fn line_up(p: &mut Person, w: &mut World, r: &mut PeopleRun, snd: Option<u8>, n:
 }
 
 /// Tile slot `+0xA8` (the controller `+0x2C`) of the building at (x, y).
-fn controller(w: &World, x: i16, y: i16) -> Option<ObjId> {
-    let (bi, k) = idx(w, x, y)?;
-    w.tile_links.find(bi, k).and_then(|l| l.f_2c.obj())
+/// Virtual `+0xA8` of the tile at (x, y) ([`super::order_business::controller_at`]): a linked part of a kind-3 / 9
+/// business answers with its anchor's controller (the raw `+0x2C` of a part is empty; native comparison of a smash-up
+/// on a part tile, exact-orders lane: the original's attitude hit reached the anchor's gang).
+fn controller(w: &World, map: &crate::map::Map, x: i16, y: i16) -> Option<ObjId> {
+    super::order_business::controller_at(w, map, x, y)
 }
 
 /// The controller of a kind-3 / kind-9 tile (bomb, torch); `None` otherwise.
-fn shop_controller(w: &World, x: i16, y: i16) -> Option<ObjId> {
+fn shop_controller(w: &World, map: &crate::map::Map, x: i16, y: i16) -> Option<ObjId> {
     let (bi, k) = idx(w, x, y)?;
     if matches!(kind(w, bi, k), 3 | 9) {
-        controller(w, x, y)
+        controller(w, map, x, y)
     } else {
         None
     }
@@ -767,7 +769,7 @@ fn outside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Po
     let h = human(w, p);
     if ty == SMASH {
         // no kind test here: the controller of any tile
-        let ctrl = controller(w, pos.x, pos.y);
+        let ctrl = controller(w, r.d.map, pos.x, pos.y);
         smash_speech(w, p, h, ctrl);
         tip(p, w, r, pos, ctrl);
         attitude_hit(p, w, r, ctrl, ty);
@@ -777,7 +779,7 @@ fn outside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Po
         set_flags(p, with_phase(f, 3) | 1);
         return;
     }
-    let ctrl = shop_controller(w, pos.x, pos.y);
+    let ctrl = shop_controller(w, r.d.map, pos.x, pos.y);
     let ok = attack_ok(p, w, r, ty == BOMB, pos);
     let pkind = if ty == BOMB { 3 } else { 0 };
     if !ok {
@@ -815,7 +817,7 @@ fn outside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Po
 fn inside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Pos) {
     let h = human(w, p);
     if ty == SMASH {
-        let ctrl = controller(w, pos.x, pos.y);
+        let ctrl = controller(w, r.d.map, pos.x, pos.y);
         smash_speech(w, p, h, ctrl);
         super::building_attack::attacked(w, r, pos.x, pos.y, 3, Some(p.id));
         tip(p, w, r, pos, ctrl);
@@ -828,7 +830,7 @@ fn inside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Pos
         super::crime_commit::tip_on_tile(p, w, r, pos.x, pos.y);
         return;
     }
-    let ctrl = shop_controller(w, pos.x, pos.y);
+    let ctrl = shop_controller(w, r.d.map, pos.x, pos.y);
     let ok = attack_ok(p, w, r, ty == BOMB, pos);
     if !ok {
         if ty == BOMB {
@@ -866,6 +868,43 @@ fn inside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Pos
 #[cfg(test)]
 mod tests {
     use super::{attack_test, raid_take_value, Occupant};
+
+    /// A linked part of a kind-3 / 9 business has no controller of its own; the order steps' controller is the
+    /// slot `+0xA8` of the tile, which answers with the anchor's. Skipped without the install.
+    #[test]
+    fn controller_of_a_linked_part_is_its_anchors() {
+        use formats::GameDir;
+        let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));
+        let Ok(tables) = formats::tables::Tables::load(&g) else { return };
+        let Ok(rd) = std::fs::read_dir(g.path("Saved Games")) else { return };
+        for e in rd.flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(save) = formats::save::parse(&bytes) else { continue };
+            let w = crate::world::World::from_save(save, tables.clone());
+            let map = w.place_map();
+            let bw = w.game.city.blocks_w as usize;
+            for bi in 0..w.game.city.blocks.len() {
+                for k in 0..25 {
+                    if !matches!(super::kind(&w, bi, k), 3 | 9) {
+                        continue;
+                    }
+                    let (ab, ak) = super::super::order_business::fwd(&w, bi, k);
+                    if (ab, ak) == (bi, k) {
+                        continue;
+                    }
+                    let anchor = w.tile_links.find(ab, ak).and_then(|l| l.f_2c.obj());
+                    let own = w.tile_links.find(bi, k).and_then(|l| l.f_2c.obj());
+                    if anchor.is_none() || own.is_some() {
+                        continue;
+                    }
+                    let (x, y) = (((bi % bw) * 5 + k % 5) as i16, ((bi / bw) * 5 + k / 5) as i16);
+                    assert_eq!(super::shop_controller(&w, &map, x, y), anchor, "part ({x}, {y})");
+                    assert_eq!(super::controller(&w, &map, x, y), anchor);
+                    return;
+                }
+            }
+        }
+    }
 
     fn occ(s: &str) -> Vec<Occupant> {
         s.split(',')

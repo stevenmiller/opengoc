@@ -215,8 +215,9 @@ a gangster's; a finished current order is **appended to `+0xFC`** (`OrderQueue_a
   audit stays the current order (until a new order / the week end); otherwise 0x4C00A0.
 - Rust (`tick::accountant_orders::audit_step`): emulator golden `a simulator test` (124 cases
   on save A, `tools/auditcase.py`, all equal: phases 0–3, done bits, seeds, goals, `+0xF4`);
-  `audit_order_saves::running_audit_sets_target`: a given Audit order sets `+0xF4` after 365 ticks. Stubs: the car
-  (`Accountant_go` with a car, drive 0x4BFEE0, the car goal), crime report / event.
+  `audit_order_saves::running_audit_sets_target`: a given Audit order sets `+0xF4` after 365 ticks. `Accountant_go`
+  now applies the native car-distance / river gate (`point::drives`) and, when selected, builds the door walk and vehicle
+  goal through the shared `Lawyer_drive` builder. Stubs remain in vehicle drive-plan execution and the crime report / event.
 - `Accountant_clear_orders` 0x4C0E00 (`accountant_orders::clear_orders`; the Audit card's Edit Order, 0x5BA630):
   `OrderList_clear` of `+0x88`, the current order `+0x54` deleted, `OrderList_clear` of `+0xFC`, `+0x10C` = 0.
 - Lawyer (`Hood1B_tick` 0x75E0E0): return / lie-low (0, 13, 16), employ police (38; 0x75FFF0), go straight

@@ -259,6 +259,12 @@ pub fn lieutenant_week(w: &mut World, i: usize, l: ObjId, fix_stale_skim: bool, 
         t.f_27c = 0;
     }
     w.obj_mut(l).links.retain(|x| !x.field.starts_with("plans_b.") && !x.field.starts_with("slots."));
+    // `+0x138` and `+0x13C` are zeroed first, whether or not the booking follows (0x48E140: the stores before the
+    // life / arrest test; a lieutenant who is dying or arrested keeps neither last week's sum nor his skim)
+    if let ObjData::T1F(t) = &mut w.obj_mut(l).data {
+        t.base.f_138 = 0;
+        t.base.f_13c = 0;
+    }
     // first takings booking (not dying, not arrested): +0x138 = the sum, no cash
     if life(w, l) == 0 && !arrested(w, l) {
         lieutenant_booking(w, i, l, true, false, out);
@@ -562,6 +568,8 @@ fn to_gangster(w: &mut World, g: ObjId, l: ObjId) {
     // appended to `+0x1BC` (0x45C970), and only then the lieutenant's vt `+8` runs: his home is the HQ by then, so the
     // Actor part 0x5A3830 finds no tile naming him. (Was: retired first, the tile's `+0x2C` written directly.)
     let new = w.add_object(Class::T1C, ObjData::T1C(Box::new(c)), None);
+    // 0x4D9E10 copies the civilian part with the `Civilian_copy` family: only bits 0 and 13-16 of `+0x64`
+    crate::actions::copy_flags64(w, new);
     attach(w, new, g, "t1c");
     if let Some((x, y)) = pos {
         let bw = w.game.city.blocks_w as usize;
@@ -673,5 +681,37 @@ mod dying_lieutenant_tests {
         let ObjData::T1F(t) = &w.obj(l).data else { unreachable!() };
         assert_eq!(t.base.f_134, 0, "the dying lieutenant's own +0x134 is cleared before vt +8 retires him");
         assert_eq!(life(&w, l), 3, "the fixture follows the dying-lieutenant branch");
+    }
+}
+
+#[cfg(test)]
+mod booking_reset_tests {
+    use super::*;
+
+    /// `Lieutenant_week` 0x48E140 zeroes `+0x138` / `+0x13C` before its life / arrest test: an arrested lieutenant
+    /// does not keep the sum of the week before. Skipped without the install.
+    #[test]
+    fn arrested_lieutenant_is_left_with_zero_takings_fields() {
+        use formats::GameDir;
+        let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));
+        let Ok(tables) = formats::tables::Tables::load(&g) else { return };
+        let Ok(rd) = std::fs::read_dir(g.path("Saved Games")) else { return };
+        for e in rd.flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(save) = formats::save::parse(&bytes) else { continue };
+            let mut w = World::from_save(save, tables.clone());
+            let found = (0..w.gangs.len()).find_map(|i| w.obj(w.gangs[i].boss).child_list("t1f_a").first().copied().map(|l| (i, l)));
+            let Some((i, l)) = found else { continue };
+            if let ObjData::T1F(t) = &mut w.obj_mut(l).data {
+                t.base.f_138 = 106;
+                t.base.f_13c = 5;
+                t.base.base.base.flags |= 0x80;
+            }
+            let mut out = Booked::default();
+            lieutenant_week(&mut w, i, l, false, false, &mut out);
+            let ObjData::T1F(t) = &w.obj(l).data else { panic!("still a lieutenant object") };
+            assert_eq!((t.base.f_138, t.base.f_13c), (0, 0));
+            return;
+        }
     }
 }

@@ -444,7 +444,7 @@ pub fn world_succession_with_clock(w: &mut World, gi: usize, clock: Option<fn() 
     // Fan, a game of other than four gangs (run 82 ab): the first free slot itself (the `+ 1` would reach past the
     // slots, or a gang of the game)
     let gx9 = FIX_GX9.load(std::sync::atomic::Ordering::Relaxed) || slots != 4;
-    let slot = (0..slots).find(|&i| free[i] && (i != gi || succ.is_none())).map(|i| if gx9 { i } else { i + 1 });
+    let slot = breakaway_slot(&free, slots, gi, succ.is_some(), gx9);
     let brk = match slot {
         Some(s) => new_gang(w, g, difficulty, explosives, &mut b_ids, &b, &mut old_tiles, s, Some(succ), clock),
         None => None,
@@ -639,8 +639,28 @@ fn retire_gang(w: &mut World, g: ObjId) {
         a.bits_24b = 3;
     }
     w.tile_people.leave(g);
+    // 0x6E0840 last: when no other object has his id (`Game_object_by_id` 0x664E30), the hood-base delete 0x4633C0,
+    // whose pointer writes are these (native Scenario 7 week 12: the old boss kept `+0xA4`, an FBI agent)
+    if w.obj(g).game_id.and_then(|id| w.lookup_live(id)).is_none_or(|o| o == g) {
+        w.obj_mut(g).links.retain(|l| !DELETED_GANG_LINKS.contains(&l.field));
+    }
     w.list_add_unique(crate::world::GameList::Objects, g);
 }
+
+/// The breakaway's slot: the first free flag (not the old gang's own slot when its successor was made), plus one
+/// unless the fix takes the slot itself (GX9). With no free flag the original's loop over them
+/// (0x6D27B0..0x6D27CE) runs to the end with its index at 4, so the breakaway is still attempted in "slot 4": with an
+/// empty breakaway group the call still makes the fallback office of the remaining property type 10 before it finds
+/// no leader (Scenario 5 week 11). A Fan game (`gx9`) has no such slot.
+fn breakaway_slot(free: &[bool], slots: usize, gi: usize, succ_made: bool, gx9: bool) -> Option<usize> {
+    (0..slots)
+        .find(|&i| free[i] && (i != gi || !succ_made))
+        .map(|i| if gx9 { i } else { i + 1 })
+        .or(if gx9 { None } else { Some(4) })
+}
+
+/// The pointers 0x4633C0 (`+0x74`, `+0x78`, `+0xA4`) and its civilian part 0x5DC040 (`+0x68`) zero.
+const DELETED_GANG_LINKS: [&str; 4] = ["+0x74", "+0x78", "+0xA4", "+0x68"];
 
 fn node_kinds(n: &formats::save::objects::person::TreeNode, out: &mut Vec<u32>) {
     out.push(n.head.f_04);
@@ -791,7 +811,9 @@ fn release_member(w: &mut World, g: ObjId, h: ObjId) {
     // 10 lieutenants and 1 gangster, the copies on the for-hire list have `+0x78` = the gang)
     let converted = matches!(w.obj(h).class, crate::world::Class::T1F | crate::world::Class::T1C);
     crate::actions::release(w, g, h);
-    if !w.is_removed(h) {
+    // a member that was not alive was retired by the release (vtable `+8` cleared `+0x74` / `+0x78`): the original
+    // does not name the gang again on it (native comparison of a torched own HQ, exact-orders lane)
+    if crate::fix_refs::state(w, h) == 0 {
         set_link(w, h, "+0x74", None);
         if !converted {
             set_link(w, h, "+0x78", Some(g));
@@ -1577,5 +1599,25 @@ mod tests {
         assert_eq!(pick_leader(&g), Some(2));
         assert_eq!(pick_leader(&g[..2]), Some(0));
         assert_eq!(pick_leader(&[]), None);
+    }
+}
+
+#[cfg(test)]
+mod breakaway_slot_tests {
+    use super::breakaway_slot;
+
+    #[test]
+    fn no_free_slot_still_tries_slot_four() {
+        let free = [false, false, false, true, false, false, false, false];
+        // gang 3 itself is the only free flag and its successor was made: no slot, the loop ends at 4
+        assert_eq!(breakaway_slot(&free, 4, 3, true, false), Some(4));
+        // a free slot 1 gives slot 1 + 1 (the loop's extra increment)
+        let free = [false, true, false, true, false, false, false, false];
+        assert_eq!(breakaway_slot(&free, 4, 3, true, false), Some(2));
+        // the old gang's slot is free again when no successor was made
+        assert_eq!(breakaway_slot(&[false, false, false, true, false, false, false, false], 4, 3, false, false), Some(4));
+        // the fix and a Fan game take the slot itself, or none
+        assert_eq!(breakaway_slot(&free, 4, 3, true, true), Some(1));
+        assert_eq!(breakaway_slot(&[false; 8], 4, 3, true, true), None);
     }
 }

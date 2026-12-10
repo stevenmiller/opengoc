@@ -151,13 +151,13 @@ impl World {
 
     fn out_t1a(&self, id: ObjId) -> Type1A {
         let ObjData::T1A(mut p) = self.data(id) else { panic!("save_out: {id:?} is not type 0x1A") };
-        p.vehicle = self.out_vehicle(id);
+        p.vehicle = self.staff_vehicle(id).map(|car| self.out_road(car));
         *p
     }
 
     fn out_t1b(&self, id: ObjId) -> Type1B {
         let ObjData::T1B(mut p) = self.data(id) else { panic!("save_out: {id:?} is not type 0x1B") };
-        p.vehicle = self.out_vehicle(id);
+        p.vehicle = self.staff_vehicle(id).map(|car| self.out_road(car));
         *p
     }
 
@@ -406,6 +406,12 @@ impl World {
     /// object constructors draw ([`World::after_game_load`], [`crate::load_draws`]), so a save → load → save writes
     /// the advanced generator's peek the second time (`after_load(v).save_value()` after [`World::from_save`] alone).
     pub fn to_save(&self, raw: Vec<Chunk>) -> Save {
+        // the retired hoods whose list entry waits for the gang's member-link fix are in game list `+0x24` in a save
+        if !self.retire_later.is_empty() {
+            let mut c = self.clone();
+            crate::actions::flush_retired(&mut c);
+            return c.to_save(raw);
+        }
         // run 73 d: in save form (a clone writes the live table's entries into its objects)
         if self.objects.live().any_dirty() {
             return self.clone().to_save(raw);
@@ -452,6 +458,7 @@ impl World {
     /// tests line of sight on its live map with its options (the fixes, e.g. `fix_gb3`), as the original runs the
     /// prune inside the live game. `None`: a fresh tick state of the World with default options.
     pub fn game_save_with(&mut self, raw: Vec<Chunk>, mut tick: Option<&mut crate::tick::TickState>) -> Save {
+        crate::actions::flush_retired(self);
         self.objects.flush_all();
         // `Game_save` has only the saved-game writer (docs/systems/new_game.md, "Saving a scenario-started game"): a
         // World still in the scenario layout (a scenario file loaded as a game, `game --save Scene1.dat`, without
@@ -560,6 +567,35 @@ fn saved_tile_header(kind: u8, junction: bool, anchor: Option<(u8, u16, u16)>) -
         (0, _) => (kind, -1, i32::from(junction)),
         (3 | 9, Some((_, x, y))) => (kind, i32::from(x % 5), i32::from(y % 5)),
         _ => (kind, -1, -1),
+    }
+}
+
+#[cfg(test)]
+mod staff_vehicle_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn save_writes_a_borrowed_vehicle_without_transferring_ownership() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let find = |class| ObjId(w.objects.iter().position(|o| o.class == class).unwrap() as u32);
+        let lawyer = find(Class::T1B);
+        let truck = find(Class::Truck);
+        let detective = find(Class::T12);
+        crate::actions::attach(&mut w, truck, detective, "vehicle");
+        let owner = Some((detective, "vehicle"));
+
+        w.set_staff_escort_vehicle(lawyer, Some(truck));
+        assert_eq!(w.obj(truck).owner, owner);
+        assert_eq!(w.staff_vehicle(lawyer), Some(truck));
+        assert_eq!(w.out_t1b(lawyer).vehicle, Some(w.out_road(truck)));
+
+        w.set_staff_escort_vehicle(lawyer, None);
+        assert_eq!(w.out_t1b(lawyer).vehicle, None);
+        assert_eq!(w.obj(truck).owner, owner);
     }
 }
 

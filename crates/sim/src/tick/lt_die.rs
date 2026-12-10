@@ -110,6 +110,7 @@ pub fn lt_die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
         // Actor_copy 0x5A18C0 keeps his life state bits (0 or 4 here); class 0x10
         c.base.base.base.kind = 0x10;
         c.base.base.game_id = w.new_game_id();
+        c.bits_64 = body_flags(&c.bits_64);
         // Actor_copy 0x5A18C0 also copies the seen list +0x2C (with its count, +0x28 bits 5-6) and the pending
         // person +0x48 (run 40 a, emulator: the body of lieutenant 0x12D5 at sadasd.01 tick 8728 has +0x28 = 0x4C
         // and the seen list 0x13A1, 0x13A1 as he had)
@@ -139,6 +140,13 @@ pub fn lt_die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
     super::death_report::report_dead(w, id, gid, dp.body.f_84, dp.body.pos.x, dp.body.pos.y);
     crate::message_log::dead(w, id, dp.body.f_84, dp.body.pos);
     lose_own_weapon(w, id);
+}
+
+/// The body's `+0x64` (step 6): the constructor's `0x80018` with bits 0 and 13-16 taken from the lieutenant (0x5DC840);
+/// the others (e.g. bit 1, set while he walked on a 0x36 / 0x25 / 0x26 street tile) are not copied.
+fn body_flags(lieutenant: &[u8; 12]) -> [u8; 12] {
+    let v = super::people::flags64_from_saved(lieutenant);
+    super::people::flags64_to_saved(0x80018 | (v & 0x1E001))
 }
 
 /// Step 8: the weapon out of his own stock and the gang's.
@@ -216,4 +224,16 @@ pub fn civilian_die_hood(p: &super::people::Person, w: &mut World) {
     set_link(w, id, "+0x74", None);
     set_link(w, id, "+0x78", None);
     crate::message_log::dead(w, id, p.body.f_84, p.body.pos);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_takes_only_bits_0_and_13_to_16_of_the_lieutenants_flags() {
+        let walking = super::super::people::flags64_to_saved(0x80018 | 0x2 | 0x1 | 0x4000 | 0x100 | 0x20_0000);
+        let b = super::super::people::flags64_from_saved(&body_flags(&walking));
+        assert_eq!(b, 0x80018 | 0x1 | 0x4000);
+    }
 }

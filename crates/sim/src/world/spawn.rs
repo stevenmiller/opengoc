@@ -242,6 +242,8 @@ impl World {
             tl.kind = 3;
             tl.a = -1;
             tl.base.b_7 = 3;
+            // `Tile_ctor` 0x61ED70: the new object has no hot-spot flag (native Scenario 4 week 17)
+            tl.base.b_8 = 0;
             if !look.pieces.is_empty() {
                 tl.base.path_words = look.pieces.clone();
                 tl.base.path_bytes = look.offsets.clone();

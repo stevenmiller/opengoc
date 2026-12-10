@@ -432,7 +432,7 @@ fn store(w: &mut World, tmpl: &ObjData, n: &NewHood) -> ObjId {
         if matches!(n.person_type, 0x1A | 0x1B) {
             civ.base.route = None;
         }
-        civ.base.anim = 0;
+        reset_person_ctor_fields(&mut civ.base.anim, &mut civ.base.f_58);
         let a = &mut civ.base.base;
         a.base.kind = n.person_type;
         a.base.f_0c = n.sprite as u16;
@@ -495,6 +495,14 @@ fn store(w: &mut World, tmpl: &ObjData, n: &NewHood) -> ObjId {
     w.add_object(class, d, None)
 }
 
+/// The Person constructor's saved fields on a copied template: the animation `+0x59` and the body / weapon byte
+/// `+0x58` start at 0 (a template that carries a weapon would otherwise hand it to every new person; Scenario 8
+/// week 9: eight new hoods kept the template's 8 where the original saves 0).
+fn reset_person_ctor_fields<A: From<u8>, B: From<u8>>(anim: &mut A, f_58: &mut B) {
+    *anim = A::from(0);
+    *f_58 = B::from(0);
+}
+
 /// Clears Type1A_ctor 0x4BED80's history ring and state fields on a copied template.
 fn clear_new_accountant_state(history: &mut [u8; 64], index: &mut u8, last_order_week: &mut u32, keeps_cut: &mut u8) {
     *history = [0; 64];
@@ -513,6 +521,13 @@ fn clear_new_lawyer_bribes(f_124: &mut u32, pairs: &mut Vec<formats::save::objec
 #[cfg(test)]
 mod new_lawyer_tests {
     use super::*;
+
+    #[test]
+    fn new_person_does_not_inherit_the_templates_weapon_byte() {
+        let (mut anim, mut f_58) = (5u8, 8u8);
+        reset_person_ctor_fields(&mut anim, &mut f_58);
+        assert_eq!((anim, f_58), (0, 0));
+    }
 
     #[test]
     fn new_accountant_has_no_inherited_constructor_state() {

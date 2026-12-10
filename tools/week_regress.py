@@ -56,7 +56,8 @@ TICK = re.compile(r"(?m)^== tick (\d+) \(.*?\): (\d+) differences in (\d+) field
 
 
 def run(exe, test, env, quiet=True):
-    e = {k: v for k, v in os.environ.items() if not k.startswith(("WF_", "TC_"))}
+    # WF_ORDER=1 reaches the harness: list order becomes a leaf (a moved element of a keyed list is then a difference)
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("WF_", "TC_")) or k == "WF_ORDER"}
     e.update(env)
     e.setdefault("OPENGOC_GAME_DIR", GAME)
     e.setdefault("RUST_TEST_THREADS", "2")

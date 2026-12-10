@@ -1,6 +1,14 @@
-# OpenGOC 0.2.6
+# OpenGOC 0.2.7
 
-## What's new in 0.2.6
+## What's new in 0.2.7
+
+- **Much closer to the original in continuous play.** The tested starting games now match the original week for week for at least 12 weeks played straight through, apart from minor bookkeeping fields, and most for 15 weeks or more. Before, several drifted from week 4 or so.
+- **Weeks with your orders are now checked against the original.** The tested order types match, apart from a few rare cases. This also fixes bugs in bombing and torching, rubble clean-up, police cars and lieutenants' weekly turns.
+- Linux: the package now includes `opengoc.sh`, which asks for your game folder once and remembers it.
+- A new logo and an easier-to-read README.
+- **Honest limit:** some games still drift from the original after about 12 weeks, and the Linux build is still early.
+
+## Also in 0.2.6
 
 - **First native Linux build** (x86-64). It is early: it has been played only under WSL on one PC, has no launcher, and has not been tried on a desktop Linux install. See the Linux section of the README for the libraries it needs and how to start it.
 - Fixed: at the 640-wide view, pop-up boxes in the organiser (for example "Are you sure?" when loading) could not be clicked where their buttons are drawn.

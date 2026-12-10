@@ -483,6 +483,11 @@ pub struct TilePeople {
     stale: Vec<((i16, i16), ObjId, (i16, i16))>,
     /// Run 55 c: riders loaded in a car, with the tile of their load entry ([`TilePeople::leave_stale_rider`]).
     stale_riders: IdMap<(i16, i16)>,
+    /// A stale entry (see `stale_riders`) that joined another list head took its link `+0x14` with it: the old
+    /// list ended at the entry, so the tile subs behind it (the ones read with the city and the ones made in play
+    /// before its join) are no longer reachable from that tile. (tile, the entry's join stamp there), waiting for
+    /// [`TilePeople::take_sub_cuts`].
+    sub_cuts: Vec<((i16, i16), u64)>,
     /// Run 55 c: (tile, entry, tile): the first tile's list goes on after the entry with the second tile's list
     /// after it ([`TilePeople::refresh_mirrors`]).
     mirrors: Vec<((i16, i16), ObjId, (i16, i16))>,
@@ -541,6 +546,7 @@ impl TilePeople {
             }
             return false;
         }
+        let old_stamp = self.stamps.get(&id).copied();
         self.stamp += 1;
         self.stamps.insert(id, self.stamp);
         if let Some(old) = self.at.insert(id, (x, y)) {
@@ -553,6 +559,9 @@ impl TilePeople {
         // (emulator, Scene1 week 4 `w3m` tick 7970: tile (110, 49) reads the list of (109, 51) after him)
         if let Some(&t) = self.stale_riders.get(&id) {
             if t != (x, y) {
+                if self.tiles.get(&t).is_some_and(|v| v.contains(&id)) {
+                    self.sub_cuts.push((t, old_stamp.unwrap_or(0)));
+                }
                 self.mirrors.retain(|m| m.1 != id);
                 self.mirrors.push((t, id, (x, y)));
             }
@@ -625,6 +634,43 @@ impl TilePeople {
     /// `None` for the subs read with the city (the tail of the list) or when the tile's subs were replaced since.
     pub fn sub_stamp(&self, x: i16, y: i16, j: usize, n: usize) -> Option<u64> {
         self.subs.get(&(x, y)).filter(|v| v.len() <= n).and_then(|v| v.get(j).copied())
+    }
+
+    /// The tile subs cut off by stale entries that joined another list ([`TilePeople::sub_cuts`]): for each tile the
+    /// number of its first `TileBase::subs` that stay, the in-play ones made after the entry's join (the list head
+    /// side); every other sub of the tile (read with the city, or older than the entry) is behind the entry and
+    /// leaves with the cut. The caller truncates the tile's subs to that count.
+    pub fn has_sub_cuts(&self) -> bool {
+        !self.sub_cuts.is_empty()
+    }
+
+    pub fn take_sub_cuts(&mut self) -> Vec<((i16, i16), usize)> {
+        let cuts = std::mem::take(&mut self.sub_cuts);
+        cuts.into_iter()
+            .map(|(t, stamp)| {
+                let kept = match self.subs.get_mut(&t) {
+                    Some(v) => {
+                        let n = v.iter().take_while(|&&s| s > stamp).count();
+                        v.truncate(n);
+                        n
+                    }
+                    None => 0,
+                };
+                (t, kept)
+            })
+            .collect()
+    }
+
+    /// The subs of tile (x, y) kept by `keep` (index for index with `TileBase::subs` before its `retain`): their
+    /// in-play join stamps stay with them.
+    pub fn retain_subs(&mut self, x: i16, y: i16, keep: &[bool]) {
+        if let Some(v) = self.subs.get_mut(&(x, y)) {
+            let mut i = 0;
+            v.retain(|_| {
+                i += 1;
+                keep.get(i - 1).copied().unwrap_or(true)
+            });
+        }
     }
 
     /// The tiles with subs made in play.
@@ -818,6 +864,8 @@ impl TilePeople {
         v.truncate(i + 1);
         v.extend_from_slice(old_bodies);
         self.stale.push((t, id, body_tile));
+        // the tile subs behind him in the list are cut off too
+        self.sub_cuts.push((t, self.stamps.get(&id).copied().unwrap_or(0)));
     }
 
     /// `--fix-bug GX11`: a killed entity listed off his position leaves the list that holds him (as slot `+0x34`
@@ -831,6 +879,27 @@ impl TilePeople {
                 self.tiles.remove(&t);
             }
         }
+    }
+
+    /// Slot `+0x34` of tile `t` on a stale entry: `id` is on `t`'s list while the port counts him on another tile
+    /// (or none). The original unlinks him from the list it is given, so only this entry goes; the unlink also
+    /// zeroes his link `+0x14`, so a list of his own tile that holds him now ends at him. False (nothing done) when
+    /// `t` is the tile he is counted on.
+    pub fn drop_stale_entry(&mut self, id: ObjId, t: (i16, i16)) -> bool {
+        let own = self.at.get(&id).copied();
+        if own == Some(t) || !self.tiles.get(&t).is_some_and(|v| v.contains(&id)) {
+            return false;
+        }
+        self.dirty.mark(id);
+        self.tiles.remove_id(&t, id);
+        self.mirrors.retain(|m| m.1 != id);
+        if let Some(v) = own.and_then(|o| self.tiles.get_mut(&o)) {
+            if let Some(i) = v.iter().position(|&e| e == id) {
+                v.truncate(i + 1);
+            }
+        }
+        self.refresh_mirrors();
+        true
     }
 
     /// Tile slot `+0x3C` (0x61F290): empties the body list of (x, y), head first (the caller puts every body that
@@ -957,6 +1026,7 @@ impl World {
         }
         self.or_hot_spot(x, y, 2);
         lay_body_lists(&mut self.tile_people, id, x, y, FIX_GX11.load(std::sync::atomic::Ordering::Relaxed));
+        self.apply_sub_cuts();
     }
 
     /// `Entity_unlink_from_map` 0x712810: when the entity's position is on the map, it leaves the tile's entity
@@ -1021,6 +1091,7 @@ impl World {
         self.tile_people.leave(id);
         if let Some((x, y)) = want {
             self.tile_people.join(id, x, y);
+            self.apply_sub_cuts();
         }
     }
 
@@ -1248,6 +1319,23 @@ impl World {
 
     /// The sync; returns the [`sync_key`] of the object when it is now listed where it wants to be with no rider /
     /// walker state left (a later sync with the same key and no tile state change can be skipped), else 0.
+    /// The tile subs a stale entry's link took with it ([`TilePeople::take_sub_cuts`]) leave their tiles (the saved
+    /// `subs` list is the tile's list walk: Tile_write 0x61F690 stops where the chain ends).
+    fn apply_sub_cuts(&mut self) {
+        if !self.tile_people.has_sub_cuts() {
+            return;
+        }
+        for ((x, y), kept) in self.tile_people.take_sub_cuts() {
+            if let Some((bi, k)) = crate::tick::building_attack::save_tile(self, x, y) {
+                let t = &mut self.game.city.blocks[bi].tiles[k].base;
+                if t.subs.len() > kept {
+                    t.subs.truncate(kept);
+                    t.sub_count = t.subs.len() as u32;
+                }
+            }
+        }
+    }
+
     fn sync_tile_now(&mut self, id: ObjId) -> u64 {
         if self.tile_people.stale_riders.contains_key(&id) {
             let pos = self.load_tile(id);
@@ -1266,6 +1354,7 @@ impl World {
             self.tile_people.leave(id);
             if let Some((x, y)) = want {
                 self.tile_people.join(id, x, y);
+                self.apply_sub_cuts();
             }
         }
         let t = &self.tile_people;
@@ -1400,6 +1489,42 @@ mod tests {
     /// Run 81 g (Fan large city step 3): tiles past 255 go to the dense grid, which doubles its side (moving the
     /// lists) instead of falling back to the hash map; the lists read and order the same as before the growth; off-map
     /// keys (negative, or past the grid's largest side) still go to the hash map.
+    /// A stale entry (listed on a tile other than its position) that joins another list at its head takes its link
+    /// with it: the old list ends at him, so the subs read with the city (behind every person) leave that tile, and
+    /// so do the in-play subs made before his join; one made after it stays in front of him.
+    #[test]
+    fn the_cleanup_of_a_tile_drops_a_stale_entry_there_and_cuts_his_own_list_at_him() {
+        let (d, a, b) = (ObjId(1), ObjId(2), ObjId(3));
+        let mut t = TilePeople::default();
+        t.join_off_pos(d, (5, 5), (9, 9)); // listed on (5, 5), standing on (9, 9)
+        t.join(a, 7, 7);
+        t.join(b, 7, 7);
+        t.join(d, 7, 7); // (7, 7): d, b, a; (5, 5) goes on with them after d
+        assert_eq!(t.at(5, 5), [d, b, a]);
+        assert!(!t.drop_stale_entry(d, (7, 7)), "his own tile is not a stale entry");
+        assert!(t.drop_stale_entry(d, (5, 5)));
+        assert!(!t.at(5, 5).contains(&d));
+        assert_eq!(t.at(7, 7), [d]);
+    }
+
+    #[test]
+    fn stale_entry_joining_another_list_cuts_the_old_tile_subs() {
+        let mut t = TilePeople::default();
+        t.add_sub(5, 5); // made in play: stamp 1
+        t.join_off_pos(ObjId(1), (5, 5), (6, 6));
+        t.add_sub(5, 5); // after his join: in front of him
+        assert!(!t.has_sub_cuts());
+        assert!(t.join(ObjId(1), 7, 7));
+        assert!(t.has_sub_cuts());
+        assert_eq!(t.take_sub_cuts(), vec![((5, 5), 1)]); // (tile, subs kept: only the one made after his join)
+        // a plain walker (not stale) cuts nothing
+        let mut t = TilePeople::default();
+        assert!(t.join(ObjId(2), 5, 5));
+        t.leave(ObjId(2));
+        assert!(t.join(ObjId(2), 7, 7));
+        assert!(!t.has_sub_cuts());
+    }
+
     #[test]
     fn grid_grows_past_255() {
         let mut t = TilePeople::default();

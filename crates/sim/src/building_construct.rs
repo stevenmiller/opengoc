@@ -143,6 +143,7 @@ pub fn construct(w: &mut World, x: i32, y: i32, kind: u8, ty: u8) -> Built {
         b.bits_38_a = 4;
     }
     tile.kind = 2;
+    tile.base.b_8 = 0; // the new tile's `Tile_ctor` flag: `TileBuilding_copy` 0x527A40 does not carry the old tile's hot-spot flag `+8`
     tile.base.b_7 = 2;
     tile.body = TileBody::Kind2 { building: b, k2 };
     Built::Tile(bi, k)
@@ -215,6 +216,7 @@ fn legal(w: &mut World, bi: usize, k: usize, ty: u8) -> Built {
         b.bits_38_a = 4;
     }
     tile.kind = 3;
+    tile.base.b_8 = 0; // the new tile's `Tile_ctor` flag: `TileBuilding_copy` 0x527A40 does not carry the old tile's hot-spot flag `+8`
     tile.a = -1;
     tile.base.b_7 = 3;
     tile.body = TileBody::Kind3 { building: b, k3 };
@@ -313,6 +315,7 @@ fn charity(w: &mut World, bi: usize, k: usize, ty: u8) -> Built {
         b.bits_38_a = 4;
     }
     tile.kind = 7;
+    tile.base.b_8 = 0; // the new tile's `Tile_ctor` flag: `TileBuilding_copy` 0x527A40 does not carry the old tile's hot-spot flag `+8`
     tile.base.b_7 = 7;
     tile.body = TileBody::Kind7 { building: b, v_44: [u32::from(ty), 999, 0] };
     Built::Tile(bi, k)
@@ -368,6 +371,7 @@ fn industrial(w: &mut World, bi: usize, _ty: u8) -> Built {
             b.bits_38_a = 4;
         }
         tile.kind = 6;
+        tile.base.b_8 = 0; // the new tile's `Tile_ctor` flag: `TileBuilding_copy` 0x527A40 does not carry the old tile's hot-spot flag `+8`
         tile.a = -1;
         tile.b = -1;
         tile.base.b_7 = 6;
@@ -572,7 +576,9 @@ fn put_tile(w: &mut World, bi: usize, k: usize, look: &Look, anchor: Option<(usi
     t.base.b_7 = 3;
     t.base.b_4 = x as u16;
     t.base.b_5 = y as u16;
+    t.base.b_8 = 0; // `Tile_ctor`: no hot-spot flag
     t.base.sub_count = 0; // fresh tile: `Tile_ctor` 0x61ED70 zeroes the sub list `+0x20` (Tile_read vt +0x30) / `+0x24`
+    t.base.b_8 = 0; // ... and the hot-spot flag `+8` (the native week after a lot was built on: 3 -> 0)
     t.base.subs.clear();
     t.base.path_words = look.pieces.clone();
     t.base.path_bytes = look.offsets.clone();
@@ -1325,6 +1331,7 @@ pub fn lot_houses(w: &mut World, bi: usize, empty: &[bool; 25]) -> Option<u32> {
     {
         let t = &mut w.game.city.blocks[bi].tiles[hk];
         t.kind = 9;
+        t.base.b_8 = 0;
         t.base.b_7 = 9;
         if let TileBody::Kind3 { building, k3 } = &t.body {
             t.body = TileBody::Kind9 { building: *building, k3: k3.clone(), v_6c: 0 };
@@ -1382,7 +1389,9 @@ pub fn lot_charity(w: &mut World, bi: usize, k: usize) -> Option<Option<crate::w
         t.b = -1;
         t.base.b_7 = 7;
         t.base.b_6 = 0xFF; // Tile_ctor
+        t.base.b_8 = 0; // Tile_ctor: no hot-spot flag
         t.base.sub_count = 0; // fresh tile: `Tile_ctor` 0x61ED70 zeroes the sub list `+0x20` (Tile_read vt +0x30) / `+0x24`
+        t.base.b_8 = 0; // and the hot-spot flag `+8`
         t.base.subs.clear();
         t.base.path_words = look.pieces.clone();
         t.base.path_bytes = look.offsets.clone();
@@ -1420,5 +1429,39 @@ mod owner_message_tests {
         assert_eq!(w.obj(owner).data.actor().unwrap().f_4c, 0, "Actor_init clears the template's pending message");
         assert!(w.obj(owner).link("+0x48").is_none(), "the new owner has no message sender");
         assert_eq!(w.obj(proto).data.actor().unwrap().f_4c, 9, "the prototype remains unchanged");
+    }
+}
+
+#[cfg(test)]
+mod hot_spot_flag_tests {
+    use super::*;
+
+    /// `Building_construct` 0x556110 makes a new tile whose hot-spot flag `+8` is the constructor's 0 (the copy
+    /// 0x527A40 does not carry the old tile's): a lot flagged by a body or an attack builds to an unflagged business.
+    /// Skipped without the install.
+    #[test]
+    fn built_business_tile_has_no_hot_spot_flag() {
+        use formats::GameDir;
+        let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));
+        let Ok(tables) = formats::tables::Tables::load(&g) else { return };
+        let Ok(rd) = std::fs::read_dir(g.path("Saved Games")) else { return };
+        for e in rd.flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(save) = formats::save::parse(&bytes) else { continue };
+            let mut w = World::from_save(save, tables.clone()).after_game_load();
+            let bw = w.game.city.blocks_w as usize;
+            let hit = (0..w.game.city.blocks.len()).find_map(|bi| {
+                (0..25).find(|&k| matches!(w.game.city.blocks[bi].tiles[k].body, TileBody::Kind1 { .. })).map(|k| (bi, k))
+            });
+            let Some((bi, k)) = hit else { continue };
+            w.game.city.blocks[bi].tiles[k].base.b_8 = 3;
+            let (x, y) = (((bi % bw) * 5 + k % 5) as i32, ((bi / bw) * 5 + k / 5) as i32);
+            let ty = 2u8;
+            if !matches!(construct(&mut w, x, y, 2, ty), Built::Tile(..)) {
+                continue;
+            }
+            assert_eq!(w.game.city.blocks[bi].tiles[k].base.b_8, 0);
+            return;
+        }
     }
 }

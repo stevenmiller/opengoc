@@ -2,7 +2,14 @@
 
 OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
 
-## Latest changes (0.2.3)
+## Latest changes (0.2.7)
+
+- A native Linux build, first released in 0.2.6.
+- Fixed in 0.2.6: organiser pop-up boxes could not be clicked at the 640-wide view, and the loading screen's noises carried on into the game.
+- Closer to the original in continuous play, in 0.2.7: the tested starting games match for at least 12 weeks played straight through (minor bookkeeping fields aside), most for 15 or more.
+- Weeks with player orders are now compared with the original; the tested order types match apart from a few rare cases.
+
+## Changes in 0.2.3
 
 - Long games: the tested single-player campaigns were compared with the original week by week through week 56 with no differences at the checkpoints, and weekly processing now clears the same flags, tags and pending messages the original clears.
 - Endings and the Hall of Fame: every tested ending matched the original - 30 cases covering natural and constructed wins and losses for every ending, plus free games forced far beyond their usual length. The ending, the page returned to, the final rank, the complete save and the Hall of Fame file all matched, byte for byte for the file.
@@ -42,6 +49,10 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 | AI and weekly planning | `GA27` | Check for a leader before starting a whole-week plan. |
 | AI and weekly planning | `GO3` | Perform the intended retry for an area order. |
 | AI and weekly planning | `K7` | Use the correct business record for type-specific extra-cost and share calculations (0x55F540). |
+| AI and weekly planning | `GA11` | When the AI bribes a prosecutor, price it as the prosecutor's bribe, not the judge's. |
+| AI and weekly planning | `GA13` | Do not skip the next step of an AI gang's plan when the step before it finishes. |
+| AI and weekly planning | `GW6` | Give every squad member their weekly pay and loyalty check even when one ahead of them deserts. |
+| AI and weekly planning | `GX1` | Give a breakaway gang all the remaining vehicles it inherits, not just one. |
 | AI and business accounting | `G8` | Do not carry a previously skimmed amount into a later takings calculation. |
 | AI and business accounting | `OD1` | Credit the gang with the takings actually transferred from a completed order. |
 | People and street behavior | `GS1` | Correct the scan-goal timing test. |
@@ -51,6 +62,14 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 | People and street behavior | `GO5` | Look up the witness, so an intimidation order can affect the crime event. |
 | People and street behavior | `GM3` | Use the target's row sub-coordinate for line-of-sight checks. |
 | People and street behavior | `GY1` | Do not assign another scene to a busy member when the member search ends. |
+| People and street behavior | `GC1` | Let a blast or fire reach people on the neighbouring tiles, once each, not only those on the impact tile. |
+| People and street behavior | `GB4` | Do not count the same person again every time a gangster who already knows them sees them. |
+| People and street behavior | `GB7` | A gangster who spots another gang judges that gang, not himself. |
+| People and street behavior | `GB8` | A gangster whose companion dies responds to the officer who is there, not to the dead companion. |
+| People and street behavior | `GK1` | Let wandering people walk to their fourth stop instead of replacing it with a random place. |
+| People and street behavior | `GQ10` | Do not skip the rest of a squad for a moment after a shot or an attack. |
+| People and street behavior | `GQ4` | Make a squad join and leave an arrest or body marker together with its leader. |
+| People and street behavior | `GM2` | Report no route when the starting building has no usable door. |
 | Police and investigation | `GP1` | Correct the witness-withdrawal test used by detectives. |
 | Police and investigation | `GP2` | Check the next witness after removing one from the list. |
 | Police and investigation | `GP4` | Allow police to select a lone plain hood as a target. |
@@ -77,6 +96,9 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 | Territory, buildings and saves | `GX13` | Count a lieutenant-run illegal business for the correct gang in elections. |
 | Territory, buildings and saves | `GW10` | Return a dropped gangster's own squad to the gang's pool. |
 | Territory, buildings and saves | `GW12` | Remove a hired hood from every other gang's candidate list. |
+| Territory, buildings and saves | `G4` | Check the right rival gangs for a loss in a free game. |
+| Territory, buildings and saves | `G5` | Correct a mistyped entry in the Hall of Fame wealth table. |
+| Territory, buildings and saves | `G7` | Work out a new gang member's fear from the fear setting instead of reusing the hostility one. |
 | New-city generation | `NC1` | Keep a refused civic-building attempt from affecting later spacing checks. |
 | New-city generation | `NC2` | Apply the base component of the new FBI head's fear calculation. |
 | Organiser and job cards | `GU3` | Make lieutenant swap mode select a target and enable the move action. |
@@ -102,10 +124,6 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 | Audio and save compatibility | `GZ3` | Omit the original-incompatible, uncounted arrest-marker people from saved files. |
 
 The switch descriptions above summarize the implemented corrections, not a claim that each one's intent has been confirmed by a full playthrough. The technical register identifies which issues are emulator-confirmed, code-read, or still uncertain. In particular, `GZ3` addresses an original save-reader incompatibility; saves made before or without that fix may not have the same cross-version behavior.
-
-## Unresolved reports
-
-- On some PCs, at the default Native 640-wide frame, confirmation-box buttons (for example, after loading a save) cannot be clicked with the mouse. This is an unresolved report. Press Enter to answer, or choose a view size of 1280×720 or larger in the launcher.
 
 ## What has and has not been measured
 

@@ -2942,6 +2942,9 @@ pub(crate) fn lieutenant_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) 
         // run 30 M: a plain hood made a squad's gangster there (0x495C00) hands his marker +0x68 to the copy
         let marks = r.markers.week_before(w);
         crate::order_run::reschedule(w, p.id, r.next_order_id, &mut out);
+        // in a tick the replaced hoods reach game list `+0x24` as the squads are made (the member-link fix is the
+        // weekly turn's)
+        crate::actions::flush_retired(w);
         r.markers.week_after(w, marks);
         if let Some(q) = r.load(w, p.id) {
             *p = q;

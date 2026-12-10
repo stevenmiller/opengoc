@@ -114,6 +114,8 @@ fn lieutenants(w: &mut World, g: ObjId, field: &str, with_c0: bool, r: &mut Memb
 
 /// `Gang_fix_member_links` 0x6DF710 on gang boss `g` (see the module notes).
 pub fn gang_fix_member_links(w: &mut World, g: ObjId) -> MemberLinks {
+    // the hoods a squad's leader pick replaced (`order_run::make_gangster`) reach game list `+0x24` here
+    crate::actions::flush_retired(w);
     let mut r = MemberLinks::default();
     lieutenants(w, g, "t1f_a", true, &mut r);
     lieutenants(w, g, "t1f_b", false, &mut r);

@@ -355,16 +355,48 @@ pub enum CleanupRule {
 
 /// 0x61FD20's test for one entity: type `+0x0A`, word `+0x0C`, position `+4` / `+6`, the tile's (x, y) (bytes `+4` /
 /// `+5`), and for types 0x0C..0x0E whether the object is in game list `+0x24` (or unknown).
-pub fn cleanup_rule(t: u8, word_c: u16, px: i16, py: i16, x: u16, y: u16, listed: bool) -> CleanupRule {
+fn cleanup_vehicle_is_retired_or_unknown(live: Option<ObjId>, objects: &[ObjId]) -> bool {
+    live.is_none_or(|id| objects.contains(&id))
+}
+
+pub fn cleanup_rule(
+    t: u8,
+    word_c: u16,
+    px: i16,
+    py: i16,
+    x: u16,
+    y: u16,
+    listed: bool,
+) -> CleanupRule {
     if (t < 4 && word_c == 0x1F) || t == 7 {
         CleanupRule::Append
-    } else if ((i32::from(px) != i32::from(x) || i32::from(py) != i32::from(y)) && px != -1) || t >= 0x10 {
+    } else if ((i32::from(px) != i32::from(x) || i32::from(py) != i32::from(y)) && px != -1)
+        || t >= 0x10
+    {
         CleanupRule::Remove
     } else if (0x0C..=0x0E).contains(&t) && listed {
         CleanupRule::Remove
     } else {
         CleanupRule::Keep
     }
+}
+
+/// Whether the tile cleanup takes a vehicle out of the world (vtable `+8`) and not only off its tile: its id is
+/// unknown and it stands on this tile. Membership of game list `+0x24` does not matter.
+fn cleanup_leaves_world(vehicle: bool, unknown: bool, on_tile: bool) -> bool {
+    vehicle && unknown && on_tile
+}
+
+/// [`cleanup_rule`] on a tile's subs: the ones it does not keep are removed (rubble piles, type < 4 with word
+/// `+0x0C` 0x1F, first among them). Returns which of the old entries stayed.
+fn cleanup_subs(subs: &mut Vec<formats::save::city::TileSub>, x: u16, y: u16) -> Vec<bool> {
+    let keep: Vec<bool> = subs
+        .iter()
+        .map(|s| cleanup_rule(s.kind, s.w_c, s.pos.a as i16, s.pos.b as i16, x, y, false) == CleanupRule::Keep)
+        .collect();
+    let mut flags = keep.iter();
+    subs.retain(|_| *flags.next().unwrap_or(&true));
+    keep
 }
 
 /// The people cleanup 0x61FD20 of a building tile at map (x, y) (weekly, from 0x527640 and the hood / gang branches of
@@ -407,17 +439,52 @@ fn people_cleanup_at(w: &mut World, at: (i16, i16), x: u16, y: u16) -> Cleanup {
         }
         out.bodies += 1;
     }
+    // the tile's street furniture is on the same list (the port keeps it as the saved `subs`)
+    if let Some((bi, k)) = crate::tick::building_attack::save_tile(w, at.0, at.1) {
+        let base = &mut w.game.city.blocks[bi].tiles[k].base;
+        let keep = cleanup_subs(&mut base.subs, x, y);
+        let gone = keep.iter().filter(|&&k| !k).count() as u32;
+        if gone > 0 {
+            base.sub_count = base.subs.len() as u32;
+            w.tile_people.retain_subs(at.0, at.1, &keep);
+            out.removed += gone;
+        }
+    }
     let ids = w.tile_people.at(at.0, at.1).to_vec();
     for id in ids {
         let Some(e) = w.obj(id).data.entity() else { continue };
         let (t, c, px, py) = (e.kind, e.f_0c, e.pos.x, e.pos.y);
-        let listed = (0x0C..=0x0E).contains(&t) && (w.is_removed(id) || w.lists.objects.contains(&id));
-        let r = cleanup_rule(t, c, px, py, x, y, listed);
+        let vehicle = (0x0C..=0x0E).contains(&t);
+        let game_id = w.obj(id).game_id;
+        let live = vehicle
+            .then(|| game_id.and_then(|gid| w.lookup_live(gid)))
+            .flatten();
+        let retired_or_unknown =
+            vehicle && cleanup_vehicle_is_retired_or_unknown(live, &w.lists.objects);
+        let r = cleanup_rule(t, c, px, py, x, y, retired_or_unknown);
         if r == CleanupRule::Append {
             w.list_add_unique(GameList::Objects, id);
         }
         if r != CleanupRule::Keep {
-            w.unlist_until_moved(id);
+            // an entry left behind on a tile he is not counted on: only that entry goes (a detective promoted
+            // mid-week stays listed on his spawn spot until this)
+            if w.tile_people.drop_stale_entry(id, at) {
+                out.removed += 1;
+                continue;
+            }
+            let position_matches = px == x as i16 && py == y as i16 || px == -1;
+            if cleanup_leaves_world(vehicle, live.is_none(), position_matches && !w.is_removed(id)) {
+                // 0x61FD20 on an unknown +0x80 id: the passenger list +0x28 is freed, then the vehicle's vtable +8
+                // releases its slots / stop and appends it to game list +0x24 (unique); merely unlinking the tile
+                // entity leaves a stale 0x80. The id search does not look at vehicles in +0x24, so a car an arrest
+                // moved there while it stood on the map is unknown too.
+                w.obj_mut(id).links.retain(|l| l.field != "+0x28");
+                w.unlink_from_map(id);
+                w.vehicle_leaves.push(id);
+                w.list_add_unique(GameList::Objects, id);
+            } else {
+                w.unlist_until_moved(id);
+            }
             out.removed += 1;
         }
     }
@@ -464,6 +531,54 @@ pub fn look_reroll(base: &mut TileBase, state: u8, t: &LookTables, rng: &mut Gam
 }
 
 #[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    /// The weekly cleanup takes the rubble piles (look 0x1F) off a tile and keeps its other street furniture.
+    #[test]
+    fn tile_cleanup_removes_rubble_subs_only() {
+        let sub = |w_c: u16| formats::save::city::TileSub {
+            b_e: 0,
+            b_10: 0,
+            b_f: 0,
+            w_c,
+            b_11: 0,
+            kind: 3,
+            pos: formats::save::report::Rec6 { a: 7, b: 9, c: 0, d: 0 },
+        };
+        let mut subs = vec![sub(0x1F), sub(0x1A), sub(0x1F)];
+        assert_eq!(cleanup_subs(&mut subs, 7, 9), vec![false, true, false]);
+        assert_eq!(subs, vec![sub(0x1A)]);
+    }
+
+    /// An unknown vehicle on the tile leaves the world; a known one, or one standing elsewhere, does not.
+    #[test]
+    fn tile_cleanup_takes_unknown_vehicles_out_of_the_world() {
+        assert!(cleanup_leaves_world(true, true, true));
+        assert!(!cleanup_leaves_world(true, false, true));
+        assert!(!cleanup_leaves_world(true, true, false));
+        assert!(!cleanup_leaves_world(false, true, true));
+    }
+
+    #[test]
+    fn vehicle_tile_cleanup_distinguishes_live_retired_and_unknown_ids() {
+        let active = ObjId(4);
+        let retired = ObjId(9);
+        assert!(!cleanup_vehicle_is_retired_or_unknown(Some(active), &[]));
+        assert!(cleanup_vehicle_is_retired_or_unknown(
+            Some(retired),
+            &[retired]
+        ));
+        assert!(cleanup_vehicle_is_retired_or_unknown(None, &[]));
+        assert_eq!(
+            cleanup_rule(0x0c, 0, 84, 83, 84, 83, true),
+            CleanupRule::Remove
+        );
+    }
+
+}
+
+#[cfg(test)]
 mod owner_message_tests {
     use super::*;
 
@@ -495,6 +610,45 @@ mod owner_message_tests {
 mod tests {
     use super::*;
     use crate::new_business::{LookRecord, LookSequence};
+
+    /// A bombed building's rubble piles on a street tile are gone after the tile's weekly cleanup (a loaded city
+    /// is the fabricated world: its street tile gets two piles by `Tile_add_rubble`'s own entry). Skipped without
+    /// the install.
+    #[test]
+    fn weekly_cleanup_removes_rubble_subs() {
+        use formats::GameDir;
+        let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));
+        let Ok(tables) = formats::tables::Tables::load(&g) else { return };
+        let Ok(rd) = std::fs::read_dir(g.path("Saved Games")) else { return };
+        for e in rd.flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(save) = formats::save::parse(&bytes) else { continue };
+            let mut w = World::from_save(save, tables.clone());
+            let hit = (0..w.game.city.blocks.len()).find_map(|bi| {
+                (0..25).find(|&k| w.game.city.blocks[bi].tiles[k].kind == 0).map(|k| (bi, k))
+            });
+            let Some((bi, k)) = hit else { continue };
+            let (x, y) = (w.game.city.blocks[bi].tiles[k].base.b_4, w.game.city.blocks[bi].tiles[k].base.b_5);
+            let other = formats::save::city::TileSub {
+                b_e: 0,
+                b_10: 0,
+                b_f: 0,
+                w_c: 0x1E,
+                b_11: 0,
+                kind: 3,
+                pos: formats::save::report::Rec6 { a: x, b: y, c: 0, d: 0 },
+            };
+            let pile = formats::save::city::TileSub { w_c: 0x1F, ..other };
+            let base = &mut w.game.city.blocks[bi].tiles[k].base;
+            base.subs = vec![pile, other, pile];
+            base.sub_count = 3;
+            people_cleanup_tile(&mut w, bi, k);
+            let base = &w.game.city.blocks[bi].tiles[k].base;
+            assert_eq!((base.subs.len(), base.sub_count), (1, 1));
+            assert_eq!(base.subs[0].w_c, 0x1E);
+            return;
+        }
+    }
 
     /// Golden values: the original `Look_reroll` 0x726670 run in the emulator (EmuTrace, `tools/reroll_cases.py`) on
     /// the fabricated tables of `new_business::tests::golden_look` behind a fake game object; the look starts with

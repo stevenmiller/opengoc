@@ -370,13 +370,13 @@ fn drive_vehicle(w: &mut World, st: &mut DriveCtx, id: ObjId, v: &mut Vehicle, t
                 let mut moved = false;
                 let state_4f = &mut core.state_4f;
                 let end = move_waypoints(&mut m, &mut pos, &mut d, &mut fresh, speed, &scripts, &tan, |c| match c {
-                    MoveCb::TileChange(p, mv) => {
+                    MoveCb::TileChange(p, mv, update_slots) => {
                         moved = true;
                         // (run 82 s: a ghost holds no slots: no release, no refill)
                         // Vehicle_slot0_release, the map lists, Vehicle_set_pos (the deferred park when +0x158
                         // bit 0 is set; run 36 A, emulator: sds.02 tick 4978 of the busy goldens, the park cut the
                         // queue before Vehicle_fill_slots counted the old slots down), Vehicle_fill_slots
-                        if !ghost {
+                        if !ghost && update_slots {
                             super::vehicle::slots::slot0_release(&s, p, &mv.queue, map);
                         }
                         tile_people.leave(id);
@@ -389,7 +389,7 @@ fn drive_vehicle(w: &mut World, st: &mut DriveCtx, id: ObjId, v: &mut Vehicle, t
                             let mut k = ParkKit { s: &mut s, map: &mut *map, game: &mut *game, game_links: &mut *game_links, objects: &mut *objects, tiles: &*tile_people, rng: &mut *rng, stubs: &mut *stubs, id, me_class };
                             deferred_park(&mut k, mv, p, &mut core.flags_60, state_4f, &mut dest, &mut n0, &mut requeued);
                         }
-                        if !ghost {
+                        if !ghost && update_slots {
                             let mut jw = JWorld { game: &mut *game, glinks: &mut *game_links, objects: &mut *objects };
                             vs::refill(&mut s, p, &mv.queue, map, tile_people, &mut jw, rng, id, me_class, me_state);
                         }

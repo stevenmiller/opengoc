@@ -1,0 +1,3 @@
+# Keep these files LF in the repository and in every working copy (core.autocrlf is on for Windows).
+.gitattributes text eol=lf
+tools/linux/*.sh text eol=lf

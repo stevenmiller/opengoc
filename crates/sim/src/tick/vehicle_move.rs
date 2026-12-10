@@ -429,8 +429,10 @@ pub enum MoveCb<'q> {
     /// slots: `Vehicle_slot0_release` 0x614040, vtable `+4` `Vehicle_set_pos` 0x615E80 — which runs the park again
     /// when `+0x158` bit 0 is set, as [`MoveCb::DeferredPark`] — and `Vehicle_fill_slots` 0x6145C0 with the queue
     /// the park left; moves the vehicle in the map's lists and, for an ownerless vehicle that is no tram, draws
-    /// `rand() & 0x3F`). Answer ignored.
-    TileChange(Pos, &'q mut Mover),
+    /// `rand() & 0x3F`). Answer ignored. The flag: whether the two slot calls are made. The original makes them
+    /// only while the round has a current way-point that is not a stop (`Vehicle_move`, end of the round), so the
+    /// arrival that empties the queue and crosses a tile leaves the slots and the junction as they were.
+    TileChange(Pos, &'q mut Mover, bool),
     /// Tile slot 1 (`+0x98`) for [`Mover::drive_straight`]: its `+0x2C` flags when it is a street tile.
     Slot1,
     /// Tile slot 1 for the edge check at the top of every round (run 34 O): its x | y << 8 when it is a street tile
@@ -572,6 +574,8 @@ pub fn move_waypoints(
             d = d.min(STRIDE_ROUND);
         }
         let rest = full - d;
+        // the round's current way-point (the original's local pointer): read again after a straight run arrives
+        let mut current = Some(w.kind);
         match w.kind {
             0 | 4 => {
                 v.flags_158 = (v.flags_158 & !0x18) | ((i32::from(w.dx) << 3) as u32 & 0x18);
@@ -595,6 +599,7 @@ pub fn move_waypoints(
                             h.b9 = 0;
                         }
                     }
+                    current = v.queue.first().map(|w| w.kind);
                 }
                 d += rest;
             }
@@ -619,7 +624,7 @@ pub fn move_waypoints(
             pos.sy = p.sy as i8;
         } else {
             *pos = p.to_pos();
-            cb(MoveCb::TileChange(*pos, v));
+            cb(MoveCb::TileChange(*pos, v, current.is_some_and(|k| k != 2)));
         }
     }
 }
@@ -636,12 +641,17 @@ mod tests {
         let mut d = 8 * 0x60;
         let mut fresh = 0;
         let mut tiles = Vec::new();
+        let mut updates = Vec::new();
         let end = move_waypoints(&mut v, &mut pos, &mut d, &mut fresh, game_speed, &Maneuvers(Vec::new()), &[0; 33], |c| {
-            if let MoveCb::TileChange(p, _) = c {
+            if let MoveCb::TileChange(p, _, slots) = c {
                 tiles.push((p.x, p.y));
+                updates.push(slots);
             }
             None
         });
+        // every tile change before the arrival refills the slots; the arriving one does not
+        assert_eq!(updates.pop(), Some(false));
+        assert!(updates.iter().all(|&u| u));
         (tiles, pos, d, end)
     }
 

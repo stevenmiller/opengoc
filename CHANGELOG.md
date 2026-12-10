@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7
+
+- Continuous play: the tested starting games match the original for at least 12 weeks (minor bookkeeping fields aside), most for 15 or more.
+- Weeks with player orders compared with the original and fixed: building attacks, rubble clean-up, police cars and renewals, lieutenants' weekly reset, detective escorts, gang succession, new hires' equipment and other details.
+- New logo and README.
+- Linux: the package now carries `opengoc.sh`, which starts the game from a game folder it asks for once and remembers, so `--game-exe` and `--game-dir` need not be typed again.
+
 ## 0.2.6
 
 - Native Linux build (x86-64, command line, no launcher): window, sound, music, per-user saves.

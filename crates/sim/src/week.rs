@@ -1985,6 +1985,9 @@ pub fn run_week_with_ending(
     world.week_msg_owners.clear();
     let mut run = Run { w: world, rep: WeekReport::default() };
     week_end(&mut run, opts, at_ending);
+    if std::env::var_os("EO_SEEDS").is_some() {
+        eprintln!("EOSEED after Week_end {:08x}", run.w.rng.seed);
+    }
     // News_build 0x596640 runs when the organiser opens after Week_end (0x5FD8A0 from Organiser_open, before "Hit the
     // streets!" and its week processing; run 34 H): kinds 0x13 / 0x14 come from `World::week_news`.
     if opts.news_build {
@@ -2580,6 +2583,9 @@ pub fn run_week_processing_step(world: &mut World, opts: &WeekOptions, step: u32
 /// the police 0x57A260), then 0..3 `Gang_human_turn` of gang `step` when it is human (`GangIsAi` 0x6CBB30 at the
 /// step), 4..7 `Gang_ai_turn` of gang `step - 4` when it is a computer gang; the AI-turn hook's end call after 7.
 fn week_processing_step(run: &mut Run, opts: &WeekOptions, step: u32) -> bool {
+    if std::env::var_os("EO_SEEDS").is_some() {
+        eprintln!("EOSEED before processing step {step} {:08x} orders {}", run.w.rng.seed, run.w.order_serial);
+    }
     if step == 0 {
         week_processing_setup(run);
     }

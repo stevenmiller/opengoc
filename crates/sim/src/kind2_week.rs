@@ -7,7 +7,7 @@
 //! 2. a controller that is neither a gang (0x1E) nor a hood (0x1C), or none: `Tile_week_generic` 0x527640
 //!    ([`crate::legal_week`]'s generic path), then go on with 6.;
 //! 3. hood / gang: people cleanup 0x61FD20; countdown `+0x35` != 0 (seller = the gang controller, else the hood's
-//!    `+0x74`): first week (`+0x40` bit 0 clear) bit 0 set (0x558D00 is only a redraw) and the counters `+0x68`,
+//!    `+0x74`): first week (`+0x40` bit 0 clear) bit 0 set (0x558D00 [`crate::legal_week::redraw_on`] writes the look `+0x12` first) and the counters `+0x68`,
 //!    `+0x6A`, `+0x6C` (u16, zeroed) go into the gang's statistics (game `+0x84F0 / 4 / 8 + 0x8C g`); works bit
 //!    (`+0x40` bit 1): `part = +0x70 / countdown` into `+0x508` (state 4) or `+0x504`, off the cash and off `+0x70`,
 //!    countdown − 1; countdown 0: 0x558EC0 (`legal_week::redraw_building`), bit 0 cleared, state 0, `+0x38` bit 14
@@ -194,6 +194,12 @@ fn gang_branch(w: &mut World, bi: usize, k: usize, c: ObjId, legal: &mut LegalWe
     if countdown != 0 {
         out.construction += 1;
         let mut moved = [0u16; 3];
+        // 0x558D00 on the first week of a countdown (bit 0 still clear): it writes the tile's look `+0x12`, which
+        // is saved (native comparison of a smashed-up own business, exact-orders lane: the original ends the week
+        // with `+0x12` = 1 where this branch left it 0)
+        if matches!(&w.game.city.blocks[bi].tiles[k].body, TileBody::Kind2 { building, .. } | TileBody::Kind4 { building, .. } if building.bits_40_lo & BIT0 == 0) {
+            crate::legal_week::redraw_on(w, bi, k);
+        }
         if let TileBody::Kind2 { building, k2 } | TileBody::Kind4 { building, k2, .. } = &mut w.game.city.blocks[bi].tiles[k].body {
             if building.bits_40_lo & BIT0 == 0 {
                 building.bits_40_lo |= BIT0;
@@ -382,6 +388,39 @@ mod tests {
             _ => panic!("the tile is still a kind 2 / 4 building"),
         };
         assert_eq!((cd, bits & 0x80), (1, 0x80), "the countdown ran 2 -> 1 and bit 0 is set");
+    }
+
+    /// `Kind2_week` step 3: the first countdown week (bit 0 of `+0x40` clear) runs 0x558D00 on the tile, which leaves
+    /// the look `+0x12` = 1 (state 1 here, not the shut-down state 3). Skipped without the install.
+    #[test]
+    fn first_countdown_week_sets_the_look_byte() {
+        use formats::GameDir;
+        let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));
+        let Ok(tables) = formats::tables::Tables::load(&g) else { return };
+        let Ok(rd) = std::fs::read_dir(g.path("Saved Games")) else { return };
+        for e in rd.flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(save) = formats::save::parse(&bytes) else { continue };
+            let mut w = World::from_save(save, tables.clone());
+            let hit = (0..w.game.city.blocks.len()).find_map(|bi| {
+                (0..w.game.city.blocks[bi].tiles.len())
+                    .find(|&k| matches!(w.game.city.blocks[bi].tiles[k].body, TileBody::Kind2 { .. }))
+                    .map(|k| (bi, k))
+            });
+            let Some((bi, k)) = hit else { continue };
+            let boss = w.gangs[0].boss;
+            crate::tile_controller::set_controller(&mut w, bi, k, Some(boss));
+            if let Some(b) = crate::legal_week::building_mut(&mut w.game.city.blocks[bi].tiles[k].body) {
+                b.b_35 = 2;
+                b.bits_38_a = 1;
+                b.bits_40_lo = 0;
+            }
+            w.game.city.blocks[bi].tiles[k].base.path_12 = 0;
+            let (mut legal, mut out) = (crate::legal_week::LegalWeek::default(), Kind2Week::default());
+            week_tile(&mut w, bi, k, &mut legal, &mut out);
+            assert_eq!(w.game.city.blocks[bi].tiles[k].base.path_12, 1, "look +0x12 after the countdown's first week");
+            return;
+        }
     }
 
     #[test]

@@ -27,6 +27,16 @@ fn same_plan(p: &Plan, h: &RouteHead) -> bool {
     p.head.f_06 == h.f_06
 }
 
+/// The week copy the end of order `h` is written to: (index, whether it carries the order's id). The walk
+/// (0x495835..0x4958B0) stops at the first plan with the id; when there is none (the schedule cleanup just before can
+/// have removed it) its pointer is left on the **last** plan, which then takes the ended order. None for an empty list.
+fn ended_plan(plans: &[Plan], h: &RouteHead) -> Option<(usize, bool)> {
+    match plans.iter().position(|p| same_plan(p, h)) {
+        Some(k) => Some((k, true)),
+        None => plans.len().checked_sub(1).map(|k| (k, false)),
+    }
+}
+
 /// `Lieutenant_order_done` for gangster `g` (`p`, whose order `head` just ended) and lieutenant `lt`.
 pub fn lieutenant_order_done(w: &mut World, g: ObjId, r: &mut PeopleRun, lt: ObjId, head: &RouteHead) {
     order_done_world_with(w, g, lt, head, r.opts.fix_od1);
@@ -63,18 +73,18 @@ pub fn order_done_world_with(w: &mut World, g: ObjId, lt: ObjId, head: &RouteHea
     }
     // run 51 a: `Lieutenant_schedule_cleanup` 0x494D50 on the lieutenant (call 0x49579D, `ECX` = `ESI` = this)
     crate::order_run::schedule_cleanup(w, lt);
-    let counter = head.f_20.clone();
-    // the week copies `+0x258` with the order's id
-    let mut found: Vec<(usize, i32)> = Vec::new();
+    // the week copies `+0x258` with the order's id (their schedule hours are freed below)
+    let mut found: Vec<i32> = Vec::new();
+    let mut ended = None;
     if let ObjData::T1F(l) = &mut w.obj_mut(lt).data {
-        for (k, pl) in l.plans_b.iter_mut().enumerate() {
-            if same_plan(pl, head) {
-                pl.head.f_20 = counter.clone();
-                found.push((k, pl.f_68 as i32));
-            }
+        ended = ended_plan(&l.plans_b, head);
+        if let Some((k, true)) = ended {
+            l.plans_b[k].head.f_20 = head.f_20.clone();
         }
+        found = l.plans_b.iter().filter(|pl| same_plan(pl, head)).map(|pl| pl.f_68 as i32).collect();
     }
     if flags & 0x20 != 0 {
+        let mut copied = None;
         let mine: Vec<ObjId> = std::iter::once(g).chain(w.obj(g).child_list("hoods").iter().copied()).collect();
         let n = match &w.obj(lt).data {
             ObjData::T1F(l) => l.slots.len(),
@@ -87,7 +97,7 @@ pub fn order_done_world_with(w: &mut World, g: ObjId, lt: ObjId, head: &RouteHea
             for (k, s) in l.slots.iter_mut().enumerate() {
                 if flags & 0x80 == 0 {
                     for h in s.hours.iter_mut() {
-                        if h.is_some_and(|id| found.iter().any(|f| f.1 == id as i32)) {
+                        if h.is_some_and(|id| found.contains(&(id as i32))) {
                             *h = None;
                         }
                     }
@@ -97,8 +107,8 @@ pub fn order_done_world_with(w: &mut World, g: ObjId, lt: ObjId, head: &RouteHea
                 }
             }
             if flags & 0x80 == 0 {
-                for (k, _) in &found {
-                    let pl = &mut l.plans_b[*k];
+                if let Some((k, _)) = ended {
+                    let pl = &mut l.plans_b[k];
                     // `Order_copy` 0x567220 is a whole-head copy: flags / phase, timer, counter, place and both grids
                     // (`+0x28` the area, `+0x38` the work grid). It was copied field by field without the grids, so a
                     // type-18 plan whose order had allocated its 200 x 160 `+0x38` grid (take_plan_order 0x4C8BB0
@@ -107,8 +117,15 @@ pub fn order_done_world_with(w: &mut World, g: ObjId, lt: ObjId, head: &RouteHea
                     // the week's chunk-18 report entries that copy the order's grids).
                     pl.head = head.clone();
                     pl.f_50 = 1;
+                    copied = Some(k);
                 }
             }
+        }
+        // the head copy carries the order's target too, so a plan overwritten by another order's end now names that
+        // order's target (and the next cleanup drops it when that target is dead)
+        if let Some(k) = copied {
+            let target = w.obj(g).link("route.+0x1C").and_then(crate::world::Ref::obj);
+            crate::plans::world::set_plan_link(w, lt, "plans_b.head", k, target);
         }
     }
     if let ObjData::T1F(l) = &mut w.obj_mut(lt).data {
@@ -166,6 +183,11 @@ pub fn buy_step(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             if !squad_ready(w, p.id) {
                 push_stop_wait(p, w, r);
                 return;
+            }
+            // phase 1 is written before the walk (0x4CC470), so the order the squad copies carries it
+            if let Some(o) = p.order.as_mut() {
+                let f = order_flags(o);
+                set_order_flags(o, with_phase(f, 1));
             }
             let pos = ob::order_pos(p);
             if let Some((bi, k)) = ob::idx(w, pos.x, pos.y) {
@@ -266,6 +288,16 @@ mod same_plan_tests {
         let mut head = crate::tick::people::new_order(&mut 0);
         head.f_06 = serial6;
         Plan { head, f_50: 0, f_54: 0, f_5c: 0, f_60: 0, f_64: 0, f_68: 7 }
+    }
+
+    /// The end of an order goes to the first week copy with its id, else to the last copy in the list.
+    #[test]
+    fn order_done_without_a_matching_plan_writes_the_last_one() {
+        let mut head = crate::tick::people::new_order(&mut 0);
+        head.f_06 = 42;
+        assert_eq!(ended_plan(&[plan(41), plan(42), plan(42)], &head), Some((1, true)));
+        assert_eq!(ended_plan(&[plan(40), plan(41)], &head), Some((1, false)));
+        assert_eq!(ended_plan(&[], &head), None);
     }
 
     /// `Lieutenant_order_done` 0x495770 matches the week copy by the order's head `+6` (`+0x68` ids are the plan's

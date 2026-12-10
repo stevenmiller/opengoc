@@ -536,3 +536,7 @@ crates/sim/src/human_action_rows.rs	26752f2002d6	an ordinary English word used a
 tools/human_action_cases.py	54857fa8797f	an ordinary English word used as a binding key (manpower); not game text
 crates/sim/src/human_action_rows.rs	fe5567e8d769	the hexadecimal digit alphabet; not game text
 tools/test_human_action_cases.py	54857fa8797f	an ordinary English word used as a binding key (manpower); not game text
+crates/sim/src/building_construct.rs	569a79fa684e	the name of the standard save folder, listed by a test that reads a local install; not game text
+crates/sim/src/takings/lt_week.rs	569a79fa684e	the name of the standard save folder, listed by a test that reads a local install; not game text
+crates/sim/src/tick/order_steps3.rs	569a79fa684e	the name of the standard save folder, listed by a test that reads a local install; not game text
+crates/sim/src/tile_sale.rs	569a79fa684e	the name of the standard save folder, listed by a test that reads a local install; not game text

@@ -57,7 +57,7 @@ CATEGORIES = {
                              r'\bHot' + r'house(?: Creations)?\b|\bEi' + r'dos\b|'
                              r'\bG' + 'O' + r'G(?: Galaxy)?\b|\bSte' + r'am\b|\bgang' + r'sters\.exe\b|'
                              r'\bGames[\\/]+Gang' + r'sters\b', re.I),
-    'path': re.compile(r'[A-Za-z]:[' + BS + r'/]|' + BS + BS + r'[A-Za-z0-9._-]+' + BS + r'|/c/Users/', re.I),
+    'path': re.compile(r'(?<![A-Za-z])[A-Za-z]:[' + BS + r'/]|' + BS + BS + r'[A-Za-z0-9._-]+' + BS + r'|/c/Users/', re.I),
     'keepout': re.compile(r'\bre/(?:notes|original|extract|dumps)\b|\bghidra_(?:proj\d*|scripts)\b|\bghidra\.ps1\b|'
                           r'\bnames\.csv\b|_gold\b|\bgolden\.txt\b|\.gold\b', re.I),
     'worklog': re.compile(r'\bhand-?off\b|\bhandover\b|\bnext run\b|\bhelper agent\b|\bsubagent\b|\bcoordinator\b', re.I),

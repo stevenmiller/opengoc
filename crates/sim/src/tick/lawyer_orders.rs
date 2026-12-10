@@ -4,7 +4,7 @@
 //! office, back to crime, drop out). Read from the decompiler and the disassembly (docs/systems/lawyer_orders.md):
 //! - orders are queued in the hood base's list `+0x88` like the accountant's; a finished order is appended to
 //!   **`+0x110`** (`Type1B::routes`, `routes_110` links; 0x75EEE8 `LEA ECX,[ESI+0x110]`), goals deleted;
-//! - the lawyer's car is `+0xEC` (the object's `vehicle` child).
+//! - the lawyer's car is `+0xEC` ([`World::staff_vehicle`]).
 //!
 //! Run 22 F: bribe officials 0x75F940 ([`bribe_officials`]), employ police 0x75FFF0 ([`employ_police`], with the
 //! policeman search on the walk 0x7607C0 / 0x760690, `Detective_bribe` 0x74A090 and the bribe list 0x75D3B0), the
@@ -45,7 +45,7 @@ fn start(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 }
 
 fn car_of(w: &World, id: ObjId) -> Option<ObjId> {
-    w.obj(id).child_list("vehicle").first().copied().filter(|&c| !w.is_removed(c))
+    w.staff_vehicle(id)
 }
 
 fn gang_of(w: &World, id: ObjId) -> Option<ObjId> {
@@ -159,7 +159,7 @@ fn go(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 /// bit 0 of `+4`; slot `+0x80`. Unlike the detective / gangster drives (`tick::goals::drive_list`) the list is
 /// always his own and is not cleared: no tail-goal rule (disassembly 0x75ED20..0x75EE59, run 32 E). The bit-0 scan
 /// starts at the second goal (0x75EDF3..0x75EE3E), so with no walk a later, older vehicle goal is the one found.
-fn drive(p: &mut Person, w: &mut World, r: &mut PeopleRun, car: ObjId, to: Pos) {
+pub(super) fn drive(p: &mut Person, w: &mut World, r: &mut PeopleRun, car: ObjId, to: Pos) {
     let part = car_doors::pick_door(w, r.d.vehicle_anims, car, p.body.pos);
     let mut g = Goal::new(10);
     g.set_u32(8, people::handle(car));

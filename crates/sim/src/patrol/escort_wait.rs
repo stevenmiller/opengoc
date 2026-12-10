@@ -27,6 +27,20 @@ fn plan_to_spot(p: &mut Person, w: &mut World, r: &mut PeopleRun, spot: Pos, fbi
     Some(old_type)
 }
 
+/// An officer whose weapon byte `+0x73` is 9 takes body set 9 and action 0x32: (body `+0x58`, action `+0x11`).
+fn long_gun_stance(weapon: u8) -> Option<(u8, u8)> {
+    (weapon == 9).then_some((9, 0x32))
+}
+
+/// [`long_gun_stance`] on `p`, with the animation `+0x59` of that body and action.
+fn take_up_long_gun(p: &mut Person, w: &World) {
+    if let Some((body, action)) = long_gun_stance(officer::law_bytes(w, p.id)[3]) {
+        p.body.body = body;
+        p.body.action = action;
+        p.body.anim = people::anim_index(&w.tables.actions, body, action);
+    }
+}
+
 /// The boarding and the wait spots. `car` = the escorter's car (made or sent by `escort_car`).
 pub fn board_and_wait(p: &mut Person, w: &mut World, r: &mut PeopleRun, car: Option<ObjId>) {
     if let Some(car) = car {
@@ -44,8 +58,10 @@ pub fn board_and_wait(p: &mut Person, w: &mut World, r: &mut PeopleRun, car: Opt
             o.f_10 = t;
         }
     }
-    if p.body.class == 9 && !fbi {
-        r.stubs.hit("escort phase 0: class 9 animation 0x48A750(9, 0x32)");
+    // the detective's squad takes up its long guns (0x746950 only; the leader after his walk is planned, each member
+    // before his goal starts)
+    if !fbi {
+        take_up_long_gun(p, w);
     }
     for m in members(w, p.id) {
         let Some(mut mp) = Person::load(w, m) else { continue };
@@ -53,9 +69,25 @@ pub fn board_and_wait(p: &mut Person, w: &mut World, r: &mut PeopleRun, car: Opt
         if plan_to_spot(&mut mp, w, r, s, fbi).is_none() {
             continue;
         }
+        if !fbi {
+            take_up_long_gun(&mut mp, w);
+        }
         officer::start_goal(&mut mp, w, r);
         mp.store(w);
     }
     r.markers.list[mi].spot = spot;
     officer::start_goal(p, w, r);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_weapon_9_changes_the_stance_on_escort() {
+        assert_eq!(long_gun_stance(9), Some((9, 0x32)));
+        for weapon in [0, 1, 2, 3, 10] {
+            assert_eq!(long_gun_stance(weapon), None);
+        }
+    }
 }

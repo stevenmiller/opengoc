@@ -602,9 +602,13 @@ pub fn chase_step(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: &Street)
             p.goals.push_front(g);
             if let Some(ord) = p.order.as_mut() {
                 ord.f_20 = formats::save::objects::Wide(0);
+                ord.f_10 = 3;
             }
             squad::copy_order_to_squad(p, w, r, st);
             officer::start_goal(p, w, r);
+            // the order is type 3 only for the plan and the copy (disassembly of 0x747B30: `+0x10` = 3 before
+            // `Order_plan`, 0x1A again after slot `+0x80`), so the squad's copies stay type 3
+            restore_chase_type(p);
         }
         ChaseAct::PlanTail => {
             plan_tail(p, t.unwrap(), tv.unwrap().pos);
@@ -612,6 +616,13 @@ pub fn chase_step(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: &Street)
             officer::start_goal(p, w, r);
         }
         ChaseAct::Nothing => {}
+    }
+}
+
+/// The leader's order type back to the chase order (0x1A) after the shoot copy.
+fn restore_chase_type(p: &mut Person) {
+    if let Some(ord) = p.order.as_mut() {
+        ord.f_10 = 0x1A;
     }
 }
 
@@ -733,7 +744,7 @@ pub fn escort_step(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: &Street
                 let car = w.obj(p.id).child_list("vehicle").first().copied();
                 match officer::view(w, pr).map(|v| v.class) {
                     Some(0x1C | 0x1F) => officer::set_link(w, pr, "+0x154", car),
-                    Some(0x1A | 0x1B) => r.stubs.hit("escort phase 2: the accountant's / lawyer's car +0xAC / +0xEC = the escorter's (not kept)"),
+                    Some(0x1A | 0x1B) => w.set_staff_escort_vehicle(pr, car),
                     _ => {}
                 }
             }
@@ -973,6 +984,46 @@ pub fn leader_investigate_step(p: &mut Person, w: &mut World, r: &mut PeopleRun,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chase order's shoot phase hands the squad the order as type 3 and leaves the leader on 0x1A.
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn chase_shoot_copies_type_3_to_the_squad() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let mut ts = crate::tick::TickState::new(&mut w);
+        let police = w.lists.t21.expect("police");
+        let boss = w
+            .obj(police)
+            .children
+            .iter()
+            .flat_map(|c| c.ids.iter().copied())
+            .find(|&d| w.obj(d).class == crate::world::Class::T12 && !w.obj(d).child_list("members").is_empty())
+            .expect("a detective with a squad");
+        let target = w.objects.iter().position(|o| o.class == crate::world::Class::Hood && o.data.life_state() == Some(0));
+        let target = crate::world::ObjId(target.expect("a hood") as u32);
+        let crate::tick::TickState { map, anims, actions, sin, stubs, next_order_id, opts, unsaved, markers, vehicle_anims, .. } = &mut ts;
+        let d = crate::tick::people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &d, stubs, opts: opts.people, next_order_id, g_16f0: false, unsaved, markers };
+        let mut p = r.load(&w, boss).unwrap();
+        let mut order = people::new_order(r.next_order_id);
+        order.f_10 = 0x1A;
+        order.f_20 = formats::save::objects::Wide(5);
+        people::set_order_flags(&mut order, 1 << 10); // phase 1
+        p.order = Some(order);
+        crate::patrol::officer::set_link(&mut w, boss, "route.+0x1C", Some(target));
+        let st = Street::build(&w);
+        chase_step(&mut p, &mut w, &mut r, &st);
+        assert_eq!(p.order.as_ref().unwrap().f_10, 0x1A);
+        for m in squad::members(&w, boss) {
+            let mp = r.load(&w, m).unwrap();
+            if mp.body.life == 0 {
+                assert_eq!(mp.order.as_ref().unwrap().f_10, 3);
+            }
+        }
+    }
 
     /// Run 48 b: game `+0x1B18` (0x5844A0's wait at a scene) is `crime.txt` record 33's order time, not 0.
     #[test]

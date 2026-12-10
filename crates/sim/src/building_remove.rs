@@ -73,6 +73,17 @@ fn np(v: &mut u32) {
     *v = (if s < 0x60 { 0x20 } else { s - 0x40 }) as u32;
 }
 
+/// `Building_remove_destroyed` creates a fresh kind-1 building tile; its WORKS switch is not inherited from the old tile.
+fn removed_building(mut b: Building, anchor_b: Building, is_part: bool) -> Building {
+    b.bits_28 |= 0x10; // vt +0xD8(1)
+    if is_part {
+        b.b_35 = anchor_b.b_35; // vt +0xC4
+    }
+    b.bits_38_b = 0x100; // vt +0x8C(0x100)
+    b.bits_40_lo &= !0x40;
+    b
+}
+
 /// 0x557AF0 on tile `k` (file order `(y % 5) * 5 + x % 5`) of block `bi`, normally a building's anchor. A linked
 /// kind-3 / 9 part (reached only after a GX5 build, [`is_anchor`]) answers vt `+0x20` / `+0xA8` with its anchor's
 /// (`+0x6C`, the block's slot (`a`, `b`)), and the building is its anchor `A` (vt `+0x11C`). Kinds 3 / 9 mark the
@@ -270,18 +281,14 @@ pub fn remove_destroyed(w: &mut World, bi: usize, k: usize) -> Removed {
     for (i, j) in marked.into_iter().enumerate() {
         let assets = w.assets.clone();
         let tile = &mut w.game.city.blocks[bi].tiles[j];
-        let mut b = building_of(&tile.body).unwrap_or(anchor_b);
+        let old = building_of(&tile.body).unwrap_or(anchor_b);
         if let Some(a) = assets {
             let views = a.views();
             let looks = views.looks();
             let mut look = crate::new_business::Look::default();
             crate::new_business::look_generate(&looks, &mut look, 0xD, 0, 2, 2, &mut w.rng);
         }
-        b.bits_28 |= 0x10; // vt +0xD8(1)
-        if i != last {
-            b.b_35 = anchor_b.b_35; // vt +0xC4
-        }
-        b.bits_38_b = 0x100; // vt +0x8C(0x100) (run14: the shut-down flag 0x80 goes, emulator `+0x38` = 0x800)
+        let b = removed_building(old, anchor_b, i != last);
         tile.kind = 1;
         tile.base.b_7 = 1; // Tile_set_kind(1) (0x527A40)
         // a / b: `Block_write` 0x54F460 writes -1 / -1 for every tile but kind 0 (-1 / `+0x2C` bit 4) and a linked
@@ -441,5 +448,34 @@ fn week_tiles_block_in(w: &mut World, bi: usize, fix_k7_record: bool, out: &mut 
                 *map = w.place_map();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacing_a_working_building_clears_only_the_works_switch() {
+        let old = Building {
+            bits_28: 0x01,
+            b_34: 9,
+            b_35: 3,
+            bits_40_hi: 0x1234,
+            bits_38_a: 2,
+            bits_38_b: 0x080,
+            bits_38_c: 0x4000,
+            b_3c: 7,
+            bits_40_lo: 0xC3,
+        };
+        let anchor = Building { b_35: 0x42, ..old };
+
+        let result = removed_building(old, anchor, true);
+
+        assert_eq!(result.bits_40_lo, 0x83);
+        assert_eq!(result.bits_28, 0x11);
+        assert_eq!(result.b_35, 0x42);
+        assert_eq!(result.bits_38_b, 0x100);
+        assert_eq!(result.bits_40_hi, old.bits_40_hi);
     }
 }

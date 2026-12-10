@@ -677,6 +677,8 @@ fn return_step(p: &mut Person, w: &mut World, r: &mut PeopleRun, spread: bool) {
                 set_order_flags(o, with_phase(f, 2) | 1);
                 return;
             }
+            // phase 1 is written before the walk (0x4CED60 / 0x4CEB50), so the order the squad copies carries it
+            set_order_flags(o, with_phase(f, 1));
             // 0x4CEE0x (run 34 Y2): a place in a building (`Pos_is_building` 0x6064C0) is moved to its street spot
             // (`Pos_street_spot` 0x607530, as `Building_street_door`) for the walk, then put back
             let saved = o.pos_14.clone();
@@ -688,9 +690,7 @@ fn return_step(p: &mut Person, w: &mut World, r: &mut PeopleRun, spread: bool) {
             if let Some(o) = p.order.as_mut() {
                 o.pos_14 = saved;
                 let f = order_flags(o);
-                if f & 1 == 0 {
-                    set_order_flags(o, with_phase(f, 1));
-                }
+                set_order_flags(o, with_phase(f, 1));
             }
         }
         1 => {

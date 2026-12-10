@@ -559,7 +559,7 @@ fn gang_vehicles(w: &mut World, st: &mut TickState, gang: ObjId) {
     let mut cars = Vec::new();
     for f in ["t1a", "t1b"] {
         for &p in w.obj(gang).child_list(f) {
-            cars.extend(w.obj(p).children.iter().filter(|c| c.field == "vehicle").flat_map(|c| c.ids.iter().copied()));
+            cars.extend(w.staff_vehicle(p));
         }
     }
     cars.extend(w.obj(gang).child_list("vehicles").iter().copied());

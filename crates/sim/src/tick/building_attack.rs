@@ -302,6 +302,12 @@ fn alive(w: &World, id: ObjId) -> bool {
 
 /// The gang index of a controller of type 0x1C..0x1F (`+0x84 & 0x1F`; a gang object 0x1E: its player slot, which
 /// is what its saved `+0x84 & 0x1F` holds in all four saves, run 49 a probe), else 0xF (slot `+0x68` 0x61FC30).
+/// Whether an attack of `impact` on a tile whose controller has class `ctrl_class` and a computer-controlled gang
+/// (`GangIsAi` != 0) turns the tile's repair switch (`+0x40` bit 1) on: the tail of 0x524820 before slot `+0x84`.
+fn repair_switch_set(impact: u8, ctrl_class: u8, gang_is_ai: bool) -> bool {
+    impact != 1 && matches!(ctrl_class, 0x1C | 0x1E) && gang_is_ai
+}
+
 fn controller_gang(w: &World, c: Option<ObjId>) -> u8 {
     let Some(c) = c else { return 0xF };
     match class_of(w, c) {
@@ -577,15 +583,17 @@ fn building_attacked(w: &mut World, r: &mut PeopleRun, bi: usize, k: usize, impa
 
     // the controller may have changed (0x0F replaced: +0x2C cleared by its slot +8)
     let actor = link_ctrl(w, bi, k);
-    // impacts other than 1: a human gang's hood / gang as controller → +0x40 |= 2 (bits_40_lo bit 6)
+    // impacts other than 1: a hood / gang boss whose gang `GangIsAi` 0x46C4B0 reports as computer-controlled as the
+    // controller → +0x40 |= 2 (bits_40_lo bit 6, the repair switch: a computer gang's repairs run by themselves,
+    // the player switches his own on with the window's button). Native comparison (exact-orders lane): a player's own
+    // building smashed up keeps the switch as it was.
     if let Some(a) = actor {
-        if impact != 1 && matches!(class_of(w, a), 0x1C | 0x1E) {
+        if repair_switch_set(impact, class_of(w, a), {
             let g = controller_gang(w, Some(a));
-            let human = usize::from(g) < w.gang_bytes() && w.values.per_player[usize::from(g)] == 0;
-            if human {
-                if let Some(b) = building_mut(&mut w.game.city.blocks[bi].tiles[k].body) {
-                    b.bits_40_lo |= 1 << 6;
-                }
+            usize::from(g) < w.gang_bytes() && crate::week::gang_is_ai(w, usize::from(g))
+        }) {
+            if let Some(b) = building_mut(&mut w.game.city.blocks[bi].tiles[k].body) {
+                b.bits_40_lo |= 1 << 6;
             }
         }
     }
@@ -777,6 +785,19 @@ fn new_burning_civilian(w: &mut World, r: &mut PeopleRun, x: i16, y: i16, impact
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The repair switch is set for a computer gang's hood / boss only, never by a bomb (impact 1).
+    #[test]
+    fn repair_switch_follows_gang_is_ai() {
+        for impact in [2u8, 3] {
+            assert!(repair_switch_set(impact, 0x1C, true));
+            assert!(repair_switch_set(impact, 0x1E, true));
+            assert!(!repair_switch_set(impact, 0x1C, false), "a player's own building is left alone");
+            assert!(!repair_switch_set(impact, 0x1E, false));
+            assert!(!repair_switch_set(impact, 0x0F, true), "a civilian controller");
+        }
+        assert!(!repair_switch_set(1, 0x1C, true), "a bomb never sets it");
+    }
 
     #[test]
     fn counter() {

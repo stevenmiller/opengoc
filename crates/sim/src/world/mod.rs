@@ -618,6 +618,8 @@ pub struct World {
     pub map_cache: crate::map::MapCache,
     /// Tile-flag changes queued by code that has no `&mut Map` (new police cars: `police_car.rs`); `run_tick` applies them.
     pub tile_marks: Vec<crate::police_car::TileMark>,
+    /// Retired objects whose entry in game list `+0x24` waits for the end of the gang's turn (`actions::retire_later`).
+    pub retire_later: Vec<ObjId>,
     /// `+0x15C` of the vehicles (the place `Vehicle_go_to` 0x617010 was given, not saved): kept while `+0x60` bit 6
     /// makes `Vehicle_move` retry `Vehicle_go_to_plan` 0x617090 (run 49 e5); absent = `Pos_ctor`'s (-1, -1, 0x30, 0x30).
     pub vehicle_targets: std::collections::BTreeMap<ObjId, crate::behaviour::Pos>,
@@ -927,6 +929,7 @@ impl World {
             removed: Default::default(),
             tile_people: TilePeople::default(),
             tile_marks: Vec::new(),
+            retire_later: Vec::new(),
             vehicle_targets: Default::default(),
             riders_out: Vec::new(),
             vehicle_leaves: Vec::new(),
@@ -1150,6 +1153,28 @@ impl World {
     }
 
     /// The gang object of player `i` (0–3).
+    /// The accountant's +0xAC or lawyer's +0xEC. Staff normally own the vehicle, but an escort
+    /// can give them a reference to the officer's vehicle without moving it from the squad.
+    pub fn staff_vehicle(&self, id: ObjId) -> Option<ObjId> {
+        let staff = self.obj(id);
+        staff.link("staff.escort_vehicle").and_then(Ref::obj)
+            .or_else(|| staff.child_list("vehicle").first().copied())
+            .filter(|&car| !self.is_removed(car))
+    }
+
+    pub fn set_staff_escort_vehicle(&mut self, staff: ObjId, car: Option<ObjId>) {
+        // The write replaces the old pointer even if the escorter has no vehicle. This is
+        // usually already clear because the arrest puts the staff vehicle on the retired list.
+        if let Some(&old) = self.obj(staff).child_list("vehicle").first() {
+            crate::actions::detach(self, old);
+        }
+        let links = &mut self.obj_mut(staff).links;
+        links.retain(|l| l.field != "staff.escort_vehicle");
+        if let Some(car) = car {
+            links.push(Link { field: "staff.escort_vehicle", at: [0; 3], target: Ref::To(car) });
+        }
+    }
+
     pub fn gang(&self, i: usize) -> &Object {
         self.obj(self.gangs[i].boss)
     }

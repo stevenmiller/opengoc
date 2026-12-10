@@ -209,10 +209,13 @@ pub fn clear_orders(w: &mut World, acc: ObjId) {
     obj.links.retain(|l| !l.field.starts_with("routes_88.") && !l.field.starts_with("routes_fc.") && !l.field.starts_with("route."));
 }
 
-/// The accountant's car `+0xAC`. The World builder moves the saved `Type1A.vehicle` out into the object's `vehicle`
-/// child (like the lawyer's `+0xEC`), so the field itself is always `None` in a World: read the child.
+fn accountant_drives(map: &crate::map::Map, me: Pos, car: Option<Pos>, to: Pos) -> bool {
+    crate::patrol::point::drives(map, me, car, to)
+}
+
+/// The accountant's car `+0xAC`: either the owned vehicle or the vehicle shared by his escorter.
 pub fn car_of(w: &World, id: ObjId) -> Option<ObjId> {
-    w.obj(id).child_list("vehicle").first().copied().filter(|&c| !w.is_removed(c))
+    w.staff_vehicle(id)
 }
 
 /// The car goal (kind 10) of `Hood1A_tick` 0x4BF5D0, his car `+0xAC` (the same as the lawyer's, 0x75E0E0):
@@ -288,17 +291,31 @@ fn vehicle_goal(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     }
 }
 
-/// `Accountant_go` 0x4BFE00: with a car (`+0xAC`) he may drive (0x4BFEE0, the distance / river tests on the car
-/// and on himself: stub, he waits); on foot the order is planned as a path (`Order_plan` 0x568870 with type 0
-/// for the call, `+0x50` = 0) and slot `+0x80` starts it.
+/// `Accountant_go` 0x4BFE00: with a car (`+0xAC`), the distance / river tests of `Detective_go` choose the
+/// `Accountant_drive` path (0x4BFEE0); otherwise the order is planned on foot (`Order_plan` 0x568870, type 0 for
+/// the call) and slot `+0x80` starts it. `Accountant_drive` makes the same door-walk + vehicle goal as `Lawyer_drive`.
 fn go(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
-    if car_of(w, p.id).is_some() {
-        r.stubs.hit("Accountant_go 0x4BFE00 with a car (drive 0x4BFEE0)");
-        return;
+    let Some(o) = &p.order else { return };
+    let to = Pos {
+        x: o.pos_14.x,
+        y: o.pos_14.y,
+        sx: o.pos_14.f_4 as i8,
+        sy: o.pos_14.f_5 as i8,
+    };
+    if let Some(car) = car_of(w, p.id) {
+        let car_pos = w.obj(car).data.entity().map(|e| Pos {
+            x: e.pos.x,
+            y: e.pos.y,
+            sx: e.pos.f_4 as i8,
+            sy: e.pos.f_5 as i8,
+        });
+        if accountant_drives(r.d.map, p.body.pos, car_pos, to) {
+            super::lawyer_orders::drive(p, w, r, car, to);
+            return;
+        }
     }
     let Some(o) = &p.order else { return };
     let f = order_flags(o);
-    let to = Pos { x: o.pos_14.x, y: o.pos_14.y, sx: o.pos_14.f_4 as i8, sy: o.pos_14.f_5 as i8 };
     let from = p.body.pos;
     // +0x50 = 0 before the call (no goal clearing; the step runs with an empty goal list), then 1
     r.markers.set_planned(p.id, o, true);
@@ -487,6 +504,39 @@ pub fn tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn car_drive_gate_uses_fabricated_map_distances() {
+        let map = crate::map::Map::from_spec("size 5 1");
+        let me = Pos {
+            x: 1,
+            y: 0,
+            sx: 48,
+            sy: 48,
+        };
+        let car = Some(Pos {
+            x: 1,
+            y: 0,
+            sx: 48,
+            sy: 48,
+        });
+        let far_building = Pos {
+            x: 23,
+            y: 0,
+            sx: 48,
+            sy: 48,
+        };
+        let nearby_building = Pos {
+            x: 2,
+            y: 0,
+            sx: 48,
+            sy: 48,
+        };
+
+        assert!(accountant_drives(&map, me, car, far_building));
+        assert!(!accountant_drives(&map, me, car, nearby_building));
+        assert!(!accountant_drives(&map, me, None, far_building));
+    }
 
     #[test]
     fn far_enough_table() {

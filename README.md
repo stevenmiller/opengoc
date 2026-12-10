@@ -1,71 +1,166 @@
-# OpenGOC
+<p align="center">
+  <img src="docs/logo.svg" width="160" alt="OpenGOC logo"/>
+</p>
 
-OpenGOC is an unofficial, work-in-progress reimplementation. It does not include the original game files; you must use a copy of a game you own. It is not affiliated with the rights holders. The selected install is read-only.
+<h1 align="center">OpenGOC</h1>
 
-**Credit:** OpenGOC is based on the Rust implementation of the engine written by **Evilfreud**; see [AUTHORS.md](AUTHORS.md) and [NOTICE](NOTICE).
+<h3 align="center">An open-source re-implementation of the engine of a classic 1990s gangster strategy game, for Windows and Linux.</h3>
 
-## Quick start (Windows)
+<p align="center">
+  <a href="https://github.com/stevenmiller/opengoc/releases/latest"><img src="https://img.shields.io/github/v/release/stevenmiller/opengoc?color=green&label=latest%20release" alt="Latest release"/></a>
+  <a href="https://github.com/stevenmiller/opengoc/releases"><img src="https://img.shields.io/github/downloads/stevenmiller/opengoc/total?color=green" alt="Downloads"/></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue" alt="Platforms: Windows and Linux"/>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--or--later-blue" alt="Licence: GPL-3.0-or-later"/></a>
+</p>
 
-1. Unzip the package somewhere writable, outside the game install.
-2. Run **OpenGOC.exe**, choose your game's executable with **Browse...**, and press **Play**.
+---
 
-For profiles and optional mods, run **OpenGOC Mods.exe** instead.
+### Download
 
-Windows SmartScreen may warn that this is an unrecognised app. To continue, select **More info**, then **Run anyway**. The release page lists the ZIP's SHA-256 hash so you can verify the download.
+| Windows | Linux |
+|---|---|
+| [**Latest release**](https://github.com/stevenmiller/opengoc/releases/latest): `.zip` | [**Latest release**](https://github.com/stevenmiller/opengoc/releases/latest): `linux-x86_64.tar.gz` (early) |
 
-Known original bugs are fixed by default. To reproduce the original's behaviour exactly, tick **Use original behavior** in the launcher (or start `game.exe --original-bugs`).
+**You need your own copy of the original game.** OpenGOC contains none of its files.
 
-## Linux
+---
 
-The Linux build is early. Download `OpenGOC-<version>-linux-x86_64.tar.gz` from the release page, unpack it (`tar -xzf`), and in the `opengoc-linux` folder point the program at a Windows game installation you own (it is only read). A Linux launcher is not included yet:
+## Contents
+
+1. [Introduction](#1-introduction)
+2. [Playing on Windows](#2-playing-on-windows)
+3. [Playing on Linux](#3-playing-on-linux)
+4. [Options, saves and mods](#4-options-saves-and-mods)
+5. [Troubleshooting and bug reports](#5-troubleshooting-and-bug-reports)
+6. [Building the game](#6-building-the-game)
+7. [Contributing](#7-contributing)
+8. [Licence and credits](#8-licence-and-credits)
+
+---
+
+## 1. Introduction
+
+**OpenGOC** is a new engine, written in Rust, that runs the game from the files of the copy you own. Your install is only ever read, never changed.
+
+- **Faithful:** the simulation is checked against the original, week by week.
+- **Fixed:** known bugs of the original are fixed by default, and each fix can be switched off.
+- **Modern:** runs natively on current Windows and on Linux, with more view sizes and fullscreen.
+- **Moddable:** a mods launcher manages profiles you can share.
+
+It is a work in progress and may still differ from the original. See [known differences and measured accuracy](docs/player/known-differences.md). Multiplayer is not available.
+
+OpenGOC is unofficial and is not affiliated with the rights holders of the original game.
+
+---
+
+## 2. Playing on Windows
+
+1. Download the `.zip` from the [latest release](https://github.com/stevenmiller/opengoc/releases/latest).
+2. Unzip it somewhere writable, outside the game's folder.
+3. Run **OpenGOC.exe**, choose your game's executable with **Browse...**, and press **Play**.
+
+For profiles and mods, run **OpenGOC Mods.exe** instead.
+
+Windows SmartScreen may warn that this is an unrecognised app. To continue, select **More info**, then **Run anyway**. The release page lists the ZIP's SHA-256 hash so you can check the download.
+
+To play with the original's bugs left in, tick **Use original behavior** in the launcher.
+
+---
+
+## 3. Playing on Linux
+
+The Linux build is early.
+
+1. Download `OpenGOC-<version>-linux-x86_64.tar.gz` from the [latest release](https://github.com/stevenmiller/opengoc/releases/latest).
+2. Unpack it with `tar -xzf`.
+3. In the `opengoc-linux` folder, run:
 
 ```sh
-./opengoc --game-exe "/path/to/game-executable" --game-dir "/path/to/game-install"
+./opengoc.sh
 ```
 
-It starts fullscreen; add `--windowed` for a window, or press F11 or Alt+Enter to switch.
+It asks once for the folder of the Windows game you own, then remembers it. You can also give the folder yourself, with any other options after it:
 
-The equivalent source build is `cargo run --release -p game -- --game-exe "/path/to/game-executable" --game-dir "/path/to/game-install"`. For headless rendering, use `--png frame.png` with the desired game options. The program never writes into the selected installation. Saves and the Hall of Fame go under `${XDG_DATA_HOME:-$HOME/.local/share}/opengoc/Saved Games`.
+```sh
+./opengoc.sh "/path/to/game-install" --windowed
+```
 
-On Ubuntu/Debian with X11 or WSLg, install the runtime dependencies with `sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 libpulse0 fonts-liberation`. Menu text uses Arial or a similar installed font; `OPENGOC_FONT` and `OPENGOC_FONT_BOLD` can name a font file. A running PulseAudio-compatible server enables sound and MP3 music; without one the game can run silently. No original game data is included or redistributed.
+The game starts fullscreen; press F11 or Alt+Enter to switch to a window. To be asked for the folder again, delete `~/.config/opengoc/game-dir`.
 
-Create a portable CLI tarball from the repository with `tools/package_linux.sh`; it contains the game executable and documentation, not game assets or runtime system libraries.
+On Ubuntu or Debian (including WSL), you may need:
 
-## Selecting your game executable
+```sh
+sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 libpulse0 fonts-liberation
+```
 
-Select the executable file in the launcher, or start the game with its full path and install folder:
+Sound needs a PulseAudio-compatible server; without one the game runs silently. Menu text uses Arial or a similar font (`OPENGOC_FONT` and `OPENGOC_FONT_BOLD` can name a font file). Saves go under `~/.local/share/opengoc/Saved Games`.
+
+---
+
+## 4. Options, saves and mods
+
+### Choosing the game from the command line
 
 ```text
-game.exe --game-exe "<path-to-selected-executable>" --game-dir "<path-to-install-folder>"
+game.exe --game-exe "<path-to-the-game-executable>" --game-dir "<path-to-install-folder>"
 ```
 
-You can instead set `OPENGOC_GAME_EXE` or put `game_exe = "<path-to-selected-executable>"` in `opengoc.toml` in the current working folder. An explicitly selected executable takes precedence; `--game-dir`, `OPENGOC_GAME_DIR`, or `game_dir` may be used to specify the install folder. When no executable is selected, a folder is accepted only if it contains exactly one matching 32-bit executable. No standard install location is searched.
+You can instead set `OPENGOC_GAME_EXE`, or put `game_exe = "<path>"` in `opengoc.toml` in the current folder. `--game-dir`, `OPENGOC_GAME_DIR` or `game_dir` give the install folder. If only a folder is given, it must contain exactly one matching 32-bit executable. No standard install location is searched.
 
-If no valid executable is selected, the game shows an error and exits. The launcher can open without one, but its Play buttons remain unavailable until you select a file.
+### Useful options
 
-## Saves, mods, and display
+| Option | What it does |
+|---|---|
+| `--save "Save name"` | Load a save |
+| `--new "Scenario name"` | Start a scenario |
+| `--original-bugs` | Keep all the original's bugs |
+| `--keep-bug ID` | Keep one of them |
+| `--windowed` | Run in a window (Linux) |
+| `--version` | Show the version |
 
-The launcher starts OpenGOC from `%LOCALAPPDATA%\OpenGOC`. It reads saves from that folder's `Saved Games` and the selected install's `Saved Games`, but writes new saves and the Hall of Fame only to its own `Saved Games` folder. Direct launches use their current working folder for saves. Keep backups; save compatibility with the original game has not been established.
+### Saves
 
-Useful options: `--save "Save name"`, `--new "Scenario name"`, `--original-bugs` (restore all original bugs), `--keep-bug ID` (restore one), `--version`.
+The Windows launcher runs the game from `%LOCALAPPDATA%\OpenGOC`. It reads saves from that folder's `Saved Games` and from your install's, but only writes to its own. If you start `game.exe` yourself, saves go in the current folder. Keep backups: it has not been established that the original game can load them.
 
-The launcher and in-game mod screen (Ctrl+M, when available) manage the same profiles. Mods can change gameplay or presentation; use separate saves or backups if you want an unmodified playthrough. See the [player guide to mods](docs/player/mods.md) and [display and audio](docs/player/display-and-audio.md).
+### Mods and display
 
-## Known issues and troubleshooting
+The launcher and the in-game mod screen (Ctrl+M) manage the same profiles. Mods can change how the game plays, so use separate saves for them. See the [guide to mods](docs/player/mods.md) and [display and audio](docs/player/display-and-audio.md).
 
-OpenGOC is still in development and may differ from the original. Known original bugs are fixed by default (see [known differences](docs/player/known-differences.md)); not every issue has a fix, and presentation may differ. Multiplayer is not available.
+---
 
-- **Executable not found:** select the executable file, set `--game-exe` or `OPENGOC_GAME_EXE`, or select a folder containing exactly one matching executable.
-- **Play is unavailable:** select an existing executable file and, if needed, choose the OpenGOC program beside the launcher. Modded Play requires a build with mod support; vanilla Play does not.
-- **Could not save:** run OpenGOC from a folder where your account can create and update files.
-- **A save or scenario is not listed:** check that its name matches an available item and that it is in a supported location and format.
+## 5. Troubleshooting and bug reports
 
-For bug reports, include `game.exe --version`, steps to reproduce, and the exact error message. If the game crashes, attach the diagnostic log named in the message box. Do not send original game files, extracted assets, or saves.
+- **Executable not found:** select the game's executable file itself, or a folder containing exactly one.
+- **Play is greyed out:** select an existing executable and, if asked, the OpenGOC program beside the launcher.
+- **Could not save:** run OpenGOC from a folder you can write to.
+- **A save or scenario is not listed:** check its name and that it is in a supported folder.
 
-## More
+To report a bug, [open an issue](https://github.com/stevenmiller/opengoc/issues) with the version (`game.exe --version`), the steps to reproduce it and the exact error message. If the game crashed, attach the log named in the message box. **Do not attach original game files, extracted assets or saves.**
 
-- [Known differences and measured accuracy](docs/player/known-differences.md)
-- [Display and audio](docs/player/display-and-audio.md)
-- [Mods and sharing profiles](docs/player/mods.md)
-- [Changelog](CHANGELOG.md)
-- [Building and developing](docs/DEVELOPING.md)
+---
+
+## 6. Building the game
+
+You need a stable Rust toolchain.
+
+```sh
+cargo run --release -p game -- --game-exe "/path/to/game-executable" --game-dir "/path/to/game-install"
+```
+
+`tools/package_linux.sh` builds a Linux package. More in [building and developing](docs/DEVELOPING.md).
+
+---
+
+## 7. Contributing
+
+Bug reports and fixes are welcome. Please read the [contributing guide](CONTRIBUTING.md) first.
+
+---
+
+## 8. Licence and credits
+
+OpenGOC is released under the [GPL-3.0-or-later](LICENSE) licence.
+
+It is based on the Rust implementation of the engine written by **Evilfreud**. See [AUTHORS.md](AUTHORS.md) and [NOTICE](NOTICE).
+
+More: [changelog](CHANGELOG.md) · [known differences](docs/player/known-differences.md) · [third-party notices](THIRD_PARTY.md)

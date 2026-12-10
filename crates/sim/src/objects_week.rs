@@ -340,8 +340,10 @@ pub fn weekly_virtual(w: &mut World, o: ObjId, map: &Map, grids: &crate::world::
                 if let ObjData::T1B(p) = &mut ob.data {
                     p.items.clear();
                     p.f_120 = 0;
+                    // `Lawyer_week` also clears the finished-order list at +0x110.
+                    p.routes.clear();
                 }
-                ob.links.retain(|l| l.field != "items");
+                ob.links.retain(|l| l.field != "items" && !l.field.starts_with("routes_110."));
             }
             true
         }
@@ -488,8 +490,10 @@ fn hood_week_before(w: &mut World, o: ObjId) {
     // list as links, so they are dropped (the saved count and ids come from them): without this a hood retired
     // later in the same week still told every seen target "gang g lost me" (the ticked loop, week 2 end: one
     // gangster's list held one id, the original's none, and one gang's `+0x520` was 4 lower).
-    crate::patrol::officer::week_clears_seen_links(&mut w.obj_mut(o).links);
-    if let Some(hb) = hood_base_mut(&mut w.obj_mut(o).data) {
+    let obj = w.obj_mut(o);
+    crate::patrol::officer::week_clears_seen_links(&mut obj.links);
+    obj.links.retain(|l| l.field != "+0xA4");
+    if let Some(hb) = hood_base_mut(&mut obj.data) {
         hb.base.seen_by_gang = crate::gang_slots::GangBytes::ZERO;
         hb.flags &= !(0x20 | 0x4_0000 | 0x80_0000);
         hb.bits_a0 = crate::hoods::age_a0(hb.bits_a0);

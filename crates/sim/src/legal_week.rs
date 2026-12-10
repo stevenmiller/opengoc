@@ -456,7 +456,7 @@ fn redraw(w: &mut World, bi: usize, k: usize) {
 /// the same tiles as [`redraw`] (the same switch, decompile run 35 L3) each get vt `+0x1C`(shut) (drawing only) and
 /// 0x7265D0(shut) on their look, shut = state (vt `+0xC8`) 3: look `+0x12` = 1, or when shut one bit per look piece
 /// (`+0x12 |= 1 << i`, i < the piece count). No game draws.
-fn redraw_on(w: &mut World, bi: usize, k: usize) {
+pub(crate) fn redraw_on(w: &mut World, bi: usize, k: usize) {
     for i in building_tiles(w, bi, k) {
         let shut = state_of(w, bi, i) == Some(3);
         let base = &mut w.game.city.blocks[bi].tiles[i].base;

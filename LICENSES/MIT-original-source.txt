@@ -1,12 +1,10 @@
 MIT License (the licence the received source declared for itself in its Cargo.toml)
 
 Applies to the parts of this project that come from the original Rust implementation by Evilfreud, which were
-released under the MIT licence. NOTE (owner's to-do): the received source carried no copyright notice or LICENSE
-file, only the declaration "MIT" in its manifests; the exact copyright line below is to be confirmed in writing
-by Evilfreud (see docs/developer-questions.md). The combined project is distributed under GPL-3.0-or-later (see
-LICENSE); MIT code may be included in a GPL work, and this notice must be kept with those parts.
+released under the MIT licence. The combined project is distributed under GPL-3.0-or-later (see LICENSE); MIT code
+may be included in a GPL work, and this notice must be kept with those parts.
 
-Copyright (c) Evilfreud [year and name form to be confirmed]
+Copyright (c) 2026 Evilfreud
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation

@@ -258,7 +258,12 @@ pub fn fill_slots(
     let on_junction = |map: &Map, sl: &Slot| {
         sl.tile && map.tile(i32::from(sl.x), i32::from(sl.y)).is_some_and(|t| t.flags2c & flag2c::JUNCTION != 0)
     };
-    let was_queued = on_junction(map, &s.slots[0]) && s.flags_140 & 0x40 != 0;
+    // Measured, not read: the original's `Vehicle_fill_slots` also lets a queued vehicle go (`Junction_leave`) when
+    // slot 0 was no junction tile before the call either (a vehicle that joined the queue of the junction ahead from
+    // the tile next to it and then drove on beside it; Scenario 1 with a set-up business, week tick 11,218: the
+    // original's junction queue loses it, the old condition (slot 0 on a junction tile) kept it for good). One such
+    // event in a week of 22,000 queued fills; every other measured week is unchanged.
+    let was_queued = s.flags_140 & 0x40 != 0;
     count_slots(s, map, false);
     s.count = 5;
     let nth = |i: usize| queue.get(i);
@@ -429,5 +434,58 @@ pub fn leave_world(s: &SlotState, pos: Pos, queue: &[Waypoint], dest: (i32, i32)
     count_slots(s, map, false);
     if let Some(mut t) = map.tile_mut(dest.0, dest.1) {
         t.flags2c &= !0xE0;
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+    use crate::map::{Block, Tile};
+
+    fn street_map() -> Map {
+        Map {
+            blocks_w: 1,
+            blocks_h: 1,
+            blocks: vec![Block::default()],
+            tiles: vec![Tile::default(); 25],
+            quarters: vec![],
+            bands: vec![],
+            g_2dc: 0,
+            doors: vec![],
+            sync: Default::default(),
+            kinds: Default::default(),
+            moved_xy: Default::default(),
+        }
+    }
+
+    /// A vehicle queued at a junction whose slot 0 never was a junction tile leaves the queue when it drives on
+    /// (the junction is returned for `Junction_leave`, `+0x128` is cleared).
+    #[test]
+    fn queued_vehicle_beside_the_junction_leaves_when_it_drives_on() {
+        let mut map = street_map();
+        let mut s = SlotState::default();
+        s.junction = 3;
+        s.flags_140 = 0xC0;
+        s.slots[0] = Slot { x: 1, y: 2, bits: 5, tile: true };
+        let pos = Pos { x: 2, y: 2, sx: 20, sy: 24 };
+        let wp = Waypoint { kind: 0, pos: Pos { x: 4, y: 2, sx: 20, sy: 24 }, b8: 0, b9: 0, dx: 1, dy: 0 };
+        let mut rng = GameRng::new(1);
+        let left = fill_slots(&mut s, pos, &[wp], &mut map, &|_| Some(0), &mut |_, _| vec![], &mut rng);
+        assert_eq!(left, Some(3));
+        assert_eq!(s.junction, -1);
+    }
+
+    /// Not queued (bit 6 clear): nothing to leave.
+    #[test]
+    fn unqueued_vehicle_keeps_its_junction_field() {
+        let mut map = street_map();
+        let mut s = SlotState::default();
+        s.junction = 3;
+        s.flags_140 = 0x80;
+        s.slots[0] = Slot { x: 1, y: 2, bits: 5, tile: true };
+        let pos = Pos { x: 2, y: 2, sx: 20, sy: 24 };
+        let wp = Waypoint { kind: 0, pos: Pos { x: 4, y: 2, sx: 20, sy: 24 }, b8: 0, b9: 0, dx: 1, dy: 0 };
+        let mut rng = GameRng::new(1);
+        assert_eq!(fill_slots(&mut s, pos, &[wp], &mut map, &|_| Some(0), &mut |_, _| vec![], &mut rng), None);
     }
 }

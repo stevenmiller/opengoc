@@ -604,6 +604,14 @@ fn event_copy_closed(w: &mut World, owner: ObjId, e: ObjId, p: ObjId, g: u8) {
 /// lieutenant `+0xC0` (0x6F8B60 / 0x6F8C60); callers that zero `+0xBC` / `+0xC0` drop them afterwards.
 /// The old object is retired (vtable `+8`, [`retire`]); returns the new one (no owner yet).
 pub(crate) fn convert_to_hood(w: &mut World, id: ObjId) -> Option<ObjId> {
+    convert_to_hood_with(w, id, true)
+}
+
+/// [`convert_to_hood`] with the old object's retire (vtable `+8`) left to the caller (`retire_old` false):
+/// `Gangster_released` 0x4D93F0 / the lieutenant's 0x48D500 release the new copy first and retire the old one last,
+/// so a copy that is not alive reaches game list `+0x24` before the old object does (native comparison of a
+/// torched own HQ, exact-orders lane).
+pub(crate) fn convert_to_hood_with(w: &mut World, id: ObjId, retire_old: bool) -> Option<ObjId> {
     let mut h = hood_part(&w.obj(id).data)?.clone();
     // the copy constructor's `OrderQueue_copy` 0x569660: one `Order_ctor` per queued order (the global order
     // serial 0x79D59C + 1 each; `Order_copy` then gives the copy the source's serials). Run 35 L4: a lieutenant
@@ -616,7 +624,9 @@ pub(crate) fn convert_to_hood(w: &mut World, id: ObjId) -> Option<ObjId> {
     w.order_serial = w.order_serial.wrapping_add(queued as i16 + i16::from(current));
     h.base.base.base.base.base.kind = 0x1D;
     let links = copied_links(w, id, &["+0x74", "+0x78", "+0xBC", "+0xC0"]);
-    retire(w, id);
+    if retire_old {
+        retire(w, id);
+    }
     let new = w.add_object(Class::Hood, ObjData::Hood(Box::new(h)), None);
     copy_flags64(w, new);
     w.obj_mut(new).links.extend(links);
@@ -682,6 +692,22 @@ fn actor_dtor_unsee(seen: &[ObjId], tags: u8, mut unsee: impl FnMut(ObjId, u8)) 
 /// the HQ) and calls vt `+8` last, so this part finds nothing there. Not modelled: the order lists 0x4E05D0 /
 /// 0x49C150 free.
 pub(crate) fn retire(w: &mut World, id: ObjId) {
+    retire_with(w, id, false)
+}
+
+/// [`retire`] whose entry in game list `+0x24` is made later (`World::retire_later`, flushed by [`flush_retired`]).
+pub(crate) fn retire_later(w: &mut World, id: ObjId) {
+    retire_with(w, id, true)
+}
+
+/// Game list `+0x24` entries of the objects [`retire_later`] retired, in their order.
+pub(crate) fn flush_retired(w: &mut World) {
+    for id in std::mem::take(&mut w.retire_later) {
+        w.list_add_unique(GameList::Objects, id);
+    }
+}
+
+fn retire_with(w: &mut World, id: ObjId, later: bool) {
     // Hood 0x6F98F0 notifies each seen person with its current gang (`+0x84 & 0x1F`). The base Actor dtor
     // 0x5A3830 does the same for type 0x0F, using the two-bit gang tag for each `+0x2C` slot in `+0x51` (the
     // captured Week_end calls at 0x5A3871: targets 0x1441 and 0x15AF, both tag 2). The other classes keep their list.
@@ -762,7 +788,11 @@ pub(crate) fn retire(w: &mut World, id: ObjId) {
         a.bits_24b = 3;
     }
     w.tile_people.leave(id);
-    w.list_add_unique(GameList::Objects, id);
+    if later {
+        w.retire_later.push(id);
+    } else {
+        w.list_add_unique(GameList::Objects, id);
+    }
 }
 
 /// A 0x1C / 0x1F part's hoods `+0x114` go to the gang's pool `+0x13C` (the loop of 0x4D9720; alone: the
@@ -845,15 +875,17 @@ pub(crate) fn release(w: &mut World, g: ObjId, id: ObjId) {
     match w.obj(id).class {
         Class::T1F => {
             release_squad(w, g, id);
-            if let Some(h) = convert_to_hood(w, id) {
+            if let Some(h) = convert_to_hood_with(w, id, false) {
                 release_person(w, g, h);
+                retire(w, id);
             }
         }
         Class::T1C => {
             gangster_business_to_gang(w, g, id);
             gangster_hoods_to_pool(w, g, id);
-            if let Some(h) = convert_to_hood(w, id) {
+            if let Some(h) = convert_to_hood_with(w, id, false) {
                 release_person(w, g, h);
+                retire(w, id);
             }
         }
         _ => release_person(w, g, id),
@@ -1490,6 +1522,44 @@ mod tests {
     /// the only difference of that week's save). Skipped without the install.
     /// `HoodBase_dtor` 0x4633C0 -> `OrderQueue_dtor` 0x569230 (commit `8139079`): a retired person's `+0x88` queue is
     /// freed, so the copy saved in chunk 15 has no queued routes. Skipped without the install.
+    #[test]
+    fn retire_later_waits_for_the_flush_and_release_retires_the_copy_first() {
+        use formats::GameDir;
+        let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));
+        let Ok(tables) = formats::tables::Tables::load(&g) else { return };
+        let Ok(rd) = std::fs::read_dir(g.path("Saved Games")) else { return };
+        for e in rd.flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(save) = formats::save::parse(&bytes) else { continue };
+            let mut w = World::from_save(save, tables.clone());
+            let found = (0..w.gangs.len()).find_map(|i| {
+                let boss = w.gangs[i].boss;
+                w.obj(boss).child_list("t1f_a").first().copied().map(|lt| (boss, lt))
+            });
+            let Some((boss, lt)) = found else { continue };
+            // retire_later: off the list until the flush, then at its end
+            let hoods: Vec<ObjId> = w.obj(boss).child_list("hoods_a").to_vec();
+            let Some(&h) = hoods.first() else { continue };
+            retire_later(&mut w, h);
+            assert!(!w.list(GameList::Objects).contains(&h));
+            assert_eq!(w.retire_later, vec![h]);
+            flush_retired(&mut w);
+            assert_eq!(w.list(GameList::Objects).last(), Some(&h));
+            assert!(w.retire_later.is_empty());
+            // release of a lieutenant who is not alive: the plain-hood copy is retired first, the old object last
+            if let Some(a) = w.obj_mut(lt).data.actor_mut() {
+                a.bits_24b = 1;
+            }
+            let n = w.objects.len();
+            release(&mut w, boss, lt);
+            let list = w.list(GameList::Objects).to_vec();
+            let (old, copy) = (list.iter().position(|&x| x == lt), list.iter().position(|&x| x.index() >= n));
+            assert!(copy.is_some() && old.is_some(), "both are in the +0x24 list");
+            assert!(copy < old, "the copy came first: {copy:?} / {old:?}");
+            return;
+        }
+    }
+
     #[test]
     fn retire_frees_the_order_queue() {
         use crate::world::Ref;

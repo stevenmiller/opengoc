@@ -220,7 +220,7 @@ pub(crate) fn place_new_vehicle(
 ) -> (u32, u32, Vec<TileMark>) {
     let (dirs, top, shift) = (tb[0], tb[4], tb[7]);
     // ---- placement 0x614E10 ----
-    let pl = place_stop(map, &mut w.rng, dirs, station);
+    let pl = place_stop(&marked_map(map, &w.tile_marks), &mut w.rng, dirs, station);
     let mut marks = Vec::new();
     v.pos = sv_pos(pl.stop);
     v.f_48[2] = pl.heading;
@@ -279,9 +279,13 @@ pub(crate) fn place_new_vehicle(
     let tile_kind = map.tile(pl.at.x.into(), pl.at.y.into()).map_or(0, |t| t.street_kind);
     f60 = if is_drive_tile(tile_kind) { f60 & !0x40 } else { f60 | 0x40 };
     if f60 & 0x40 == 0 {
-        // the old destination's marks (0x60) are cleared, a new stop is searched from the car's position
+        // the old destination's marks (0x60) are cleared, a new stop is searched from the car's position. The
+        // search sees the placement's own 0x80, so the car does not choose the tile it stands on (native Scenario 3
+        // week 20 tick 23250: an escort's new car)
+        let pending: Vec<TileMark> = w.tile_marks.iter().chain(&marks).copied().collect();
+        let view = go_to_map(map, &pending, pl.stop);
         marks.push(TileMark { x: pl.stop.x, y: pl.stop.y, clear: 0x60, set: 0 });
-        let d = go_to_stop(map, &mut w.rng, pl.at, pl.heading, dirs, dest);
+        let d = go_to_stop(&view, &mut w.rng, pl.at, pl.heading, dirs, dest);
         v.pos = sv_pos(d);
         marks.push(TileMark { x: d.x, y: d.y, clear: 0, set: 0x40 });
         v.waypoints.push(sv::Waypoint {
@@ -434,6 +438,21 @@ pub fn go_to_plan(map: &Map, rng: &mut crate::rng::GameRng, v: &mut GoToVehicle)
     // Pos_ctor 0x606340 on +0x15C: the place is taken (the retry of Vehicle_move while +0x60 bit 6 is set uses it)
     v.target = crate::path::NONE;
     marks
+}
+
+/// `map` with the tile marks `pending` applied in order (the original writes them as it goes). Borrowed when there
+/// are none.
+fn marked_map<'m>(map: &'m Map, pending: &[TileMark]) -> std::borrow::Cow<'m, Map> {
+    if pending.is_empty() {
+        return std::borrow::Cow::Borrowed(map);
+    }
+    let mut m = map.clone();
+    for k in pending {
+        if let Some(mut t) = m.tile_mut(k.x.into(), k.y.into()) {
+            t.flags2c = (t.flags2c & !k.clear) | k.set;
+        }
+    }
+    std::borrow::Cow::Owned(m)
 }
 
 /// The map as `Vehicle_go_to` sees it: the tile marks queued so far in this tick applied and the old stop's 0x60

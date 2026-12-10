@@ -968,9 +968,12 @@ pub fn illegal_b49(w: &World, i: usize) -> u8 {
                 0x10 => c.risk_public,
                 0x11 => c.risk_private,
                 0x1C => c.ai_priority,
-                // heap pointers (name +0x14, newspaper +0x18): the emulator's byte 1 (see above)
+                // heap pointers (name +0x14, newspaper +0x18): byte 1. Type 30: 184, from the native original (the
+                // emulator has 11): the set-up price of the Multiplayer 2 / 9 week-19 / 21 orders matches the native
+                // saves only with it (price = ... - 6.75 per unit, 173 more = 1,170 less). 31, 38, 39: the
+                // emulator's bytes (not yet checked against the native original)
                 _ => match i {
-                    30 => 11,
+                    30 => 184,
                     31 => 13,
                     38 => 20,
                     39 => 22,
@@ -1418,5 +1421,25 @@ impl crate::gang_ai_turn::WorldHandlers<'_> {
         let fix_ga17 = self.fixes.ga17;
         let mut s = Six { h: self, node: node.id as i32, priority: node.priority, fix_ga17 };
         buy_legal(tree, node, &mut s)
+    }
+}
+
+#[cfg(test)]
+mod b49_tests {
+    use super::*;
+
+    /// Run 82 (Multiplayer 2 week 19, Multiplayer 9 week 21): the set-up price of legal type 30 reads the byte of a
+    /// heap pointer past the illegal records, 184 in the native original (11 in the emulator). Skipped without the
+    /// install.
+    #[test]
+    fn type_30_reads_the_native_heap_byte() {
+        let Some(dir) = std::env::var_os("GANGSTERS_DIR").or_else(|| std::env::var_os("OPENGOC_GAME_DIR")) else { return };
+        let game = formats::GameDir::new(std::path::PathBuf::from(dir));
+        let Ok(tables) = formats::tables::Tables::load(&game) else { return };
+        let Ok(bytes) = std::fs::read(game.path("Saved Games/Week 11.011")) else { return };
+        let Ok(save) = formats::save::parse(&bytes) else { return };
+        let w = World::from_save(save, tables).after_game_load();
+        assert_eq!(illegal_b49(&w, 30), 184);
+        assert_eq!(illegal_b49(&w, 31), 13);
     }
 }

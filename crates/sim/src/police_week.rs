@@ -179,8 +179,17 @@ fn renew<'a>(
     serials: Option<&std::collections::HashMap<ObjId, i16>>,
     sent_back: &[ObjId],
     retaken: &[ObjId],
+    events: Option<&[Change<ObjId>]>,
 ) {
     let station = crate::patrol::squad::station(w);
+    // The original works building by building in the order of the step's events (a dismissal, a new patrol, ...):
+    // each person copy retires the old object at once, so game list `+0x24` gets the retired objects in event
+    // order, the dismissed ones and the new patrols' policemen interleaved (measured: a multiplayer start's week
+    // after a raid, chunk 15). The two loops below keep the lists of the objects in order; the retired objects
+    // are put in event order at the end.
+    let tail = w.lists.objects.len();
+    let mut keys: Vec<(ObjId, usize)> = Vec::new();
+    let rank = |c: &dyn Fn(&Change<ObjId>) -> bool| events.and_then(|e| e.iter().position(|x| c(x))).unwrap_or(usize::MAX);
     for o in pool.iter_mut() {
         // a guard squad member sent back (0x575330 l.2932-3060 / l.3297-3311): `+0x88` = 0, the pool, vt +4 to the
         // station `+0xEE8`. Run 45 J: in pool order, i.e. record by record as the original's scan (a dismissed
@@ -204,7 +213,9 @@ fn renew<'a>(
             _ => None,
         };
         if let Some(p) = base {
+            let old = *o;
             *o = policeman_from(w, police, *o, p, map, station);
+            keys.push((old, rank(&|c| matches!(c, Change::Dismissed(d) if *d == old))));
         }
     }
     for (o, at) in patrols {
@@ -215,7 +226,9 @@ fn renew<'a>(
         if retaken.contains(o) {
             if let ObjData::T12(t) = &w.obj(*o).data {
                 let p = t.base.clone();
+                let old = *o;
                 *o = policeman_from(w, police, *o, p, map, station);
+                keys.push((old, rank(&|c| matches!(c, Change::Dismissed(d) if *d == orig))));
             }
         }
         if let ObjData::T11(t) = &w.obj(*o).data {
@@ -227,13 +240,15 @@ fn renew<'a>(
             b.base.base.route = None;
             b.routes.clear();
             let det = Type12 { base: b, members: Vec::new(), vehicle: None };
-            let links: Vec<Link> = w.obj(*o).links.iter().filter(|l| l.field != "+0x88").cloned().collect();
+            let links = new_patrol_links(&w.obj(*o).links);
             // the old policeman's vt +8 0x51B5F0 (`+0x88` = 0, Civilian 0x5DC040, his orders freed): retired, not
             // freed (decomp/all/0x00570000.c l.2624, 3269, 3893, 5130; run 15, was `remove_object`)
             retire_policeman(w, *o);
+            keys.push((*o, rank(&|c| matches!(c, Change::Created { officer, .. } if *officer == orig))));
             let n = w.add_object(Class::T12, ObjData::T12(Box::new(det)), Some((police, field)));
             w.obj_mut(n).children.push(crate::world::ChildList { field: "members", ids: Vec::new() });
             w.obj_mut(n).links = links;
+            drop_message_stack(w, n);
             // 0x575330 (0x575DD1) / 0x575F40: vt +4 to the record's (x, y) with sub-tile 0x30 / 0x30 (`Pos_ctor`)
             if let (Some(m), Some(at)) = (map, at) {
                 person_set_pos(w, m, n, at);
@@ -268,6 +283,12 @@ fn renew<'a>(
             *o = n;
         }
     }
+    if events.is_some() && w.lists.objects.len() > tail + 1 {
+        let mut part: Vec<ObjId> = w.lists.objects.split_off(tail);
+        let key = |id: &ObjId| keys.iter().find(|(k, _)| k == id).map_or(usize::MAX, |(_, r)| *r);
+        part.sort_by_key(key);
+        w.lists.objects.extend(part);
+    }
 }
 
 /// `Policeman_from_detective` 0x519950 on a World object: the policeman copy `p` (type 0x11 part of `o`) replaces
@@ -291,6 +312,7 @@ fn policeman_from(
     crate::actions::retire(w, o);
     let n = w.add_object(Class::T11, ObjData::T11(Box::new(p)), Some((police, "type11")));
     w.obj_mut(n).links = links;
+    drop_message_stack(w, n);
     list_copy_at_pos(w, n);
     // 0x575330 / 0x575F40: the copy gets vt +4 (`Civilian_set_pos`) to the station `+0xEE8` (0x577450 none)
     if let Some(m) = map {
@@ -525,6 +547,7 @@ pub fn patrols_week_hooks(
                 Some(&serials),
                 &sent_back,
                 &rt,
+                Some(&changes),
             );
             w.order_serial = next;
             for (d, _) in &old_members {
@@ -591,6 +614,7 @@ pub fn patrols_week_hooks(
             Some(&serials),
             &[],
             &rt,
+            Some(&changes),
         );
         w.order_serial = next;
     }
@@ -743,7 +767,7 @@ pub fn patrols_week_hooks(
     // read through [`pool_with_stale`] by [`force_people`] (hostility of a hit on the police, the FBI purge count,
     // the organiser) and the fix.
 
-    renew(w, police, &mut [], &[], cell_objs.iter_mut().flatten().flatten().map(|o| (&mut o.id, None)), "type12.1", None, None, None, &[], &[]);
+    renew(w, police, &mut [], &[], cell_objs.iter_mut().flatten().flatten().map(|o| (&mut o.id, None)), "type12.1", None, None, None, &[], &[], None);
     w.police_pool_stale = new_pool.iter().enumerate().filter(|(_, p)| w.lists.objects.contains(p)).map(|(i, &p)| (i, p)).collect();
     new_pool.retain(|p| !w.lists.objects.contains(p));
     rep.area_created = res.created.len() as u32;
@@ -967,6 +991,7 @@ fn dissolve(w: &mut World, police: ObjId, d: ObjId) {
     crate::actions::retire(w, d);
     let n = w.add_object(Class::T11, ObjData::T11(Box::new(p)), Some((police, "type11")));
     w.obj_mut(n).links = links;
+    drop_message_stack(w, n);
 }
 
 /// The parts of `Detective_from_policeman` 0x748A60 that a plain clone of the policeman does not give: the copy
@@ -1141,6 +1166,7 @@ fn detective_from_policeman_draws(
     let n = w.add_object(Class::T12, ObjData::T12(Box::new(det)), Some((police, field)));
     w.obj_mut(n).children.push(crate::world::ChildList { field: "members", ids: Vec::new() });
     w.obj_mut(n).links = links;
+    drop_message_stack(w, n);
     // Run 41 a: as in `officer_die::promote` (run 40 a), the new detective's `Detective_set_pos` 0x74A5B0 (vt `+4`
     // in `Entity_copy` 0x7128B0, before the position is copied) lists him on the street spot's tile; the copied
     // position is no move, so that entry stays (code-read 0x74A5B0 / 0x7128B0: the same 0x748A60 path; the tick
@@ -1174,6 +1200,27 @@ pub(crate) fn retire_policeman(w: &mut World, p: ObjId) {
     crate::actions::retire(w, p);
 }
 
+/// Empties an officer's message stack (`+0xC4` / `+0xC0`), the World's `patrol.msgq` links: the weekly routines
+/// of both leaders do, so nothing queued in one week is delivered in the next.
+///
+/// A new officer object made by one of the weekly copies (policeman <-> detective, agent <-> leader) starts with an
+/// empty message stack (`+0xC4` / `+0xC0`): only `Detective_die` / `Leader_die` copy the dead boss's stack over
+/// ([`crate::tick::officer_die`]), the copy constructors do not. Without this a message queued late in a week was
+/// delivered to the copy in the next one.
+fn drop_message_stack(w: &mut World, n: ObjId) {
+    w.obj_mut(n).links.retain(|l| l.field != "patrol.msgq");
+}
+
+/// The links a pool policeman's copy keeps as a new patrol detective: not `+0x88`, and nothing of the orders deleted
+/// with the copy (`+0x54` the current route, `+0x78` the queue). A target link left over from the old queue names the
+/// same index as the patrol's new order, and the save's dead-reference pass would delete that order.
+fn new_patrol_links(old: &[Link]) -> Vec<Link> {
+    old.iter()
+        .filter(|l| l.field != "+0x88" && !l.field.starts_with("route.") && !l.field.starts_with("routes_78."))
+        .cloned()
+        .collect()
+}
+
 /// The link part of `Person11`'s vt `+8` 0x51B5F0 (as [`retire_policeman`]): `+0x88` = 0 -- the boss link of a
 /// policeman leaving the force -- and the orders freed (`+0x54` the current route, `+0x78` the queue: their links
 /// `route.*` / `routes_78.*`). `+0x8C` and the rest stay. Pure, so a fabricated link list tests it
@@ -1202,6 +1249,7 @@ fn policeman_from_detective(w: &mut World, police: ObjId, d: ObjId) -> ObjId {
     crate::actions::retire(w, d);
     let n = w.add_object(Class::T11, ObjData::T11(Box::new(p)), Some((police, "type11")));
     w.obj_mut(n).links = links;
+    drop_message_stack(w, n);
     list_copy_at_pos(w, n);
     n
 }
@@ -1358,6 +1406,8 @@ pub fn detectives_week_with(w: &mut World, fixes: DetectiveFixes) -> Option<Dete
         while let Some(&d) = w.obj(police).child_list(list).get(k) {
             crate::draw_probe::mark_obj(WEEKLY_AT[li], w, d);
             rep.detectives += 1;
+            // 0x7425E0 starts by freeing the message stack `+0xC4` (0x5148F0)
+            drop_message_stack(w, d);
             rep.into_custody += detective_hand_over(w, &map, police, d);
             // The car is deleted every week (0x576F50 / 0x576B30 give new ones).
             // 0x7425E0: passengers +0x28 freed, vtable +8 0x618CD0, +0xB8 = 0: retired into game list +0x24
@@ -2113,6 +2163,7 @@ fn leader_to_pool(w: &mut World, fbi: ObjId, d: ObjId, car: LeaderCar) {
     w.obj_mut(d).children.retain(|c| c.field != "members" && c.field != "vehicle");
     let n = w.add_object(Class::T13, ObjData::T13(Box::new(a)), None);
     w.obj_mut(n).links = links;
+    drop_message_stack(w, n);
     move_child(w, n, fbi, "type13");
 }
 
@@ -2293,6 +2344,8 @@ pub fn fbi_leaders_week(w: &mut World) -> Option<LeadersWeek> {
 /// is the caller's). Emulator goldens (run 35 H, `tests/run35_fbi_leader.rs`): 21 cases on a shipped save.
 pub fn leader_week(w: &mut World, map: &Map, fbi: ObjId, d: ObjId, rep: &mut LeadersWeek) {
     rep.leaders += 1;
+    // 0x580360, like `Detective_week`, frees the message stack `+0xC0` (0x5148F0)
+    drop_message_stack(w, d);
     agent_weekly(w, d, map, rep);
     let members = w.obj(d).child_list("members").to_vec();
     for &m in &members {
@@ -3268,6 +3321,7 @@ fn fbi_new_leader(w: &mut World, fbi: ObjId) -> Option<ObjId> {
     let n = w.add_object(Class::T14, ObjData::T14(Box::new(Type14 { base: b, members: Vec::new(), vehicle: None })), None);
     w.obj_mut(n).children.push(crate::world::ChildList { field: "members", ids: Vec::new() });
     w.obj_mut(n).links = links;
+    drop_message_stack(w, n);
     Some(n)
 }
 
@@ -3518,20 +3572,10 @@ fn drop_current_route(w: &mut World, p: ObjId) {
     w.obj_mut(p).links.retain(|l| !l.field.starts_with("route."));
 }
 
-/// A lawyer's `+0xEC` / an accountant's `+0xAC` cleared: in the World that car is his `vehicle` child, which he
-/// loses (the car object is not otherwise touched, as the original's pointer write; run 23, was a link clear that
-/// found nothing).
+/// A lawyer's `+0xEC` / an accountant's `+0xAC` is cleared without retiring the vehicle.
 fn clear_job_link(w: &mut World, p: ObjId) {
-    if !matches!(type_of(w, p), 0x1A | 0x1B) {
-        return;
-    }
-    for car in w.obj(p).child_list("vehicle").to_vec() {
-        if let Some(c) = w.obj_mut(p).children.iter_mut().find(|c| c.field == "vehicle") {
-            c.ids.retain(|&x| x != car);
-        }
-        if w.obj(car).owner.is_some_and(|(o, _)| o == p) {
-            w.obj_mut(car).owner = None;
-        }
+    if matches!(type_of(w, p), 0x1A | 0x1B) {
+        w.set_staff_escort_vehicle(p, None);
     }
 }
 
@@ -3977,6 +4021,30 @@ mod run17_tests {
     }
     use super::*;
 
+    /// A weekly copy of a detective (and of that policeman back into a detective) starts with an empty message stack.
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn officer_copies_start_with_no_queued_messages() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let police = w.lists.t21.expect("police");
+        let pool = w.obj(police).child_list("type11").to_vec();
+        let d = detective_from_policeman(&mut w, police, pool[0], DETECTIVE_LISTS[3], |_| {});
+        crate::patrol::officer::queue_message(&mut w, d, pool[1], 0);
+        let queued = |w: &World, o: ObjId| w.obj(o).links.iter().filter(|l| l.field == "patrol.msgq").count();
+        assert_eq!(queued(&w, d), 1);
+        let p = policeman_from_detective(&mut w, police, d);
+        assert_eq!(queued(&w, p), 0);
+        let d2 = detective_from_policeman(&mut w, police, p, DETECTIVE_LISTS[3], |_| {});
+        assert_eq!(queued(&w, d2), 0);
+        // and the weekly routine empties a stack that stayed with the same object
+        crate::patrol::officer::queue_message(&mut w, d2, pool[1], 0);
+        drop_message_stack(&mut w, d2);
+        assert_eq!(queued(&w, d2), 0);
+    }
+
     /// 0x577450 dismissal (run 17): a pool policeman (type 0x11) in a grid cell, put into a squad's members by
     /// `Police_sweep_squads` and then dismissed, becomes a new policeman in the pool and is retired himself; before,
     /// he stayed live in the pool while the squad still owned him (save A weeks 8-9, `CHUNK12_KIDS`).
@@ -4003,7 +4071,7 @@ mod run17_tests {
         let before = route(&w, x);
         assert!(before.0.is_some(), "the test policeman has a route");
         let mut new_pool = vec![keep, x];
-        renew(&mut w, police, &mut new_pool, &[x], std::iter::empty(), "type12.1", None, None, None, &[], &[]);
+        renew(&mut w, police, &mut new_pool, &[x], std::iter::empty(), "type12.1", None, None, None, &[], &[], None);
         assert_eq!(new_pool[0], keep, "a pool policeman that was not dismissed stays");
         let n = new_pool[1];
         assert_ne!(n, x, "the dismissed policeman is copied");
@@ -4023,6 +4091,14 @@ mod null_link_tests {
     /// The third save's week 3: an event in state 4–7 can carry a present-but-NULL `+0x2C` from the load; the
     /// investigator assignment writes the pointer over it (0x576B30). Appending instead left the NULL first and the
     /// reference writer read it (`refs.t21.events[].f_2c`: original had the detective, the port none).
+    #[test]
+    fn new_patrol_drops_the_old_order_links() {
+        let link = |field| Link { field, at: [0; 3], target: Ref::Null };
+        let old = [link("+0x88"), link("+0x8C"), link("route.+0x1C"), link("routes_78.+0x1C"), link("routes_78.step")];
+        let kept: Vec<_> = new_patrol_links(&old).iter().map(|l| l.field).collect();
+        assert_eq!(kept, ["+0x8C"]);
+    }
+
     #[test]
     fn investigator_link_overwrites_a_null_link() {
         let mut links = vec![
