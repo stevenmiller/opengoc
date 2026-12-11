@@ -100,8 +100,12 @@ fn sound(w: &mut World, p: &Person, human: bool, ph: Ph) {
 /// `Person_alarm_area` 0x5DD630 in mode 1 (slot `+0x5C(me, 10)` "attacked" at once on everybody of the street tiles
 /// within `radius`, `squad_enter::alarm_area_mode`). Radius: raid / smash 3, bomb 0xF, torch 10. (Run 22-27 called
 /// these "speech" stubs: slot `+0x88` is the alarm, not `Speech_say`.)
-fn attack_alarm(p: &Person, w: &mut World, r: &mut PeopleRun, radius: i16) {
+fn attack_alarm(p: &mut Person, w: &mut World, r: &mut PeopleRun, radius: i16) {
+    // the handlers run at once on other people and may change `p` himself (the original works in place: a hood who
+    // sees him sets his seen byte): `p` is written back first and read again after, as `messages::send_holding`
+    r.store(w, p);
     super::squad_enter::alarm_area_mode(w, r, p.id, p.body.pos, radius, 2, 10, 1);
+    r.load_into(w, p.id, p);
 }
 
 /// The smash-up speech (0x4D3290): the controller of the tile (`+0xA8`, voice 0 without one) answers "NoPlease1..3"

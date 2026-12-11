@@ -336,7 +336,10 @@ fn leader_fix(w: &mut World, id: ObjId, fix_field: &'static str, case_field: &'s
             ObjData::CrimeEvent(d) => d.bits_14a & 0x1F,
             _ => 0,
         };
-        let keep = state(w, id) == 0 && ev_state != 3 && link_target(w, id, "+0x8C").is_some() && !w.is_removed(ev);
+        // A freed event is read as it was (the original reads the freed memory: the state and `+0x8C` stay, and the
+        // lookup by id then finds a live event of that id, e.g. the one that replaced a deleted duplicate; measured:
+        // a detective whose pending event was deleted as a duplicate keeps an event after the week).
+        let keep = state(w, id) == 0 && ev_state != 3 && link_target(w, id, "+0x8C").is_some();
         if !keep {
             put(w, id, case_field, ev, None, r);
         } else {
@@ -625,5 +628,44 @@ pub fn slot54(w: &mut World, id: ObjId, r: &mut PeopleFix) {
         }
         Class::Gang => hoodbase_fix(w, id, r),
         _ => r.objects -= 1,
+    }
+}
+
+#[cfg(test)]
+mod freed_event_tests {
+    use super::*;
+    use crate::world::Class;
+
+    /// A detective whose event was deleted (a pending duplicate) still holds the pointer; the next fix reads the freed
+    /// event as it was and re-finds the live event with its id, so he keeps an event (measured against the original:
+    /// the detectives of deleted duplicate events kept the surviving event of the same id). Skipped without a save
+    /// that has such a detective.
+    #[test]
+    fn detective_of_a_deleted_duplicate_moves_to_the_event_with_the_same_id() {
+        let Ok(game) = formats::GameDir::locate(&[]) else { return };
+        let Ok(tables) = formats::tables::Tables::load(&game) else { return };
+        let Ok(rd) = std::fs::read_dir(game.path("Saved Games")) else { return };
+        for e in rd.flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(save) = formats::save::parse(&bytes) else { continue };
+            let mut w = World::from_save(save, tables.clone()).after_game_load();
+            let Some(police) = w.lists.t21 else { continue };
+            let found = w.obj(police).child_list("type12.2").iter().copied().find_map(|d| {
+                let ev = link_target(&w, d, "+0xC0")?;
+                let live = state(&w, d) == 0 && link_target(&w, d, "+0x8C").is_some();
+                let ok = matches!(&w.obj(ev).data, ObjData::CrimeEvent(c) if c.bits_14a & 0x1F != 3);
+                (live && ok).then_some((d, ev))
+            });
+            let Some((d, ev)) = found else { continue };
+            // a second event with the same id takes the first one's place in the list, the first one is deleted
+            let data = w.obj(ev).data.clone();
+            let twin = w.add_object(Class::CrimeEvent, data, Some((police, "events")));
+            w.obj_mut(police).children.iter_mut().find(|c| c.field == "events").unwrap().ids.retain(|&x| x != ev);
+            w.removed.insert(ev);
+            w.reindex();
+            slot54(&mut w, d, &mut PeopleFix::default());
+            assert_eq!(link_target(&w, d, "+0xC0"), Some(twin));
+            return;
+        }
     }
 }

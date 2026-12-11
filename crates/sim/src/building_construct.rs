@@ -143,7 +143,7 @@ pub fn construct(w: &mut World, x: i32, y: i32, kind: u8, ty: u8) -> Built {
         b.bits_38_a = 4;
     }
     tile.kind = 2;
-    tile.base.b_8 = 0; // the new tile's `Tile_ctor` flag: `TileBuilding_copy` 0x527A40 does not carry the old tile's hot-spot flag `+8`
+    // TileBuilding_copy -> Tile_copy_base (0x61FF10) copies the old hot-spot byte +8 too.
     tile.base.b_7 = 2;
     tile.body = TileBody::Kind2 { building: b, k2 };
     Built::Tile(bi, k)
@@ -216,7 +216,7 @@ fn legal(w: &mut World, bi: usize, k: usize, ty: u8) -> Built {
         b.bits_38_a = 4;
     }
     tile.kind = 3;
-    tile.base.b_8 = 0; // the new tile's `Tile_ctor` flag: `TileBuilding_copy` 0x527A40 does not carry the old tile's hot-spot flag `+8`
+    // The constructor's zero +8 is replaced by TileBuilding_copy's base copy of the old tile.
     tile.a = -1;
     tile.base.b_7 = 3;
     tile.body = TileBody::Kind3 { building: b, k3 };
@@ -315,7 +315,7 @@ fn charity(w: &mut World, bi: usize, k: usize, ty: u8) -> Built {
         b.bits_38_a = 4;
     }
     tile.kind = 7;
-    tile.base.b_8 = 0; // the new tile's `Tile_ctor` flag: `TileBuilding_copy` 0x527A40 does not carry the old tile's hot-spot flag `+8`
+    // TileBuilding_copy keeps the old hot-spot byte, unlike a fresh lot-built tile.
     tile.base.b_7 = 7;
     tile.body = TileBody::Kind7 { building: b, v_44: [u32::from(ty), 999, 0] };
     Built::Tile(bi, k)
@@ -371,7 +371,7 @@ fn industrial(w: &mut World, bi: usize, _ty: u8) -> Built {
             b.bits_38_a = 4;
         }
         tile.kind = 6;
-        tile.base.b_8 = 0; // the new tile's `Tile_ctor` flag: `TileBuilding_copy` 0x527A40 does not carry the old tile's hot-spot flag `+8`
+        // Each replacement uses TileBuilding_copy, including the old hot-spot byte.
         tile.a = -1;
         tile.b = -1;
         tile.base.b_7 = 6;
@@ -1436,11 +1436,11 @@ mod owner_message_tests {
 mod hot_spot_flag_tests {
     use super::*;
 
-    /// `Building_construct` 0x556110 makes a new tile whose hot-spot flag `+8` is the constructor's 0 (the copy
-    /// 0x527A40 does not carry the old tile's): a lot flagged by a body or an attack builds to an unflagged business.
+    /// `Building_construct` 0x556110 copies the old tile through 0x527A40 -> 0x61FF10: unlike a fresh lot
+    /// builder, it inherits +8 after construction (native Random/Strong generated city, week 32).
     /// Skipped without the install.
     #[test]
-    fn built_business_tile_has_no_hot_spot_flag() {
+    fn built_business_tile_copies_hot_spot_flag() {
         use formats::GameDir;
         let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));
         let Ok(tables) = formats::tables::Tables::load(&g) else { return };
@@ -1460,7 +1460,7 @@ mod hot_spot_flag_tests {
             if !matches!(construct(&mut w, x, y, 2, ty), Built::Tile(..)) {
                 continue;
             }
-            assert_eq!(w.game.city.blocks[bi].tiles[k].base.b_8, 0);
+            assert_eq!(w.game.city.blocks[bi].tiles[k].base.b_8, 3);
             return;
         }
     }

@@ -222,8 +222,12 @@ pub fn next_order(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         }
         if crate::behaviour::order_end_speech(o.f_10) {
             // slot +0x88 = Person_alarm_area 0x5DD630 in mode 1: the handlers (+0x5C) of everyone within 5 tiles
+            // `p` is written back first and read again after (a hood who sees him in the handler sets his seen byte;
+            // the original works in place, as `messages::send_holding`; native Multiplayer 2 week 20 tick 8750)
             let at = p.body.pos;
+            r.store(w, p);
             super::squad_enter::alarm_area_mode(w, r, p.id, at, 5, 3, 0x14, 1);
+            r.load_into(w, p.id, p);
         }
     }
     drop_order_pop_queue(p, w);

@@ -120,7 +120,7 @@ You can instead set `OPENGOC_GAME_EXE`, or put `game_exe = "<path>"` in `opengoc
 
 ### Saves
 
-The Windows launcher runs the game from `%LOCALAPPDATA%\OpenGOC`. It reads saves from that folder's `Saved Games` and from your install's, but only writes to its own. If you start `game.exe` yourself, saves go in the current folder. Keep backups: it has not been established that the original game can load them.
+The Windows launcher runs the game from `%LOCALAPPDATA%\OpenGOC`. It reads saves from that folder's `Saved Games` and from your install's, but only writes to its own. If you start `game.exe` yourself, saves go in the current folder. In our tests the original game could load OpenGOC's saves, but keep backups.
 
 ### Mods and display
 

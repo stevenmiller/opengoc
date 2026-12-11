@@ -2995,16 +2995,6 @@ pub fn fbi_purge(w: &mut World, fbi: ObjId, b4: u8) -> FbiPurge {
             let k = (w.rng.next() % list.len() as i32) as usize;
             let Some(p) = list[k].target else { break };
             crate::resources::cancel_bribe_of(w, lawyer, p);
-            let h = crate::patrol::officer::attitude(w, p, u32::from(g)).0;
-            crate::actions::change_hostility(w, p, g, 3 * i32::from(h));
-            if matches!(w.obj(p).class, Class::T11 | Class::T12 | Class::T13 | Class::T14) {
-                if crate::gang_bits::is_wide(w, usize::from(g)) {
-                    crate::gang_bits::set_officer_bit(w, p, usize::from(g), false);
-                } else {
-                    let b = crate::patrol::officer::bits_90(w, p) & !(1 << g);
-                    crate::patrol::officer::set_bits_90(w, p, b);
-                }
-            }
             police_force_remove(w, p);
             crate::actions::retire(w, p);
             rep.removed.push(p);

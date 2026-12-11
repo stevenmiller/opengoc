@@ -568,8 +568,11 @@ fn to_gangster(w: &mut World, g: ObjId, l: ObjId) {
     // appended to `+0x1BC` (0x45C970), and only then the lieutenant's vt `+8` runs: his home is the HQ by then, so the
     // Actor part 0x5A3830 finds no tile naming him. (Was: retired first, the tile's `+0x2C` written directly.)
     let new = w.add_object(Class::T1C, ObjData::T1C(Box::new(c)), None);
-    // 0x4D9E10 copies the civilian part with the `Civilian_copy` family: only bits 0 and 13-16 of `+0x64`
+    // 0x4D9E10 copies the civilian part with the `Civilian_copy` family: only bits 0 and 13-16 of `+0x64`, and the
+    // pending message's sender `+0x48` as every person copy does (native Scenario 1 week 18: the new gangster keeps it)
     crate::actions::copy_flags64(w, new);
+    let links = crate::actions::copied_links(w, l, &[]);
+    w.obj_mut(new).links.extend(links);
     attach(w, new, g, "t1c");
     if let Some((x, y)) = pos {
         let bw = w.game.city.blocks_w as usize;

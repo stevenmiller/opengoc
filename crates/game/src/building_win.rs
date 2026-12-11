@@ -776,6 +776,12 @@ impl BuildingWin {
         }
     }
 
+    /// Coordinates from the real draw records for headless input audits (never compiled into the game).
+    #[cfg(test)]
+    pub(crate) fn audit_yes_point(&self) -> Option<(i32, i32)> {
+        self.hits.iter().rev().find(|h| h.4 == Btn::Yes).map(|h| (h.0 + h.2 / 2, h.1 + h.3 / 2))
+    }
+
     /// The button at frame (fx, fy) (the last drawn first).
     fn hit_at(&self, fx: i32, fy: i32) -> Option<Btn> {
         self.hits.iter().rev().find(|&&(bx, by, bw, bh, _)| self.in_box((bx, by, bw, bh), fx, fy)).map(|h| h.4)

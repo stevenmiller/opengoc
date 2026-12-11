@@ -568,3 +568,32 @@ pub fn escort_car(w: &mut World, map: &Map, who: ObjId, prisoner: Pos, station: 
         Some(c) => send_car(w, map, c, prisoner).then_some(c),
     }
 }
+
+#[cfg(test)]
+mod new_car_tests {
+    use super::*;
+
+    /// Run 82 (Scenario 8 week 20 tick 21710): `Vehicle_place_at` has taken its stop tile (0x80) before the new car
+    /// searches its destination stop, so the car's own stop is never the destination stop. Skipped without the
+    /// install.
+    #[test]
+    fn a_new_car_does_not_pick_its_own_stop_tile() {
+        let Some(dir) = std::env::var_os("GANGSTERS_DIR").or_else(|| std::env::var_os("OPENGOC_GAME_DIR")) else { return };
+        let game = formats::GameDir::new(std::path::PathBuf::from(dir));
+        let Ok(tables) = formats::tables::Tables::load(&game) else { return };
+        let Ok(bytes) = std::fs::read(game.path("Saved Games/Week 11.011")) else { return };
+        let Ok(save) = formats::save::parse(&bytes) else { return };
+        let mut w = World::from_save(save, tables).after_game_load();
+        let map = Map::from_game(&w.game);
+        let station = crate::patrol::squad::station(&w);
+        let Some(owner) = w.lists.t21 else { return };
+        for (dx, dy) in [(0i16, 0i16), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 2), (-2, -2), (3, 0), (0, 3), (-3, 0), (0, -3), (4, 4), (-4, 4)] {
+            let target = Pos { x: station.x + dx, y: station.y + dy, ..station };
+            let Some(car) = new_police_car(&mut w, &map, owner, station, target) else { return };
+            let Some(v) = vehicle_of(&w.obj(car).data) else { return };
+            let at = v.waypoints.first().map(|x| (x.head.pos.x, x.head.pos.y));
+            assert!(at.is_some());
+            assert_ne!(at, Some((v.pos.x, v.pos.y)), "the destination stop of a car sent to {target:?} is not its own tile");
+        }
+    }
+}

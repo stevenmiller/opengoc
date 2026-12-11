@@ -1,6 +1,16 @@
-# OpenGOC 0.2.7
+# OpenGOC 0.2.8
 
-## What's new in 0.2.7
+## What's new in 0.2.8
+
+- Fixed: a save could become impossible to load after one of your gang members was convicted. A save already broken this way is not repaired.
+- Fixed: the Objectives window crashed the game when there were five or more Fan gangs, and showed `?` instead of gang names.
+- Fixed: cancelling a bribe now turns the officer against you, as in the original.
+- Fixed: two scenarios that drifted from the original in 0.2.7 after about 13 weeks.
+- **Closer to the original** in later weeks and in randomly generated cities, including shootings, police cars, rebuilt buildings and the end of orders.
+- Every order type and organiser action has now been compared with the original, and newly generated cities match it at the start. The original game loaded the OpenGOC saves we tested.
+- **Honest limit:** some games, especially multiplayer starts and random cities, still drift from the original in later weeks.
+
+## Also in 0.2.7
 
 - **Much closer to the original in continuous play.** The tested starting games now match the original week for week for at least 12 weeks played straight through, apart from minor bookkeeping fields, and most for 15 weeks or more. Before, several drifted from week 4 or so.
 - **Weeks with your orders are now checked against the original.** The tested order types match, apart from a few rare cases. This also fixes bugs in bombing and torching, rubble clean-up, police cars and lieutenants' weekly turns.

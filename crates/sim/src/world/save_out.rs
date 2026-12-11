@@ -193,6 +193,28 @@ impl World {
         }
     }
 
+    /// The entries of one of chunk 5's mixed lists (people for hire `+0x124`, jail `+0x1A4`) that the file can hold.
+    /// The loader reads the types 0x1A, 0x1B and 0x1D there and fails the whole load on any other (0x65A5B6), but the
+    /// game does leave a gangster or lieutenant in them: a conviction jails the retired original of the released one
+    /// (bug GL3), and a computer gang's dropped candidate goes back for hire whatever his class (0x6D7218). The
+    /// original writes him with his own record (0x65E140, 0x65E1AA) and cannot load that save (docs/BUGS.md GL7).
+    /// Here a retired one is left out (his full record is among chunk 15's objects) and any other is written as the
+    /// plain hood a release makes of him ([`Self::out_mixed`]). The running game is not changed.
+    pub(super) fn mixed_saved(&self, list: &[ObjId]) -> Vec<ObjId> {
+        let retired = |k: ObjId| matches!(self.obj(k).class, Class::T1C | Class::T1F) && self.lists.objects.contains(&k);
+        list.iter().copied().filter(|&k| !self.removed.contains(&k) && !retired(k)).collect()
+    }
+
+    fn out_mixed(&self, id: ObjId) -> AnyHood {
+        let mut h = match self.data(id) {
+            ObjData::T1C(p) => p.base,
+            ObjData::T1F(p) => p.base.base,
+            _ => return self.out_any_hood(id),
+        };
+        h.base.base.base.base.base.kind = 0x1D;
+        AnyHood::T1D(Box::new(h))
+    }
+
     fn out_gang(&self, id: ObjId) -> Gang {
         let ObjData::Gang(mut g) = self.data(id) else { panic!("save_out: {id:?} is not a gang") };
         g.t1a = self.out_kids(id, "t1a").first().map(|&k| self.out_t1a(k));
@@ -344,7 +366,7 @@ impl World {
             ObjData::Actor(a) => *a,
             d => panic!("save_out: {k:?} is not an actor: {d:?}"),
         });
-        let mixed = |v: &[ObjId]| -> Vec<MixedHood> { self.live(v).into_iter().map(|k| MixedHood(self.out_any_hood(k))).collect() };
+        let mixed = |v: &[ObjId]| -> Vec<MixedHood> { self.mixed_saved(v).into_iter().map(|k| MixedHood(self.out_mixed(k))).collect() };
         let chunk5 = Chunk5 {
             residents,
             t24: t24.collect(),
@@ -596,6 +618,44 @@ mod staff_vehicle_tests {
         w.set_staff_escort_vehicle(lawyer, None);
         assert_eq!(w.out_t1b(lawyer).vehicle, None);
         assert_eq!(w.obj(truck).owner, owner);
+    }
+}
+
+#[cfg(test)]
+mod mixed_list_tests {
+    use super::*;
+    use crate::world::GameList;
+
+    /// A retired lieutenant in the jail list (a conviction, bug GL3) and a living one among the people for hire (a
+    /// dropped candidate): the save loads, the first is left out of the list and the second comes back as a hood.
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn a_lieutenant_in_the_jail_or_for_hire_list_still_saves_a_loadable_file() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let bytes = std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap();
+        let save = formats::save::parse(&bytes).unwrap();
+        let raw = save.raw.clone();
+        let mut w = World::from_save(save, tables.clone());
+        crate::new_game::to_saved_layout(&mut w);
+        let lts: Vec<(ObjId, ObjId)> = w.gangs.iter().filter_map(|g| w.obj(g.boss).child_list("t1f_a").first().map(|&lt| (g.boss, lt))).collect();
+        let ((gang, jailed), (_, loose)) = (lts[0], lts[1]);
+        assert!(crate::actions::sack(&mut w, gang, jailed), "the sacked lieutenant leaves as a hood copy");
+        assert!(w.list(GameList::Objects).contains(&jailed), "his old object is retired");
+        w.lists.mixed_b.push(jailed);
+        crate::actions::detach(&mut w, loose);
+        w.list_add_unique(GameList::MixedA, loose);
+        let loose_id = w.obj(loose).data.game_id();
+        let (jail, hire) = (w.lists.mixed_b.len(), w.lists.mixed_a.len());
+
+        let out = formats::save::write::write_packed(&formats::save::write_chunks::chunks(&w.to_save(raw))).expect("encode");
+        let loaded = World::from_save(formats::save::parse(&out).expect("the save loads"), tables);
+
+        assert_eq!(w.lists.mixed_b.len(), jail, "saving does not change the running game");
+        assert_eq!(loaded.lists.mixed_b.len(), jail - 1);
+        assert_eq!(loaded.lists.mixed_a.len(), hire);
+        let back = loaded.lists.mixed_a.iter().find(|&&k| loaded.obj(k).data.game_id() == loose_id).expect("still for hire");
+        assert_eq!(loaded.obj(*back).class, Class::Hood);
     }
 }
 

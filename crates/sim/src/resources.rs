@@ -346,7 +346,28 @@ pub fn cancel_bribe_of(w: &mut World, lawyer: ObjId, person: ObjId) -> bool {
 }
 
 /// Kind 0x2E (0x75D6E0): cancel the bribe of entry `index` (the first entry whose `+4` is the target).
+/// The officer's hostility increases by three times its previous value and his payroll bit is cleared.
 pub fn cancel_bribe(w: &mut World, lawyer: ObjId, index: usize) -> bool {
+    let Some(entry) = bribes(w, lawyer).into_iter().nth(index) else { return false };
+    let gang = w.obj(lawyer).data.hood_base().map_or(0x1F, |h| (h.flags & 0x1F) as u8);
+    if !remove_bribe_entry(w, lawyer, index) {
+        return false;
+    }
+    if let Some(person) = entry.target {
+        let hostility = crate::patrol::officer::attitude(w, person, u32::from(gang)).0;
+        crate::actions::change_hostility(w, person, gang, 3 * i32::from(hostility));
+        if gang < 4 {
+            let bits = crate::patrol::officer::bits_90(w, person);
+            crate::patrol::officer::set_bits_90(w, person, bits & !(1 << gang));
+        } else {
+            crate::gang_bits::set_officer_bit(w, person, usize::from(gang), false);
+        }
+    }
+    true
+}
+
+/// Storage-only removal for the AI upkeep adapter, which computes the same officer effects in its list walk.
+pub(crate) fn remove_bribe_entry(w: &mut World, lawyer: ObjId, index: usize) -> bool {
     let o = w.obj_mut(lawyer);
     let ObjData::T1B(p) = &mut o.data else { return false };
     if index >= p.pairs.len() {
@@ -358,4 +379,48 @@ pub fn cancel_bribe(w: &mut World, lawyer: ObjId, index: usize) -> bool {
         l.at[0] -= 1;
     }
     true
+}
+
+#[cfg(test)]
+mod bribe_tests {
+    use super::*;
+    use crate::world::{Link, Ref};
+
+    #[test]
+    fn cancelling_payroll_penalizes_the_officer_and_only_removes_the_first_entry() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let Ok(tables) = formats::tables::Tables::load(&dir) else { return };
+        let Ok(files) = std::fs::read_dir(dir.path("Saved Games")) else { return };
+        let fixture = files.flatten().find_map(|f| {
+            let save = formats::save::parse(&std::fs::read(f.path()).ok()?).ok()?;
+            let w = World::from_save(save, tables.clone());
+            let lawyer = ObjId(w.objects.iter().position(|o| matches!(o.data, ObjData::T1B(_)))? as u32);
+            let officer = ObjId(w.objects.iter().position(|o| matches!(o.data, ObjData::T11(_)))? as u32);
+            Some((w, lawyer, officer))
+        });
+        let Some((mut w, lawyer, officer)) = fixture else { return };
+        // The executable's 0x75D6E0, called on fabricated objects: hostility 32 -> 128,
+        // payroll 15 -> 13 for gang 1; a second cancel saturates hostility at 255.
+        if let ObjData::T1B(p) = &mut w.obj_mut(lawyer).data {
+            p.base.flags = 1;
+        }
+        w.obj_mut(officer).data.actor_mut().unwrap().hostility[1] = 32;
+        crate::patrol::officer::set_bits_90(&mut w, officer, 15);
+        if let ObjData::T1B(p) = &mut w.obj_mut(lawyer).data {
+            p.pairs = vec![formats::save::objects::person::Type1BPair { f_0: 17, f_8: 0 }; 2];
+        }
+        w.obj_mut(lawyer).links.retain(|l| l.field != "pairs.+4");
+        for at in 0..2 {
+            w.obj_mut(lawyer).links.push(Link { field: "pairs.+4", at: [at, 0, 0], target: Ref::To(officer) });
+        }
+        assert!(cancel_bribe_of(&mut w, lawyer, officer));
+        assert_eq!(crate::patrol::officer::attitude(&w, officer, 1).0, 128);
+        assert_eq!(crate::patrol::officer::bits_90(&w, officer), 13);
+        assert_eq!(bribes(&w, lawyer).len(), 1);
+        assert_eq!(bribes(&w, lawyer)[0].target, Some(officer));
+        assert!(cancel_bribe_of(&mut w, lawyer, officer));
+        assert_eq!(crate::patrol::officer::attitude(&w, officer, 1).0, 255);
+        assert!(!cancel_bribe_of(&mut w, lawyer, officer));
+        assert_eq!(crate::patrol::officer::bits_90(&w, officer), 13);
+    }
 }

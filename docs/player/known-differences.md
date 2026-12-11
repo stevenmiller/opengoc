@@ -2,8 +2,10 @@
 
 OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
 
-## Latest changes (0.2.7)
+## Latest changes (0.2.8)
 
+- Fixed in 0.2.8: saves that could not be loaded after a conviction, a crash in the Objectives window, and a drift in two scenarios that 0.2.7 introduced.
+- All order types and organiser actions and the generation of new cities have been compared with the original. Some games, especially multiplayer starts and random cities, still differ in later weeks.
 - A native Linux build, first released in 0.2.6.
 - Fixed in 0.2.6: organiser pop-up boxes could not be clicked at the 640-wide view, and the loading screen's noises carried on into the game.
 - Closer to the original in continuous play, in 0.2.7: the tested starting games match for at least 12 weeks played straight through (minor bookkeeping fields aside), most for 15 or more.

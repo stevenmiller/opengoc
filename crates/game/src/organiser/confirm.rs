@@ -362,7 +362,8 @@ pub(super) fn objectives_text(s: &Session, mem: &[i32]) -> String {
             let name = |b: &[u8]| b.iter().take_while(|&&c| c != 0).map(|&c| char::from(c)).collect::<String>();
             let colour = super::gang_ink_index(w, usize::from(gd.gang_index));
             let v = value(cat, g);
-            let template = formats::tables::ui_text::exe(ROWS[obj][g]).replace("%c", "%s");
+            // the exe has one row template per gang slot, all alike; Fan gangs 5..8 take the last one
+            let template = formats::tables::ui_text::exe(ROWS[obj][g.min(ROWS[obj].len() - 1)]).replace("%c", "%s");
             let line = formats::tables::exe_news::format_with(
                 &template,
                 &[
@@ -1180,6 +1181,19 @@ impl Organiser {
         }
     }
 
+    /// The Save panel's save into slot `k` under `name`, then the Load panel's load of that slot (the stress
+    /// harness: both replace nothing the player owns, its current directory is a temp folder).
+    #[cfg(test)]
+    pub(crate) fn stress_save_and_load(&mut self, s: &mut Session, k: usize, name: &str) {
+        self.boxes.clear();
+        self.opts.name = Some(name.into());
+        self.save_slot(s, k);
+        assert!(self.boxes.is_empty(), "BROKEN SAVE: the Save panel failed: {:?}", self.box_texts());
+        self.load_slot(s, k);
+        assert!(!self.box_texts().iter().any(|t| *t == corrupt_text()) && !self.msg.starts_with("Load failed"), "BROKEN SAVE: the Load panel failed: {} {:?}", self.msg, self.box_texts());
+        self.boxes.clear();
+    }
+
     /// The "Do you really want to sack / kill \"%s\" %s?" box (nickname vt `+0x12C`, surname vt `+0x74(0xF)`) of
     /// `id` (the card's person or the selected one); the button stays pressed while it is open.
     pub(super) fn ask_sack_kill(&mut self, s: &Session, a: Act, id: Option<ObjId>, wide: (i32, i32), at: RecPos) {
@@ -1214,6 +1228,26 @@ mod tests {
         crate::names::init(&g);
         let s = crate::testdata::session(&g, "Week 25.011")?;
         Some((art, s))
+    }
+
+    /// Fan, more than four gangs: the Objectives window has a row for every gang (it indexed past its four row
+    /// templates and the game closed).
+    #[test]
+    fn objectives_text_has_a_row_for_each_of_eight_gangs() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let (setup, leader) = (crate::setup::Setup::default(), crate::setup::Leader::default());
+        let mut s = Session::new_city_gangs(&g, &setup, &leader, 1, &[], sim::map_size::MapSize::ORIGINAL, 8).expect("eight-gang city");
+        let mut mem = vec![0; graph_mem_len(s.world.gang_bytes())];
+        graph_prepare(&mut mem, &s.world, s.player());
+        for objective in 0..4 {
+            s.world.game.settings.g_25a8[0] = objective;
+            let t = objectives_text(&s, &mem);
+            let names = (0..8).map(|i| &sim::week::gang_data(&s.world, i).second_name);
+            for n in names {
+                let n: String = n.iter().take_while(|&&c| c != 0).map(|&c| char::from(c)).collect();
+                assert!(t.contains(&n), "objective {objective}: gang {n} is missing from {t:?}");
+            }
+        }
     }
 
     fn mem_of(s: &Session) -> Vec<i32> {

@@ -301,6 +301,15 @@ impl World {
         }
     }
 
+    /// A mixed-list entry as [`World::mixed_saved`] writes it: a gangster or lieutenant as a plain hood.
+    fn r_mixed(&self, id: ObjId) -> AnyHoodRefs {
+        match &self.obj(id).data {
+            ObjData::T1C(p) => AnyHoodRefs::T1D(Box::new(self.r_hood_parts(id, &p.base))),
+            ObjData::T1F(p) => AnyHoodRefs::T1D(Box::new(self.r_hood_parts(id, &p.base.base))),
+            _ => self.r_any_hood(id),
+        }
+    }
+
     /// Gang tree node (`0x675040`), numbered in pre-order like the builder (the links move with their nodes when
     /// the sim stores the tree, `tree_links`). A node made by the sim has no links: its `+0x10` is the gang (node
     /// ctor 0x674590 stores its gang argument there), written as the gang's id.
@@ -557,10 +566,10 @@ impl World {
             t16: live(&l.t16).into_iter().map(|o| self.r_civ_of(o)).collect(),
             t23: live(&l.t23).into_iter().map(|o| self.r_t23(o)).collect(),
             hoods: live(&l.hoods).into_iter().map(|o| self.r_hood(o)).collect(),
-            mixed_a: live(&l.mixed_a).into_iter().map(|o| self.r_any_hood(o)).collect(),
+            mixed_a: self.mixed_saved(&l.mixed_a).into_iter().map(|o| self.r_mixed(o)).collect(),
             mixed_b: match self.layout {
                 Layout::Scenario => Vec::new(),
-                _ => live(&l.mixed_b).into_iter().map(|o| self.r_any_hood(o)).collect(),
+                _ => self.mixed_saved(&l.mixed_b).into_iter().map(|o| self.r_mixed(o)).collect(),
             },
             objects,
             gangs,

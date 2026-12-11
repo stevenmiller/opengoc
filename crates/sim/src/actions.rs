@@ -108,8 +108,8 @@ fn byte_add(word: &mut crate::gang_slots::GangBytes, g: u8, delta: i32, gangs: u
 /// nothing for g > 3. (For an Actor of type 0x0F the original also refreshes the block values, 0x664E10/0x555C10.)
 pub fn change_hostility(w: &mut World, id: ObjId, g: u8, delta: i32) {
     let n = w.gang_bytes();
-    if let Some(c) = civ_mut(&mut w.obj_mut(id).data) {
-        byte_add(&mut c.base.base.hostility, g, delta, n);
+    if let Some(a) = w.obj_mut(id).data.actor_mut() {
+        byte_add(&mut a.hostility, g, delta, n);
     }
 }
 

@@ -540,3 +540,13 @@ crates/sim/src/building_construct.rs	569a79fa684e	the name of the standard save 
 crates/sim/src/takings/lt_week.rs	569a79fa684e	the name of the standard save folder, listed by a test that reads a local install; not game text
 crates/sim/src/tick/order_steps3.rs	569a79fa684e	the name of the standard save folder, listed by a test that reads a local install; not game text
 crates/sim/src/tile_sale.rs	569a79fa684e	the name of the standard save folder, listed by a test that reads a local install; not game text
+crates/game/src/stress_tests.rs	2dd4a83d012a	name of an install folder the stress harness lists its starting games from; a path, not drawn text
+crates/game/src/stress_tests.rs	529e33460b80	name of an install folder the stress harness lists its starting games from; a path, not drawn text
+crates/game/src/stress_tests.rs	654171647baa	name of an install folder the stress harness lists its starting games from; a path, not drawn text
+crates/game/src/stress_tests.rs	569a79fa684e	name of an install folder the stress harness lists its starting games from; a path, not drawn text
+crates/game/src/organiser/ui_order_tests.rs	a365904dcf70	our own test failure message
+crates/game/src/organiser/ui_order_tests.rs	4cd5edcd9aa8	our own test failure message
+crates/game/src/organiser/ui_order_tests.rs	f2e953ce9ad0	our own test log label
+crates/game/src/organiser/ui_order_tests.rs	f389fb603f44	our own test log label
+crates/sim/src/fix_refs_people.rs	569a79fa684e	save folder name used by an install-data test
+crates/sim/src/resources.rs	569a79fa684e	save folder name used by an install-data test

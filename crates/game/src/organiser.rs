@@ -49,6 +49,8 @@ mod resdrag;
 mod ltdrag;
 mod retry;
 mod hotkeys;
+#[cfg(test)]
+mod ui_order_tests;
 mod emu78i;
 mod emu80g;
 /// The game's corrupt-save text (0x7B_DA28), used by the in-game Load and the front end's failed-start box.

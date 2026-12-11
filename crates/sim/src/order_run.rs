@@ -289,6 +289,10 @@ fn make_gangster(w: &mut World, h: ObjId, lt: ObjId, next_order_id: &mut i16) ->
     actions::detach(w, h);
     actions::retire_later(w, h);
     let new = w.add_object(crate::world::Class::T1C, ObjData::T1C(Box::new(t)), None);
+    // `Entity_copy` 0x7128B0 calls the new object's vt `+4` with the hood's position, so he heads his tile's list from
+    // here on (a later walk of that list meets him in this place: native, a collect order kept for a second week,
+    // where an intruder fought the squad in list order)
+    w.place_on_map(new);
     actions::copy_flags64(w, new);
     w.obj_mut(new).links.extend(links);
     w.reindex();

@@ -258,12 +258,8 @@ pub fn fill_slots(
     let on_junction = |map: &Map, sl: &Slot| {
         sl.tile && map.tile(i32::from(sl.x), i32::from(sl.y)).is_some_and(|t| t.flags2c & flag2c::JUNCTION != 0)
     };
-    // Measured, not read: the original's `Vehicle_fill_slots` also lets a queued vehicle go (`Junction_leave`) when
-    // slot 0 was no junction tile before the call either (a vehicle that joined the queue of the junction ahead from
-    // the tile next to it and then drove on beside it; Scenario 1 with a set-up business, week tick 11,218: the
-    // original's junction queue loses it, the old condition (slot 0 on a junction tile) kept it for good). One such
-    // event in a week of 22,000 queued fills; every other measured week is unchanged.
-    let was_queued = s.flags_140 & 0x40 != 0;
+    // a vehicle queued beside the junction is let go by `Vehicle_set_pos`, not here
+    let was_queued = on_junction(map, &s.slots[0]) && s.flags_140 & 0x40 != 0;
     count_slots(s, map, false);
     s.count = 5;
     let nth = |i: usize| queue.get(i);
@@ -458,21 +454,26 @@ mod fill_tests {
         }
     }
 
-    /// A vehicle queued at a junction whose slot 0 never was a junction tile leaves the queue when it drives on
-    /// (the junction is returned for `Junction_leave`, `+0x128` is cleared).
+    /// A queued vehicle leaves its junction in the refill only when slot 0 was a junction tile before it and is none
+    /// after it; beside the junction it is `Vehicle_set_pos` that lets it go.
     #[test]
-    fn queued_vehicle_beside_the_junction_leaves_when_it_drives_on() {
-        let mut map = street_map();
-        let mut s = SlotState::default();
-        s.junction = 3;
-        s.flags_140 = 0xC0;
-        s.slots[0] = Slot { x: 1, y: 2, bits: 5, tile: true };
-        let pos = Pos { x: 2, y: 2, sx: 20, sy: 24 };
-        let wp = Waypoint { kind: 0, pos: Pos { x: 4, y: 2, sx: 20, sy: 24 }, b8: 0, b9: 0, dx: 1, dy: 0 };
-        let mut rng = GameRng::new(1);
-        let left = fill_slots(&mut s, pos, &[wp], &mut map, &|_| Some(0), &mut |_, _| vec![], &mut rng);
-        assert_eq!(left, Some(3));
-        assert_eq!(s.junction, -1);
+    fn refill_releases_a_queued_vehicle_only_when_slot0_drives_off_the_junction() {
+        for (on_junction, expected) in [(false, None), (true, Some(3))] {
+            let mut map = street_map();
+            if on_junction {
+                map.tile_mut(1, 2).unwrap().flags2c |= flag2c::JUNCTION;
+            }
+            let mut s = SlotState::default();
+            s.junction = 3;
+            s.flags_140 = 0xC0;
+            s.slots[0] = Slot { x: 1, y: 2, bits: 5, tile: true };
+            let pos = Pos { x: 2, y: 2, sx: 20, sy: 24 };
+            let wp = Waypoint { kind: 0, pos: Pos { x: 4, y: 2, sx: 20, sy: 24 }, b8: 0, b9: 0, dx: 1, dy: 0 };
+            let mut rng = GameRng::new(1);
+            let left = fill_slots(&mut s, pos, &[wp], &mut map, &|_| Some(0), &mut |_, _| vec![], &mut rng);
+            assert_eq!(left, expected);
+            assert_eq!(s.junction, if expected.is_some() { -1 } else { 3 });
+        }
     }
 
     /// Not queued (bit 6 clear): nothing to leave.

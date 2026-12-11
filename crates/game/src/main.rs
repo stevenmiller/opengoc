@@ -57,6 +57,8 @@ mod robustness_tests;
 mod launch_tests;
 #[cfg(test)]
 mod monkey_soak;
+#[cfg(test)]
+mod stress_tests;
 mod gameover;
 mod help_win;
 mod hires;

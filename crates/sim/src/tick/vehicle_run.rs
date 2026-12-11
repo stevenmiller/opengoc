@@ -106,6 +106,35 @@ fn template(w: &World, data: &ObjData) -> Template {
     Template(b)
 }
 
+/// The top of `Vehicle_set_pos` 0x615E80 (vtable `+4`, at each tile change of `Vehicle_move`, before its park and plan
+/// calls): a vehicle that holds a junction claim (`+0x128` set, `+0x140` bit 7 = granted) and is placed on a tile that
+/// is no junction tile (or none) leaves the junction (`Junction_leave` 0x47C910, `+0x128` = -1), whatever `Vehicle_fill_slots`
+/// finds later. Not for the classes 9 / 10. Run 82 (Scenario 6 week 19 tick 18708, a police car turning on a street
+/// tile with a granted claim: `Vehicle_fill_slots` saw slot 0 on no junction tile and so left the claim in place).
+#[allow(clippy::too_many_arguments)]
+fn set_pos_leave_junction(
+    s: &mut super::vehicle::slots::SlotState,
+    map: &crate::map::Map,
+    game: &mut formats::save::game::GameState,
+    glinks: &mut crate::world::GameLinks,
+    objects: &mut crate::world::ObjectStore,
+    id: ObjId,
+    p: crate::behaviour::Pos,
+    me_class: u8,
+) {
+    if me_class == 9 || me_class == 10 || s.junction < 0 || s.flags_140 & 0x80 == 0 {
+        return;
+    }
+    if map.tile(i32::from(p.x), i32::from(p.y)).is_some_and(|t| t.flags2c & crate::map::flag2c::JUNCTION != 0) {
+        return;
+    }
+    let mut f = s.flags_140;
+    let mut jw = JWorld { game, glinks, objects };
+    jw.call(vs::JOp::Leave, s.junction, id, &mut f);
+    s.flags_140 = f;
+    s.junction = -1;
+}
+
 /// One truck / car / tram: `Vehicle_tick` (step 10 with the tile slots and junctions: [`vs::step10`]) and the
 /// way-point drive (tile changes: [`vs::on_tile_change`]). Random numbers: the stride draw of `Vehicle_tick`, per
 /// tile change one in `Vehicle_fill_slots` when no vehicle is ahead and `rand() & 0x3F` for an ownerless vehicle
@@ -381,6 +410,9 @@ fn drive_vehicle(w: &mut World, st: &mut DriveCtx, id: ObjId, v: &mut Vehicle, t
                         }
                         tile_people.leave(id);
                         tile_people.join(id, p.x, p.y);
+                        if !ghost {
+                            set_pos_leave_junction(&mut s, map, &mut *game, &mut *game_links, &mut *objects, id, p, me_class);
+                        }
                         // Vehicle_set_pos 0x615E80: +0x60 bit 6 -> Vehicle_go_to_plan 0x617090 on the new tile (run 49
                         // e5, emulator: hum2 week 7 tick 23341, car 0x1843 reached a drive tile; its 2 lane-spot draws
                         // come before Vehicle_fill_slots')
@@ -923,5 +955,37 @@ mod set_pos_tests {
         assert_eq!(set_pos_flags_54(0x0D, 0x11, None), 0x10);
         assert_eq!(set_pos_flags_54(8, 0x10, Some(0x23)), 0x10);
         assert_eq!(set_pos_flags_54(8, 0x11, Some(0x05)), 0x11);
+    }
+
+    /// `Vehicle_set_pos` 0x615E80 (run 82, Scenario 6 week 19 tick 18708): a granted claim is given up on a tile that is
+    /// no junction tile; kept on a junction tile, without the grant bit, or without a junction. Skipped without the
+    /// install.
+    #[test]
+    fn set_pos_gives_up_a_granted_claim_off_the_junction() {
+        use crate::map::flag2c;
+        let Some(dir) = std::env::var_os("GANGSTERS_DIR").or_else(|| std::env::var_os("OPENGOC_GAME_DIR")) else { return };
+        let game = formats::GameDir::new(std::path::PathBuf::from(dir));
+        let Ok(tables) = formats::tables::Tables::load(&game) else { return };
+        let Ok(bytes) = std::fs::read(game.path("Saved Games/Week 11.011")) else { return };
+        let Ok(save) = formats::save::parse(&bytes) else { return };
+        let mut w = crate::world::World::from_save(save, tables).after_game_load();
+        let map = crate::map::Map::from_game(&w.game);
+        let at = |junction: bool| {
+            (0..map.blocks_w * 5).flat_map(|x| (0..map.blocks_h * 5).map(move |y| (x as i16, y as i16))).find(|&(x, y)| {
+                map.tile(x.into(), y.into()).is_some_and(|t| t.kind == crate::map::kind::STREET && (t.flags2c & flag2c::JUNCTION != 0) == junction)
+            })
+        };
+        let (Some(off), Some(on)) = (at(false), at(true)) else { return };
+        let pos = |(x, y): (i16, i16)| crate::behaviour::Pos { x, y, sx: 0, sy: 0 };
+        let run = |w: &mut crate::world::World, junction: i32, f140: u32, p: (i16, i16), class: u8| {
+            let mut s = crate::tick::vehicle::slots::SlotState { junction, flags_140: f140, ..Default::default() };
+            super::super::vehicle_run::set_pos_leave_junction(&mut s, &map, &mut w.game, &mut w.game_links, &mut w.objects, crate::world::ObjId(0), pos(p), class);
+            s.junction
+        };
+        assert_eq!(run(&mut w, 5, 0xC0, off, 0x0D), -1, "granted, off the junction: left");
+        assert_eq!(run(&mut w, 5, 0xC0, on, 0x0D), 5, "on a junction tile: kept");
+        assert_eq!(run(&mut w, 5, 0x40, off, 0x0D), 5, "queued but not granted: kept");
+        assert_eq!(run(&mut w, 5, 0xC0, off, 9), 5, "class 9: untouched");
+        assert_eq!(run(&mut w, -1, 0xC0, off, 0x0D), -1);
     }
 }

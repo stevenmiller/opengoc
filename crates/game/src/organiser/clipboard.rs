@@ -1544,6 +1544,12 @@ impl ClipUi {
         self.keep_closed(was_open);
     }
 
+    /// The people the lists of `mode` hold (the stress harness picks its card targets from them).
+    #[cfg(test)]
+    pub(super) fn stress_people(&self, mode: usize) -> Vec<ObjId> {
+        self.lists[mode].iter().flatten().flatten().filter_map(|i| match i.target { Target::Person(p) => Some(p), _ => None }).collect()
+    }
+
     /// A job card's picker does not open a closed clipboard (run 78 i for the lieutenant's cards, run 80 g for the
     /// Audit / Bribe / Employ Police cards): 0x5B1D70's pickers narrow the lists and close an empty clipboard but
     /// never open it, the lists wait for the clipboard button ([`Self::open_pending`]).

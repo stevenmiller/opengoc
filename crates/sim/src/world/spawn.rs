@@ -244,6 +244,8 @@ impl World {
             tl.base.b_7 = 3;
             // `Tile_ctor` 0x61ED70: the new object has no hot-spot flag (native Scenario 4 week 17)
             tl.base.b_8 = 0;
+            // ... and its look word `+0x12` is 0 (native Scenario 5 week 16: a lot's 15 stayed on the two new tiles)
+            tl.base.path_12 = 0;
             if !look.pieces.is_empty() {
                 tl.base.path_words = look.pieces.clone();
                 tl.base.path_bytes = look.offsets.clone();
@@ -304,5 +306,44 @@ impl World {
             None => self.tile_links.push(TileLink { block: bi as u32, tile: tile as u8, f_2c: target, f_30: Ref::Null }),
         }
         LotBuild::Business { owner }
+    }
+}
+
+#[cfg(test)]
+mod build_lot_tests {
+    use super::*;
+    use crate::world::GameAssets;
+
+    /// Run 83 (native Scenario 5 week 16): a business built on a lot is a new tile object, its look word `+0x12` is 0
+    /// whatever the lot had. Skipped without the install.
+    #[test]
+    fn a_business_on_a_lot_starts_with_look_word_zero() {
+        let Some(dir) = std::env::var_os("GANGSTERS_DIR").or_else(|| std::env::var_os("OPENGOC_GAME_DIR")) else { return };
+        let game = formats::GameDir::new(std::path::PathBuf::from(dir));
+        let Ok(tables) = formats::tables::Tables::load(&game) else { return };
+        let Ok(bytes) = std::fs::read(game.path("Saved Games/Week 11.011")) else { return };
+        let Ok(save) = formats::save::parse(&bytes) else { return };
+        let g = &game;
+        let load = || -> Option<GameAssets> {
+            let loc = formats::locations::parse_locations(&g.read("Graphics/Map Graphics/locations.dat").ok()?).ok()?;
+            let heads = formats::heads::parse(&g.read("Graphics/Interface/640/Heads.dat").ok()?).ok()?;
+            let people = formats::people::parse(&g.read("Graphics/PeopleSprites.dat").ok()?).ok()?;
+            let names = formats::names::parse(&formats::pack::unpack(&g.read("Data/Names/Names.dat").ok()?).ok()?).ok()?;
+            Some(GameAssets::from_files(&loc, &heads, &people.look_groups, &names).with_people_anims(&people))
+        };
+        let Some(assets) = load() else { return };
+        let mut w = World::from_save(save, tables).after_game_load().with_assets(assets);
+        let first5 = w.game.economy.group_first[5] as usize;
+        let Some(t) = (0..w.game.economy.businesses.len()).find(|&t| w.game.economy.businesses[t].b_3c[4] == 1 && t != first5) else { return };
+        let found = (0..w.game.city.blocks.len()).find_map(|bi| {
+            (0..25).find(|&k| k != 12 && matches!(w.game.city.blocks[bi].tiles[k].body, TileBody::Kind1 { .. })).map(|k| (bi, k))
+        });
+        let Some((bi, k)) = found else { return };
+        w.game.city.blocks[bi].tiles[k].base.path_12 = 15;
+        let built = w.build_lot(bi, k, k, t as u8);
+        assert!(matches!(built, LotBuild::Business { .. }), "built: {:?}", match &built { LotBuild::NotImplemented(s) => s.to_string(), LotBuild::Nothing => "nothing".into(), _ => "?".into() });
+        {
+            assert_eq!(w.game.city.blocks[bi].tiles[k].base.path_12, 0);
+        }
     }
 }

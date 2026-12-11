@@ -351,6 +351,34 @@ impl Organiser {
         self.law.card = Some(c);
     }
 
+    /// A lawyer order as the player gives it: the card of `class`, for a bribe a row of its clipboard, for
+    /// Employ Police some tiles, then Confirm. Returns the card's message ("" when the job was taken).
+    #[cfg(test)]
+    pub(crate) fn stress_lawyer(&mut self, s: &mut Session, class: u8, pick: usize) -> Option<String> {
+        let law = s.world.obj(super::player_gang(s)).child_list("t1b").first().copied()?;
+        self.page = super::Page::Lawyer;
+        self.rep.tab = None;
+        self.law_card_open(s, law, class);
+        if class == 0x19 {
+            let people = self.clip.stress_people(0);
+            let p = *people.get(pick % people.len().max(1))?;
+            self.law_row_pick(s, p);
+        }
+        if let Some(c) = self.law.card.as_mut().filter(|c| c.class == 0x1A) {
+            let (w, h) = (c.tiles.w as i32, c.tiles.h as i32);
+            for k in 0..4 {
+                sim::plans::gset(&mut c.tiles, (pick as i32 / (k + 1)) % w.max(1), (pick as i32 / (k + 7)) % h.max(1));
+            }
+        }
+        self.law_confirm(s);
+        if self.law.card.as_ref().is_some_and(|c| c.asked.is_some()) {
+            self.law_confirm(s);
+        }
+        let msg = self.law.card.as_ref().map(|c| c.msg.clone()).unwrap_or_default();
+        self.law_card_close();
+        Some(msg)
+    }
+
     /// A clipboard row's person on the lawyer page with the bribe card in placement (0x5B85F0: `+0x3164`, its
     /// price 0x5B8920). Returns whether the row was taken.
     pub(super) fn law_row_pick(&mut self, s: &Session, p: ObjId) -> bool {

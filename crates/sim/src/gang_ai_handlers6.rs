@@ -927,9 +927,8 @@ pub fn tile_value(w: &mut World, x: i32, y: i32) -> i32 {
 ///   0xF4 / 0xEF on Week 25.011 week 8, 0xD1 / 0xCB on sds.02 week 12; run 36 b3);
 /// - `i` = 23: a personality byte (`+0x1628`); 24: byte 1 of the player rank `+0x16D4` (−1 during play: 0xFF);
 /// - `i` = 25..39: the `crime.txt` records (`+0x16F8 + 0x20·r`); the name / newspaper pointers there (`i` = 30, 31,
-///   38, 39) are heap addresses: the port takes the emulator's bytes (11, 13, 20, 22; the strings are allocated by
-///   the game constructor before any save is read, so the same for every save in the emulator, not in the game;
-///   checked on Week 25.011 and sds.02, run 36 b3);
+///   38, 39) are heap addresses: the port takes the native original's bytes, 62 / 62 / 68 / 68 (read from its memory at
+///   every week start of 11 starts, run 83; the emulator's loader gave 11, 13, 20, 22 and 184 for type 30 on one save);
 /// - `i` = 40..49: `graphics\actions.txt` (`+0x1E9C`, 13 × 51 `i16`; run 36 b);
 /// - `i` = 50, 51: the high byte of the third word of a 6-byte position record (`+0x2432 + 6k`, `+0x24BC`), 0x30
 ///   in every loaded save and in a new game (`Economy_new` writes sub-tile bytes 0x30, 0x30 in every record,
@@ -968,15 +967,11 @@ pub fn illegal_b49(w: &World, i: usize) -> u8 {
                 0x10 => c.risk_public,
                 0x11 => c.risk_private,
                 0x1C => c.ai_priority,
-                // heap pointers (name +0x14, newspaper +0x18): byte 1. Type 30: 184, from the native original (the
-                // emulator has 11): the set-up price of the Multiplayer 2 / 9 week-19 / 21 orders matches the native
-                // saves only with it (price = ... - 6.75 per unit, 173 more = 1,170 less). 31, 38, 39: the
-                // emulator's bytes (not yet checked against the native original)
+                // heap pointers (name +0x14, newspaper +0x18): byte 1, read from the native original at every week start
+                // of the 11 starts (identical in all: 62 / 62 / 68 / 68; the emulator's loader has other bytes)
                 _ => match i {
-                    30 => 184,
-                    31 => 13,
-                    38 => 20,
-                    39 => 22,
+                    30 | 31 => 62,
+                    38 | 39 => 68,
                     _ => 0,
                 },
             }
@@ -1428,9 +1423,9 @@ impl crate::gang_ai_turn::WorldHandlers<'_> {
 mod b49_tests {
     use super::*;
 
-    /// Run 82 (Multiplayer 2 week 19, Multiplayer 9 week 21): the set-up price of legal type 30 reads the byte of a
-    /// heap pointer past the illegal records, 184 in the native original (11 in the emulator). Skipped without the
-    /// install.
+    /// Run 83: the set-up price of the legal types 30, 31, 38 and 39 reads the byte of a heap pointer past the
+    /// illegal records: 62 / 62 / 68 / 68 in the native original (read from its memory at every week start of 11
+    /// starts). Skipped without the install.
     #[test]
     fn type_30_reads_the_native_heap_byte() {
         let Some(dir) = std::env::var_os("GANGSTERS_DIR").or_else(|| std::env::var_os("OPENGOC_GAME_DIR")) else { return };
@@ -1439,7 +1434,6 @@ mod b49_tests {
         let Ok(bytes) = std::fs::read(game.path("Saved Games/Week 11.011")) else { return };
         let Ok(save) = formats::save::parse(&bytes) else { return };
         let w = World::from_save(save, tables).after_game_load();
-        assert_eq!(illegal_b49(&w, 30), 184);
-        assert_eq!(illegal_b49(&w, 31), 13);
+        assert_eq!((illegal_b49(&w, 30), illegal_b49(&w, 31), illegal_b49(&w, 38), illegal_b49(&w, 39)), (62, 62, 68, 68));
     }
 }

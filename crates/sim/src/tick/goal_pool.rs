@@ -93,7 +93,7 @@ pub fn free_list<'a>(owner: ObjId, goals: impl IntoIterator<Item = &'a Goal>) {
     WATCH.with(|w| {
         let mut w = w.borrow_mut();
         let Some(x) = w.as_mut() else { return };
-        let mine = owner == x.person && x.head_live;
+        let mine = owner == x.person && (x.head_live || x.reused);
         let carried = x.carrier == Some(owner);
         let mut any = false;
         for (i, g) in goals.into_iter().enumerate() {
@@ -102,6 +102,11 @@ pub fn free_list<'a>(owner: ObjId, goals: impl IntoIterator<Item = &'a Goal>) {
         }
         if owner == x.person {
             x.head_live = false;
+            if any {
+                // A newly allocated head may itself be the watched block. Its next deletion returns that
+                // block to the pool too; an empty old-order clear must not forget the current allocation.
+                x.reused = false;
+            }
         }
         if carried && any {
             x.carrier = None;
@@ -144,17 +149,16 @@ pub fn alloc(owner: ObjId) {
 pub fn alloc_then_free<'a>(owner: ObjId, old: impl IntoIterator<Item = &'a Goal>) {
     let took = WATCH.with(|w| w.borrow_mut().as_mut().map(|x| x.free.pop() == Some(true)).unwrap_or(false));
     free_list(owner, old);
-    if took {
-        WATCH.with(|w| {
-            if let Some(x) = w.borrow_mut().as_mut() {
-                if owner == x.person {
-                    x.reused = true;
-                } else {
-                    x.carrier = Some(owner);
-                }
+    WATCH.with(|w| {
+        if let Some(x) = w.borrow_mut().as_mut() {
+            if owner == x.person {
+                // The compare concerns the final head, not whether any intermediate head used the block.
+                x.reused = took;
+            } else if took {
+                x.carrier = Some(owner);
             }
-        });
-    }
+        }
+    });
 }
 
 /// Copies of `goals` for `owner` (a goal, then its own list).
@@ -168,6 +172,36 @@ pub fn alloc_list<'a>(owner: ObjId, goals: impl IntoIterator<Item = &'a Goal>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_replacement_does_not_keep_an_intermediate_reuse() {
+        let (me, member) = (ObjId(1), ObjId(2));
+        let stop = Goal::new(1);
+        let shoot = Goal::new(3);
+        let before = watch(me);
+        alloc_then_free(me, [&stop]);
+        alloc_then_free(member, [&stop]); // member's shoot takes the watched stop block
+        free_list(me, [&shoot]);
+        free_list(member, [&shoot]);
+        alloc_then_free(me, std::iter::empty()); // own shoot now takes the watched block
+        free_list(me, std::iter::empty()); // queueing an empty old order keeps that allocation
+        free_list(me, [&shoot]); // the reused shoot is deleted again
+        free_list(member, [&shoot]); // another block lies above it
+        alloc_then_free(me, std::iter::empty());
+        assert!(!finish(before));
+    }
+
+    #[test]
+    fn a_reused_head_returns_the_watched_block_when_freed_again() {
+        let me = ObjId(1);
+        let shoot = Goal::new(3);
+        let before = watch(me);
+        free_list(me, [&shoot]);
+        alloc(me);
+        free_list(me, [&shoot]);
+        alloc(me);
+        assert!(finish(before));
+    }
 
     fn tail(subs: usize) -> Goal {
         let mut g = Goal::new(6);

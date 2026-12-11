@@ -120,7 +120,8 @@ pub fn bytes_at(exe: &[u8], va: u32, len: usize) -> Option<Vec<u8>> {
     None
 }
 
-/// One string of the PE image: printable ASCII (plus the window's spacer byte 1 and newline), NUL-terminated, at most `max` bytes, at virtual address `va`.
+/// One string of the PE image: printable ASCII (plus the bitmap text's control bytes 1 (spacer) and 2 (the byte the
+/// Objectives window's rows start with) and newline), NUL-terminated, at most `max` bytes, at virtual address `va`.
 pub fn text_at(exe: &[u8], va: u32, max: usize) -> Option<String> {
     let u16at = |o: usize| exe.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
     let u32at = |o: usize| exe.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
@@ -140,7 +141,7 @@ pub fn text_at(exe: &[u8], va: u32, max: usize) -> Option<String> {
             if b == 0 {
                 return if s.is_empty() { None } else { String::from_utf8(s).ok() };
             }
-            if !(0x20..=0x7e).contains(&b) && b != 0x01 && b != 0x0A {
+            if !(0x20..=0x7e).contains(&b) && !matches!(b, 0x01 | 0x02 | 0x0A) {
                 return None;
             }
             s.push(b);
@@ -250,5 +251,35 @@ impl ExeTexts {
             Ok(g) => ExeTexts::read(&g),
             Err(_) => ExeTexts::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod text_at_tests {
+    use super::text_at;
+
+    /// A made-up image with one section: `data` at virtual address 0x401000.
+    fn image(data: &[u8]) -> Vec<u8> {
+        let (pe, opt) = (0x40usize, 0xE0usize);
+        let mut x = vec![0u8; 0x200];
+        let mut put = |at: usize, v: &[u8]| x[at..at + v.len()].copy_from_slice(v);
+        put(0x3C, &(pe as u32).to_le_bytes());
+        put(pe + 6, &1u16.to_le_bytes());
+        put(pe + 20, &(opt as u16).to_le_bytes());
+        put(pe + 52, &0x40_0000u32.to_le_bytes());
+        let section = pe + 24 + opt;
+        put(section + 12, &0x1000u32.to_le_bytes());
+        put(section + 16, &(data.len() as u32).to_le_bytes());
+        put(section + 20, &0x200u32.to_le_bytes());
+        x.extend_from_slice(data);
+        x
+    }
+
+    /// The bitmap text's control bytes are part of a string; other control bytes mean it is not one.
+    #[test]
+    fn control_bytes_of_the_bitmap_text() {
+        let read = |d: &[u8]| text_at(&image(d), 0x40_1000, 64);
+        assert_eq!(read(&[2, b'a', 1, b'b', b'\n', 0]), Some(String::from_utf8(vec![2, b'a', 1, b'b', b'\n']).unwrap()));
+        assert_eq!(read(&[b'a', 3, 0]), None);
     }
 }

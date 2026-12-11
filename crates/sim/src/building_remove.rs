@@ -73,13 +73,15 @@ fn np(v: &mut u32) {
     *v = (if s < 0x60 { 0x20 } else { s - 0x40 }) as u32;
 }
 
-/// `Building_remove_destroyed` creates a fresh kind-1 building tile; its WORKS switch is not inherited from the old tile.
+/// `Building_remove_destroyed` creates a fresh kind-1 tile: neither its WORKS switch nor the damage-look bit is inherited.
 fn removed_building(mut b: Building, anchor_b: Building, is_part: bool) -> Building {
     b.bits_28 |= 0x10; // vt +0xD8(1)
     if is_part {
         b.b_35 = anchor_b.b_35; // vt +0xC4
     }
     b.bits_38_b = 0x100; // vt +0x8C(0x100)
+    // TileBuilding_copy_from copies +0x38 bits 0..13 only; bit 14 stays at the fresh constructor's zero.
+    b.bits_38_c = 0;
     b.bits_40_lo &= !0x40;
     b
 }
@@ -454,6 +456,20 @@ fn week_tiles_block_in(w: &mut World, bi: usize, fix_k7_record: bool, out: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_does_not_inherit_the_damage_look_bit() {
+        let old = Building {
+            bits_28: 0, b_34: 0, b_35: 3, bits_40_hi: 0,
+            bits_38_a: 2, bits_38_b: 0, bits_38_c: 1, b_3c: 0, bits_40_lo: 0,
+        };
+        for is_part in [false, true] {
+            let result = removed_building(old, old, is_part);
+            assert_eq!(result.bits_38_c, 0);
+            assert_eq!(result.bits_38_a, 2);
+            assert_eq!(result.b_35, 3);
+        }
+    }
 
     #[test]
     fn replacing_a_working_building_clears_only_the_works_switch() {

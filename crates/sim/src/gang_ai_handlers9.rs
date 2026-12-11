@@ -1360,7 +1360,7 @@ fn upkeep_person(w: &World, id: ObjId, me: u8) -> UpkeepPerson {
 /// [`lawyer_upkeep`] on the World: the police object (`lists.t21`) list `+0x138` = its second type-0x12 list
 /// (child list `type12.1`: the loader 0x56E770 fills `+0xF8` events, `+0x118`, `+0x138`, ...), the lawyer = the
 /// gang's `t1b` child, his bribes [`crate::resources::bribes`]. Cancels are applied with
-/// [`crate::resources::cancel_bribe`], the hostility through [`crate::actions::change_hostility`] and the payroll
+/// [`crate::resources::remove_bribe_entry`], the hostility through [`crate::actions::change_hostility`] and the payroll
 /// with [`crate::patrol::officer::set_bits_90`] (types 0x11..0x14 only). Other types are never bribed (run 49 c): the
 /// only adder `Lawyer_add_bribe` 0x75D3B0 is called from `Lawyer_employ_police` 0x75FFF0 for the order's target
 /// `+0x1C` and his squad `+0x98`; the target is set only by the police search 0x7607C0 (`tick::lawyer_orders::
@@ -1398,7 +1398,7 @@ pub fn lawyer_upkeep_world(w: &mut World, gi: usize) {
     let territory = crate::week::territory_grid(crate::week::gang_data(w, gi)).clone();
     let entries_before = entries.clone();
     for pos in lawyer_upkeep(&territory, me, &police, &mut persons, &mut entries) {
-        crate::resources::cancel_bribe(w, lawyer, map[pos]);
+        crate::resources::remove_bribe_entry(w, lawyer, map[pos]);
         let k = map.remove(pos);
         for m in map.iter_mut().filter(|m| **m > k) {
             *m -= 1;

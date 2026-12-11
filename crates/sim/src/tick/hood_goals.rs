@@ -966,7 +966,13 @@ pub fn shoot_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             if p.body.frame != 0 {
                 return;
             }
-            if fire(p, w, r, tid) {
+            // Hood_shoot's first act is the target's slot `+0x5C(shooter, 4)`, which reads the shooter's head goal in the
+            // world (`Person_shooting_at_gang`): the target set a moment ago in this tick must be there
+            r.store(w, p);
+            let down = fire(p, w, r, tid);
+            // run 64 a: into p (keeps its allocations)
+            r.load_into(w, p.id, p);
+            if down {
                 if alive(w, tid) {
                     // Hood_tick 0x6F2BAC: slot +0x144(order + 4, target) with the order type set to 0x1A meanwhile
                     // (0x1D: Hood_report_kill 0x6F9A40 -> leader; 0x1C / 0x1F: Hood_commit_crime 0x4DB700)

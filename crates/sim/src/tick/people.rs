@@ -2325,8 +2325,9 @@ pub fn hood_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             if let Some(o) = p.order.as_mut() {
                 o.f_10 = 4;
             }
-            let mut ctx = r.ctx(w);
-            goals::start_goal(&mut p.body, &mut p.goals, true, &mut ctx);
+            // slot +0x80 = `Hood_start_goal` 0x6F65C0, which also puts a drawn weapon's body set away (native
+            // Scenario 2 week 19 tick 23440)
+            super::hood_goals::start_goal(p, w, r);
         }
         return;
     };
@@ -2996,6 +2997,23 @@ pub(crate) fn lieutenant_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) 
     r.load_into(w, p.id, p);
 }
 
+/// What the gang's reserve-hood walk does after a hood's tick: `place` is his index in the list before the tick,
+/// `listed` whether he is still in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalkStep {
+    Next,
+    NewHead,
+    Stop,
+}
+
+fn walk_after_tick(place: Option<usize>, listed: bool) -> WalkStep {
+    match (listed, place) {
+        (true, _) => WalkStep::Next,
+        (false, Some(0)) => WalkStep::NewHead,
+        (false, _) => WalkStep::Stop,
+    }
+}
+
 /// `Gang_tick` 0x6D7C80: `HoodBase_tick` on the boss, slot `+0x4C` of the accountant / lawyer, of the hoods of
 /// `+0x13C` / `+0x15C` only in life state 1 (BUGS.md GT1; option `fix_gt1`: alive ones), of the lieutenants
 /// (`+0xFC`, `+0x11C`) and gangsters (`+0x1BC`).
@@ -3014,15 +3032,34 @@ pub fn gang_tick(w: &mut World, gang: ObjId, r: &mut PeopleRun) {
         }
     }
     for (f, pc) in [("hoods_a", 0x6D7D0C), ("hoods_b", 0x6D7DAC)] {
-        let ids: Vec<ObjId> = w.obj(gang).child_list(f).to_vec();
-        for (k, &id) in ids.iter().enumerate() {
+        let mut ids: Vec<ObjId> = w.obj(gang).child_list(f).to_vec();
+        let mut k = 0;
+        while k < ids.len() {
+            let id = ids[k];
             prefetch_people(w, &ids, k);
             let life = w.obj(id).data.life_state().unwrap_or(0);
             let go = if r.opts.fix_gt1 { life == 0 || life == 4 } else { life == 1 };
             if go {
                 crate::draw_probe::mark_obj(pc, w, id);
+                let place = w.obj(gang).child_list(f).iter().position(|&x| x == id);
                 tick_object(w, id, r);
+                // 0x6D7D0C / 0x6D7DAC walk the list with an inline cursor (`+0x164` / `+0x104`), the list cursor of
+                // the weekly walks (GW6): a hood that dies in his tick leaves the list. A removed first entry is
+                // followed by the new head (the walk goes on in the same tick: seed 11 week 6, seven reserve hoods
+                // dying together left in one tick, in list order); a removed entry further down clears the flag
+                // `+0x178` / `+0x118` and the walk stops there (a gang's reserve hoods killed together behind a
+                // living one died one by one, a slow tick apart, 16177 first). Measured both ways.
+                match walk_after_tick(place, w.obj(gang).child_list(f).contains(&id)) {
+                    WalkStep::Next => {}
+                    WalkStep::NewHead => {
+                        ids = w.obj(gang).child_list(f).to_vec();
+                        k = 0;
+                        continue;
+                    }
+                    WalkStep::Stop => break,
+                }
             }
+            k += 1;
         }
     }
     for (f, pc) in [("t1f_a", 0x6D7E2E), ("t1f_b", 0x6D7EAE), ("t1c", 0x6D7EFC)] {
@@ -3090,6 +3127,16 @@ mod tests {
         let mut rng = crate::rng::GameRng::new(65);
         assert_eq!(pick_destination(&map, &mut rng, Pos { x: 0, y: 0, sx: 0, sy: 0 }, 1), None);
         assert_eq!(rng.seed, 0x8AC9_807A, "a rejected anchor flag must skip the door RNG draws");
+    }
+
+    /// The reserve-hood walk of `gang_tick` follows a removed first entry and stops after any other removed one.
+    #[test]
+    fn reserve_walk_follows_only_a_removed_head() {
+        assert_eq!(walk_after_tick(Some(0), false), WalkStep::NewHead);
+        assert_eq!(walk_after_tick(Some(3), false), WalkStep::Stop);
+        assert_eq!(walk_after_tick(None, false), WalkStep::Stop);
+        assert_eq!(walk_after_tick(Some(0), true), WalkStep::Next);
+        assert_eq!(walk_after_tick(Some(2), true), WalkStep::Next);
     }
 
     /// GQ10's correction prevents a nested list walk from hijacking the outer squad tick iterator.

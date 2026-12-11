@@ -103,6 +103,25 @@ impl Organiser {
         self.audit_pick_open(s);
     }
 
+    /// The Audit order as the player gives it: the card, a row of its clipboard, Confirm (and Yes on the "already
+    /// doing that" question). Returns the audited person.
+    #[cfg(test)]
+    pub(crate) fn stress_audit(&mut self, s: &mut Session, pick: usize) -> Option<ObjId> {
+        self.page = super::Page::Accountant;
+        self.rep.tab = None;
+        self.audit_open(s);
+        let people = self.clip.stress_people(2);
+        let p = *people.get(pick % people.len().max(1))?;
+        self.acc_row_pick(p);
+        self.audit_btn(s, AccBtn::CardConfirm);
+        if self.acc.card.as_ref().is_some_and(|c| c.asked) {
+            self.audit_btn(s, AccBtn::BoxYes);
+        }
+        self.acc.card = None;
+        self.clip.open = false;
+        Some(p)
+    }
+
     /// The card's person pick: the clipboard in mode 2, People / Buildings off (0x50B600 filter 4, 0x508220 /
     /// 0x50AA60 / 0x50F3C0(−1)).
     fn audit_pick_open(&mut self, s: &Session) {

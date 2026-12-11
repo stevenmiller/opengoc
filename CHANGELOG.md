@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.8
+
+- Fixed: saves that could not be loaded after a gang member was convicted; a crash and unnamed gang rows in the Objectives window.
+- Fixed: cancelling a bribe now applies the officer's hostility and payroll effects.
+- Fixed: a vehicle queueing regression from 0.2.7 that made two scenarios drift after about 13 weeks.
+- Exactness fixes in vehicles, police cars, shootings, order endings, set-up prices, rebuilt buildings and gang member lists.
+- All order types and organiser actions, new-city generation and loading of our saves by the original compared with the original.
+
 ## 0.2.7
 
 - Continuous play: the tested starting games match the original for at least 12 weeks (minor bookkeeping fields aside), most for 15 or more.
