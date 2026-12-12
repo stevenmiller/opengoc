@@ -550,3 +550,4 @@ crates/game/src/organiser/ui_order_tests.rs	f2e953ce9ad0	our own test log label
 crates/game/src/organiser/ui_order_tests.rs	f389fb603f44	our own test log label
 crates/sim/src/fix_refs_people.rs	569a79fa684e	save folder name used by an install-data test
 crates/sim/src/resources.rs	569a79fa684e	save folder name used by an install-data test
+crates/sim/src/court_week.rs	569a79fa684e	save folder name used by the fixture-backed conviction/reload regression test

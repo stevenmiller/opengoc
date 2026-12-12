@@ -84,6 +84,8 @@ mod street_draw;
 mod street_orders;
 #[path = "../../game/src/street_ui.rs"]
 mod street_ui;
+#[path = "../../game/src/uiscale.rs"]
+mod uiscale;
 #[path = "../../game/src/windrag.rs"]
 mod windrag;
 #[path = "../../game/src/winframe.rs"]

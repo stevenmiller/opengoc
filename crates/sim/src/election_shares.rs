@@ -29,12 +29,15 @@ pub struct Voter {
 
 impl Voter {
     /// `Actor_attitude` 0x5A4400 towards gang `g`, with the hostility zeroed first when `own` (the
-    /// `vt +0x68(g, 0)` ... `vt +0x68(g, old)` pair of 0x4BDA70).
+    /// `vt +0x68(g, 0)` ... `vt +0x68(g, old)` pair of 0x4BDA70). A gang object (class 0x1E) is the exception: its
+    /// slot `+0x68` does not touch the hostility the attitude reads, so a block he runs counts with the hostility he
+    /// has (native Multiplayer 4 week 23, block 589: kind 2, controller 0x1E of gang 1 with hostility 106 and fear 64
+    /// gave the attitude 149 = (106 - 64 + 256) >> 1, not 96).
     fn attitude(&self, g: u8, own: bool) -> i32 {
         if usize::from(g) >= MAX_GANGS {
             return 128;
         }
-        let h = if own { 0 } else { self.hostility[usize::from(g)] };
+        let h = if own && self.class != 0x1E { 0 } else { self.hostility[usize::from(g)] };
         i32::from(attitude(h, self.fear[usize::from(g)]))
     }
 }
@@ -586,6 +589,19 @@ mod tests {
         assert_eq!(election_start(&mut e, false, &mut f), Some([StartPick::Judge(1), StartPick::NewJudge]));
         assert_eq!(f, vec![0, 1, 1]);
         assert_eq!((e.week, e.hold, e.count), (1, true, 2));
+    }
+
+    #[test]
+    fn own_gang_object_keeps_its_hostility() {
+        let mut v = Voter { class: 0x1C, ..Default::default() };
+        v.hostility[1] = 106;
+        v.fear[1] = 64;
+        // an own hood counts with the hostility zeroed ...
+        assert_eq!(v.attitude(1, true), (256 - 64) >> 1);
+        // ... a gang object does not (the original gave 149 for it in the Multiplayer 4 week 23 election)
+        v.class = 0x1E;
+        assert_eq!(v.attitude(1, true), 149);
+        assert_eq!(v.attitude(1, false), 149);
     }
 
     #[test]

@@ -111,6 +111,50 @@ fn export_refuses_the_install_and_bad_entries() {
     assert!(!dir.exists(), "nothing written for a refused entry");
 }
 
+#[test]
+fn export_refuses_linked_install_data_and_its_real_path() {
+    let Some(g) = game_dir() else { return eprintln!("skip: no install") };
+    let dir = temp_dir("linked-data");
+    let install = dir.join("install");
+    let data = dir.join("shared-data");
+    std::fs::create_dir_all(&install).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    fn copy_tree(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    copy_tree(&g.join("Data"), &data);
+    let exe = formats::GameDir::new(&g).executable().unwrap().to_path_buf();
+    std::fs::copy(&exe, install.join(exe.file_name().unwrap())).unwrap();
+    for entry in std::fs::read_dir(&g).unwrap().flatten().filter(|e| e.path().is_dir()) {
+        let target = if entry.file_name() == "Data" { data.clone() } else { entry.path() };
+        let link = install.join(entry.file_name());
+        #[cfg(windows)]
+        {
+            let out = Command::new("cmd").args(["/C", "mklink", "/J"])
+                .arg(link.to_string_lossy().replace('/', "\\"))
+                .arg(target.to_string_lossy().replace('/', "\\")).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+    }
+    for target in [install.join("Data"), data.clone(), data.join("new-folder")] {
+        let o = editor(&install, &["Scene1.dat", "--export-scenario", target.to_str().unwrap(), "--file", "Guard test.dat"]);
+        assert!(!o.status.success(), "export to {} accepted", target.display());
+        assert!(String::from_utf8_lossy(&o.stderr).contains("inside the game install"), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    assert!(!data.join("Guard test.dat").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Station squads (run 67 g): generated cities and saved games export; the police's fifth list goes back to the pool.
 

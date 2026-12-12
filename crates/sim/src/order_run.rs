@@ -311,7 +311,7 @@ fn set_link(w: &mut World, id: ObjId, field: &'static str, to: Option<ObjId>) {
 }
 
 /// 0x495C00's demotion of a 0x1C squad member (see [`form_squad`]): returns the new hood (no owner yet).
-fn gangster_to_member_hood(w: &mut World, lt: ObjId, c: ObjId) -> Option<ObjId> {
+fn gangster_to_member_hood(w: &mut World, lt: ObjId, c: ObjId, next_order_id: &mut i16) -> Option<ObjId> {
     // +0x114 freed: the nodes only; the hoods keep +0xBC
     for h in w.obj(c).child_list("hoods").to_vec() {
         if w.obj(h).owner == Some((c, "hoods")) {
@@ -322,7 +322,12 @@ fn gangster_to_member_hood(w: &mut World, lt: ObjId, c: ObjId) -> Option<ObjId> 
         l.ids.clear();
     }
     // 0x4A24D0 (out of +0x1C0) and vt +8: `convert_to_hood` retires him (which also leaves his owner's list)
-    let h = actions::convert_to_hood(w, c)?;
+    // The copy takes one serial per current / queued order from the same global as this reschedule.
+    // Keep its World-based counter in step with the caller's live counter (S4 W41 tick 12386).
+    w.order_serial = *next_order_id;
+    let h = actions::convert_to_hood(w, c);
+    *next_order_id = w.order_serial;
+    let h = h?;
     replace_slot_person(w, lt, c, h);
     Some(h)
 }
@@ -395,7 +400,7 @@ pub fn form_squad_cars(
             continue;
         }
         if matches!(w.obj(*m).data, ObjData::T1C(_)) {
-            if let Some(h) = gangster_to_member_hood(w, lt, *m) {
+            if let Some(h) = gangster_to_member_hood(w, lt, *m, next_order_id) {
                 *m = h;
             }
         }
@@ -1118,6 +1123,29 @@ fn set_slot_car(w: &mut World, lt: ObjId, k: usize, car: Option<ObjId>) {
 
 #[cfg(test)]
 mod direct_plan_tests {
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn demoted_squad_member_advances_the_live_order_counter() {
+        use crate::world::{Class, World};
+        let g = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let save = formats::save::parse(&std::fs::read(g.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let find = |class| w.objects.iter().enumerate().find(|(_, o)| o.class == class).map(|(i, _)| crate::world::ObjId(i as u32)).unwrap();
+        let lt = find(Class::T1F);
+        let member = find(Class::T1C);
+        let mut serial = 50;
+        let route = formats::save::objects::person::Route { head: crate::tick::people::new_order(&mut serial), steps: vec![] };
+        crate::tick::people::civ_mut(&mut w.obj_mut(member).data).unwrap().base.route = Some(route.clone());
+        crate::tick::people::hood_base_mut(&mut w.obj_mut(member).data).unwrap().routes = vec![route.clone(), route];
+        w.order_serial = 7; // stale relative to the caller's live tick counter
+        let mut live = 1000;
+        let hood = super::gangster_to_member_hood(&mut w, lt, member, &mut live).unwrap();
+        assert_eq!((live, w.order_serial), (1003, 1003));
+        assert_eq!(w.obj(hood).class, Class::Hood);
+        assert_eq!(w.obj(hood).data.hood_base().unwrap().routes.len(), 2);
+    }
+
     #[test]
     fn direct_plan_keeps_source_mutation_and_copy_order() {
         let rule = crate::map_size::MapSize::FIXED;

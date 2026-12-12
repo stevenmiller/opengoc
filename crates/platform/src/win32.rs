@@ -160,6 +160,8 @@ extern "system" {
     fn SetCapture(hwnd: HWND) -> HWND;
     fn ReleaseCapture() -> i32;
     fn SetWindowLongW(hwnd: HWND, index: i32, value: i32) -> i32;
+    #[cfg(test)]
+    fn GetWindowLongW(hwnd: HWND, index: i32) -> i32;
     fn GetWindowPlacement(hwnd: HWND, wp: *mut WINDOWPLACEMENT) -> i32;
     fn SetWindowPlacement(hwnd: HWND, wp: *const WINDOWPLACEMENT) -> i32;
     fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
@@ -356,7 +358,6 @@ thread_local! {
     static LAST_PLACE: Cell<Option<WINDOWPLACEMENT>> = const { Cell::new(None) };
     /// Show the system arrow over the client area (no drawn game pointer).
     static SYSTEM_CURSOR: Cell<bool> = const { Cell::new(false) };
-    static CLASS_REGISTERED: Cell<bool> = const { Cell::new(false) };
     /// Alt went down with no other key since (a lone Alt tap can open a menu bar).
     static ALT_TAP: Cell<bool> = const { Cell::new(false) };
     /// Report [`Event::Wheel`] ([`Window::enable_wheel`]); off by default.
@@ -891,7 +892,10 @@ impl Window {
         // struct is fully initialised; `wnd_proc` has the WNDPROC signature.
         unsafe {
             let inst = GetModuleHandleW(null());
-            if !CLASS_REGISTERED.with(|c| c.get()) {
+            // Classes belong to the process, not the creating thread. A later
+            // window on another thread must reuse the registration as well.
+            static CLASS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+            CLASS.get_or_init(|| {
                 let wc = WNDCLASSEXW {
                     cb_size: std::mem::size_of::<WNDCLASSEXW>() as u32,
                     style: CS_HREDRAW | CS_VREDRAW,
@@ -907,10 +911,11 @@ impl Window {
                     h_icon_sm: null_mut(),
                 };
                 if RegisterClassExW(&wc) == 0 {
-                    return Err("RegisterClassExW failed".into());
+                    Err("RegisterClassExW failed".into())
+                } else {
+                    Ok(())
                 }
-                CLASS_REGISTERED.with(|c| c.set(true));
-            }
+            }).as_ref().map_err(Clone::clone)?;
             let (ex, ey) = frame_extra();
             let hwnd = CreateWindowExW(
                 0,
@@ -1225,6 +1230,51 @@ pub fn sleep_ms(ms: u32) {
 #[cfg(test)]
 mod reuse_tests {
     use super::{reuse_show_cmd, Event, Window};
+
+    /// Exercise real WndProc event delivery without showing/activating a window or moving the mouse.
+    #[test]
+    fn hidden_window_focus_resize_and_wheel_events() {
+        use super::*;
+        let old = display_settings();
+        set_display_settings(crate::display::Settings { fullscreen: false, ..old });
+        let win = Window::create_with_visibility("OpenGOC hidden input test", 640, 480, 1, 1, false, false).unwrap();
+        let hwnd = win.hwnd;
+        win.enable_wheel();
+        let _ = win.poll_events(false);
+        unsafe {
+            wnd_proc(hwnd, WM_ACTIVATEAPP, 0, 0);
+            wnd_proc(hwnd, WM_ACTIVATEAPP, 0, 0); // unchanged focus is not repeated
+            wnd_proc(hwnd, WM_ACTIVATEAPP, 1, 0);
+            SetWindowPos(hwnd, null_mut(), 0, 0, 1000, 750, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        let events = win.poll_events(false);
+        assert_eq!(events.iter().filter_map(|e| match e { Event::Focus(on) => Some(*on), _ => None }).collect::<Vec<_>>(), vec![false, true]);
+        let mut client = RECT::default();
+        assert_ne!(unsafe { GetClientRect(hwnd, &mut client) }, 0);
+        assert!(events.contains(&Event::Resized(client.right as u32, client.bottom as u32)));
+        let (x, y) = (client.right / 2, client.bottom / 2);
+        // ScreenToClient(0,0) gives the negative screen origin of the client; invert it without GetCursorPos.
+        let mut origin = POINT::default();
+        assert_ne!(unsafe { ScreenToClient(hwnd, &mut origin) }, 0);
+        let lp = ((x - origin.x) as u16 as usize | ((y - origin.y) as u16 as usize) << 16) as isize;
+        unsafe { wnd_proc(hwnd, WM_MOUSEWHEEL, 120usize << 16, lp); }
+        assert!(win.poll_events(false).contains(&Event::Wheel(x, y, 120)));
+        assert_eq!(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_VISIBLE, 0, "test window stays hidden");
+        drop(win);
+        set_display_settings(old);
+    }
+
+    #[test]
+    fn window_class_is_reused_across_threads() {
+        for _ in 0..3 {
+            std::thread::spawn(|| {
+                super::set_display_settings(crate::display::Settings { fullscreen: false, ..Default::default() });
+                let win = Window::create_with_visibility("OpenGOC thread test", 640, 480, 1, 1, false, false).unwrap();
+                assert!(win.is_open());
+                drop(win);
+            }).join().unwrap();
+        }
+    }
 
     #[test]
     fn kept_window_state() {

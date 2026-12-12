@@ -569,6 +569,32 @@ fn load_list_has_ten_slots_from_own_folder_first() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+#[test]
+fn save_list_empty_folder_order_and_long_names_use_temporary_files() {
+    let base = std::env::temp_dir().join(format!("opengoc-save-list-cases-{}", std::process::id()));
+    let (own, install, empty) = (base.join("own"), base.join("install"), base.join("empty"));
+    let _ = std::fs::remove_dir_all(&base);
+    for dir in [&own, &install, &empty] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    assert!(crate::mainmenu::scan_saves_in(&[empty.clone()]).is_empty());
+
+    let long_name = "Long player save name ".repeat(5);
+    std::fs::write(own.join(format!("{long_name}.01")), b"temporary save fixture").unwrap();
+    std::fs::write(own.join("Zeta.02"), b"temporary save fixture").unwrap();
+    std::fs::write(install.join("Installed.03"), b"temporary save fixture").unwrap();
+    std::fs::write(install.join("Fallback.01"), b"lower-priority fixture").unwrap();
+
+    let saves = crate::mainmenu::scan_saves_in(&[own.clone(), install.clone()]);
+    assert_eq!(saves.iter().map(|save| save.slot).collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(saves[0].name, long_name);
+    assert!(saves[0].file.starts_with(&own), "user save takes precedence over the install copy");
+    assert!(crate::mainmenu::save_line(&saves[0]).ends_with(&long_name));
+    assert_eq!((saves[1].name.as_str(), saves[2].name.as_str()), ("Zeta", "Installed"));
+    assert!(saves[2].file.starts_with(&install));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Run 71 b: Game Options of the Fan edition has a fourth size button (Desktop and wide sizes, edition.rs
 /// `FAN_SIZES`): a click chooses its size, the next ones step through the list; one of the original three takes the
 /// choice back; Cancel restores it; the summary shows the size; the launch asks for it. The Legacy page is

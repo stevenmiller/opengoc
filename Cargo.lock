@@ -79,7 +79,7 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 
 [[package]]
 name = "asset-viewer"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "formats",
  "platform",
@@ -369,7 +369,7 @@ checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 
 [[package]]
 name = "editor"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "editor_core",
  "formats",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "editor_core"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "formats",
 ]
@@ -450,7 +450,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "formats"
-version = "0.2.8"
+version = "0.2.9"
 
 [[package]]
 name = "futures-core"
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "game"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "formats",
  "mods",
@@ -517,7 +517,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hello-mod-template"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "mods",
 ]
@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "launcher"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "mods",
  "platform",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "mods"
-version = "0.2.8"
+version = "0.2.9"
 
 [[package]]
 name = "ndk"
@@ -944,7 +944,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "ab_glyph_rasterizer",
  "minimp3",
@@ -1149,7 +1149,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sim"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "formats",
 ]

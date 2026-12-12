@@ -2,7 +2,12 @@
 
 OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
 
-## Latest changes (0.2.8)
+## Latest changes (0.2.9)
+
+- Fixed in 0.2.9: the map editor writing into the install folder, a crash from very short repeating sounds, and unclear start-up messages. Scenario 4 now matches the original for 49 weeks and Scenario 3 for 35.
+- The original itself crashes or hangs in some very long games; those cannot be compared further.
+
+## Changes in 0.2.8
 
 - Fixed in 0.2.8: saves that could not be loaded after a conviction, a crash in the Objectives window, and a drift in two scenarios that 0.2.7 introduced.
 - All order types and organiser actions and the generation of new cities have been compared with the original. Some games, especially multiplayer starts and random cities, still differ in later weeks.

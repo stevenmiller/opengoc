@@ -143,6 +143,18 @@ impl SpText {
         SpText { lines, dx, line_h: crate::msgbox::line_height(g) }
     }
 
+    /// The wrapped sub-headline beside a portrait is flowed again during drawing. At this point the font's
+    /// spacing is its own (0), not the constructor's +1, and the clip is the portrait record's width. Preserve
+    /// Text_flow's per-line justification: 0x6A3380 -> 0x6A2F60, measured on the original's live text object.
+    fn portrait_subheadline(art: &Art, text: &str, width: i32) -> SpText {
+        let (font, spacing) = art.sp(Sp::Leader);
+        SpText {
+            lines: crate::gfx::flow_sp(font, spacing, text, width),
+            dx: 0,
+            line_h: crate::msgbox::line_height(font),
+        }
+    }
+
     /// The layout height `+8` (0x6A36C0: lines × line height).
     pub fn height(&self) -> i32 {
         self.lines.len() as i32 * self.line_h
@@ -1126,14 +1138,7 @@ impl Organiser {
                     // +0xFA (x 50).
                     let beside = wrapped && p.portrait.is_some();
                     if beside {
-                        // The layout box stays the wide one (+0xFA, 664): with the portrait box (579) the port's
-                        // first line broke one word early (measured: the original's line 1 is 565 pixels wide and
-                        // ends with the "TRUMPED UP" quote, the port's 502 and ended at "TRUMPED").
-                        st = SpText::new(art, Sp::Leader, sh, w, false);
-                        for l in &mut st.lines {
-                            l.1 = 0;
-                        }
-                        st.dx = 0;
+                        st = SpText::portrait_subheadline(art, sh, sw);
                     } else if wrapped {
                         (sx, sy) = (x, y);
                     }
@@ -1919,6 +1924,24 @@ mod tests {
         let mut f = Frame::new(800, 600);
         let (top, low) = (news_rule(&mut f, oa, (10, 10), (216, 177), 0), news_rule(&mut f, oa, (10, 10), (216, 177), 150));
         assert_eq!(low.1 - top.1, 150);
+    }
+
+    #[test]
+    fn wrapped_portrait_subheadline_reflows_in_its_draw_box() {
+        let Some(g) = formats::test_game_dir() else { return };
+        let art = Art::load(&g).unwrap();
+        let text = "ALPHA BRAVO CHARLIE DELTA ECHO FOXTROT GOLF HOTEL INDIA JULIET KILO LIMA ".repeat(3);
+        let (font, spacing) = art.sp(Sp::Leader);
+        for width in [NR_SUB_P.r800.2, NR_SUB_P.r640.2] {
+            let st = SpText::portrait_subheadline(&art, &text, width);
+            assert_eq!(st.lines, crate::gfx::flow_sp(font, spacing, &text, width));
+            assert_eq!(st.dx, 0);
+            assert!(st.lines.len() > 1);
+            assert!(st.lines.iter().any(|(_, gap)| *gap > 0), "wrapped lines retain justification");
+            assert_eq!(st.lines.last().unwrap().1, 0);
+            assert_ne!(st.lines, SpText::new(&art, Sp::Leader, &text, width + 85, false).lines,
+                "the wide constructor box is not the final drawing layout");
+        }
     }
 
     /// Run 33 G: the sub-headline text object +0x3BB8 is kept between newspapers, and the left set 0x6AECD0 of a

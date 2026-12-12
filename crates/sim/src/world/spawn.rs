@@ -270,19 +270,9 @@ impl World {
             // `+0x24` = 0, `+0x28` bits 0-7 = 0, `+0x4C` = 0; `Actor_init` sets only `+0x24` bits 0-14 and `+0x28`
             // bits 0-4; `Tile_set_controller` 0x525710 (case 0xF) sets `+0x3E/+0x3F` and `+4/+6` to the tile
             // (sub-tile bytes stay 0x30).
-            a.base.f_0c = 0;
-            a.base.f_0e = 0;
-            a.base.f_0f = 0;
-            a.base.f_10 = 0;
-            a.base.f_11 = 0;
-            a.base.kind = 0x0F;
+            crate::new_business::construct_actor(&mut a);
             a.base.pos.x = tx as i16;
             a.base.pos.y = ty as i16;
-            a.base.pos.f_4 = 0x30;
-            a.base.pos.f_5 = 0x30;
-            a.bits_24.0.iter_mut().for_each(|b| *b = 0);
-            a.f_4c = 0;
-            a.bits_24b = 0;
             a.tick_counter = o.b44;
             a.hostility = crate::gang_slots::GangBytes::from_u32(u32_of(o.hostility));
             a.fear = crate::gang_slots::GangBytes::from_u32(u32_of(o.fear));

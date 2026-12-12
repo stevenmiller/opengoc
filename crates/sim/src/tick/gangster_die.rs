@@ -215,6 +215,8 @@ pub(crate) fn promote(w: &mut World, r: &mut PeopleRun, m: ObjId) -> Option<ObjI
         let _ = people::new_order(r.next_order_id);
     }
     hood.base.base.base.route = None;
+    // HoodBase_copy (0x461300) copies the queued orders too; each copy constructs an order.
+    count_promoted_queue_orders(r.next_order_id, hood.base.routes.len());
     let t = Type1C {
         garage: formats::save::objects::vehicle::Garage { f_4: 0, cars: vec![], trucks: vec![] },
         base: hood,
@@ -239,6 +241,12 @@ pub(crate) fn promote(w: &mut World, r: &mut PeopleRun, m: ObjId) -> Option<ObjI
     crate::actions::refresh_attitudes(w, new);
     w.sync_tile(new);
     Some(new)
+}
+
+fn count_promoted_queue_orders(next_order_id: &mut i16, count: usize) {
+    for _ in 0..count {
+        let _ = people::new_order(next_order_id);
+    }
 }
 
 /// 0x4C7A75..0x4C7C86: the successor `m` takes the dead one's car, order, queue, messages, squad, marker and
@@ -565,6 +573,13 @@ fn grid_or(dst: &mut [u8], src: &[u8]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn promotion_counts_each_copied_queued_order() {
+        let mut serial = 100;
+        super::count_promoted_queue_orders(&mut serial, 3);
+        assert_eq!(serial, 103);
+    }
+
     use super::*;
 
     fn test_world() -> Option<World> {

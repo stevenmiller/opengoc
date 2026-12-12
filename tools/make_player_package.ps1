@@ -33,6 +33,16 @@ function Require-File([string]$Path, [string]$Label) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Fail "required $Label is missing: $Path" }
 }
 
+function New-MatchingPe([string]$Path) {
+    $bytes = [byte[]]::new(1000000)
+    [Array]::Copy([Text.Encoding]::ASCII.GetBytes('MZ'), 0, $bytes, 0, 2)
+    [Array]::Copy([BitConverter]::GetBytes([int]0x80), 0, $bytes, 0x3c, 4)
+    [Array]::Copy([Text.Encoding]::ASCII.GetBytes("PE`0`0"), 0, $bytes, 0x80, 4)
+    [Array]::Copy([BitConverter]::GetBytes([uint16]0x14c), 0, $bytes, 0x84, 2)
+    [Array]::Copy([BitConverter]::GetBytes([uint16]0x10b), 0, $bytes, 0x98, 2)
+    [System.IO.File]::WriteAllBytes($Path, $bytes)
+}
+
 function Get-PeSubsystem([string]$Path) {
     $stream = [System.IO.File]::OpenRead($Path)
     $reader = [System.IO.BinaryReader]::new($stream)
@@ -104,7 +114,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 
 $oldJobs = $env:CARGO_BUILD_JOBS
 $oldTarget = $env:CARGO_TARGET_DIR
-$env:CARGO_BUILD_JOBS = '4'
+if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
 try {
     $env:CARGO_TARGET_DIR = Join-Path $repo 'target'
     Write-Host 'make_player_package: building plain game and launcher'
@@ -159,11 +169,12 @@ try {
 OpenGOC - Quick start
 
 1. Unzip this folder somewhere writable, outside the game install.
-2. Run OpenGOC.exe, choose your game's executable with Browse..., then press Play.
+2. Run OpenGOC.exe. Use Browse... to select the original game's 32-bit executable itself, then press Play. If several executables are listed, choose the game's executable, not an installer or store launcher.
 
-For profiles and optional mods, run OpenGOC Mods.exe instead. The launchers share
-install and display settings. Saves are stored in the per-user OpenGOC data folder.
-The selected install is read-only; no original game data is included.
+OpenGOC Mods.exe manages profiles. Optional mods only work when this package
+includes the mods-enabled game; see README.md. The launchers share install and
+display settings. Saves are stored in the per-user OpenGOC data folder. The
+selected install is read-only; no original game data is included.
 
 See README.md for known issues and options. LICENSE, AUTHORS.md, NOTICE and
 LICENSES\MIT-original-source.txt contain the accompanying legal and credit texts.
@@ -193,15 +204,30 @@ LICENSES\MIT-original-source.txt contain the accompanying legal and credit texts
         }
     }
 
-    $missing = Join-Path ([System.IO.Path]::GetTempPath()) ('opengoc-no-install-' + [guid]::NewGuid().ToString('N'))
-    $missingResult = Invoke-Native (Join-Path $stage 'game.exe') @('--game-dir', $missing, '--no-message-box') $stage
-    $missingText = $missingResult.Output -join "`n"
-    $missingResult.Output | ForEach-Object { Write-Host "  $_" }
-    if ($missingResult.ExitCode -ne 1 -or
-        $missingText -notmatch 'OpenGOC could not identify' -or
-        $missingText -notmatch 'Select the executable file') {
-        Fail "missing-install behavior was unexpected (exit $($missingResult.ExitCode)); expected a friendly diagnostic and exit 1. Staging folder retained at $stage"
+    $gameProbe = Join-Path $stage 'game.exe'
+    $probeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('opengoc-install-probes-' + [guid]::NewGuid().ToString('N'))
+    $missing = Join-Path $probeRoot 'missing'
+    $wrong = Join-Path $probeRoot 'wrong'
+    $multiple = Join-Path $probeRoot 'multiple'
+    New-Item -ItemType Directory -Path $wrong, $multiple -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $wrong 'readme.txt'), 'not a game install')
+    New-MatchingPe (Join-Path $multiple 'first.exe')
+    New-MatchingPe (Join-Path $multiple 'second.exe')
+    $failureCases = @(
+        @{ Name = 'missing folder'; Folder = $missing; Expected = 'Choose the correct game-install folder' },
+        @{ Name = 'wrong folder'; Folder = $wrong; Expected = 'Choose the correct game-install folder' },
+        @{ Name = 'multiple executable folder'; Folder = $multiple; Expected = 'multiple possible 32-bit game executables' }
+    )
+    foreach ($case in $failureCases) {
+        $result = Invoke-Native $gameProbe @('--game-dir', $case.Folder, '--no-message-box') $stage
+        $text = $result.Output -join "`n"
+        $result.Output | ForEach-Object { Write-Host "  $_" }
+        if ($result.ExitCode -ne 1 -or $text -notmatch [regex]::Escape($case.Expected) -or
+            $text -notmatch 'Browse\.\.\.|--game-exe|Choose the correct game-install folder') {
+            Fail "$($case.Name) behavior was unexpected (exit $($result.ExitCode)); expected an actionable diagnostic and exit 1. Staging folder retained at $stage"
+        }
     }
+    Remove-Item -LiteralPath $probeRoot -Recurse -Force
 
     if ($testNotice) {
         $stagedNotice = [System.IO.File]::ReadAllText((Join-Path $stage 'NOTICE'))

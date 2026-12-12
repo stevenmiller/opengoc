@@ -604,7 +604,7 @@ fn drop_single(o: &mut Orders, w: &mut World) {
 /// restarts the balloon's / label's 4 s every frame. The front end repeats it with [`map_hold`].
 #[allow(clippy::too_many_arguments)]
 pub fn map_click(o: &mut Orders, s: &mut Session, st: &Street, art: &Art, fx: i32, fy: i32, ctrl: bool, double: bool, now: u64) -> Click {
-    if let Some(z) = o.col.hit(fx, fy) {
+    if let Some(z) = o.col.hit_frame(fx, fy, crate::uiscale::runtime_scale()) {
         return Click::Act(so::press_column(o, s, z));
     }
     let screen = (fx, fy);
@@ -690,7 +690,7 @@ pub fn map_click(o: &mut Orders, s: &mut Session, st: &Street, art: &Art, fx: i3
         }
         let r = o.toggle(w, p);
         let (ox, oy) = st.at;
-        o.col.open_at(screen.0, screen.1, (ox, oy, ox + st.size.0, oy + st.size.1));
+        o.col.open_on_street(screen.0, screen.1, (ox, oy, ox + st.size.0, oy + st.size.1), crate::uiscale::runtime_scale());
         o.col.refresh();
         o.swallow = true;
         act = r.map_or(Click::None, |b| Click::Act(Act::Select(p, b)));
@@ -719,7 +719,7 @@ pub fn map_click(o: &mut Orders, s: &mut Session, st: &Street, art: &Art, fx: i3
 /// column (its zones are not zone 9); else 0x708470 again with no double click.
 #[allow(clippy::too_many_arguments)]
 pub fn map_hold(o: &mut Orders, s: &mut Session, st: &Street, art: &Art, fx: i32, fy: i32, ctrl: bool, now: u64) -> Click {
-    if o.swallow || o.col.hit(fx, fy).is_some() {
+    if o.swallow || o.col.hit_frame(fx, fy, crate::uiscale::runtime_scale()).is_some() {
         return Click::None;
     }
     map_click(o, s, st, art, fx, fy, ctrl, false, now)

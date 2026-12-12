@@ -1328,10 +1328,24 @@ mod tests {
         let id = out.mixer().play(&silent, 0, 0, false);
         std::thread::sleep(std::time::Duration::from_millis(400));
         assert!(!out.mixer().is_playing(id), "the device thread mixes");
+        let loop_id = out.mixer().play(&silent, 0, 0, true);
+        out.mixer().paused = true;
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(out.mixer().is_playing(loop_id));
+        out.mixer().paused = false;
+        out.mixer().stop(loop_id);
+        assert!(!out.mixer().is_playing(loop_id));
         let mut m = Music::new();
-        m.play(&music_file(&g, 8), 0).unwrap(); // 7.mp3, 12 s, silent
-        assert!(m.is_playing());
-        m.stop();
-        assert!(!m.is_playing());
+        for _ in 0..3 {
+            m.play(&music_file(&g, 8), 0).unwrap(); // 7.mp3, 12 s, silent
+            assert!(m.is_playing());
+            m.pause();
+            assert!(!m.is_playing());
+            m.resume();
+            assert!(m.is_playing());
+            m.stop();
+            assert!(!m.is_playing());
+        }
+        eprintln!("device smoke: one-shot, looping sound pause/stop, and three silent music start/pause/resume/stop cycles passed");
     }
 }

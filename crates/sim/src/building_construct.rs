@@ -237,12 +237,10 @@ fn add_owner(w: &mut World, bi: usize, k: usize, o: &crate::new_business::ActorI
         _ => None,
     });
     let mut a = proto?;
-    a.base.kind = 0x0F;
+    crate::new_business::construct_actor(&mut a);
     a.base.pos.x = tx as i16;
     a.base.pos.y = ty as i16;
     a.tick_counter = o.b44;
-    // Actor_init 0x5A2CD0 resets the pending-message code; it is not part of the template actor.
-    a.f_4c = 0;
     a.hostility = crate::gang_slots::GangBytes::from_le_bytes(o.hostility);
     a.fear = crate::gang_slots::GangBytes::from_le_bytes(o.fear);
     a.attitude = crate::gang_slots::GangBytes::from_le_bytes(o.attitude);
@@ -1424,9 +1422,11 @@ mod owner_message_tests {
         let mut w = World::from_save(save, tables).after_game_load();
         let proto = *w.lists.actors.first().expect("actor prototype");
         w.obj_mut(proto).data.actor_mut().unwrap().f_4c = 9;
+        w.obj_mut(proto).data.actor_mut().unwrap().bits_24.0[8] = 2;
         let owner = add_owner(&mut w, 0, 0, &crate::new_business::ActorInit { id: 9008, ..Default::default() })
             .expect("new owner actor");
         assert_eq!(w.obj(owner).data.actor().unwrap().f_4c, 0, "Actor_init clears the template's pending message");
+        assert_eq!(w.obj(owner).data.actor().unwrap().bits_24.0[8], 0, "a new actor has tipped nobody");
         assert!(w.obj(owner).link("+0x48").is_none(), "the new owner has no message sender");
         assert_eq!(w.obj(proto).data.actor().unwrap().f_4c, 9, "the prototype remains unchanged");
     }

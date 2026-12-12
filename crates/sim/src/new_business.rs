@@ -278,6 +278,25 @@ pub fn body_draw(t: &BodyTables, kind: u8, sex: bool, rng: &mut GameRng) -> u32 
     body | b67 << 6 | b8 << 8 | b11 << 11 | b12 << 12
 }
 
+/// What `Actor_ctor` 0x5A1580 leaves in a record that the port starts as a copy of another Actor (the saved fields
+/// `Actor_init` does not write): the entity bytes, every bit field of `+0x24` / `+0x28` (the tipped flags, the age,
+/// the jury and bribe bytes) and the pending-message code are 0. The new owners of a sold or built business used to
+/// keep the template's: a template who had tipped the police about a gang passed that mark on (Normal / Territory
+/// week 13, actor 7118).
+pub fn construct_actor(a: &mut formats::save::objects::person::Actor) {
+    a.base.f_0c = 0;
+    a.base.f_0e = 0;
+    a.base.f_0f = 0;
+    a.base.f_10 = 0;
+    a.base.f_11 = 0;
+    a.base.kind = 0x0F;
+    a.base.pos.f_4 = 0x30;
+    a.base.pos.f_5 = 0x30;
+    a.bits_24.0.iter_mut().for_each(|b| *b = 0);
+    a.f_4c = 0;
+    a.bits_24b = 0;
+}
+
 /// Writes what `Actor_init` sets in the packed actor bytes `+0x24` / `+0x28` (the save's `ActorBits`): the body
 /// parts (bits 0-14 of `+0x24` = body, hair, eyes, nose, mouth, one byte each) and the sex / name group of `flags`
 /// (bits 0-4 of `+0x28`, at the layout's indices, `new_game::sex_group_index`), as `judge.rs` stores a new judge's.

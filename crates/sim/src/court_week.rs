@@ -521,6 +521,64 @@ fn next_case_after_removal(k: usize) -> usize {
 mod tests {
     use super::*;
 
+    /// GL3's original jailed lieutenant cannot be read by the mixed-hood loader. The game defaults enable
+    /// fix_gl3; that mode must jail the released plain-hood copy and produce a reloadable save instead.
+    #[test]
+    fn gl3_fixed_conviction_saves_and_reloads_the_plain_hood_copy() {
+        use crate::world::Class;
+        use formats::save::objects::person::CrimeEvent;
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let Ok(tables) = formats::tables::Tables::load(&dir) else { return };
+        let Ok(files) = std::fs::read_dir(dir.path("Saved Games")) else { return };
+        let fixture = files.flatten().find_map(|f| {
+            let save = formats::save::parse(&std::fs::read(f.path()).ok()?).ok()?;
+            let raw = save.raw.clone();
+            let w = World::from_save(save, tables.clone());
+            let boss = w.gangs.first()?.boss;
+            let lt = *w.obj(boss).child_list("t1f_a").first()?;
+            let police = w.lists.t21?;
+            let jurors: Vec<_> = w.objects.iter().enumerate().filter(|(_,o)| matches!(o.data, ObjData::Civilian(_)))
+                .take(12).map(|(i,_)| ObjId(i as u32)).collect();
+            (jurors.len() == 12).then_some((w, raw, lt, police, jurors))
+        });
+        let Some((mut base, raw, lt, police, jurors)) = fixture else { return };
+        let game_id = base.obj(lt).game_id.unwrap();
+        *hood_flags_mut(&mut base.obj_mut(lt).data).unwrap() |= 0x80;
+        let id = base.event_counter;
+        base.event_counter = base.event_counter.wrapping_add(1);
+        let ev = CrimeEvent { pos: base.obj(lt).data.entity().unwrap().pos.clone(), crime_type: 17,
+            event_id: id, bits_14a: 5, bits_14b: 0, bits_14c: 0, evidence: 255, weeks_left: 4,
+            owner: 0, f_07: 0, room: 0 };
+        let e = base.add_object(Class::CrimeEvent, ObjData::CrimeEvent(Box::new(ev)), Some((police,"events")));
+        base.obj_mut(e).links.push(crate::world::Link { field: "+0x10", at: [0;3], target: Ref::To(lt) });
+        for (i,j) in jurors.into_iter().enumerate() {
+            base.obj_mut(j).data.actor_mut().unwrap().hostility[0] = 255;
+            base.obj_mut(e).links.push(crate::world::Link { field: "+0x3C", at: [i as u32,0,0], target: Ref::To(j) });
+        }
+        base.game.chunk16.push(formats::save::misc::Chunk16Entry { b: [1,1,1,255], b8: 0, v4: id });
+        for fixed in [false,true] {
+            let mut w = base.clone();
+            let result = court_cases_week_opts(&mut w,false,false,fixed);
+            assert!(result.jailed_replaced > 0, "the fixture must convict the lieutenant");
+            let prisoner = *w.lists.mixed_b.iter().find(|&&p| w.obj(p).game_id == Some(game_id)).unwrap();
+            assert_eq!(w.obj(prisoner).class, if fixed { Class::Hood } else { Class::T1F });
+            if fixed {
+                assert!(linked(&w,e,"+0x10").contains(&prisoner));
+                assert!(!w.lists.mixed_a.contains(&prisoner), "the fixed prisoner cannot remain for hire");
+            }
+            let saved = w.game_save(raw.clone());
+            let packed = formats::save::write::write_packed(&formats::save::write_chunks::chunks(&saved)).unwrap();
+            let parsed = formats::save::parse(&packed);
+            let reloaded = World::from_save(parsed.expect("GL7 save safety must keep both policies reloadable"), tables.clone());
+            if fixed {
+                assert!(reloaded.lists.mixed_b.iter().any(|&p| reloaded.obj(p).class == Class::Hood && reloaded.obj(p).game_id == Some(game_id)));
+            } else {
+                // Original GL3 gameplay remains selectable, but GL7 never writes an unreadable mixed list.
+                assert!(!reloaded.lists.mixed_b.iter().any(|&p| reloaded.obj(p).game_id == Some(game_id)));
+            }
+        }
+    }
+
     #[test]
     fn every_removal_skips_its_successor() {
         let mut cases = vec![610, 53, 161, 495];

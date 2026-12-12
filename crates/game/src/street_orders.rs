@@ -106,7 +106,7 @@ impl Mode {
 /// The column of order buttons and the mode (window `+0x19C..+0x1B1`, `+0x1E0`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Column {
-    /// Top-left on the screen; `x == -1` = hidden.
+    /// Top-left in UI-layer pixels; `x == -1` = hidden.
     pub x: i32,
     pub y: i32,
     /// `+0x1A4` / `+0x1A8`: size of `WindowIcons.spr` frame 4.
@@ -139,9 +139,38 @@ impl Column {
         if b < self.y + self.h {
             self.y = b - self.h;
         }
-        // (the clock panel test of 0x7C0020 goes here; the front end has no clock panel)
         self.x = self.x.max(l);
         self.y = self.y.max(t);
+    }
+
+    /// Open from the physical street view. The map keeps frame pixels at 2x, but the buttons, clock and
+    /// column bounds all belong to the UI layer. Return the logical client for the clock-avoidance clamp.
+    pub fn open_on_street(&mut self, mx: i32, my: i32, view: (i32, i32, i32, i32), scale: i32) -> (i32, i32, i32, i32) {
+        let (l, t, r, b) = view;
+        let view = (l.div_euclid(scale), t.div_euclid(scale), r.div_euclid(scale), b.div_euclid(scale));
+        self.open_at(mx.div_euclid(scale), my.div_euclid(scale), view);
+        view
+    }
+
+    /// Hit the UI-layer column from a physical map point (the street's input path).
+    pub fn hit_frame(&self, x: i32, y: i32, scale: i32) -> Option<i32> {
+        self.hit(x.div_euclid(scale), y.div_euclid(scale))
+    }
+
+    /// The clock avoidance in 0x70DA90: touching rectangles count as overlap. Put the column beside the
+    /// clock, on the side facing the screen centre, then clamp it to the street client again.
+    pub fn avoid_clock(&mut self, clock: (i32, i32, i32, i32), screen_width: i32, view: (i32, i32, i32, i32)) {
+        if !self.visible() {
+            return;
+        }
+        let (x, y, w, h) = clock;
+        if self.x + self.w < x || x + w < self.x || y + h < self.y || self.y + self.h < y {
+            return;
+        }
+        self.x = if x < screen_width / 2 { x + w + 1 } else { x - self.w - 1 };
+        let (l, t, r, b) = view;
+        self.x = self.x.max(l).min(r - self.w);
+        self.y = self.y.max(t).min(b - self.h);
     }
 
     /// `0x70DA90(0)`: hidden, no mode.
@@ -479,8 +508,7 @@ mod tests {
     use crate::plan::Selection;
 
     fn game() -> Option<formats::GameDir> {
-        let g = formats::GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]).ok()?;
-        g.has_executable().then_some(g)
+        formats::test_game_dir()
     }
 
     /// Column without art: 0x70DA90(1) keeps it inside the view, the hit test bands of 0x70BC00 (x 4..=0x1A,
@@ -509,6 +537,76 @@ mod tests {
         assert_eq!(c.state, [0, 0, 2, 1, 0, 0]);
         c.close();
         assert!(!c.visible() && c.mode.is_none());
+    }
+
+    /// 0x70DA90's clock rectangle test and second client clamp. The clock can be dragged to either half of
+    /// the screen; even touching its edge must move the column so its buttons remain accessible.
+    #[test]
+    fn column_avoids_the_clock() {
+        let view = (4, 45, 796, 596);
+        let mut c = Column { x: -1, y: 0, w: 30, h: 140, state: [0; 6], mode: None };
+        c.avoid_clock((700, 500, 67, 88), 800, view);
+        assert_eq!(c.x, -1);
+        for (pointer, clock, expected) in [
+            ((710, 510), (700, 500, 67, 88), (669, 456)),
+            ((110, 110), (100, 100, 67, 88), (168, 110)),
+            ((670, 360), (700, 500, 67, 88), (669, 360)), // both edges just touch
+            ((669, 360), (700, 500, 67, 88), (669, 360)), // one pixel clear
+            ((710, 359), (700, 500, 67, 88), (710, 359)),
+            ((780, 510), (700, 500, 67, 88), (669, 456)), // overlap after the initial clamp
+            ((20, 100), (0, 100, 790, 88), (766, 100)), // moved right, then clamped
+            ((420, 100), (400, 100, 67, 88), (369, 100)), // midpoint belongs to right half
+        ] {
+            c.open_at(pointer.0, pointer.1, view);
+            c.avoid_clock(clock, 800, view);
+            assert_eq!((c.x, c.y), expected, "pointer {pointer:?}, clock {clock:?}");
+        }
+    }
+
+    /// The 2x column must be beside the logical clock, inside the logical street client, and every pixel of
+    /// each doubled button must hit that button. Previously it was drawn at 1x in the physical map pass.
+    #[test]
+    fn scaled_column_placement_and_all_button_hits() {
+        for k in [1, 2] {
+            let mut c = Column { x: -1, y: 0, w: 30, h: 140, state: [0; 6], mode: None };
+            let view = c.open_on_street(710 * k, 510 * k, (4 * k, 45 * k, 796 * k, 596 * k), k);
+            c.avoid_clock((700, 500, 67, 88), 800, view);
+            assert_eq!((c.x, c.y), (669, 456));
+            for i in 0..6 {
+                let p = (c.x + 10, c.y + 5 + STEP * i);
+                for dx in 0..k {
+                    for dy in 0..k {
+                        assert_eq!(c.hit_frame(p.0 * k + dx, p.1 * k + dy, k), Some(ZONE_KILL + i));
+                    }
+                }
+            }
+            assert!(c.hit_frame(710 * k, 510 * k, k).is_none(), "the clock cannot hit the moved column");
+        }
+    }
+
+    #[test]
+    fn column_pixels_double_with_the_ui_layer() {
+        let Some(g) = game() else { return };
+        let art = Art::load(&g).unwrap();
+        let mut c = Column::new(&art);
+        c.open_at(669, 456, (4, 45, 796, 596));
+        let mut one = Frame::ui(800, 600);
+        c.draw(&mut one, &art);
+        let mut two = Frame::new(1600, 1200);
+        two.blit_scaled(&one, 2, false);
+        let mut lit = 0;
+        for y in c.y..c.y + c.h {
+            for x in c.x..c.x + c.w {
+                let pixel = one.px[(y * one.w + x) as usize];
+                lit += usize::from(pixel != 0);
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        assert_eq!(two.px[((y * 2 + dy) * two.w + x * 2 + dx) as usize], pixel);
+                    }
+                }
+            }
+        }
+        assert!(lit > 1000, "the column must actually draw");
     }
 
     /// Run 73 l: the column's tooltips (0x70BC00 -> 0x42B4C0): ids 50..55 (Kill .. Cancel) at (x + 0x22, y + 4 +
@@ -568,7 +666,8 @@ mod tests {
         assert_eq!(diff(200, 100 + 4 + 2 * STEP, 200 + c.w, 100 + c.h), 0);
     }
 
-    /// Week 25.011 in the street view: a click on a hood of the player's gang selects him (marker bits 12–16 = 1)
+    /// An installed save in the street view (`UI_STREET_SAVE`, default Week 25.011): a click on a hood of the
+    /// player's gang selects him (marker bits 12–16 = 1)
     /// and opens the column at the cursor; Go to then a click on the ground gives his squad leader an order of
     /// type 0 with flags 2 | 0x80 to a street tile (`Pos_nearest_free_tile`), empties the selection and hides the
     /// column. A Kill by a leader without a gun is refused. Writes `street_orders_selected.png` to the temp dir.
@@ -576,7 +675,8 @@ mod tests {
     fn select_and_go_to() {
         let Some(g) = game() else { return };
         let art = Art::load(&g).unwrap();
-        let Some(mut s) = crate::testdata::session(&g, "Week 25.011") else { return };
+        let fixture = std::env::var("UI_STREET_SAVE").unwrap_or_else(|_| "Week 25.011".into());
+        let Some(mut s) = crate::testdata::session(&g, &fixture) else { return };
         let gang = sim::week::gang_data(&s.world, s.player()).gang_index;
         // the player's gangsters do not run their businesses: they walk home with their squads
         leave_businesses(&mut s.world, gang);

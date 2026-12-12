@@ -146,7 +146,7 @@ impl Mixer {
                     if !v.looping {
                         break;
                     }
-                    v.pos -= n << 32;
+                    v.pos %= n << 32;
                     i = v.pos >> 32;
                 }
                 let s = v.pcm.samples[i as usize] as f32;
@@ -474,6 +474,26 @@ mod tests {
         let mut out = [0i16; 6];
         m.mix(&mut out);
         assert_eq!(out, [0, 0, 2, 2, 4, 4]);
+    }
+
+    #[test]
+    fn short_loop_wraps_multiple_times_at_high_frequency() {
+        let pcm = Pcm { samples: vec![100, 200, 300].into(), rate: MIX_RATE };
+        let mut mixer = Mixer::new();
+        let voice = mixer.play(&pcm, 0, 0, true);
+        mixer.set_frequency(voice, MIX_RATE * 8);
+        let mut out = [0; 8];
+        mixer.mix(&mut out);
+        assert_eq!(out, [100, 100, 300, 300, 200, 200, 100, 100]);
+        mixer.paused = true;
+        mixer.mix(&mut out);
+        assert_eq!(out, [0; 8]);
+        mixer.paused = false;
+        mixer.mix(&mut out);
+        assert_eq!(&out[..2], &[300, 300]);
+        mixer.stop(voice);
+        mixer.mix(&mut out);
+        assert_eq!(out, [0; 8]);
     }
 
     #[test]

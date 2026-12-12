@@ -1626,13 +1626,15 @@ pub fn civilian_behave(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 }
 
 /// Slot `+0xA0` of a person, by class: plain hoods 0x6F9A20 (empty); gangsters / lieutenants
-/// `Gangster_check_release` 0x4DCC30; every other class 0x5DD790 (drop the held object `+0x68` when it is done:
+/// `Gangster_check_release` 0x4DCC30; detectives / FBI leaders their done-marker cleanup (0x74A960 / 0x587400);
+/// every other class 0x5DD790 (drop the held object `+0x68` when it is done:
 /// `+0x68` = 0 and the goals cleared). The held objects are chunk-20 objects (none in the shipped files), so
 /// 0x5DD790 never acts on a loaded game (a held object is counted as a stub).
 fn slot_a0(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     match w.obj(p.id).class {
         Class::Hood => {}
         Class::T1C | Class::T1F => gangster_check_release(p, w, r),
+        Class::T12 | Class::T14 => crate::patrol::squad::drop_done_marker(p, w, r),
         _ => {
             if w.obj(p.id).link("+0x68").and_then(Ref::obj).is_some() {
                 r.stubs.hit("0x5DD790 held object +0x68 (chunk-20 object)");
@@ -1641,7 +1643,7 @@ fn slot_a0(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     }
 }
 
-/// The markerless branch of `Gangster_check_release` (0x4DCF55, slot `+0xA0`):
+/// `Gangster_check_release` (slot `+0xA0`), both branches with bit 7 of `+0x84` set. The markerless branch (0x4DCF55):
 /// with `+0x84` bit 7 set and no `+0xA4`, unless he is in the police's list `+0xB8` (its civilian part's
 /// `+0x70`) or the FBI's `+0xF8` (`+0xB0`): bit 7 is cleared on him and his squad, his orders are dropped and he
 /// returns to the gang's nearest base with a fresh order (0x10, slots `+0xC8` and `+0x80`).
@@ -1649,18 +1651,41 @@ fn slot_a0(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 /// to `+0x84`: its setters are `Hood_give_up_to` 0x462DB0 (`+0xA4` = the kidnapper), `Gangster_kidnap_taken`
 /// 0x4E1790, `Gangster_answer_arrest` 0x4D9FB0, `Lieutenant_answer_arrest` 0x49A530 and `Hood_arrest` 0x6F8F90; so
 /// this is the release of a captive whose taker is gone and who is not in custody.
+/// 0x4DCC30 with a marker and bit 7 set: the captive is let go when the marker is done, or when he has a taker
+/// (`+0xA4`) that is not on the marker's list (`on_list`: `None` without a taker).
+fn marker_lets_go(done: bool, on_list: Option<bool>) -> bool {
+    done || on_list == Some(false)
+}
+
 fn gangster_check_release(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
-    if p.body.f_84 & 0x80 == 0
-        || r.markers.at_68.contains_key(&p.id)
-        || w.obj(p.id).link("+0xA4").and_then(Ref::obj).is_some()
-    {
+    if p.body.f_84 & 0x80 == 0 {
         return;
     }
-    let held = |l: Option<ObjId>, field: &str| {
-        l.is_some_and(|o| w.obj(o).links.iter().any(|k| k.field == field && k.target.obj() == Some(p.id)))
-    };
-    if held(w.lists.t21, "+0x70") || held(w.lists.t22, "+0xB0") {
-        return;
+    if let Some(k) = r.markers.at_68.get(&p.id).copied() {
+        // The branch with a marker `+0x68` (0x4DCC30 from 0x4DCCD7, bit 7 set): a marker that is done lets him go
+        // at once; one that is not lets him go when his taker `+0xA4` is not on its list (slot `+0x14` 0x521F30)
+        // and keeps him when there is no taker or the taker is on it. Releasing: bit 7 and `+0xA4` cleared, he
+        // leaves the marker (slot `+4`; `Marker_set_done` 0x521E00 on the not-done one), `+0x68` = 0, then the same
+        // return order as the markerless branch. (Seed 31, week 15 tick 15042: lieutenant 0x1957 held by a marker his
+        // taker is not on any more; the original lets him go and he does not walk, the port walked on.)
+        let taker = w.obj(p.id).link("+0xA4").and_then(Ref::obj);
+        let on_list = taker.map(|t| r.markers.list[k].people.contains(&t));
+        if !marker_lets_go(r.markers.list[k].done, on_list) {
+            return;
+        }
+        r.markers.list[k].done = true;
+        r.markers.slot_remove(w, r.stubs, k, p.id);
+        r.markers.at_68.remove(&p.id);
+    } else {
+        if w.obj(p.id).link("+0xA4").and_then(Ref::obj).is_some() {
+            return;
+        }
+        let held = |l: Option<ObjId>, field: &str| {
+            l.is_some_and(|o| w.obj(o).links.iter().any(|k| k.field == field && k.target.obj() == Some(p.id)))
+        };
+        if held(w.lists.t21, "+0x70") || held(w.lists.t22, "+0xB0") {
+            return;
+        }
     }
     // This path deletes both queues and the current order before the squad receives its return order.
     crate::patrol::answer::clear_queue(w, p.id);
@@ -1680,6 +1705,44 @@ fn gangster_check_release(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 #[cfg(test)]
 mod release_tests {
     use super::*;
+
+    #[test]
+    fn a_marker_lets_a_captive_go_when_done_or_when_the_taker_left_it() {
+        assert!(marker_lets_go(true, None));
+        assert!(marker_lets_go(true, Some(true)));
+        assert!(marker_lets_go(false, Some(false)));
+        assert!(!marker_lets_go(false, Some(true)));
+        assert!(!marker_lets_go(false, None));
+    }
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn civilian_periodic_slot_drops_a_detectives_done_escort_marker() {
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&std::fs::read(dir.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let id = w.objects.iter().enumerate().find(|(_, o)| o.class == Class::T12).map(|(i, _)| ObjId(i as u32)).unwrap();
+        let mut p = Person::load(&w, id).unwrap();
+        let mut serial = 73;
+        let mut order = new_order(&mut serial);
+        order.f_10 = 0x20;
+        p.order = Some(order);
+        crate::patrol::officer::push_stop(&mut p, 0, 12000);
+        let mut st = super::super::TickState::new(&w);
+        st.markers.list.push(Default::default());
+        st.markers.list[0].done = true;
+        st.markers.list[0].people.push(id);
+        st.markers.at_68.insert(id, 0);
+        let super::super::TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, opts, unsaved, markers, .. } = &mut st;
+        let d = TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &d, opts: opts.people, stubs, next_order_id, g_16f0: false, unsaved, markers };
+        slot_a0(&mut p, &mut w, &mut r);
+        assert!(p.order.is_none());
+        assert!(p.goals.is_empty());
+        assert!(!r.markers.at_68.contains_key(&id));
+        assert!(!r.markers.list[0].people.contains(&id));
+    }
 
     #[test]
     #[ignore = "requires the installed Scene1 scenario"]

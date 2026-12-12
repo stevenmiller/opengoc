@@ -1291,7 +1291,9 @@ fn gang_end_with(w: &mut World, g: ObjId, slot: Option<usize>, own: Option<&crat
         if w.gangs[s].boss == g {
             crate::tile_controller::gang_end_lists(w, g);
         }
-        w.gangs[s].tiles = Default::default();
+        // 0x6E03B4..0x6E0611 clears the four controller lists, not the owner list +0x21C.
+        // The map scan below removes entries actually owned by this gang's index. Stale entries naming
+        // another owner's tiles survive (Multiplayer 6 week 34), so do not blanket-clear the slot.
     }
     if let Some(t) = own {
         // run 44 E (emulator succ case): the old gang's gangster business tiles (made its own at the gangsters'
@@ -1377,6 +1379,25 @@ fn draws_since(a: u32, b: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn gang_end_keeps_owner_list_entries_owned_by_another_gang() {
+        let g = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let bytes = std::fs::read(g.path("Scenarios/Scene1.dat")).unwrap();
+        let mut w = World::from_save(formats::save::parse(&bytes).unwrap(), tables);
+        let xy = w.gangs[1].tiles.tiles_21c[0];
+        let (bi, k) = crate::tick::building_attack::save_tile(&w, (xy[0] as i16), (xy[1] as i16)).unwrap();
+        let owner = w.gangs[1].boss;
+        crate::tile_controller::set_owner(&mut w, bi, k, Some(owner));
+        w.gangs[0].tiles.tiles_21c.push(xy);
+        let ended = w.gangs[0].boss;
+        gang_end(&mut w, ended, Some(0));
+        assert!(w.gangs[0].tiles.tiles_21c.contains(&xy));
+        let t = &w.gangs[0].tiles;
+        assert!(t.tiles_1dc.is_empty() && t.tiles_1fc.is_empty() && t.tiles_23c.is_empty() && t.tiles_25c.is_empty());
+    }
 
     #[test]
     fn gx1_original_transfers_one_breakaway_vehicle_fixed_transfers_all_remaining() {

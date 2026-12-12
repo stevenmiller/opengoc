@@ -1,3 +1,2 @@
-# Keep these files LF in the repository and in every working copy (core.autocrlf is on for Windows).
-.gitattributes text eol=lf
-tools/linux/*.sh text eol=lf
+# Shell entry points must also run from Windows checkouts mounted in Linux/WSL.
+*.sh text eol=lf

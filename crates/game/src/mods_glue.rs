@@ -467,7 +467,7 @@ fn draw_over_street_with_timing(
         let mut g = g.borrow_mut();
         let Some(glue) = g.as_mut() else { return };
         let has_mods = !glue.manager.active_ids().is_empty();
-        if !has_mods && glue.manager.notice().is_none() {
+        if !has_mods && !glue.manager.is_screen_open() && glue.manager.notice().is_none() {
             return;
         }
         let mut snap = if has_mods { snapshot_over_street(s, st, selected, mouse) } else { WorldSnapshot::default() };

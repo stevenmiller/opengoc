@@ -79,13 +79,15 @@ The Linux build is early.
 ./opengoc.sh
 ```
 
-It asks once for the folder of the Windows game you own, then remembers it. You can also give the folder yourself, with any other options after it:
+It asks for the folder of the Windows game you own, then remembers it after OpenGOC exits successfully. You can also give the folder yourself, with any other options after it. OpenGOC checks for a unique matching 32-bit game executable; if the folder contains multiple matching executables, select the intended file with `--game-exe` instead:
 
 ```sh
 ./opengoc.sh "/path/to/game-install" --windowed
+# If the install has multiple matching game executables:
+./opengoc --game-exe "/path/to/game-install/game.exe" --game-dir "/path/to/game-install" --windowed
 ```
 
-The game starts fullscreen; press F11 or Alt+Enter to switch to a window. To be asked for the folder again, delete `~/.config/opengoc/game-dir`.
+The game starts fullscreen; press F11 or Alt+Enter to switch to a window. The remembered folder is stored in `${XDG_CONFIG_HOME:-~/.config}/opengoc/game-dir`. To be asked for the folder again, delete that file. The install is only read; saves are kept in your user data folder.
 
 On Ubuntu or Debian (including WSL), you may need:
 

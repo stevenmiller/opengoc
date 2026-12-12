@@ -230,8 +230,8 @@ try {
     New-Item -ItemType Directory -Path $emptyInstall | Out-Null
     $missingProbe = Invoke-Native (Join-Path $packageExtract 'game.exe') @('--game-dir', $emptyInstall, '--no-message-box') $packageExtract (Join-Path $logs 'archive-missing-install.log')
     $missingText = $missingProbe.Output -join "`n"
-    if ($missingProbe.ExitCode -ne 1 -or $missingText -notmatch 'OpenGOC could not identify' -or
-        $missingText -notmatch 'Select the executable file') {
+    if ($missingProbe.ExitCode -ne 1 -or $missingText -notmatch 'OpenGOC could not (identify|find)' -or
+        $missingText -notmatch '(?i)(select the executable file|select the game.s executable|choose the correct game-install folder)') {
         throw 'The extracted player ZIP failed the missing-install diagnostic check.'
     }
     Write-Host 'release_publish: extracted ZIP layout, launcher self-test, support probes and missing-install check passed'

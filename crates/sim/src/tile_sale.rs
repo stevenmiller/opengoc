@@ -181,9 +181,8 @@ fn sell_legal(w: &mut World, bi: usize, k: usize) -> i32 {
         _ => None,
     };
     let owner = template.map(|mut a| {
-        // 0x626FA0 constructs a fresh actor (0x5A1580): its pending-message code is not inherited.
-        a.f_4c = 0;
-        a.base.kind = 0x0F;
+        // 0x626FA0 constructs a fresh actor (0x5A1580): nothing of the template's state is inherited.
+        crate::new_business::construct_actor(&mut a);
         a.base.pos.x = x as i16;
         a.base.pos.y = y as i16;
         a.f_3e = crate::map_size::coord(x);
@@ -594,6 +593,8 @@ mod owner_message_tests {
         let mut w = World::from_save(save, tables).after_game_load();
         let proto = w.lists.actors[0];
         w.obj_mut(proto).data.actor_mut().unwrap().f_4c = 0x55;
+        // byte 8: the template has tipped the police about gang 1
+        w.obj_mut(proto).data.actor_mut().unwrap().bits_24.0[8] = 2;
         let (bi, k) = w.game.city.blocks.iter().enumerate().find_map(|(bi, b)| {
             b.tiles.iter().position(|t| matches!(&t.body, formats::save::city::TileBody::Kind3 { .. } | formats::save::city::TileBody::Kind9 { .. })).map(|k| (bi, k))
         }).expect("legal tile scaffold");
@@ -602,6 +603,7 @@ mod owner_message_tests {
         assert_eq!(w.lists.actors.len(), before + 1);
         let new = *w.lists.actors.last().unwrap();
         assert_eq!(w.obj(new).data.actor().unwrap().f_4c, 0, "a new actor has no pending message");
+        assert_eq!(w.obj(new).data.actor().unwrap().bits_24.0[8], 0, "a new actor has tipped nobody");
         assert_eq!(w.obj(proto).data.actor().unwrap().f_4c, 0x55, "the template's message is unchanged");
     }
 }

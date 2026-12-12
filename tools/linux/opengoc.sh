@@ -29,8 +29,6 @@ die() {
     warn "$*"
     exit 1
 }
-lower() { printf '%s' "$1" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz'; }
-
 usage() {
     say "usage: $prog [game folder] [options]"
     say ""
@@ -99,7 +97,7 @@ while [ -z "$dir" ]; do
     "~/"*) dir=${HOME:-}/${dir#"~/"} ;;
     esac
     if [ -n "$dir" ] && [ ! -d "$dir" ]; then
-        warn "not a folder: $dir"
+        warn "not a folder: $dir; enter the folder containing your original game's files"
         dir=
     fi
 done
@@ -109,25 +107,10 @@ case $dir in
 *) dir=$PWD/$dir ;;
 esac
 while [ "$dir" != / ] && [ "${dir%/}" != "$dir" ]; do dir=${dir%/}; done
-[ -d "$dir" ] || die "no such folder: $dir  (give the Windows game install folder; it is only read)"
+[ -d "$dir" ] || die "no such folder: $dir; run ./$prog \"/path/to/game-install\" with the folder containing your original game's files"
 
-# The game's program is the largest .exe in the folder once installers and store launchers are left out.
-exe= size=0
-for p in "$dir"/*; do
-    [ -f "$p" ] || continue
-    b=$(lower "${p##*/}")
-    case $b in
-    unins*.exe | *launcher*.exe) continue ;;
-    *.exe) ;;
-    *) continue ;;
-    esac
-    n=$(wc -c <"$p")
-    if [ "$n" -gt "$size" ]; then
-        size=$n
-        exe=$p
-    fi
-done
-[ -n "$exe" ] || die "no game executable in $dir; give the folder that holds the game's .exe"
+# Let OpenGOC identify the unique matching 32-bit game executable. Do not
+# guess by file size: installs can contain several unrelated executables.
 
 if command -v ldd >/dev/null 2>&1; then
     missing=$(ldd "$game" 2>/dev/null | grep 'not found')
@@ -138,7 +121,7 @@ if command -v ldd >/dev/null 2>&1; then
     fi
 fi
 
-set -- --game-exe "$exe" --game-dir "$dir" "$@"
+set -- --game-dir "$dir" "$@"
 
 say "Starting $game with the game folder $dir."
 "$game" "$@"

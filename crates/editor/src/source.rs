@@ -260,7 +260,13 @@ pub fn check_target(g: &GameDir, path: &Path) -> Result<PathBuf, String> {
         return Err(format!("{}: give a file name, not a folder", path.display()));
     }
     let target = resolve(path)?;
-    for root in [g.root.clone()] {
+    // A selected install may contain linked asset folders (e.g. Data is a junction
+    // into the real install). Resolving only the root loses that containment.
+    let mut roots = vec![g.root.clone()];
+    if let Ok(entries) = std::fs::read_dir(&g.root) {
+        roots.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+    }
+    for root in roots {
         if !root.exists() {
             continue;
         }

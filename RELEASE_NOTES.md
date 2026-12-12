@@ -1,6 +1,15 @@
-# OpenGOC 0.2.8
+# OpenGOC 0.2.9
 
-## What's new in 0.2.8
+## What's new in 0.2.9
+
+- Fixed: the map editor could write files into the game's install folder through a folder link. It now refuses.
+- Fixed: a sound that repeated very quickly could crash the game.
+- Clearer start-up: if the game folder is missing, wrong, read-only or holds several programs, the message now says what to do next, on Windows and Linux. On Linux, `opengoc.sh` now lets the game pick the right program from your folder.
+- Screens: the list of street orders no longer overlaps the clock and now scales at other window sizes, and the newspaper is laid out much closer to the original in the narrow view.
+- **Closer to the original in long games.** Scenario 4 now matches the original for 49 weeks and Scenario 3 for 35. Several multiplayer starts and generated cities match further than before.
+- **Honest limit:** the original itself crashes or hangs in some very long games, and some games still drift from it in later weeks, especially multiplayer starts and random cities.
+
+## Also in 0.2.8
 
 - Fixed: a save could become impossible to load after one of your gang members was convicted. A save already broken this way is not repaired.
 - Fixed: the Objectives window crashed the game when there were five or more Fan gangs, and showed `?` instead of gang names.

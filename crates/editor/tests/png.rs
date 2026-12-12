@@ -89,6 +89,24 @@ fn renders_a_shipped_save() {
     assert_ne!(px2, px);
 }
 
+/// The shared street renderer includes the street input modules and their UI-scale mapping. Keep the
+/// editor binary buildable and exercise its native-size street preview, without opening a window.
+#[test]
+fn shared_street_preview_builds_and_renders() {
+    let Some(g) = formats::test_game_dir() else { return };
+    let out = std::env::temp_dir().join(format!("editor_shared_street_{}.png", std::process::id()));
+    let result = Command::new(env!("CARGO_BIN_EXE_editor"))
+        .args(["--game-dir"]).arg(g.root())
+        .args(["new:3", "--ui", "--street", "--png"]).arg(&out)
+        .output().expect("run editor street preview");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let png = std::fs::read(&out).expect("editor wrote the preview");
+    let _ = std::fs::remove_file(out);
+    let (w, h, px) = decode(&png);
+    assert!(w >= 640 && h >= 480);
+    assert!(px.iter().any(|&p| p != px[0]), "street preview is not blank");
+}
+
 /// A new city from the generator renders too.
 #[test]
 fn renders_a_new_city() {

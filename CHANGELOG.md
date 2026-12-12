@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.9
+
+- Fixed: editor export writing through a folder link into the install.
+- Fixed: a panic when very short sounds looped at high frequency; window class registration made process-wide.
+- Start-up messages for a missing, wrong, read-only or ambiguous game folder say what to do next; `opengoc.sh` passes the folder to the game's own executable selector.
+- Street order column avoids the clock and scales; portrait newspaper layout closer to the original.
+- Exactness: order-queue copies in squad promotion and demotion, hood and gang details, election counts, new-business owners. Scenario 4 matches 49 weeks, Scenario 3 35 weeks.
+
 ## 0.2.8
 
 - Fixed: saves that could not be loaded after a gang member was convicted; a crash and unnamed gang rows in the Objectives window.

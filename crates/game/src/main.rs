@@ -59,6 +59,12 @@ mod launch_tests;
 mod monkey_soak;
 #[cfg(test)]
 mod stress_tests;
+#[cfg(test)]
+mod screen_audit_tests;
+#[cfg(test)]
+mod shell_tests;
+#[cfg(all(test, feature = "mods"))]
+mod mods_shell_tests;
 mod gameover;
 mod help_win;
 mod hires;
@@ -672,8 +678,6 @@ fn render(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker]) 
         Some(st) if ui.in_street => {
             st.render(f, art, s, st.at.0, st.at.1);
             ui.orders.balloons.draw(f, art, s, st, street_balloons::now_ms());
-            ui.orders.col.refresh();
-            ui.orders.col.draw(f, art);
         }
         _ if ui.roof.is_some() => {
             if let Some(r) = &mut ui.roof {
@@ -734,6 +738,10 @@ fn draw_layer(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marke
 /// The UI layer of a frame: the toolbar, every window, the clock, the tips and the mods' HUD, drawn into a frame
 /// whose size is the UI's own (the frame at 1x, the frame divided by the UI scale otherwise, [`uiscale`]).
 fn draw_ui(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker]) {
+    if ui.in_street {
+        ui.orders.col.refresh();
+        ui.orders.col.draw(f, art);
+    }
     // the view's window frame and toolbar (toolbar.rs) in place of the old status strip; the front end's notices
     // (and "Paused") go in the title bar
     let (kind, l) = toolbar_layout(art, ui, f.w, f.h);
@@ -1485,12 +1493,18 @@ fn mod_open_orders(ui: &mut Ui, (fx, fy): (i32, i32)) {
     if !ui.in_street || ui.organiser.is_some() || ui.orders.sel.is_empty() {
         return;
     }
-    if let Some(st) = &ui.street {
-        let (ox, oy) = st.at;
-        ui.orders.col.open_at(fx, fy, (ox, oy, ox + st.size.0, oy + st.size.1));
-    }
+    place_street_orders(ui, fx, fy);
     ui.orders.col.refresh();
     ui.message = format!("Orders: {} selected", ui.orders.sel.len());
+}
+
+/// Complete 0x70DA90's column placement with the live clock panel.
+fn place_street_orders(ui: &mut Ui, fx: i32, fy: i32) {
+    if let Some(st) = &ui.street {
+        let (ox, oy) = st.at;
+        let view = ui.orders.col.open_on_street(fx, fy, (ox, oy, ox + st.size.0, oy + st.size.1), uiscale::runtime_scale());
+        ui.orders.col.avoid_clock((ui.clock.x, ui.clock.y, ui.clock.w, ui.clock.h), ui.clock.screen.0, view);
+    }
 }
 
 /// Run 81 a: the Fan street zoom to `q` quarters about frame point `at` (None: the client's centre); stored in the
@@ -1515,6 +1529,9 @@ fn set_street_zoom_at(s: &Session, ui: &mut Ui, art: &Art, (w, h): (i32, i32), q
 fn wheel_on_street(s: &Session, ui: &Ui, art: &Art, w: i32, h: i32, mx: i32, my: i32) -> bool {
     let Some(st) = ui.street.as_ref().filter(|_| ui.in_street) else { return false };
     let on = mx >= st.at.0 && my >= st.at.1 && mx < st.at.0 + st.size.0 && my < st.at.1 + st.size.1;
+    // The map's bounds are physical; controls above it are drawn and hit in the UI layer.
+    let (mx, my) = uiscale::to_logical((mx, my));
+    let (w, h) = uiscale::to_logical((w, h));
     on && ui.organiser.is_none()
         && ui.quit.is_none()
         && ui.week_proc.is_none()
@@ -2226,7 +2243,7 @@ fn click(s: &mut Session, ui: &mut Ui, art: &Art, marks: &[Marker], fx: i32, fy:
             return false;
         }
         // Flip Screen pending: the press picks the block to turn around (0x70A0CB), then goes on to the map click
-        if st.flip_pending && ui.orders.col.hit(fx, fy).is_none() {
+        if st.flip_pending && ui.orders.col.hit_frame(fx, fy, uiscale::runtime_scale()).is_none() {
             let (cx, cy) = street_balloons::client(st, fx, fy);
             st.flip_click(cx, cy);
         }
@@ -2313,6 +2330,7 @@ fn street_click_done(s: &mut Session, ui: &mut Ui, art: &Art, r: street_balloons
         // the selection only reaches the HUD (mods feature)
         #[cfg_attr(not(feature = "mods"), allow(unused_variables))]
         street_balloons::Click::Act(street_orders::Act::Select(id, selected)) => {
+            place_street_orders(ui, fx, fy);
             #[cfg(feature = "mods")]
             if mods_glue::hud_active() {
                 ui.sel = if selected { Some(Selection::Object(id)) } else { ui.orders.sel.first().copied().map(Selection::Object) };
