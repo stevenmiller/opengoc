@@ -31,7 +31,7 @@ impl Rect {
 /// The smallest client width the window allows (logical pixels at 96 dpi).
 pub const MIN_W: i32 = 760;
 /// The smallest client height the window allows.
-pub const MIN_H: i32 = 640;
+pub const MIN_H: i32 = 670;
 /// How many setting rows exist as controls (the built-in mods declare at most two; more than this are not
 /// reachable from the launcher and the in-game Ctrl+M screen still shows them).
 pub const SETTING_ROWS: usize = 4;
@@ -65,6 +65,9 @@ pub struct Layout {
     pub prog_edit: Rect,
     pub prog_browse: Rect,
     pub status: Rect,
+    pub check_updates: Rect,
+    pub update_line: Rect,
+    pub update_button: Rect,
     pub close_after: Rect,
     pub original_bugs: Rect,
     pub play_vanilla: Rect,
@@ -99,6 +102,9 @@ impl Layout {
             ("prog_edit", self.prog_edit),
             ("prog_browse", self.prog_browse),
             ("status", self.status),
+            ("check_updates", self.check_updates),
+            ("update_line", self.update_line),
+            ("update_button", self.update_button),
             ("close_after", self.close_after),
             ("original_bugs", self.original_bugs),
             ("play_vanilla", self.play_vanilla),
@@ -143,7 +149,9 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
     };
     let status = Rect { x: m, y: play.y - gap - s(20), w: w - 2 * m, h: s(20) };
 
-    let prog_label = Rect { x: m, y: status.y - gap - row, w: s(150), h: row };
+    let update_line = Rect { x: m, y: status.y - gap - row, w: s(280), h: row };
+    let update_button = Rect { x: update_line.right() + gap, y: update_line.y, w: s(120), h: row };
+    let prog_label = Rect { x: m, y: update_line.y - gap - row, w: s(150), h: row };
     let prog_edit = Rect { x: prog_label.right() + gap, y: prog_label.y, w: 0, h: row };
     let prog_browse = Rect { x: w - m - s(90), y: prog_label.y, w: s(90), h: btn };
     let prog_edit = Rect { w: (prog_browse.x - gap - prog_edit.x).max(s(120)), ..prog_edit };
@@ -158,6 +166,7 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
     let view_label = Rect { x: m, y: dir_label.y - gap - row, w: s(150), h: row };
     let view_combo = Rect { x: view_label.right() + gap, y: view_label.y, w: s(170), h: row };
     let ui_scale_combo = Rect { x: view_combo.right() + gap, y: view_combo.y, w: s(70), h: row };
+    let check_updates = Rect { x: ui_scale_combo.right() + gap, y: view_combo.y, w: s(230), h: row };
 
     let hint = Rect { x: m, y: view_label.y - gap - s(30), w: w - 2 * m, h: s(30) };
 
@@ -201,6 +210,9 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
         prog_edit,
         prog_browse,
         status,
+        check_updates,
+        update_line,
+        update_button,
         close_after,
         original_bugs,
         play_vanilla,
@@ -225,7 +237,7 @@ mod tests {
     #[test]
     fn every_control_fits_the_client_and_nothing_collides() {
         for dpi in [96u32, 120, 144, 192] {
-            for (w, h) in [(760, 640), (900, 700), (1200, 900), (1920, 1080)] {
+            for (w, h) in [(760, 670), (900, 700), (1200, 900), (1920, 1080)] {
                 let d = ((w as i64 * dpi as i64) / 96) as i32;
                 let e = ((h as i64 * dpi as i64) / 96) as i32;
                 let l = layout(d, e, dpi);
@@ -243,6 +255,9 @@ mod tests {
                 assert!(l.play_vanilla.right() <= l.play.x);
                 assert!(l.close_after.right() <= l.original_bugs.x);
                 assert!(l.original_bugs.right() <= l.play_vanilla.x);
+                assert!(l.ui_scale_combo.right() <= l.check_updates.x);
+                assert!(l.update_line.right() <= l.update_button.x);
+                assert!(l.update_button.bottom() <= l.status.y);
                 assert!(l.profile_delete.right() <= l.profile_reset.x);
                 assert!(l.profile_reset.right() <= l.profile_export.x);
                 assert!(l.profile_export.right() <= l.profile_import.x);

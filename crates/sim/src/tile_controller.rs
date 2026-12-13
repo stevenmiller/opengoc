@@ -259,6 +259,19 @@ fn owned_by(w: &World, bi: usize, k: usize, g: u8) -> bool {
     owner.is_some_and(|o| gang_index(w, o) == g)
 }
 
+fn return_controller_home(w: &mut World, map: Option<&crate::map::Map>, id: ObjId, hq: &formats::save::objects::Pos) {
+    if let Some(c) = crate::tick::people::civ_mut(&mut w.obj_mut(id).data) {
+        (c.base.base.f_3e, c.base.base.f_3f) = (crate::map_size::coord_of(hq.x), crate::map_size::coord_of(hq.y));
+    }
+    let to = crate::behaviour::Pos { x: hq.x, y: hq.y, sx: hq.f_4 as i8, sy: hq.f_5 as i8 };
+    if let Some(map) = map {
+        crate::lt_week_start::person_set_pos(w, map, id, to);
+    } else {
+        let map = w.place_map_shared();
+        crate::lt_week_start::person_set_pos(w, &map, id, to);
+    }
+}
+
 /// `Tile_set_controller` 0x525710: controller `+0x2C` of tile `k` of block `bi` = `new`. Returns false when
 /// nothing changed (same controller).
 pub fn set_controller(w: &mut World, bi: usize, k: usize, new: Option<ObjId>) -> bool {
@@ -267,7 +280,7 @@ pub fn set_controller(w: &mut World, bi: usize, k: usize, new: Option<ObjId>) ->
 
 /// [`set_controller`] with the map: a released old hood controller (0x1C / 0x1F) goes home with his virtual `+4`
 /// (`Civilian_set_pos` 0x5D1E50, [`crate::lt_week_start::person_set_pos`]: street kind `+0x6C`, the sub-tile bytes and
-/// the tile lists) to his gang's `+0x2D0`. Without the map only `+0x3E/+0x3F` and the tile x / y are written.
+/// the tile lists) to his gang's `+0x2D0`. When no map is supplied, the world's placement map is used.
 pub fn set_controller_on(w: &mut World, map: Option<&crate::map::Map>, bi: usize, k: usize, new: Option<ObjId>) -> bool {
     let old = link_mut(w, bi, k).f_2c.obj();
     if old == new {
@@ -310,16 +323,7 @@ pub fn set_controller_on(w: &mut World, map: Option<&crate::map::Map>, bi: usize
                 if let Some(gg) = gang {
                     let hq = gang_data(w, gg).map(|d| d.pos_2d0.clone());
                     if let Some(hq) = hq {
-                        match map {
-                            Some(map) => {
-                                if let Some(c) = crate::tick::people::civ_mut(&mut w.obj_mut(o).data) {
-                                    (c.base.base.f_3e, c.base.base.f_3f) = (crate::map_size::coord_of(hq.x), crate::map_size::coord_of(hq.y));
-                                }
-                                let to = crate::behaviour::Pos { x: hq.x, y: hq.y, sx: hq.f_4 as i8, sy: hq.f_5 as i8 };
-                                crate::lt_week_start::person_set_pos(w, map, o, to);
-                            }
-                            None => set_actor_place(w, o, hq.x, hq.y, w.map_size().wrap_pos(i32::from(hq.x)), w.map_size().wrap_pos(i32::from(hq.y))),
-                        }
+                        return_controller_home(w, map, o, &hq);
                     }
                 }
                 old_gang = gang;
@@ -433,6 +437,23 @@ pub fn give_business(w: &mut World, x: i16, y: i16, gang: ObjId) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn returning_controller_without_map_relinks_to_hq() {
+        let game = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&game).unwrap();
+        let save = formats::save::parse(&std::fs::read(game.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = crate::world::World::from_save(save, tables).after_game_load();
+        let id = w.objects.iter().enumerate().find(|(_, o)| o.data.civilian().is_some() && o.data.life_state() == Some(0))
+            .map(|(i, _)| crate::world::ObjId(i as u32)).unwrap();
+        w.unlink_from_map(id);
+        let hq = formats::save::objects::Pos { x: 2, y: 2, f_4: 17, f_5: 19 };
+        super::return_controller_home(&mut w, None, id, &hq);
+        assert_eq!(w.tile_people.tile_of(id), Some((2, 2)));
+        assert!(!w.tile_people.is_off_map(id));
+        assert_eq!(w.obj(id).data.entity().unwrap().pos, hq);
+    }
+
     #[test]
     fn known_bits() {
         assert_eq!(1u8.checked_shl(3).unwrap_or(0) & 0x0F, 8);

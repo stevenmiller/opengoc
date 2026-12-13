@@ -78,6 +78,7 @@ DOCS_ALLOWLIST = 'docs/release/public-docs.txt'
 # the game or of its public documentation. The published documents are created at the repository root at release
 # time (NOTICE, THIRD_PARTY.md, README.md, LICENSE); docs/release-checklist.md stays and describes the process.
 EXTRA_DROP = [('docs/release/', 'release-lane working material: drafts and process notes, replaced by the final files at the repository root'),
+              ('AGENTS.md', 'private contributor and AI-tool guide: it describes the private repository and tooling'),
               ('README-SOURCE.txt', 'the previous author\'s source-package note: the public README replaces it and it names private folders')]
 
 

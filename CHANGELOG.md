@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.10
+
+- Multiplayer starts match the original through each start's native limits; fixes for building controllers, tail goals, closed-lot door scans.
+- Contributor changes: new-city placement and launch clocks, trial loyalty recheck, investigation and escort state, street and message timing, bribe and court references, loaded AI goals.
+
+- The Windows launcher can check for a newer release at startup and offer its release page; the check is optional and never installs updates.
+
 ## 0.2.9
 
 - Fixed: editor export writing through a folder link into the install.

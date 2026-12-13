@@ -479,7 +479,9 @@ pub fn street_tile_near<M: StreetMap>(
             for dy in 1..4 {
                 let (tx, ty) = (bx + dx, by + dy);
                 if (dx, dy) != (2, 2) && crate::path::has_door_street(map, tx, ty) && tile_of_gang(w, links, tx, ty, gi) {
-                    return building_enterable(rng, streets, tx as i16, ty as i16);
+                    // 0x60A0F3 jumps straight to the selected tile's door scan: it does not
+                    // recheck that tile's busy state or 0x480 flags (MP9 W24, (136,127)).
+                    return closed_lot_selected_door(rng, streets, tx as i16, ty as i16);
                 }
             }
         }
@@ -489,6 +491,10 @@ pub fn street_tile_near<M: StreetMap>(
         return centre_search(rng, streets, &|tx, ty| tile_of_gang(w, links, tx, ty, gi), x, y);
     }
     building_enterable(rng, streets, x, y)
+}
+
+fn closed_lot_selected_door<M: StreetMap>(rng: &mut GameRng, map: &M, x: i16, y: i16) -> bool {
+    map.tile(x, y).is_some_and(|t| crate::behaviour::door_scan(rng, map, &t, x, y))
 }
 
 /// What the recruit tile search found.
@@ -677,6 +683,27 @@ mod tests {
         fn street_kind_used(&self, kind: u8) -> bool {
             kind == 5
         }
+    }
+
+    #[test]
+    fn closed_lot_selected_busy_building_still_draws_for_its_door() {
+        struct Busy(Block5);
+        impl StreetMap for Busy {
+            fn tile(&self, x: i16, y: i16) -> Option<TileView> {
+                self.0.tile(x, y).map(|mut t| { if (x, y) == (1, 1) { t.busy = 4; } t })
+            }
+            fn door_on_side(&self, t: i16, side: u8) -> bool { self.0.door_on_side(t, side) }
+            fn street_kind_used(&self, kind: u8) -> bool { self.0.street_kind_used(kind) }
+        }
+        let map = Busy(Block5 { types: [2; 8] });
+        let mut rng = GameRng::new(12345);
+        assert!(closed_lot_selected_door(&mut rng, &map, 1, 1));
+        let mut expected = GameRng::new(12345);
+        expected.next();
+        assert_eq!(rng.seed, expected.seed);
+        let mut blocked = GameRng::new(12345);
+        assert!(!building_enterable(&mut blocked, &map, 1, 1));
+        assert_eq!(blocked.seed, 12345);
     }
 
     /// Goldens: 0x609F40 on the centre tile of a fabricated block (EmuMap, tools/recruitcase.py): (types of the 8

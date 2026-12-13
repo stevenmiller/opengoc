@@ -30,6 +30,8 @@ pub struct LauncherSettings {
     pub profile: String,
     /// Close the launcher once the game has started.
     pub close_after_start: bool,
+    /// Query the public release API once at launcher startup.
+    pub check_updates: bool,
     /// Pass `--original-bugs` instead of the game's default corrected behavior.
     pub original_bugs: bool,
     /// The game's view size: empty (the game's own frame), or a `WxH` the launcher passes as `--view-size`
@@ -47,6 +49,7 @@ impl Default for LauncherSettings {
             game_program: String::new(),
             profile: mods::VANILLA.to_string(),
             close_after_start: true,
+            check_updates: true,
             original_bugs: false,
             view_size: String::new(),
             ui_scale: String::new(),
@@ -104,15 +107,17 @@ impl LauncherSettings {
                     }
                     s.profile = value;
                 }
-                "close_after_start" | "original_bugs" => {
+                "close_after_start" | "original_bugs" | "check_updates" => {
                     if !seen.insert(key) {
                         return LauncherSettings::default();
                     }
                     let Some(v) = parse_bool(&value) else { return LauncherSettings::default() };
                     if key == "close_after_start" {
                         s.close_after_start = v;
-                    } else {
+                    } else if key == "original_bugs" {
                         s.original_bugs = v;
+                    } else {
+                        s.check_updates = v;
                     }
                 }
                 "ui_scale" => {
@@ -144,6 +149,7 @@ impl LauncherSettings {
         out.push_str(&format!("game_program = {}\n", one_line(&self.game_program)));
         out.push_str(&format!("profile = {}\n", one_line(&self.profile)));
         out.push_str(&format!("close_after_start = {}\n", self.close_after_start));
+        out.push_str(&format!("check_updates = {}\n", self.check_updates));
         out.push_str(&format!("original_bugs = {}\n", self.original_bugs));
         out.push_str(&format!("view_size = {}
 ", one_line(&self.view_size)));
@@ -293,6 +299,7 @@ mod tests {
             game_program: r"D:\Build\game.exe".into(),
             profile: "custom2".into(),
             close_after_start: false,
+            check_updates: false,
             original_bugs: true,
             view_size: "1920x1080".into(),
             ui_scale: "2".into(),
@@ -307,6 +314,8 @@ mod tests {
 
     #[test]
     fn defaults_and_bad_values() {
+        assert!(LauncherSettings::default().check_updates);
+        assert!(!LauncherSettings::parse("check_updates = false").check_updates);
         assert!(!LauncherSettings::default().original_bugs, "the launcher's original-behavior checkbox is off by default");
         assert_eq!(LauncherSettings::parse(""), LauncherSettings::default());
         let s = LauncherSettings::parse("close_after_start = maybe\nprofile = ../escape\nprofile = x y\n");

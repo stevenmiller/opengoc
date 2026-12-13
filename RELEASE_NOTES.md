@@ -1,6 +1,12 @@
-# OpenGOC 0.2.9
+# OpenGOC 0.2.10
 
-## What's new in 0.2.9
+## What's new in 0.2.10
+
+- **Update notice (Windows launcher):** the launcher now checks once when it starts and tells you if a newer release exists, with a button to open the download page. It never downloads or installs anything. You can turn the check off with the new "Check for updates at start" box.
+- **Closer to the original:** after more comparison with the original, the multiplayer starts now match it for as many weeks as the original itself survives, and several rare differences in generated cities, trials, investigations, bribes, rival-gang goals and street timing are fixed. Thanks to a contributor for several of these.
+- **Honest limit:** the original crashes or hangs in some very long games, and a few runs differ from run to run even in the original, so those cannot be compared further. Some random cities may still drift in later weeks.
+
+## Also in 0.2.9
 
 - Fixed: the map editor could write files into the game's install folder through a folder link. It now refuses.
 - Fixed: a sound that repeated very quickly could crash the game.

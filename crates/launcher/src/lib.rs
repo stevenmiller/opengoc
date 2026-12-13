@@ -20,6 +20,7 @@ pub mod layout;
 pub mod launch;
 pub mod safe_mode;
 pub mod settings;
+pub mod update;
 pub mod state;
 #[cfg(windows)]
 pub mod win32;

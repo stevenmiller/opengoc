@@ -14,6 +14,8 @@ This guide explains the display controls, resolution choices, optional view-chan
 
 ## View size and UI scale
 
+On Windows, **Check for updates at start** is on by default. The launcher makes one background request to the public GitHub releases API, using only the launcher version as its User-Agent; it quietly ignores failures. If a newer release is available, a line and button offer to open its release page in your browser. Nothing is downloaded or installed, and turning the checkbox off prevents the request at the next start.
+
 The launcher offers **View size** and **UI scale** for a wide-view layout. Its view-size choices are **Native**, 1280×720, 1280×800, 1366×768, 1440×900, 1600×900, 1680×1050, 1920×1080, 1920×1200, 2560×1080, 2560×1440, 3440×1440, and 3840×2160. You can also enter a custom **WxH** value. The 800×600 and 1024×768 frames are native modes, not `--view-size` values.
 
 - **Native** uses the normal frame. Larger choices show more of the street at its normal zoom.

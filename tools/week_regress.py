@@ -9,7 +9,8 @@ harness on each row, prints a table of `differences / fields` per row, compares 
 and exits non-zero on any increase. Rows may go down (an improvement) but not up.
 
     python -I tools/week_regress.py --manifest <private manifest.tsv> --exe <frozen compare executable> \
-        --tick-exe <frozen tick-compare executable> [--baseline tools/week_regress_baseline.tsv] \
+        --tick-exe <frozen tick-compare executable> [--unit-exe <sim-lib-test executable>] \
+        [--baseline tools/week_regress_baseline.tsv] \
         [--rows id[,id]] [--update-baseline] [--jobs 2]
 
 The manifest is a private TSV (test data paths are game-derived, so they stay outside the repository):
@@ -23,6 +24,7 @@ The manifest is a private TSV (test data paths are game-derived, so they stay ou
                                         turn, the save and the week-end box's re-arm per week (the emulator's
                                         `EmuWeekSaveLoop` session; `WEEK_REGRESS_TICKS` overrides the tick count)
                `tick:<n>`               n game ticks from the save, then the original's save
+               `unit:<test>`            one exact, non-ignored sim library regression (`--unit-exe`)
     dir        the folder holding the *copied* save (never the install's own "Saved Games")
     save       the save's file name in that folder
     seed       the loader seed the original's loader ended with (hex, optionally 0x-prefixed)
@@ -33,7 +35,8 @@ The manifest is a private TSV (test data paths are game-derived, so they stay ou
 `chain:<n>` rows are compared after one port run of the chain: rows of the same save are grouped, the port plays up
 to the highest n once (`WF_WEEKS`) and each week's save is compared with its recorded original. `tick:<n>` rows need
 a frozen `tick_compare` executable (`--tick-exe`); its checkpoints come from `TC_TICKS`, its originals from the
-manifest. `--update-baseline` rewrites the baseline with the counts measured now: only do that for an accepted state
+manifest. `unit:<test>` rows run one exact sim library regression via `--unit-exe` and record 0 / 0 on success;
+a failing or missing test is an error, not a comparison with the native save. `--update-baseline` rewrites the baseline with the counts measured now: only do that for an accepted state
 (a new fix lowering a row, or a deliberate new row).
 
 The compare executable is the private harness built from `crates/sim/tests/wf_install.rs`
@@ -67,6 +70,17 @@ def run(exe, test, env, quiet=True):
     if not quiet and r.returncode:
         sys.stderr.write(out[-2000:])
     return out, r.returncode
+
+
+def measure_unit(exe, row):
+    """Run one exact library regression; never treat an unmatched test filter as a pass."""
+    test = row["kind"].split(":", 1)[1]
+    r = subprocess.run([exe, "--exact", test, "--nocapture"], capture_output=True, text=True,
+                       errors="replace", creationflags=NO_WINDOW)
+    out = (r.stdout or "") + (r.stderr or "")
+    if r.returncode != 0 or not re.search(r"test result: ok\. 1 passed;", out):
+        return None, out
+    return (0, 0), out
 
 
 def measure_end(exe, row, work):
@@ -178,6 +192,7 @@ def main(argv=None):
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--exe", required=True, help="the frozen wf_install harness")
     ap.add_argument("--tick-exe", default="", help="the frozen tick_compare harness (needed for tick:<n> rows)")
+    ap.add_argument("--unit-exe", default="", help="the sim library test executable (needed for unit:<test> rows)")
     ap.add_argument("--baseline", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                                        "tools", "week_regress_baseline.tsv"))
     ap.add_argument("--rows", default="", help="only these row labels (comma list)")
@@ -197,6 +212,9 @@ def main(argv=None):
     chain = [r for r in rows if r["kind"].startswith("chain:")]
     ticked = [r for r in rows if r["kind"].startswith("ticked:")]
     ticks = [r for r in rows if r["kind"].startswith("tick:")]
+    units = [r for r in rows if r["kind"].startswith("unit:")]
+    for r in units:
+        got[r["row"]] = measure_unit(a.unit_exe, r) if a.unit_exe else (None, "no --unit-exe")
     for r in plain:
         got[r["row"]] = measure_end(a.exe, r, work)
     for r in ticks:

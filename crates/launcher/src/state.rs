@@ -94,6 +94,7 @@ pub struct LauncherState {
     pub game_exe: String,
     pub game_program: String,
     pub close_after_start: bool,
+    pub check_updates: bool,
     /// Whether to pass `--original-bugs` instead of using the game's corrected default behavior.
     pub original_bugs: bool,
     /// The launcher's view-size choice (`""` = the game's own frame; else passed as `--view-size`).
@@ -142,6 +143,7 @@ impl LauncherState {
             game_exe: settings.game_exe.clone(),
             game_program: settings.game_program.clone(),
             close_after_start: settings.close_after_start,
+            check_updates: settings.check_updates,
             original_bugs: settings.original_bugs,
             view_size: settings.view_size.clone(),
             ui_scale: settings.ui_scale.clone(),
@@ -271,6 +273,7 @@ impl LauncherState {
             game_program: self.game_program.clone(),
             profile: self.profile.name.clone(),
             close_after_start: self.close_after_start,
+            check_updates: self.check_updates,
             original_bugs: self.original_bugs,
             view_size: self.view_size.clone(),
             ui_scale: self.ui_scale.clone(),

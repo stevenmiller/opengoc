@@ -2013,8 +2013,12 @@ fn tail_tell_leader(p: &Person, w: &mut World, r: &mut PeopleRun, t: Option<ObjI
 /// still on the list — goes back to the front of the tail's list. An empty tail list gets a stop goal (mode 1)
 /// and the counter + 1.
 pub fn tail_follow(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
-    let Some(sg) = p.goals.front_mut().and_then(|g| g.sub.pop_front()) else {
-        if let Some(g) = p.goals.front_mut() {
+    tail_follow_at(p, w, r, 0);
+}
+
+pub(crate) fn tail_follow_at(p: &mut Person, w: &mut World, r: &mut PeopleRun, tail_index: usize) {
+    let Some(sg) = p.goals.get_mut(tail_index).and_then(|g| g.sub.pop_front()) else {
+        if let Some(g) = p.goals.get_mut(tail_index) {
             let mut st = Goal::new(1);
             st.b[0xA] = 1;
             g.sub.push_front(st);
@@ -2042,8 +2046,8 @@ pub fn tail_follow(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     // to the front of the tail goal's list. Here: among the goals in front of the ones that were there before.
     if had_order && p.order.is_some() && p.goals.len() > behind {
         let front = p.goals.len() - behind;
-        let tail_at = front; // the tail goal (kind 6) is the first of the goals behind
-        if p.goals[tail_at].kind() == 6 {
+        let tail_at = front + tail_index;
+        if tail_at < p.goals.len() && p.goals[tail_at].kind() == 6 {
             if let Some(i) = (0..front).find(|&i| key(&p.goals[i]) == mine) {
                 let back = p.goals.remove(i).unwrap();
                 p.goals[tail_at - 1].sub.push_front(back);

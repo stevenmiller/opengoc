@@ -202,7 +202,12 @@ fn set_phase(p: &mut Person, ph: u8) {
 
 /// The tail goal's `+0x10` place set to `t`.
 fn set_place(p: &mut Person, t: Pos) {
-    if let Some(g) = p.goals.front_mut() {
+    set_tail_place(&mut p.goals, t);
+}
+
+fn set_tail_place(goals: &mut super::goals::GoalQueue, t: Pos) {
+    // Tail_walk_to can move a vehicle goal in front of the captured tail goal.
+    if let Some(g) = goals.iter_mut().find(|g| g.kind() == 6) {
         g.set_pos(0x10, t);
     }
 }
@@ -335,7 +340,7 @@ pub fn tail_car(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             set_phase(p, 2);
             set_place(p, tp);
             walk_to(p, w, r, tp, car);
-            super::hood_goals::tail_follow(p, w, r);
+            follow_captured_tail(p, w, r);
             return;
         }
     } else {
@@ -472,8 +477,13 @@ pub fn tail_car(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             return;
         }
     }
-    if p.goals.front().is_some_and(|h| h.kind() == 6) {
-        super::hood_goals::tail_follow(p, w, r);
+    follow_captured_tail(p, w, r);
+}
+
+fn follow_captured_tail(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
+    // 0x5DF45A passes the captured tail goal even if walk_to put a car goal ahead of it.
+    if let Some(i) = p.goals.iter().position(|h| h.kind() == 6) {
+        super::hood_goals::tail_follow_at(p, w, r, i);
     }
 }
 
@@ -967,6 +977,18 @@ fn flags_150(w: &World, id: ObjId) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tail_place_does_not_overwrite_a_vehicle_goal_inserted_ahead() {
+        let old = Pos { x: 20, y: 30, sx: 10, sy: 11 };
+        let to = Pos { x: 40, y: 50, sx: 12, sy: 13 };
+        let mut car = Goal::new(10);
+        car.set_pos(0x10, old);
+        let mut goals = [car, Goal::new(6)].into_iter().collect();
+        set_tail_place(&mut goals, to);
+        assert_eq!(goals[0].pos(0x10), old);
+        assert_eq!(goals[1].pos(0x10), to);
+    }
 
     #[test]
     fn step_flags() {

@@ -947,14 +947,17 @@ pub fn controller_move(w: &mut World, o: crate::world::ObjId, x: i16, y: i16) {
     let street = crate::gang_ai_recruit::saved_tile(w, x.into(), y.into())
         .map(|t| if t.kind == 0 { crate::map::Tile::from_saved(t).street_kind } else { 0x29 });
     let d = &mut w.obj_mut(o).data;
+    let mut moved = false;
     if let ObjData::Actor(a) = d {
         a.base.pos = pos;
+        moved = true;
     } else if let Some(c) = d.civilian_mut() {
         if c.base.base.bits_24b != 3 {
             match street {
                 Some(k) => {
                     c.street_kind = k;
                     c.base.base.base.pos = pos;
+                    moved = true;
                 }
                 None => c.street_kind = 0x36,
             }
@@ -963,6 +966,9 @@ pub fn controller_move(w: &mut World, o: crate::world::ObjId, x: i16, y: i16) {
     if let Some(a) = d.actor_mut() {
         a.f_3e = crate::map_size::coord_of(x);
         a.f_3f = crate::map_size::coord_of(y);
+    }
+    if moved {
+        w.place_on_map(o);
     }
 }
 
@@ -1411,6 +1417,22 @@ pub fn lot_charity(w: &mut World, bi: usize, k: usize) -> Option<Option<crate::w
 #[cfg(test)]
 mod owner_message_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn controller_move_relinks_an_off_map_civilian() {
+        let game = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&game).unwrap();
+        let save = formats::save::parse(&std::fs::read(game.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
+        let mut w = World::from_save(save, tables).after_game_load();
+        let id = w.objects.iter().enumerate().find(|(_, o)| o.data.civilian().is_some() && o.data.life_state() == Some(0))
+            .map(|(i, _)| crate::world::ObjId(i as u32)).unwrap();
+        w.unlink_from_map(id);
+        assert!(w.tile_people.is_off_map(id));
+        controller_move(&mut w, id, 2, 2);
+        assert!(!w.tile_people.is_off_map(id));
+        assert_eq!(w.tile_people.tile_of(id), Some((2, 2)));
+    }
 
     #[test]
     #[ignore = "requires the game install and city1.01 save"]

@@ -18,3 +18,4 @@ path = "src/main_mods.rs"
 mods = { path = "../mods" }
 # The PNG writer for the headless self-test frame only (no window, no game).
 platform = { path = "../platform" }
+serde_json = "1"

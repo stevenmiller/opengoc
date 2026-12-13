@@ -238,6 +238,14 @@ extern "system" {
     fn GetDC(hwnd: HWND) -> HDC;
     fn ReleaseDC(hwnd: HWND, hdc: HDC) -> i32;
     fn SetForegroundWindow(hwnd: HWND) -> i32;
+    fn SetTimer(hwnd: HWND, id: usize, interval: u32, callback: *const c_void) -> usize;
+    fn KillTimer(hwnd: HWND, id: usize) -> i32;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn ShellExecuteW(hwnd: HWND, operation: *const u16, file: *const u16, parameters: *const u16,
+        directory: *const u16, show: i32) -> HANDLE;
 }
 
 #[link(name = "gdi32")]
@@ -308,6 +316,7 @@ const LVS_SINGLESEL: u32 = 0x0004;
 const LVS_SHOWSELALWAYS: u32 = 0x0008;
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
+const WM_TIMER: u32 = 0x0113;
 const WM_CLOSE: u32 = 0x0010;
 const WM_SETFONT: u32 = 0x0030;
 const WM_COMMAND: u32 = 0x0111;
@@ -409,6 +418,10 @@ const ID_PLAY: i32 = 130;
 const ID_PLAY_VANILLA: i32 = 131;
 const ID_CLOSE_AFTER: i32 = 132;
 const ID_ORIGINAL_BUGS: i32 = 133;
+const ID_CHECK_UPDATES: i32 = 134;
+const ID_UPDATE_BUTTON: i32 = 135;
+const ID_UPDATE_LINE: i32 = 136;
+const UPDATE_TIMER: usize = 1;
 const ID_STATUS: i32 = 140;
 const ID_HINT: i32 = 141;
 const ID_SETTINGS_LABEL: i32 = 142;
@@ -678,6 +691,9 @@ struct Controls {
     status: HWND,
     close_after: HWND,
     original_bugs: HWND,
+    check_updates: HWND,
+    update_line: HWND,
+    update_button: HWND,
     play_vanilla: HWND,
     play: HWND,
 }
@@ -692,6 +708,7 @@ struct App {
     mods_mode: bool,
     /// The profile the Delete button would remove on its second press.
     pending_delete: Option<String>,
+    update_receiver: Option<std::sync::mpsc::Receiver<Option<String>>>,
 }
 
 impl App {
@@ -729,12 +746,50 @@ impl App {
                 status: null_mut(),
                 close_after: null_mut(),
                 original_bugs: null_mut(),
+                check_updates: null_mut(),
+                update_line: null_mut(),
+                update_button: null_mut(),
                 play_vanilla: null_mut(),
                 play: null_mut(),
             },
             dpi: 96,
             mods_mode,
             pending_delete: None,
+            update_receiver: None,
+        }
+    }
+
+    fn start_update_check(&mut self, fake: Option<String>) {
+        if !self.state.check_updates { return; }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_receiver = Some(rx);
+        std::thread::spawn(move || { let _ = tx.send(crate::update::check(true, fake.as_deref())); });
+        unsafe { SetTimer(self.hwnd, UPDATE_TIMER, 200, null()); }
+    }
+
+    fn show_update(&self, version: &str) {
+        unsafe {
+            set_text(self.c.update_line, &format!("OpenGOC {version} is available"));
+            ShowWindow(self.c.update_line, SW_SHOW);
+            ShowWindow(self.c.update_button, SW_SHOW);
+        }
+    }
+
+    fn poll_update(&mut self) {
+        let result = self.update_receiver.as_ref().map(|rx| rx.try_recv());
+        match result {
+            Some(Ok(version)) => {
+                unsafe { KillTimer(self.hwnd, UPDATE_TIMER); }
+                self.update_receiver = None;
+                if self.state.check_updates {
+                    if let Some(version) = version { self.show_update(&version); }
+                }
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                unsafe { KillTimer(self.hwnd, UPDATE_TIMER); }
+                self.update_receiver = None;
+            }
+            _ => {}
         }
     }
 
@@ -794,6 +849,11 @@ impl App {
             c.status = control(hwnd, "STATIC", "", SS_LEFT, 0, ID_STATUS);
             c.close_after = control(hwnd, "BUTTON", "Close launcher after starting", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_CLOSE_AFTER);
             c.original_bugs = control(hwnd, "BUTTON", "Use original behavior", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_ORIGINAL_BUGS);
+            c.check_updates = control(hwnd, "BUTTON", "Check for updates at start", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_CHECK_UPDATES);
+            c.update_line = control(hwnd, "STATIC", "", SS_LEFT, 0, ID_UPDATE_LINE);
+            c.update_button = control(hwnd, "BUTTON", "Release page", WS_TABSTOP, 0, ID_UPDATE_BUTTON);
+            ShowWindow(c.update_line, SW_HIDE);
+            ShowWindow(c.update_button, SW_HIDE);
             c.play_vanilla = control(hwnd, "BUTTON", "Play vanilla (no mods)", WS_TABSTOP, 0, ID_PLAY_VANILLA);
             c.play = control(hwnd, "BUTTON", if self.mods_mode { "Play (with these mods)" } else { "Play" }, WS_TABSTOP, 0, ID_PLAY);
             if !self.mods_mode {
@@ -821,7 +881,7 @@ impl App {
         // SAFETY: live window handle, writable RECTs.
         unsafe {
             GetClientRect(self.hwnd, &mut rc);
-            let (min_w, min_h) = if self.mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 220) };
+            let (min_w, min_h) = if self.mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 280) };
             let (mw, mh) = (scaled(min_w, self.dpi), scaled(min_h, self.dpi));
             if rc.right >= mw && rc.bottom >= mh {
                 return;
@@ -858,7 +918,10 @@ impl App {
                 MoveWindow(self.c.ui_scale_combo, s(356), s(52), s(70), s(104), 1);
                 MoveWindow(self.c.original_bugs, s(10), s(90), s(220), s(24), 1);
                 MoveWindow(self.c.close_after, s(240), s(90), s(260), s(24), 1);
-                MoveWindow(self.c.status, s(10), s(130), w - s(20), s(36), 1);
+                MoveWindow(self.c.check_updates, s(10), s(120), s(230), s(24), 1);
+                MoveWindow(self.c.update_line, s(10), s(150), s(270), s(24), 1);
+                MoveWindow(self.c.update_button, s(285), s(150), s(120), s(24), 1);
+                MoveWindow(self.c.status, s(10), s(185), w - s(20), s(36), 1);
                 MoveWindow(self.c.play, w - s(130), h - s(42), s(120), s(30), 1);
             }
             return;
@@ -910,6 +973,9 @@ impl App {
             place(c.prog_edit, l.prog_edit);
             place(c.prog_browse, l.prog_browse);
             place(c.status, l.status);
+            place(c.check_updates, l.check_updates);
+            place(c.update_line, l.update_line);
+            place(c.update_button, l.update_button);
             place(c.close_after, l.close_after);
             if self.mods_mode { place(c.original_bugs, l.original_bugs); }
             place(c.play_vanilla, l.play_vanilla);
@@ -1004,6 +1070,7 @@ impl App {
             if get_text(c.prog_edit) != self.state.game_program {
                 set_text(c.prog_edit, &self.state.game_program);
             }
+            SendMessageW(c.check_updates, BM_SETCHECK, if self.state.check_updates { 1 } else { 0 }, 0);
             SendMessageW(c.close_after, BM_SETCHECK, if self.state.close_after_start { 1 } else { 0 }, 0);
             SendMessageW(c.original_bugs, BM_SETCHECK, if self.state.original_bugs { 1 } else { 0 }, 0);
 
@@ -1329,6 +1396,13 @@ impl App {
                     self.sync();
                 }
             }
+            ID_CHECK_UPDATES => {
+                self.state.check_updates = unsafe { SendMessageW(self.c.check_updates, BM_GETCHECK, 0, 0) } as usize == BST_CHECKED;
+                self.state.save_settings();
+            }
+            ID_UPDATE_BUTTON => unsafe {
+                ShellExecuteW(self.hwnd, wide("open").as_ptr(), wide(crate::update::release_page()).as_ptr(), null(), null(), SW_SHOW);
+            },
             ID_CLOSE_AFTER => {
                 // SAFETY: live check box.
                 let checked = unsafe { SendMessageW(self.c.close_after, BM_GETCHECK, 0, 0) } as usize == BST_CHECKED;
@@ -1435,7 +1509,7 @@ fn set_min_track(lp: LPARAM, dpi: u32, mods_mode: bool) {
     // SAFETY: for WM_GETMINMAXINFO, lpParam points to a writable MINMAXINFO.
     unsafe {
         if let Some(mm) = (lp as *mut MINMAXINFO).as_mut() {
-            let (min_w, min_h) = if mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (380, 220) };
+            let (min_w, min_h) = if mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 280) };
             let (w, h) = (scaled(min_w, dpi), scaled(min_h, dpi));
             // Leave room for the window frame and the title bar.
             mm.min_track = POINT { x: w + scaled(16, dpi), y: h + scaled(40, dpi) };
@@ -1445,6 +1519,10 @@ fn set_min_track(lp: LPARAM, dpi: u32, mods_mode: bool) {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_TIMER if wp == UPDATE_TIMER => {
+            with_app(|a| a.poll_update());
+            0
+        }
         WM_SIZE => {
             with_app(|a| a.relayout());
             0
@@ -1564,7 +1642,7 @@ fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32, mods_mode:
         if FONT.with(|f| f.get()).is_null() {
             FONT.with(|f| f.set(font));
         }
-        let (min_w, min_h) = if mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 220) };
+        let (min_w, min_h) = if mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 280) };
         let mut rc = RECT { left: 0, top: 0, right: scaled(min_w, dpi), bottom: scaled(min_h, dpi) };
         AdjustWindowRectEx(&mut rc, WS_OVERLAPPEDWINDOW, 0, 0);
         let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
@@ -1642,6 +1720,7 @@ pub fn run(mods_mode: bool) -> Result<(), String> {
             a.create_controls();
             a.sync();
         });
+        with_app(|a| a.start_update_check(None));
         // The probe runs after the window is up, so the first frame is immediate.
         if mods_mode { with_app(|a| { a.state.detect_support(false); a.sync(); }); }
         // SAFETY: a standard message loop on this thread; `msg` is plain data.
@@ -1781,7 +1860,19 @@ fn vanilla_self_test() -> Result<Vec<String>, String> {
 /// the real window built off-screen, one frame captured into `png` (when given) and a few checks. The
 /// user's real configuration is never read or written (the temp folder stands in for it).
 pub fn self_test(mods_mode: bool, png: Option<&Path>) -> Result<Vec<String>, String> {
-    if !mods_mode { return vanilla_self_test(); }
+    let response = std::env::var("OPENGOC_UPDATE_TEST_RESPONSE")
+        .unwrap_or_else(|_| r#"{"tag_name":"999.0.0"}"#.to_string());
+    if crate::update::check(false, Some(&response)).is_some() {
+        return Err("self-test: FAILED disabled update check".into());
+    }
+    let update = crate::update::check(true, Some(&response));
+    let mut lines = if mods_mode { mods_self_test(png, &response, update.as_deref())? } else { vanilla_self_test()? };
+    lines.push(format!("self-test: fake update response: {}", update.as_deref().unwrap_or("no newer release")));
+    lines.push("self-test: disabled update check and fake response use no network".into());
+    Ok(lines)
+}
+
+fn mods_self_test(png: Option<&Path>, response: &str, update: Option<&str>) -> Result<Vec<String>, String> {
     use mods::profile::{self, ModEntry, Profile};
 
     let mut lines = Vec::new();
@@ -1805,6 +1896,7 @@ pub fn self_test(mods_mode: bool, png: Option<&Path>) -> Result<Vec<String>, Str
         game_program: String::new(),
         profile: mods::CUSTOM.to_string(),
         close_after_start: false,
+        check_updates: false,
         original_bugs: false,
         view_size: String::new(),
         ui_scale: String::new(),
@@ -1930,6 +2022,28 @@ pub fn self_test(mods_mode: bool, png: Option<&Path>) -> Result<Vec<String>, Str
         a.create_controls();
         a.sync();
     });
+    let disabled_started = with_app(|a| {
+        a.start_update_check(Some(response.to_string()));
+        a.update_receiver.is_some()
+    }).unwrap_or(true);
+    if disabled_started { lines.push("self-test: FAILED disabled update spawned a check".into()); }
+    with_app(|a| {
+        a.state.check_updates = true;
+        a.start_update_check(Some(response.to_string()));
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while with_app(|a| { a.poll_update(); a.update_receiver.is_some() }).unwrap_or(false)
+        && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (pending, shown) = with_app(|a| (a.update_receiver.is_some(), unsafe { get_text(a.c.update_line) }))
+        .unwrap_or((true, String::new()));
+    let expected = update.map(|v| format!("OpenGOC {v} is available")).unwrap_or_default();
+    if pending || shown != expected {
+        lines.push("self-test: FAILED background fake update notification".into());
+    } else {
+        lines.push("self-test: background fake update notification verified".into());
+    }
     let default_style = with_app(|a| unsafe { GetWindowLongW(a.c.play_vanilla, GWL_STYLE) as u32 & BS_TYPEMASK })
         .unwrap_or_default();
     if default_style == BS_DEFPUSHBUTTON as u32 {

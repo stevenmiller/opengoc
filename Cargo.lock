@@ -79,7 +79,7 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 
 [[package]]
 name = "asset-viewer"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "formats",
  "platform",
@@ -369,7 +369,7 @@ checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 
 [[package]]
 name = "editor"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "editor_core",
  "formats",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "editor_core"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "formats",
 ]
@@ -450,7 +450,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "formats"
-version = "0.2.9"
+version = "0.2.10"
 
 [[package]]
 name = "futures-core"
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "game"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "formats",
  "mods",
@@ -517,7 +517,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hello-mod-template"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "mods",
 ]
@@ -548,6 +548,12 @@ dependencies = [
  "equivalent",
  "hashbrown",
 ]
+
+[[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jni"
@@ -616,10 +622,11 @@ dependencies = [
 
 [[package]]
 name = "launcher"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "mods",
  "platform",
+ "serde_json",
 ]
 
 [[package]]
@@ -720,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "mods"
-version = "0.2.9"
+version = "0.2.10"
 
 [[package]]
 name = "ndk"
@@ -944,7 +951,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "ab_glyph_rasterizer",
  "minimp3",
@@ -1142,6 +1149,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_json"
+version = "1.0.157"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1149,7 +1169,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sim"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "formats",
 ]
@@ -2011,3 +2031,9 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
