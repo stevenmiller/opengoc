@@ -52,11 +52,30 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Classification used to keep simulation data on the install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetCategory {
+    GraphicsSprites, UiArt, MapTiles, ActorSprites, Fonts, Sound, Music, Video, Text, Tables, Scenarios,
+}
+
+impl AssetCategory {
+    pub fn is_presentation(self) -> bool {
+        matches!(self, Self::GraphicsSprites | Self::UiArt | Self::MapTiles | Self::Fonts | Self::Sound | Self::Music | Self::Video)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetPack {
+    root: PathBuf,
+    packonly: bool,
+}
+
 /// The player's selected install folder and the exact executable chosen for its data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameDir {
     pub root: PathBuf,
     executable: Option<PathBuf>,
+    pack: Option<AssetPack>,
 }
 
 
@@ -78,7 +97,7 @@ impl GameDir {
     pub fn from_root(root: PathBuf) -> GameDir {
         let selected = std::env::var_os("OPENGOC_GAME_EXE").map(PathBuf::from).filter(|p| p.parent() == Some(root.as_path()));
         let executable = selected.or_else(|| find_game_executable(&root));
-        GameDir { root, executable }
+        GameDir { root, executable, pack: None }
     }
 
     pub fn from_executable(executable: PathBuf) -> Result<GameDir> {
@@ -89,7 +108,7 @@ impl GameDir {
             )));
         }
         let root = executable.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
-        Ok(GameDir { root, executable: Some(executable) })
+        Ok(GameDir { root, executable: Some(executable), pack: None })
     }
 
     /// Finds an explicitly selected executable, then a selected folder. No default install location is searched.
@@ -132,11 +151,11 @@ impl GameDir {
             .map(PathBuf::from)
             .filter(|path| path.parent() == Some(root.as_path()) && is_game_executable(path));
         if let Some(executable) = selected {
-            return Ok(GameDir { root, executable: Some(executable) });
+            return Ok(GameDir { root, executable: Some(executable), pack: None });
         }
         let matches = find_game_executables(&root);
         match matches.len() {
-            1 => Ok(GameDir { root, executable: matches.into_iter().next() }),
+            1 => Ok(GameDir { root, executable: matches.into_iter().next(), pack: None }),
             0 => Err(Error::Io(missing_game_exe_message(Some(&root)))),
             _ => Err(Error::Io(format!(
                 "OpenGOC found multiple possible 32-bit game executables in \"{}\". In the launcher, use Browse... to select the original game's executable itself, or pass --game-exe <path-to-executable>.",
@@ -145,9 +164,64 @@ impl GameDir {
         }
     }
 
-    /// `rel` uses `/` or `\\`; matching is exact on case-sensitive file systems.
+    /// `rel` uses `/` or `\\`; missing components are matched without ASCII case on case-sensitive filesystems.
     pub fn path(&self, rel: &str) -> PathBuf {
-        rel.split(['/', '\\']).fold(self.root.clone(), |p, part| p.join(part))
+        let mut path = self.root.clone();
+        for part in rel.split(['/', '\\']).filter(|part| !part.is_empty()) {
+            let exact = path.join(part);
+            if exact.exists() {
+                path = exact;
+                continue;
+            }
+            let mut matches: Vec<_> = std::fs::read_dir(&path)
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
+                .filter(|name| name.to_str().is_some_and(|name| name.eq_ignore_ascii_case(part)))
+                .collect();
+            matches.sort();
+            path = matches.first().map_or(exact, |name| path.join(name));
+        }
+        path
+    }
+
+    pub fn with_pack(mut self, root: impl Into<PathBuf>, packonly: bool) -> Self {
+        self.pack = Some(AssetPack { root: root.into(), packonly });
+        self
+    }
+
+    pub fn has_pack(&self) -> bool {
+        self.pack.is_some()
+    }
+
+    pub fn path_cat(&self, cat: AssetCategory, rel: &str) -> Result<PathBuf> {
+        if rel.starts_with(['/', '\\']) || rel.contains(':') || rel.split(['/', '\\']).any(|part| part == "..") {
+            return Err(Error::Invalid("asset name must be a relative path without parent components".into()));
+        }
+        if cat.is_presentation() {
+            if let Some(pack) = &self.pack {
+                let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
+                let path = source.path(rel);
+                if pack.packonly || path.exists() { return Ok(path); }
+            }
+        }
+        Ok(self.path(rel))
+    }
+
+    pub fn read_cat(&self, cat: AssetCategory, rel: &str) -> Result<Vec<u8>> {
+        self.path_cat(cat, rel)?;
+        if cat.is_presentation() {
+            if let Some(pack) = &self.pack {
+                let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
+                let path = source.path(rel);
+                match std::fs::read(&path) {
+                    Ok(bytes) => return Ok(bytes),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && !pack.packonly => {},
+                    Err(e) => return Err(Error::Io(format!("{}: {e}", path.display()))),
+                }
+            }
+        }
+        self.read(rel)
     }
 
     pub fn read(&self, rel: &str) -> Result<Vec<u8>> {
@@ -251,6 +325,60 @@ pub fn test_game_dir() -> Option<GameDir> {
 #[cfg(test)]
 mod game_dir_tests {
     use super::*;
+
+    fn temp_game_dir(label: &str) -> (PathBuf, GameDir) {
+        let root = std::env::temp_dir().join(format!("opengoc-case-path-{}-{label}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let game = GameDir::new(&root);
+        (root, game)
+    }
+
+    #[test]
+    fn category_reads_pack_before_install_and_respects_boundaries() {
+        let (root, game) = temp_game_dir("asset-pack");
+        let pack = root.join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(root.join("art.dat"), b"install").unwrap();
+        std::fs::write(pack.join("ART.DAT"), b"pack").unwrap();
+        std::fs::write(root.join("fallback.dat"), b"fallback").unwrap();
+        assert_eq!(game.read_cat(AssetCategory::UiArt, "art.dat").unwrap(), game.read("art.dat").unwrap());
+        let mixed = game.clone().with_pack(&pack, false);
+        assert_eq!(mixed.read_cat(AssetCategory::UiArt, "art.dat").unwrap(), b"pack");
+        assert_eq!(mixed.read_cat(AssetCategory::UiArt, "fallback.dat").unwrap(), b"fallback");
+        assert_eq!(mixed.read_cat(AssetCategory::Tables, "art.dat").unwrap(), b"install");
+        let strict = game.with_pack(&pack, true);
+        assert!(strict.read_cat(AssetCategory::UiArt, "fallback.dat").is_err());
+        assert_eq!(strict.read_cat(AssetCategory::Text, "fallback.dat").unwrap(), b"fallback");
+        for rel in ["../art.dat", "a/../art.dat", "a\\..\\art.dat", "/art.dat", "\\art.dat", "C:art.dat"] {
+            assert!(strict.read_cat(AssetCategory::UiArt, rel).is_err(), "{rel}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn game_dir_resolves_case_insensitively_and_deterministically() {
+        let (root, game) = temp_game_dir("resolve");
+        std::fs::write(root.join("UPPER.BMP"), b"bitmap").unwrap();
+        std::fs::create_dir_all(root.join("Graphics/Interface")).unwrap();
+        std::fs::write(root.join("Graphics/Interface/Menu.dat"), b"nested").unwrap();
+        std::fs::write(root.join("same.txt"), b"exact").unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::write(root.join("Alpha.TXT"), b"alpha").unwrap();
+            std::fs::write(root.join("alpha.txt"), b"lower").unwrap();
+        }
+
+        assert_eq!(game.read("Upper.bmp").unwrap(), b"bitmap");
+        assert_eq!(game.read("graphics/interface/menu.dat").unwrap(), b"nested");
+        assert!(game.exists("gRaPhIcS/INTERFACE"));
+        assert_eq!(game.path("same.txt"), root.join("same.txt"), "exact spelling wins");
+        #[cfg(unix)]
+        assert_eq!(game.read("ALPHA.txt").unwrap(), b"alpha", "sorted tie-break is stable");
+        let err = game.read("Missing.dat").unwrap_err().to_string();
+        assert!(err.contains("Missing.dat"), "{err}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn folder_without_matching_executable_is_rejected_with_next_steps() {

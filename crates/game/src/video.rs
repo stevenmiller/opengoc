@@ -50,13 +50,13 @@ impl Video {
     /// Discover the intro clip as the longest SMK in the installed cut-scene directory, without baking its
     /// installed filename into the program.
     pub fn opening_paths(g: &formats::GameDir) -> Vec<String> {
-        opening_paths_in(&g.root.join("Video/Cut"))
+        g.path_cat(formats::AssetCategory::Video, "Video/Cut").map_or_else(|_| Vec::new(), |path| opening_paths_in(&path))
     }
 
     /// Opens `path` (game-relative, `\` or `/`); `None` without the file, for a bad one or one larger than
     /// 1024×768 (0x6B81A0).
     pub fn open(g: &formats::GameDir, path: &str) -> Option<Video> {
-        let data = g.read(&path.replace('\\', "/")).ok()?;
+        let data = g.read_cat(formats::AssetCategory::Video, &path.replace('\\', "/")).ok()?;
         let smk = Smk::parse(data).map_err(|e| eprintln!("{path}: {e}")).ok()?;
         if smk.width > 1024 || smk.height > 768 {
             return None;
@@ -330,7 +330,7 @@ pub fn draw_loading_bitmap(g: &formats::GameDir, f: &mut Frame, w: &sim::world::
 
 /// [`draw_loading_bitmap`] with the prison choice made.
 fn draw_loading(g: &formats::GameDir, f: &mut Frame, prison: bool) -> bool {
-    let Some(b) = g.read(&loading_bitmap(f.w, prison)).ok().and_then(|d| formats::bmp::parse(&d).ok()) else { return false };
+    let Some(b) = g.read_cat(formats::AssetCategory::UiArt, &loading_bitmap(f.w, prison)).ok().and_then(|d| formats::bmp::parse(&d).ok()) else { return false };
     let pal: Vec<u32> = b.palette.0.iter().map(|c| u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)).collect();
     // centred on a screen bigger than the picture (Fan edition; 0 at the original's sizes, where they match)
     let (ox, oy) = (((f.w - b.w as i32) / 2).max(0), ((f.h - b.h as i32) / 2).max(0));
@@ -352,6 +352,16 @@ mod tests {
     fn game() -> Option<formats::GameDir> {
         let g = formats::GameDir::locate(&[]).ok()?;
         g.path("Video").exists().then_some(g)
+    }
+
+    #[test]
+    fn missing_pack_video_is_skipped() {
+        let root = std::env::temp_dir().join(format!("opengoc-no-video-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let game = formats::GameDir::new(&root).with_pack(root.join("pack"), true);
+        assert!(Video::open(&game, "Video/missing.smk").is_none());
+        assert!(Video::opening_paths(&game).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

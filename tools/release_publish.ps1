@@ -16,6 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'check_exe_icon.ps1')
 $git = Get-Command git -ErrorAction SilentlyContinue
 if (-not $git) { throw 'Git was not found on PATH.' }
 $python = Get-Command python -ErrorAction SilentlyContinue
@@ -216,6 +217,7 @@ try {
     if (($expectedFiles | Sort-Object) -join "`n" -ne ($actualFiles -join "`n")) {
         throw 'The extracted player ZIP does not match the expected allowlisted layout.'
     }
+    foreach ($name in @('game.exe', 'OpenGOC.exe', 'OpenGOC Mods.exe', 'mods/game.exe')) { Assert-ExeIcon (Join-Path $packageExtract $name) }
     $archiveNotice = [System.IO.File]::ReadAllText((Join-Path $packageExtract 'NOTICE'))
     if ($archiveNotice -match 'TEST ONLY - NOT FOR DISTRIBUTION') { throw 'The player ZIP unexpectedly contains a test-only NOTICE.' }
     foreach ($launcherName in @('OpenGOC.exe', 'OpenGOC Mods.exe')) {
@@ -226,6 +228,12 @@ try {
     if ($plainProbe.ExitCode -ne 0 -or -not ($plainProbe.Output -match 'mods-supported: no')) { throw 'The extracted plain game failed its support probe.' }
     $modsProbe = Invoke-Native (Join-Path $packageExtract 'mods/game.exe') @('--mods-supported') $packageExtract (Join-Path $logs 'archive-mods-support.log')
     if ($modsProbe.ExitCode -ne 0 -or -not ($modsProbe.Output -match 'mods-supported: yes')) { throw 'The extracted mods game failed its support probe.' }
+    foreach ($binary in @('game.exe', 'mods/game.exe')) {
+        $versionProbe = Invoke-Native (Join-Path $packageExtract $binary) @('--version') $packageExtract (Join-Path $logs (($binary -replace '/', '-') + '-version.log'))
+        if ($versionProbe.ExitCode -ne 0 -or -not (($versionProbe.Output -join "`n") -match [regex]::Escape($Version))) {
+            throw "The extracted $binary does not report workspace version $Version."
+        }
+    }
     $emptyInstall = Join-Path $run ('empty-install-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $emptyInstall | Out-Null
     $missingProbe = Invoke-Native (Join-Path $packageExtract 'game.exe') @('--game-dir', $emptyInstall, '--no-message-box') $packageExtract (Join-Path $logs 'archive-missing-install.log')

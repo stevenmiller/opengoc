@@ -79,6 +79,8 @@ The Linux build is early.
 ./opengoc.sh
 ```
 
+The archive also includes `opengoc.desktop` and 256- and 512-pixel icons. To add it to your application menu, place the unpacked folder on your `PATH`, copy the desktop file to `~/.local/share/applications/`, and copy an icon to `~/.local/share/icons/hicolor/256x256/apps/opengoc.png` (or `512x512` for the larger icon). The desktop entry opens a terminal for the first-run question.
+
 It asks for the folder of the Windows game you own, then remembers it after OpenGOC exits successfully. You can also give the folder yourself, with any other options after it. OpenGOC checks for a unique matching 32-bit game executable; if the folder contains multiple matching executables, select the intended file with `--game-exe` instead:
 
 ```sh

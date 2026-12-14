@@ -749,13 +749,12 @@ fn building_of(t: &Tile) -> Option<&Building> {
     }
 }
 
-/// `Tile_controller_gang` of a controller (as `gang_ai_handlers7`): a person of type 0x1C..0x1F gives `+0x84 &
-/// 0x1F`, a gang object its slot, else 0xF.
+/// 0x61FBE0 reads the controller's own gang bits for all four classes. After a split,
+/// a tile can still refer to the previous controller even when its slot has changed hands.
 fn ctrl_gang(w: &World, c: Ref) -> u8 {
     let Some(c) = c.obj() else { return 0xF };
     let o = w.obj(c);
     match o.data.entity().map_or(0, |e| e.kind) {
-        0x1E => w.gangs.iter().position(|g| g.boss == c).map_or(0xF, |i| i as u8),
         0x1C..=0x1F => o.data.hood_base().map_or(0xF, |h| (h.flags & 0x1F) as u8),
         _ => 0xF,
     }
@@ -1416,6 +1415,39 @@ impl crate::gang_ai_turn::WorldHandlers<'_> {
         let fix_ga17 = self.fixes.ga17;
         let mut s = Six { h: self, node: node.id as i32, priority: node.priority, fix_ga17 };
         buy_legal(tree, node, &mut s)
+    }
+}
+
+#[cfg(test)]
+mod controller_tests {
+    use super::*;
+    use crate::gang_intel::{IntelMap, WorldIntel};
+
+    #[test]
+    fn both_scans_recognize_a_displaced_boss_as_the_tile_controller() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else {
+            eprintln!("skipped: the controller check needs a scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let boss = w.gangs[2].boss;
+        let link = w.tile_links.iter().find(|l| {
+            let t = &w.game.city.blocks[l.block as usize].tiles[l.tile as usize];
+            t.kind == 3 && t.a == -1
+        }).expect("unlinked business tile");
+        let (bi, k) = (link.block as usize, link.tile as usize);
+        let width = w.game.city.blocks_w as usize;
+        let (x, y) = ((bi % width * 5 + k % 5) as i32, (bi / width * 5 + k / 5) as i32);
+        w.tile_links.find_mut(bi, k).unwrap().f_2c = Ref::To(boss);
+        assert_eq!(WorldScan::new(&w, 3).ctrl_gang_at(x, y), Some(2));
+        let replacement = w.add_object(crate::world::Class::Gang, w.obj(boss).data.clone(), None);
+        w.gangs[2].boss = replacement;
+        assert!(crate::tile_sale::controlled_by_gang(&w, bi, k, 2));
+        let scan = WorldScan::new(&w, 3);
+        assert_eq!(scan.ctrl_gang_at(x, y), Some(2));
+        assert!(scan.ctrl(x, y, 2));
+        assert!(WorldIntel::new(&w).tile(x, y, 3, 2).controlled);
     }
 }
 

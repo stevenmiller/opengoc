@@ -59,14 +59,34 @@ pub fn street_palette(base: &[u32; 256], wide: bool) -> std::borrow::Cow<'_, [u3
     std::borrow::Cow::Owned(p)
 }
 
+fn replace_actor_pixels(g: &GameDir, rel: &str, sprites: &mut [Sprite]) {
+    if !g.has_pack() { return; }
+    let Ok(bytes) = g.read_cat(formats::AssetCategory::GraphicsSprites, rel) else { return };
+    let Ok(patterns) = formats::spr::parse(&bytes) else { return };
+    if patterns.is_empty() { return; }
+    for (i, sprite) in sprites.iter_mut().enumerate() {
+        let pattern = &patterns[i % patterns.len()];
+        if pattern.w <= 0 || pattern.h <= 0 { continue; }
+        let pw = pattern.w as usize;
+        let ph = pattern.h as usize;
+        let width = sprite.w.max(0) as usize;
+        if width == 0 { continue; }
+        for (pos, pixel) in sprite.pixels.iter_mut().enumerate() {
+            *pixel = pattern.pixels[(pos / width % ph) * pw + pos % width % pw];
+        }
+    }
+}
+
 impl StreetArt {
     pub fn load(g: &GameDir) -> Result<StreetArt, String> {
         let read = |p: &str| g.read(p).map_err(|e| format!("{p}: {e}"));
-        let pieces = formats::tyl::parse_locations(&read("Graphics/Map Graphics/locations.tyl")?).map_err(|e| e.to_string())?;
+        let pieces = formats::tyl::parse_locations(&g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/locations.tyl").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let loc = formats::locations::parse_locations(&read("Graphics/Map Graphics/locations.dat")?).map_err(|e| e.to_string())?;
-        let people = formats::people::parse(&read("Graphics/PeopleSprites.dat")?).map_err(|e| e.to_string())?;
-        let veh = formats::vehicles::parse(&read("Graphics/VehicleAndStreetFurnitureSprites.dat")?).map_err(|e| e.to_string())?;
-        let shadow = formats::spr::parse(&read("Graphics/shadow.spr")?)
+        let mut people = formats::people::parse(&read("Graphics/PeopleSprites.dat")?).map_err(|e| e.to_string())?;
+        let mut veh = formats::vehicles::parse(&read("Graphics/VehicleAndStreetFurnitureSprites.dat")?).map_err(|e| e.to_string())?;
+        replace_actor_pixels(g, "Graphics/PlaceholderPeople.spr", &mut people.sprites);
+        replace_actor_pixels(g, "Graphics/PlaceholderVehicles.spr", &mut veh.sprites);
+        let shadow = formats::spr::parse(&g.read_cat(formats::AssetCategory::GraphicsSprites, "Graphics/shadow.spr").map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?
             .into_iter()
             .next()

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.11
+
+- Contributor exactness fixes from random-game sweeps: shared tile links, starting power shares, west-edge walks, refused civic sites, tile controller after slot replacement, civilian fire flag, elected-official links, linked-building anchor flag, reserve list walk, detective car stops, stale tile objects at weekly clean-up.
+- Linux: case-insensitive game file lookup, settings stored in a file, correct version string, early `--help`, monitor-size fallback.
+- Windows executables carry the application icon.
+- Experimental asset-pack loader (off by default).
+
 ## 0.2.10
 
 - Multiplayer starts match the original through each start's native limits; fixes for building controllers, tail goals, closed-lot door scans.

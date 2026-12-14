@@ -50,6 +50,10 @@ class LinuxScripts(unittest.TestCase):
         (repo / "tools/linux").mkdir(parents=True)
         shutil.copyfile(ROOT / "tools/package_linux.sh", repo / "tools/package_linux.sh")
         shutil.copyfile(ROOT / "tools/linux/opengoc.sh", repo / "tools/linux/opengoc.sh")
+        shutil.copyfile(ROOT / "tools/linux/opengoc.desktop", repo / "tools/linux/opengoc.desktop")
+        (repo / "assets").mkdir()
+        for name in ("opengoc-256.png", "opengoc-512.png"):
+            shutil.copyfile(ROOT / "assets" / name, repo / "assets" / name)
         for name in ("README.md", "THIRD_PARTY.md", "LICENSE", "NOTICE", "Cargo.toml"):
             (repo / name).write_text("fixture\n", encoding="ascii")
         self.script(repo / "mock-bin/cargo", """#!/bin/bash
@@ -81,6 +85,8 @@ printf 'fresh mocked game\\n' > "$target/release/game"
             if os.name != "nt":  # Git Bash on NTFS cannot preserve Unix mode bits in its tar output.
                 self.assertEqual(archive.getmember("opengoc-linux/opengoc").mode & 0o111, 0o111)
             self.assertIn("opengoc-linux/opengoc.sh", archive.getnames())
+            for name in ("opengoc.desktop", "opengoc-256.png", "opengoc-512.png"):
+                self.assertIn("opengoc-linux/" + name, archive.getnames())
 
     def test_linux_entry_points_have_lf_line_endings(self):
         for name in ("tools/package_linux.sh", "tools/linux/opengoc.sh"):

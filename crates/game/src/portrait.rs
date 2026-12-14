@@ -216,7 +216,7 @@ impl Heads {
                 continue;
             }
             // A missing file leaves its parts out (none.spr is the empty set).
-            if let Ok(b) = g.read(&format!("{dir}Faces/{name}")) {
+            if let Ok(b) = g.read_cat(formats::AssetCategory::UiArt, &format!("{dir}Faces/{name}")) {
                 if let Ok(s) = spr::parse(&b) {
                     files.insert(key, s);
                 }

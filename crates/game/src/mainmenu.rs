@@ -111,7 +111,7 @@ pub fn overview_slides(g: &GameDir, n: u32) -> Option<Vec<(String, String)>> {
 /// The length of a WAV narration in milliseconds (from its data size and byte rate); the menu waits this long when
 /// no sound device plays it.
 pub fn wav_ms(g: &GameDir, path: &str) -> Option<u64> {
-    let d = g.read(path).ok()?;
+    let d = g.read_cat(formats::AssetCategory::Sound, path).ok()?;
     let w = formats::sound::parse_wav(&d).ok()?;
     let rate = u64::from(w.rate) * u64::from(w.channels) * u64::from(w.bits / 8);
     (rate > 0).then(|| w.data.len() as u64 * 1000 / rate)
@@ -599,8 +599,8 @@ pub fn min_gangs() -> usize {
 
 impl Menu {
     pub fn new(g: &GameDir) -> Menu {
-        let sprites = g.read("Graphics/Menu/Menu Buttons.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default();
-        let flags = g.read("Graphics/Menu/Flags.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default();
+        let sprites = g.read_cat(formats::AssetCategory::UiArt, "Graphics/Menu/Menu Buttons.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default();
+        let flags = g.read_cat(formats::AssetCategory::UiArt, "Graphics/Menu/Flags.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default();
         let tables = formats::tables::Tables::load(g).ok();
         let scenarios = tables.as_ref().map(|t| t.scenarios.iter().map(|e| (e.title.clone(), e.description.clone())).collect()).unwrap_or_default();
         let tutorials = tables
@@ -676,7 +676,7 @@ impl Menu {
             intro: false,
             note: String::new(),
             leave_fade: None,
-            g: GameDir::new(g.root.clone()),
+            g: g.clone(),
             version: None,
         };
         m.open(Page::Main);
@@ -771,7 +771,7 @@ impl Menu {
     /// `FE_set_background` 0x6352F0: a 640x480 bitmap of the install and its palette.
     fn background_path(&mut self, path: &str) {
         self.bg_path = path.to_string();
-        self.bg = self.g.read(path).ok().and_then(|d| bmp::parse(&d).ok());
+        self.bg = self.g.read_cat(formats::AssetCategory::UiArt, path).ok().and_then(|d| bmp::parse(&d).ok());
         if let Some(b) = &self.bg {
             for (i, c) in b.palette.0.iter().enumerate().take(256) {
                 self.rgb[i] = (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
@@ -2649,7 +2649,7 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
             let path = wav.replace('\\', "/");
             open_out(&mut out);
             let dev = out.as_ref().unwrap_or(&None);
-            let pcm = menu.g.read(&path).ok().and_then(|d| crate::audio::wav_pcm(&d));
+            let pcm = menu.g.read_cat(formats::AssetCategory::Sound, &path).ok().and_then(|d| crate::audio::wav_pcm(&d));
             narration = match (dev.as_ref(), pcm) {
                 (Some(d), Some(p)) => Some(Narration::Voice(d.mixer().play(&p, 0, 0, false))),
                 _ => Some(Narration::Until(std::time::Instant::now() + std::time::Duration::from_millis(wav_ms(&menu.g, &path).unwrap_or(0)))),
@@ -2673,7 +2673,7 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
                     if menu.clicked {
                         open_out(&mut out);
                         if let Some(d) = out.as_ref().and_then(|d| d.as_ref()) {
-                            let pcm = menu.g.read("Sound/Click.raw").ok().map(|b| platform::audio::Pcm::from_le_bytes(&b, 22_050));
+                            let pcm = menu.g.read_cat(formats::AssetCategory::Sound, "Sound/Click.raw").ok().map(|b| platform::audio::Pcm::from_le_bytes(&b, 22_050));
                             if let Some(p) = pcm {
                                 d.mixer().play(&p, -1432, 0, false);
                             }

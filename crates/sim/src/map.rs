@@ -523,6 +523,15 @@ impl Map {
 
     /// `Pos_city_side` 0x606540: −1 / 0 / 1 = north of the river / on it / south of it.
     pub fn side(&self, x: i16, y: i16) -> i8 {
+        // The original indexes by signed column. West of the map the two bytes it uses
+        // can fall in the quarter table (+0x1220), just before the river table (+0x1398).
+        let column = x / 5;
+        if column < 0 {
+            let offset = (0x1398 - 0x1220) + 8 * i32::from(column);
+            if let Some(bytes) = self.quarters.get(offset as usize..).filter(|s| s.len() >= 5) {
+                return city_side(x, y, u32::from(bytes[0]), bytes[4] as i8);
+            }
+        }
         let b = self.band(x);
         city_side(x, y, b.value, b.step)
     }
@@ -938,6 +947,20 @@ mod world_tile_sync_tests {
     use super::Map;
     use crate::{tick::TickState, world::World};
 
+    #[test]
+    fn west_edge_walk_reads_the_quarter_table_for_negative_river_columns() {
+        let mut map = Map::from_spec("size 2 3");
+        assert_eq!(map.side(-4, 6), -1); // signed division still gives column zero
+        assert_eq!(map.side(-5, 6), 1);
+        // Column -1 starts eight bytes before the river table. Give it a diagonal band.
+        map.quarters[368] = 1;
+        map.quarters[372] = 1;
+        assert_eq!(map.side(-6, 6), 0);
+        assert_eq!(map.side(-10, 6), 1);
+        assert_eq!(map.side(-239, 6), 1); // first quarter record
+        assert_eq!(map.side(-240, 6), -1); // outside the known table
+        assert_eq!(map.side(i16::MIN, 6), -1);
+    }
 
     /// Measured Week-8 route tile: (88,38) is kind 3 / building 203 in city1.01 and the W6 checkpoint. The original
     /// turns it into kind 1 by the W7 save; a TickState map built once from W6 must pick that class up on its next

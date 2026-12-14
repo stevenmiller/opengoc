@@ -414,7 +414,10 @@ fn install_mayor(w: &mut World, person: ObjId) -> Option<ObjId> {
         w.order_serial = w.order_serial.wrapping_add(1);
     }
     let t20 = Type20 { garage: Garage { f_4: 0, cars: vec![], trucks: vec![] }, base: civ, f_b8: 4 };
+    // Civilian_copy (0x5DC340) preserves the pending sender and seen actors alongside the saved fields.
+    let links = crate::actions::copied_links(w, person, &[]);
     let id = w.add_object(Class::T20, ObjData::T20(Box::new(t20)), None);
+    w.obj_mut(id).links.extend(links);
     w.lists.t20 = Some(id);
     w.list_remove(GameList::T15, person);
     // vt +8 (type 0x15 vtable 0x77E6F8 slot +8 = Civilian 0x5DC040): retired, not freed (run 14)
@@ -439,4 +442,33 @@ fn install_mayor(w: &mut World, person: ObjId) -> Option<ObjId> {
         }
     }
     Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::patrol::notice::SeenList;
+    use crate::patrol::officer::{pending, seen, set_link, set_seen};
+
+    #[test]
+    fn elected_mayor_keeps_the_judges_sender_and_seen_people() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped mayor copy test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let judge = w.lists.t15[0];
+        let (sender, other) = (w.gangs[0].boss, w.gangs[1].boss);
+        set_link(&mut w, judge, "+0x48", Some(sender));
+        w.obj_mut(judge).data.actor_mut().unwrap().f_4c = 1;
+        let mut people = SeenList::default();
+        people.add(other, false);
+        people.add(sender, false);
+        set_seen(&mut w, judge, &people);
+
+        let mayor = install_mayor(&mut w, judge).unwrap();
+        assert_eq!(pending(&w, mayor), Some((sender, 1)));
+        assert_eq!(seen(&w, mayor).listed().collect::<Vec<_>>(), [other, sender]);
+    }
 }

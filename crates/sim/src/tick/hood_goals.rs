@@ -1456,7 +1456,10 @@ pub fn civilian_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     // every entry in the dying person's seen list. The original leaves this counter unchanged here (verified against
     // the resident and staff branches). Retain the existing transient-list reset; only the notification is removed.
     set_seen_list(w, p.id, &SeenList::default());
-    clear_civilian_death_flags(&mut p.body.flags);
+    // The burning path at 0x5D348A enters life state 2 with the current flee flags intact.
+    if !burning {
+        clear_civilian_death_flags(&mut p.body.flags);
+    }
     p.body.life = 2;
     // the tile (corpse flag, body list), then the lists: out of +0x124, into +0x24, out of +0x04, +0xE4, +0x104,
     // +0x144 (0x5D3EA7..0x5D45CC; the burning branch adds to +0x24 before leaving +0x04, same result)
@@ -1473,7 +1476,7 @@ pub fn civilian_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     r.markers.body(w, r.stubs, r.d.map, id, at);
 }
 
-/// The death transition at 0x5D1EC0 clears `+0x64` bits 17 and 18 before entering life state 2.
+/// The fallen path keeps the existing clear of `+0x64` bits 17 and 18. TODO(verify) its exact timing.
 fn clear_civilian_death_flags(flags: &mut u32) {
     *flags &= !0x6_0000;
 }
@@ -2110,6 +2113,34 @@ mod tests {
         let mut flags = 0x6_0000 | 0x10_0000 | 0x20_0000;
         clear_civilian_death_flags(&mut flags);
         assert_eq!(flags, 0x30_0000);
+    }
+
+    #[test]
+    fn burning_civilian_keeps_the_flee_flag_in_the_retired_list() {
+        use crate::tick::TickState;
+        use crate::world::Class;
+        let Ok(dir) = formats::GameDir::locate(&[]) else {
+            eprintln!("skipped: the civilian transition needs a scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = w.list(GameList::Residents).iter().copied().find(|&id| w.obj(id).class == Class::Civilian).unwrap();
+        let mut state = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+        let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        let mut p = r.load(&w, id).unwrap();
+        p.body.life = 1;
+        p.body.flags |= 1 << 17;
+        p.body.frame = anims.frames(p.body.anim, p.body.dir) - 1;
+        p.body.body = 0xC;
+        p.goals = [Goal::new(4)].into();
+        civilian_die_tick(&mut p, &mut w, &mut r);
+        r.store(&mut w, &p);
+        assert_eq!(p.body.life, 2);
+        assert!(w.list(GameList::Objects).contains(&id));
+        assert_eq!(w.obj(id).data.civilian().unwrap().bits_64[8], 1);
     }
 
     #[test]

@@ -2,7 +2,11 @@
 
 OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
 
-## Latest changes (0.2.10)
+## Latest changes (0.2.11)
+
+- Fixed in 0.2.11: about a dozen more rare differences from the original found in random games (shared street links, starting power, map-edge walks, parked police and detective cars, week-end clean-up). The Linux build now starts on a normal install; it has been tested under WSL only.
+
+## Changes in 0.2.10
 
 - Fixed in 0.2.10: several rare differences from the original in generated cities, trials, investigations, bribes, rival-gang goals and street timing; multiplayer starts match the original as far as it survives. The Windows launcher can tell you about a newer release.
 - Some very long games crash or hang in the original, and a few runs vary from run to run even there; those cannot be compared further.

@@ -407,7 +407,11 @@ pub fn save() -> bool {
     if ok {
         *saved = Some(p);
     } else {
-        eprintln!("settings: could not write HKEY_CURRENT_USER\\{KEY}");
+        if cfg!(windows) {
+            eprintln!("settings: could not write HKEY_CURRENT_USER\\{KEY}");
+        } else {
+            eprintln!("settings: could not write user settings");
+        }
         *saved = Some(p); // do not retry every frame
     }
     ok

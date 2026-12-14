@@ -32,9 +32,11 @@ use crate::world::{GameList, ObjId, World};
 /// saves name an unowned truck outside the free lists `+0x23C` / `+0x25C`, which none of the other callers reaches
 /// (they retire owned vehicles or free-list ones); run 49 d6 probe), off the map, the tile part queued for the tick
 /// map, appended to game list `+0x24`. `free_passengers`: the caller frees the passenger list `+0x28` first (nodes
-/// only; the passengers keep their own car pointer). Nothing for a removed or already retired vehicle.
+/// only; the passengers keep their own car pointer). A listed vehicle can still belong to a detective.
 pub fn retire_vehicle(w: &mut World, id: ObjId, free_passengers: bool) {
-    if w.is_removed(id) || w.lists.objects.contains(&id) {
+    // 0x7425E0 still calls 0x618CD0 for a car on the cleanup list. Only the append is unique.
+    let listed = w.lists.objects.contains(&id);
+    if w.is_removed(id) || (listed && w.obj(id).owner.is_none()) {
         return;
     }
     if free_passengers {
@@ -49,7 +51,10 @@ pub fn retire_vehicle(w: &mut World, id: ObjId, free_passengers: bool) {
     }
     w.unlink_from_map(id);
     w.tile_people.leave(id);
-    w.vehicle_leaves.push(id);
+    // Tile cleanup can already have queued the map work for a listed car.
+    if !listed || !w.vehicle_leaves.contains(&id) {
+        w.vehicle_leaves.push(id);
+    }
     w.list_add_unique(GameList::Objects, id);
 }
 
@@ -58,4 +63,42 @@ pub fn is_retired_vehicle(w: &World, id: ObjId) -> bool {
     !w.is_removed(id)
         && w.lists.objects.contains(&id)
         && matches!(w.obj(id).class, crate::world::Class::Truck | crate::world::Class::Car | crate::world::Class::Tram)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Class;
+
+    #[test]
+    fn listed_detective_car_still_leaves_its_stop_once() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped vehicle retirement test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        for queued in [false, true] {
+            let mut w = World::from_save(save.clone(), tables.clone());
+            let detective = ObjId(w.objects.iter().position(|o| o.class == Class::T12).unwrap() as u32);
+            let car = ObjId(w.objects.iter().position(|o| o.class == Class::Car).unwrap() as u32);
+            crate::actions::attach(&mut w, car, detective, "vehicle");
+            w.list_add_unique(GameList::Objects, car);
+            let stop = &w.obj(car).data.vehicle().unwrap().pos;
+            let (x, y) = (i32::from(stop.x), i32::from(stop.y));
+            let mut tick = crate::tick::TickState::new(&w);
+            tick.map.tile_mut(x, y).unwrap().flags2c |= 0x80;
+            if queued {
+                w.vehicle_leaves.push(car);
+            }
+            retire_vehicle(&mut w, car, true);
+            retire_vehicle(&mut w, car, true);
+            let leaves = w.vehicle_leaves.iter().filter(|&&id| id == car).count();
+            crate::tick::vehicle_leave::apply(&mut w, &mut tick);
+            assert_eq!(tick.map.tile(x, y).unwrap().flags2c & 0x80, 0);
+            assert_eq!(leaves, 1);
+            assert!(!w.obj(detective).child_list("vehicle").contains(&car));
+            assert_eq!(w.lists.objects.iter().filter(|&&id| id == car).count(), 1);
+        }
+    }
 }

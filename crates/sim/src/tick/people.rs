@@ -3023,13 +3023,14 @@ pub(crate) fn lieutenant_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) 
         }
     }
     r.store(w, p);
-    // run 30 M: the +0x1A0 walk (0x496E9B..) uses the same list cursor as the +0x1C0 walk below (Hood1F_tick
-    // decompiled): an entry appended during it is ticked, after one taken out the walk goes on with the next
+    // 0x496EBA keeps the current +0x1A0 node across the call. Removing the head restarts at the
+    // new head. Removing a later hood clears that node's next link (0x6F4037) and ends this walk.
     let mut i = 0;
     while let Some(&h) = w.obj(p.id).child_list("hoods_a").get(i) {
         prefetch_people(w, w.obj(p.id).child_list("hoods_a"), i);
         tick_object(w, h, r);
-        i = w.obj(p.id).child_list("hoods_a").iter().position(|&x| x == h).map_or(i, |j| j + 1);
+        let Some(next) = next_lieutenant_hood(w.obj(p.id).child_list("hoods_a"), i, h) else { break };
+        i = next;
     }
     // run 30 L: the +0x1C0 walk follows the list's cursor, so a gangster appended during it (a meeting of one of
     // them makes his squad hood a gangster) is ticked in the same walk (emulator: `run25_marker` case lt_tick_m);
@@ -3058,6 +3059,14 @@ pub(crate) fn lieutenant_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) 
     }
     // run 64 a: into p (keeps its allocations; p is unchanged when he is no person)
     r.load_into(w, p.id, p);
+}
+
+fn next_lieutenant_hood(list: &[ObjId], i: usize, h: ObjId) -> Option<usize> {
+    match list.iter().position(|&x| x == h) {
+        Some(j) => Some(j + 1),
+        None if i == 0 => Some(0),
+        None => None,
+    }
 }
 
 /// What the gang's reserve-hood walk does after a hood's tick: `place` is his index in the list before the tick,
@@ -3190,6 +3199,15 @@ mod tests {
         let mut rng = crate::rng::GameRng::new(65);
         assert_eq!(pick_destination(&map, &mut rng, Pos { x: 0, y: 0, sx: 0, sy: 0 }, 1), None);
         assert_eq!(rng.seed, 0x8AC9_807A, "a rejected anchor flag must skip the door RNG draws");
+    }
+
+    #[test]
+    fn lieutenant_hood_walk_stops_only_after_removing_a_later_member() {
+        let [a, b, c] = [ObjId(1), ObjId(2), ObjId(3)];
+        assert_eq!(next_lieutenant_hood(&[b, c], 0, a), Some(0));
+        assert_eq!(next_lieutenant_hood(&[a, c], 1, b), None);
+        assert_eq!(next_lieutenant_hood(&[a, b, c], 1, b), Some(2));
+        assert_eq!(next_lieutenant_hood(&[b, c], 1, b), Some(1));
     }
 
     /// The reserve-hood walk of `gang_tick` follows a removed first entry and stops after any other removed one.

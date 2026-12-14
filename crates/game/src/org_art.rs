@@ -297,7 +297,7 @@ pub fn get() -> Option<&'static OrgArt> {
 impl OrgArt {
     fn load(g: &GameDir, small: bool) -> Result<OrgArt, String> {
         let (dir, bw, bh) = if small { ("Graphics/Interface/640/", 640, 480) } else { ("Graphics/Interface/800/", 800, 600) };
-        let read = |p: &str| g.read(&format!("{dir}{p}")).map_err(|e| format!("{p}: {e}"));
+        let read = |p: &str| g.read_cat(formats::AssetCategory::UiArt, &format!("{dir}{p}")).map_err(|e| format!("{p}: {e}"));
         let b = bmp::parse(&read("Newspaper.bmp")?).map_err(|e| format!("Newspaper.bmp: {e}"))?;
         if (b.w as i32, b.h as i32) != (bw, bh) {
             return Err(format!("Newspaper.bmp is not {bw}x{bh}"));

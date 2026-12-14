@@ -56,6 +56,7 @@ fn main_menu_renders() {
 fn button_bevel() {
     let Some((g, art)) = setup() else { return };
     let mut m = Menu::new(&g);
+    m.enable(Act::Continue, true);
     let (shade, dark) = (m.rgb[nearest_index(&m.rgb, 0xDCDCDC)], m.rgb[nearest_index(&m.rgb, 0x0A0A0A)]);
     let at = |f: &Frame, x: i32, y: i32| f.px[(y * 640 + x) as usize];
     let (l, t) = (0xE0, 0x7F); // the resume button
@@ -72,6 +73,31 @@ fn button_bevel() {
     let f = draw(&m, &art);
     assert_eq!((at(&f, l + 1, t + 5), at(&f, l + 50, t + 1), at(&f, l + 190, t + 5), at(&f, l + 50, t + 22)), (shade, shade, s0(188, 3), s0(48, 20)));
     assert_eq!((at(&f, l + 2, t + 2), at(&f, l + 5, t + 5), at(&f, l + 186, t + 18)), (s0(0, 0), dark, dark));
+}
+
+#[test]
+fn disabled_button_bevel() {
+    let Some((g, art)) = setup() else { return };
+    let mut m = Menu::new(&g);
+    m.enable(Act::Continue, false);
+
+    let f = draw(&m, &art);
+    let (l, t) = (0xE0, 0x7F);
+    let at = |x: i32, y: i32| f.px[((t + y) * f.w + l + x) as usize];
+    let shade = m.rgb[nearest_index(&m.rgb, 0xDCDCDC)];
+    let dark = m.rgb[nearest_index(&m.rgb, 0x0A0A0A)];
+    assert_eq!((at(50, 0), at(0, 5), at(191, 5), at(50, 23)), (dark, dark, dark, dark));
+    assert_eq!((at(50, 1), at(1, 5)), (shade, shade));
+
+    let face = &m.sprites[15];
+    assert_eq!(at(2, 2), m.rgb[usize::from(face.pixels[0])]);
+    assert_eq!(at(190, 22), m.rgb[usize::from(*face.pixels.last().unwrap())]);
+
+    assert_eq!(m.press(l + 50, t + 10), None);
+    assert_eq!(m.pressed, None);
+    assert_eq!(m.btn_focus, None);
+    assert!(!m.clicked);
+    assert_eq!(m.release(l + 50, t + 10), None);
 }
 
 /// Load Game: the list holds the saves of `Saved Games`, a click selects, Load returns the file.

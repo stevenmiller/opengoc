@@ -62,7 +62,12 @@ impl Art {
     }
 
     pub fn load(g: &GameDir) -> Result<Art, String> {
-        let read = |p: &str| g.read(p).map_err(|e| format!("{p}: {e}"));
+        let read = |p: &str| {
+            let cat = if p.ends_with(".tyl") { formats::AssetCategory::MapTiles }
+                else if p.ends_with("Font.spr") { formats::AssetCategory::Fonts }
+                else { formats::AssetCategory::GraphicsSprites };
+            g.read_cat(cat, p).map_err(|e| format!("{p}: {e}"))
+        };
         let pal_text = String::from_utf8_lossy(&read("Graphics/game.pal")?).into_owned();
         let pal = Palette::parse_jasc(&pal_text).map_err(|e| format!("game.pal: {e}"))?;
         let mut rgb = [0u32; 256];
@@ -79,7 +84,7 @@ impl Art {
         let borders = tyl::parse_counted(&read("Graphics/Map Graphics/lowborders.tyl")?, 32).map_err(|e| e.to_string())?;
         let dots = spr::parse(&read("Graphics/Dots.spr")?).map_err(|e| e.to_string())?;
         let font = spr::parse(&read("Graphics/TextFont.spr")?).map_err(|e| e.to_string())?;
-        let bw = g.read("Graphics/BuildingWindow.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default();
+        let bw = g.read_cat(formats::AssetCategory::UiArt, "Graphics/BuildingWindow.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default();
         Ok(Art {
             rgb,
             map_tiles: tiles.into_iter().take(0x47).map(|t| t.pixels).collect(),
@@ -87,16 +92,16 @@ impl Art {
             borders: borders.into_iter().map(|t| t.pixels).collect(),
             dots,
             font,
-            org_font: g.read("Graphics/Interface/800/Font.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
+            org_font: g.read_cat(formats::AssetCategory::Fonts, "Graphics/Interface/800/Font.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
             sp_fonts: ["SP_HEADLINE_FONT.spr", "SP_TITLE_FONT.spr", "SP_LEADER_FONT.spr"]
-                .map(|n| g.read(&format!("Graphics/Interface/800/{n}")).ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default()),
-            tip_font: g.read("Graphics/TooltipFont.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
+                .map(|n| g.read_cat(formats::AssetCategory::Fonts, &format!("Graphics/Interface/800/{n}")).ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default()),
+            tip_font: g.read_cat(formats::AssetCategory::Fonts, "Graphics/TooltipFont.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
             use_org_font: std::cell::Cell::new(false),
             ink: std::cell::Cell::new(None),
             bw,
-            sprites: g.read("Graphics/Sprites.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
-            buttons: g.read("Graphics/Buttons.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
-            icons: g.read("Graphics/WindowIcons.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
+            sprites: g.read_cat(formats::AssetCategory::GraphicsSprites, "Graphics/Sprites.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
+            buttons: g.read_cat(formats::AssetCategory::UiArt, "Graphics/Buttons.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
+            icons: g.read_cat(formats::AssetCategory::UiArt, "Graphics/WindowIcons.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
         })
     }
 }

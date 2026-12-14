@@ -541,7 +541,7 @@ impl TilePeople {
             // position, and this tile becomes the one it leaves next
             if let Some(old) = self.at.insert(id, (x, y)) {
                 if old != (x, y) {
-                    self.tiles.remove_id(&old, id);
+                    self.unlink(old, id);
                 }
             }
             return false;
@@ -571,8 +571,7 @@ impl TilePeople {
     }
 
     /// Run 55 c: the lists that go on with another list after a shared entry (`mirrors`: (list, entry, the list
-    /// whose tail it follows)) are brought up to date; a mirror whose entry left either list ends (the entry's link
-    /// stays as it was, so the copied tail stays).
+    /// whose tail it follows)) are brought up to date. A mirror ends when the entry leaves either list.
     fn refresh_mirrors(&mut self) {
         if self.mirrors.is_empty() {
             return;
@@ -893,9 +892,11 @@ impl TilePeople {
         self.dirty.mark(id);
         self.tiles.remove_id(&t, id);
         self.mirrors.retain(|m| m.1 != id);
-        if let Some(v) = own.and_then(|o| self.tiles.get_mut(&o)) {
+        if let Some((tile, v)) = own.and_then(|o| self.tiles.get_mut(&o).map(|v| (o, v))) {
             if let Some(i) = v.iter().position(|&e| e == id) {
                 v.truncate(i + 1);
+                // 0x61EEF0 clears the same next link for people and street furniture.
+                self.sub_cuts.push((tile, self.stamps.get(&id).copied().unwrap_or(0)));
             }
         }
         self.refresh_mirrors();
@@ -955,10 +956,24 @@ impl TilePeople {
     pub fn leave(&mut self, id: ObjId) {
         self.dirty.mark(id);
         if let Some(t) = self.at.remove(&id) {
-            // run 62 b: an emptied list stays (`TileLists`; run 67 b: a list in place)
-            self.tiles.remove_id(&t, id);
-            self.refresh_mirrors();
+            self.unlink(t, id);
         }
+    }
+
+    /// 0x61EEF0 clears the removed entity's own link at +0x14. A stale list sharing that
+    /// link now ends at the entity, even when it immediately rejoins that same list.
+    fn unlink(&mut self, t: (i16, i16), id: ObjId) {
+        if let Some(&stale) = self.stale_riders.get(&id) {
+            if stale != t && self.at(t.0, t.1).contains(&id) {
+                if let Some(list) = self.tiles.get_mut(&stale) {
+                    if let Some(i) = list.iter().position(|&entry| entry == id) {
+                        list.truncate(i + 1);
+                    }
+                }
+            }
+        }
+        self.tiles.remove_id(&t, id);
+        self.refresh_mirrors();
     }
 }
 
@@ -1321,7 +1336,7 @@ impl World {
     /// walker state left (a later sync with the same key and no tile state change can be skipped), else 0.
     /// The tile subs a stale entry's link took with it ([`TilePeople::take_sub_cuts`]) leave their tiles (the saved
     /// `subs` list is the tile's list walk: Tile_write 0x61F690 stops where the chain ends).
-    fn apply_sub_cuts(&mut self) {
+    pub(crate) fn apply_sub_cuts(&mut self) {
         if !self.tile_people.has_sub_cuts() {
             return;
         }
@@ -1508,6 +1523,26 @@ mod tests {
     }
 
     #[test]
+    fn leaving_a_tile_clears_the_shared_link_before_returning_to_a_stale_entry() {
+        let (officer, other, walker, prior) = (ObjId(1), ObjId(2), ObjId(3), ObjId(4));
+        let mut t = TilePeople::default();
+        t.join(prior, 2, 2);
+        t.join_off_pos(officer, (2, 2), (3, 3));
+        t.join(walker, 2, 2);
+        t.join(other, 2, 3);
+        t.leave(officer);
+        assert_eq!(t.at(2, 2), [walker, officer, prior]); // no entry on (3, 3) to unlink
+        t.join(officer, 2, 3);
+        assert_eq!(t.at(2, 2), [walker, officer, other]);
+
+        t.leave(officer);
+        assert_eq!(t.at(2, 3), [other]);
+        assert_eq!(t.at(2, 2), [walker, officer]);
+        assert!(!t.join(officer, 2, 2));
+        assert_eq!(t.at(2, 2), [walker, officer]);
+    }
+
+    #[test]
     fn stale_entry_joining_another_list_cuts_the_old_tile_subs() {
         let mut t = TilePeople::default();
         t.add_sub(5, 5); // made in play: stamp 1
@@ -1523,6 +1558,43 @@ mod tests {
         t.leave(ObjId(2));
         assert!(t.join(ObjId(2), 7, 7));
         assert!(!t.has_sub_cuts());
+    }
+
+    #[test]
+    fn stale_unlink_cuts_only_the_older_subs_on_the_current_tile() {
+        let mut t = TilePeople::default();
+        let id = ObjId(1);
+        t.join_off_pos(id, (2, 2), (2, 3));
+        t.add_sub(3, 3);
+        t.join(id, 3, 3);
+        assert_eq!(t.take_sub_cuts(), vec![((2, 2), 0)]);
+        t.add_sub(3, 3);
+        assert!(!t.drop_stale_entry(id, (2, 3)));
+        assert!(!t.drop_stale_entry(id, (3, 3)));
+        assert!(!t.has_sub_cuts());
+        assert!(t.drop_stale_entry(id, (2, 2)));
+        assert_eq!(t.take_sub_cuts(), vec![((3, 3), 1)]);
+    }
+
+    #[test]
+    fn stale_unlink_also_handles_two_shared_links_in_a_row() {
+        let (first, second) = (ObjId(1), ObjId(2));
+        let mut t = TilePeople::default();
+        t.add_sub(4, 4);
+        t.join_off_pos(second, (3, 3), (1, 2));
+        t.join(second, 4, 4);
+        t.add_sub(4, 4);
+        t.join_off_pos(first, (2, 2), (1, 2));
+        t.join(first, 3, 3);
+        let _ = t.take_sub_cuts();
+        assert_eq!(t.at(2, 2), [first, second]);
+        assert!(t.drop_stale_entry(first, (2, 2)));
+        assert_eq!(t.take_sub_cuts(), vec![((3, 3), 0)]);
+        assert_eq!(t.at(2, 2), [second]);
+        assert_eq!(t.at(3, 3), [first]);
+        assert!(t.drop_stale_entry(second, (2, 2)));
+        assert_eq!(t.take_sub_cuts(), vec![((4, 4), 1)]);
+        assert_eq!(t.at(4, 4), [second]);
     }
 
     #[test]

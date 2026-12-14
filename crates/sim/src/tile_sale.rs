@@ -465,9 +465,10 @@ fn people_cleanup_at(w: &mut World, at: (i16, i16), x: u16, y: u16) -> Cleanup {
             w.list_add_unique(GameList::Objects, id);
         }
         if r != CleanupRule::Keep {
-            // an entry left behind on a tile he is not counted on: only that entry goes (a detective promoted
-            // mid-week stays listed on his spawn spot until this)
+            // A promoted detective may still be listed at his spawn point. Removing that entry
+            // cuts the shared link on his current tile, including the furniture behind him.
             if w.tile_people.drop_stale_entry(id, at) {
+                w.apply_sub_cuts();
                 out.removed += 1;
                 continue;
             }

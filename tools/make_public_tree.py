@@ -79,6 +79,7 @@ DOCS_ALLOWLIST = 'docs/release/public-docs.txt'
 # time (NOTICE, THIRD_PARTY.md, README.md, LICENSE); docs/release-checklist.md stays and describes the process.
 EXTRA_DROP = [('docs/release/', 'release-lane working material: drafts and process notes, replaced by the final files at the repository root'),
               ('AGENTS.md', 'private contributor and AI-tool guide: it describes the private repository and tooling'),
+              ('docs/design/asset-replacement.md', 'private asset replacement planning note'),
               ('README-SOURCE.txt', 'the previous author\'s source-package note: the public README replaces it and it names private folders')]
 
 
@@ -144,7 +145,7 @@ def drop_reason(rel):
     if why:
         return why
     low = rel.lower()
-    if pathlib.PurePosixPath(low).suffix in public_guard.BAD_EXT:
+    if pathlib.PurePosixPath(low).suffix in public_guard.BAD_EXT and rel not in public_guard.ARTWORK:
         return 'game-data or binary file type'
     if public_guard.SAVE_NUMBER.search(low):
         return 'looks like a numbered game save'

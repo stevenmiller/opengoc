@@ -195,6 +195,7 @@ struct BITMAPINFO {
 #[link(name = "user32")]
 extern "system" {
     fn RegisterClassExW(wc: *const WNDCLASSEXW) -> u16;
+    fn LoadIconW(inst: HINSTANCE, name: *const u16) -> HANDLE;
     #[allow(clippy::too_many_arguments)]
     fn CreateWindowExW(
         ex_style: u32,
@@ -1611,12 +1612,12 @@ fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32, mods_mode:
                 cb_cls_extra: 0,
                 cb_wnd_extra: 0,
                 h_instance: inst,
-                h_icon: null_mut(),
+                h_icon: LoadIconW(inst, 1usize as *const u16),
                 h_cursor: LoadCursorW(null_mut(), IDC_ARROW as *const u16),
                 hbr_background: (16 + 1) as HANDLE, // COLOR_BTNFACE + 1: the dialog grey
                 lpsz_menu_name: null(),
                 lpsz_class_name: class.as_ptr(),
-                h_icon_sm: null_mut(),
+                h_icon_sm: LoadIconW(inst, 1usize as *const u16),
             };
             if RegisterClassExW(&wc) == 0 {
                 return Err("could not register the window class".into());

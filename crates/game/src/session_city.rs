@@ -153,6 +153,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn initial_power_uses_the_restored_starting_cash() {
+        use sim::weekly_report::{power_shares, PowerInputs};
+        let Ok(g) = GameDir::locate(&[]) else {
+            eprintln!("skipped: initial power needs the installed city assets");
+            return;
+        };
+        let setup = Setup { opponents: 3, money: 10_000, hoods: 10, businesses: 10, ..Setup::default() };
+        let w = Session::new_city(&g, &setup, &Leader::default(), 165040).expect("new city").world;
+        let inputs = std::array::from_fn::<_, 4, _>(|i| {
+            let gang = sim::week::gang_data(&w, i);
+            assert_eq!(gang.cash as i32, setup.money);
+            Some(PowerInputs {
+                cash: setup.money,
+                people: sim::hoods::gang_size(&w, w.gangs[i].boss),
+                grid_bits: sim::week::territory_grid(gang).data.iter().map(|b| b.count_ones() as i32).sum(),
+            })
+        });
+        assert_eq!(std::array::from_fn(|i| sim::week::power_share_of(&w, i)), power_shares(inputs));
+    }
+
+    #[test]
     #[ignore = "requires OPENGOC_GAME_DIR and OPENGOC_GAME_EXE"]
     fn new_city_in_place_keeps_the_live_clock_pair() {
         let g = GameDir::locate(&[]).expect("game installation");

@@ -216,7 +216,7 @@ pub fn next_track(s: &mut MusicSettings, layer: u8, rng: &mut CrtRng) -> u32 {
 
 /// The store file for a CD track (track − 1: the files' `MCDI` table of contents, see the module doc).
 pub fn music_file(g: &GameDir, track: u32) -> PathBuf {
-    g.path(&format!("Music/{}.mp3", track.saturating_sub(1)))
+    g.path_cat(formats::AssetCategory::Music, &format!("Music/{}.mp3", track.saturating_sub(1))).expect("generated music path")
 }
 
 /// Result of [`positional`]: loudness 0..4999 (for `Data\Log.dat`), distance from the screen centre and the
@@ -444,7 +444,7 @@ impl Audio {
     }
 
     fn open_backend(g: &GameDir, recorder: Option<Recorder>) -> Result<Audio, String> {
-        let raw = |p: &str| g.read(p).map(|d| Pcm::from_le_bytes(&d, formats::sound::SAMPLE_RATE)).map_err(|e| e.to_string());
+        let raw = |p: &str| g.read_cat(formats::AssetCategory::Sound, p).map(|d| Pcm::from_le_bytes(&d, formats::sound::SAMPLE_RATE)).map_err(|e| e.to_string());
         let log = LogTable::parse(&g.read("Data/Log.dat").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let (click, not_valid, incoming) = (raw("Sound/Click.raw")?, raw("Sound/NotValid.raw")?, raw("Sound/IncommingMessage.raw")?);
         let out = match recorder {
@@ -452,7 +452,7 @@ impl Audio {
             None => Backend::Device(AudioOut::open()?),
         };
         out.set_master(crate::prefs::get().sfx_gain());
-        let bank = g.read("Sound/Sound.dat").ok().and_then(|d| {
+        let bank = g.read_cat(formats::AssetCategory::Sound, "Sound/Sound.dat").ok().and_then(|d| {
             let b = formats::sound::parse_bank(&d).ok()?;
             let pcm = b.samples.iter().map(|s| Pcm::from_le_bytes(formats::sound::sample_data(&d, s), formats::sound::SAMPLE_RATE)).collect();
             Some((b, pcm))
@@ -465,7 +465,7 @@ impl Audio {
             not_valid_voice: std::cell::Cell::new(None),
             ui_cb: log.centibels(UI_LOUDNESS),
             music: MusicPlayer::new(g, 1),
-            test: g.read("Sound/Test.wav").ok().and_then(|d| wav_pcm(&d)),
+            test: g.read_cat(formats::AssetCategory::Sound, "Sound/Test.wav").ok().and_then(|d| wav_pcm(&d)),
             test_voice: None,
             game: g.clone(),
             log,
@@ -625,7 +625,7 @@ impl Audio {
         if let SpeechStep::Play(name, female) = step {
             let path = format!("Samples/{}/{name}.wav", if female { "Female" } else { "Male" });
             let game = &self.game;
-            let pcm = self.wavs.entry(path.clone()).or_insert_with(|| game.read(&path).ok().and_then(|d| wav_pcm(&d))).clone();
+            let pcm = self.wavs.entry(path.clone()).or_insert_with(|| game.read_cat(formats::AssetCategory::Sound, &path).ok().and_then(|d| wav_pcm(&d))).clone();
             // a file that does not open fails silently (the slot is freed on the next frame)
             self.speech_voice = pcm.map(|p| self.play(Sound::Wav(path.clone()), &p, 0, 0, false));
         }
@@ -639,7 +639,7 @@ impl Audio {
         }
         let path = format!("Samples/{}/{name}.wav", if female { "Female" } else { "Male" });
         let game = &self.game;
-        let pcm = self.wavs.entry(path.clone()).or_insert_with(|| game.read(&path).ok().and_then(|d| wav_pcm(&d))).clone();
+        let pcm = self.wavs.entry(path.clone()).or_insert_with(|| game.read_cat(formats::AssetCategory::Sound, &path).ok().and_then(|d| wav_pcm(&d))).clone();
         self.org_voice = pcm.map(|p| self.play(Sound::Wav(path.clone()), &p, 0, 0, false));
     }
 
@@ -650,7 +650,7 @@ impl Audio {
             return;
         }
         let game = &self.game;
-        let pcm = self.wavs.entry(path.to_string()).or_insert_with(|| game.read(path).ok().and_then(|d| wav_pcm(&d))).clone();
+        let pcm = self.wavs.entry(path.to_string()).or_insert_with(|| game.read_cat(formats::AssetCategory::Sound, path).ok().and_then(|d| wav_pcm(&d))).clone();
         self.org_voice = pcm.map(|p| self.play(Sound::Wav(path.to_string()), &p, 0, 0, false));
     }
 
@@ -699,7 +699,7 @@ impl Audio {
             for name in CONSTRUCTION_FILES {
                 for _ in 0..CONSTRUCTION_COPIES {
                     let path = format!("Sound/{name}.raw");
-                    let pcm = self.game.read(&path).ok().map(|d| Pcm::from_le_bytes(&d, formats::sound::SAMPLE_RATE));
+                    let pcm = self.game.read_cat(formats::AssetCategory::Sound, &path).ok().map(|d| Pcm::from_le_bytes(&d, formats::sound::SAMPLE_RATE));
                     v.push((path, pcm));
                 }
             }
@@ -1078,6 +1078,18 @@ mod tests {
 
     fn ev(x: i32, ph: [(u8, u8); 3]) -> sim::tick::sounds::SpeechEvent {
         sim::tick::sounds::SpeechEvent { x, y: 7, phrases: ph.map(|(id, female)| sim::tick::sounds::Phrase { id, female }) }
+    }
+
+    #[test]
+    fn generated_sound_pack_opens_without_installed_sound() {
+        let Some(pack) = std::env::var_os("OPENGOC_TEST_SOUND_PACK") else { return };
+        let root = std::env::temp_dir().join(format!("opengoc-sound-pack-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        std::fs::write(root.join("Data/Log.dat"), vec![0u8; 10000]).unwrap();
+        let game = GameDir::new(&root).with_pack(pack, true);
+        let audio = Audio::open_recording(&game).expect("sound pack should open without installed sound");
+        assert!(audio.test.is_some());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// The slot logic of `Speech_say` / `Speech_tick` (0x6ABEA0 / 0x6AC400).

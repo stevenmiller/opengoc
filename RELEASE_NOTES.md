@@ -1,6 +1,14 @@
-# OpenGOC 0.2.10
+# OpenGOC 0.2.11
 
-## What's new in 0.2.10
+## What's new in 0.2.11
+
+- **Closer to the original:** about a dozen more rare differences found by running many random games against the original are fixed. They cover shared street links, the starting power of each gang, walks at the edge of the map, parked police and detective cars, officials in refused building sites, and clean-up at the end of a week. Thanks to a contributor for these.
+- **Linux fixes (experimental):** the Linux build now finds game files whatever their upper or lower case (before, it could not start on a normal install), keeps its settings in a plain file instead of reporting a registry error, reports the right version, and prints help with `--help`. It has been tested under WSL only, not yet on a real Linux desktop, so treat it as experimental.
+- **New icon:** the Windows programs now carry the OpenGOC icon.
+- **Behind the scenes:** the first step towards running with replacement art and sound is in, switched off by default. It changes nothing unless you set it up.
+- **Honest limit:** the original crashes or hangs in some very long games, and a few runs differ from run to run even in the original, so those cannot be compared further.
+
+## Also in 0.2.10
 
 - **Update notice (Windows launcher):** the launcher now checks once when it starts and tells you if a newer release exists, with a button to open the download page. It never downloads or installs anything. You can turn the check off with the new "Check for updates at start" box.
 - **Closer to the original:** after more comparison with the original, the multiplayer starts now match it for as many weeks as the original itself survives, and several rare differences in generated cities, trials, investigations, bribes, rival-gang goals and street timing are fixed. Thanks to a contributor for several of these.

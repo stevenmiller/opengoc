@@ -175,7 +175,7 @@ pub fn place_owners_with(w: &mut World, proto: &Actor, owners: &[OwnerInit], id_
 /// between the step-11 map `nc12/seed1.6552b0.map` and the map after the HQ pass `nc15/seed1.65640b.map`, matched by
 /// allocation order): the mayor (type 0x20) on the city hall Pos (game `+0x23FC` = `civic[0]`), the police chief
 /// (type 0x21) on the police HQ Pos (`+0x23F0` = `civic[3]`), the FBI head (type 0x22) on `+0x23F6` (`civic[2]`),
-/// each the tile (5 bx + 1, 5 by + 2) of its civic block (bx, by) (a kind-8 tile, `+0x28` already 0x0F), and the four
+/// each the tile (5 bx + 1, 5 by + 2) of its civic block (bx, by) unless construction was refused, and the four
 /// step-17 type-0x18 people, gang g on the tile (5 bx + 3, 5 by + 2) of the two-block lot `+0x2486 + 6g`
 /// (`blocks2486[g]`, a kind-7 type-1 tile).
 ///
@@ -196,7 +196,11 @@ pub struct PeopleSites {
 }
 
 pub fn people_sites(p: &super::CityPlan) -> PeopleSites {
-    let civic = |k: usize| (p.civic[k].0 * 5 + 1, p.civic[k].1 * 5 + 2);
+    // 0x4C2FD0, 0x56D040 and 0x4F3EA0 read the stored position. A refused site still holds block coordinates.
+    let civic = |k: usize| {
+        let (x, y) = p.civic[k];
+        if p.civic_refused[k] { (x, y) } else { (x * 5 + 1, y * 5 + 2) }
+    };
     PeopleSites {
         mayor: civic(0),
         chief: civic(3),
@@ -207,12 +211,38 @@ pub fn people_sites(p: &super::CityPlan) -> PeopleSites {
 
 /// Makes `id` (a person of type 0x18 / 0x20 / 0x21 / 0x22) the controller of the building tile at `pos`, as
 /// `Tile_set_controller` 0x525710 does for those types on a new city's tile without controller: link `f_2c` = `id`,
-/// owner `f_30` = none, tile `+0x28 |= 0x0F` ([`crate::tile_controller::set_controller`]). Returns false when the tile has no link record.
+/// owner `f_30` = none, tile `+0x28 |= 0x0F` ([`crate::tile_controller::set_controller`]). Civic officials require a
+/// kind-8 tile. All four types require a link record.
 pub fn set_person_controller(w: &mut World, pos: (i32, i32), id: ObjId) -> bool {
     let Some((bi, k)) = crate::building_window::tile_index(w, pos.0 as i16, pos.1 as i16) else { return false };
+    // The raw block position of a refused site can land on an unrelated building.
+    if w.game.city.blocks[bi].tiles[k].kind != 8 && w.obj(id).data.entity().is_some_and(|e| matches!(e.kind, 0x20..=0x22)) {
+        return false;
+    }
     if !w.tile_links.iter().any(|l| l.block as usize == bi && usize::from(l.tile) == k) {
         return false;
     }
     crate::tile_controller::set_controller(w, bi, k, Some(id));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::people_sites;
+    use crate::new_city::{create_blocks, template::civic_records};
+    use crate::rng::GameRng;
+
+    #[test]
+    fn officials_use_the_stored_site_even_when_construction_is_refused() {
+        let mut plan = create_blocks(40, 40, &mut GameRng::new(0));
+        plan.civic = [(10, 13), (12, 14), (14, 18), (20, 16), (16, 15), (20, 21)];
+        for mask in 0..64 {
+            plan.civic_refused = std::array::from_fn(|i| mask & (1 << i) != 0);
+            let records = civic_records(&plan);
+            let sites = people_sites(&plan);
+            for (i, pos) in [sites.chief, sites.fbi_head, sites.mayor].into_iter().enumerate() {
+                assert_eq!(pos, (i32::from(records[i].a), i32::from(records[i].b)), "mask {mask}, site {i}");
+            }
+        }
+    }
 }

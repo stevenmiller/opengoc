@@ -62,6 +62,15 @@ mod tests {
     }
 
     #[test]
+    fn generated_placeholder_font_parses() {
+        let Some(root) = std::env::var_os("OPENGOC_TEST_SOUND_PACK") else { return };
+        let data = std::fs::read(std::path::Path::new(&root).join("Graphics/TextFont.spr")).unwrap();
+        let sprites = parse(&data).unwrap();
+        assert_eq!(sprites.len(), 256);
+        assert!(sprites.iter().all(|s| s.w == 1 && s.h == 1 && s.pixels == [1]));
+    }
+
+    #[test]
     fn rejects_truncated_table() {
         assert!(parse(&[5, 0, 0, 0, 1]).is_err());
     }

@@ -2,6 +2,8 @@
 
 This guide explains the display controls, resolution choices, optional view-changing mods, and the in-game audio settings.
 
+Windows programs use the OpenGOC badge as their application icon; the editor uses a different colour. The Linux archive includes icons and a desktop entry; see the Linux section of the README for menu setup. Linux window icons are not currently set by the application.
+
 ## Fullscreen and windowed mode
 
 - Press **F11** or **Alt+Enter** to switch between fullscreen and windowed mode. Both shortcuts do the same thing.

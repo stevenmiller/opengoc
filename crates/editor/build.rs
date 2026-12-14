@@ -5,6 +5,8 @@
 //! `OUT_DIR/fixtures/<path relative to the crate root>`: the real file when it is there, an empty stub otherwise.
 //! The test sources include from `OUT_DIR` and print "skipped: ..." when a staged file is empty.
 use std::path::PathBuf;
+#[path = "../../tools/windows_icon.rs"]
+mod windows_icon;
 
 /// Every fixture a test includes, relative to the crate root.
 const FIXTURES: &[&str] = &[
@@ -107,6 +109,7 @@ const FIXTURES: &[&str] = &[
 ];
 
 fn main() {
+    windows_icon::embed("editor.ico");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     for rel in FIXTURES {
         let dst = out.join("fixtures").join(rel);

@@ -213,7 +213,12 @@ pub fn straight(list: &mut GoalList, map: &Map, from: Pos, to: Pos, run: u8, fla
     let dy = (i32::from(to.y) - i32::from(from.y)) * 96 - i32::from(from.sy) + i32::from(to.sy);
     let to_building = map.tile(to.x.into(), to.y.into()).is_some_and(|t| t.is_building());
     let shorter_first = dy.abs() <= dx.abs();
-    let block = || map.block_of(from.x, from.y).map_or(0, |b| b.kind);
+    // 0x565120 uses a flat index. A start west of the map can still reach a block
+    // in the previous row. Keep the fallback for indices outside the block array.
+    let block = || {
+        let index = i32::from(from.y / 5) * map.blocks_w + i32::from(from.x / 5);
+        map.blocks.get(index as usize).map_or(0, |b| b.kind)
+    };
     let (pt, pf) = (map.on_pavement(to), map.on_pavement(from));
     let y_first = if to_building {
         dy.abs() > dx.abs()
@@ -1129,6 +1134,24 @@ mod tests {
     fn pos(s: &str) -> Pos {
         let v: Vec<i32> = s.split(',').map(|x| x.parse().unwrap()).collect();
         Pos { x: v[0] as i16, y: v[1] as i16, sx: v[2] as i8, sy: v[3] as i8 }
+    }
+
+    #[test]
+    fn west_edge_walk_uses_the_flat_block_index_for_the_first_axis() {
+        let mut map = Map::from_spec("size 1 2");
+        map.blocks[0].kind = 0x25;
+        map.tile_mut(0, 6).unwrap().kind = kind::STREET;
+        map.quarters.fill(1);
+        let from = Pos { x: -5, y: 5, sx: 16, sy: 16 };
+        let to = Pos { x: 0, y: 6, ..from };
+        let mut list = GoalList::default();
+        assert!(straight(&mut list, &map, from, to, 0, 1));
+        assert_eq!(list.goals[0].pos, Pos { x: 0, ..from });
+        // One more block west puts the flat index before the very first block.
+        let outside = Pos { x: -10, ..from };
+        let mut list = GoalList::default();
+        assert!(straight(&mut list, &map, outside, to, 0, 1));
+        assert_eq!(list.goals[0].pos, Pos { y: 6, ..outside });
     }
 
     fn draw_count(start: u32, rng: &GameRng) -> u32 {

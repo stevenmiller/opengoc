@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'check_exe_icon.ps1')
 
 function Fail([string]$Message) {
     throw "make_player_package: $Message"
@@ -183,6 +184,8 @@ LICENSES\MIT-original-source.txt contain the accompanying legal and credit texts
 
     # Validate the exact staged, relocatable folder before making it the requested output.
     Write-Host 'make_player_package: testing clean staged folder'
+    foreach ($name in @('game.exe', 'OpenGOC.exe', 'OpenGOC Mods.exe')) { Assert-ExeIcon (Join-Path $stage $name) }
+    if ($IncludeMods) { Assert-ExeIcon (Join-Path $stage 'mods/game.exe') }
     foreach ($launcherName in @('OpenGOC.exe', 'OpenGOC Mods.exe')) {
         $selfTest = Invoke-Native (Join-Path $stage $launcherName) @('--self-test') $stage
         $selfTest.Output | ForEach-Object { Write-Host "  $_" }

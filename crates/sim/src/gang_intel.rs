@@ -158,13 +158,11 @@ impl<'a> WorldIntel<'a> {
         self.links.get(&key).copied().unwrap_or((Ref::Null, Ref::Null))
     }
 
-    /// `Tile_controlled_by_gang`'s gang of a controller: a person of type 0x1C..0x1F gives `+0x84 & 0x1F`, a gang
-    /// object its slot, else 0xF (as `gang_ai_handlers6`).
+    /// The rival scan at 0x6DEED0 uses the same controller bits (0x61FBE0) as the purchase scan.
     fn ctrl_gang(&self, c: Ref) -> u8 {
         let Some(c) = c.obj() else { return 0xF };
         let o = self.w.obj(c);
         match o.data.entity().map_or(0, |e| e.kind) {
-            0x1E => self.w.gangs.iter().position(|g| g.boss == c).map_or(0xF, |i| i as u8),
             0x1C..=0x1F => o.data.hood_base().map_or(0xF, |h| (h.flags & 0x1F) as u8),
             _ => 0xF,
         }

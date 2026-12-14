@@ -242,7 +242,8 @@ pub fn buy_step(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
                     let controlled = (0..4u8).any(|g| ob::controlled_by(w, r.d.map, bi, k, g));
                     if !controlled {
                         ob::say(w, p, human, super::sounds::Ph::Fixed(0xF)); // "BuyPremises"
-                        // virtual +0xDC: building +0x28 bit 4
+                        // Slot +0xDC on a linked tile forwards to the anchor (0x6B7990).
+                        let (bi, k) = ob::fwd(w, bi, k);
                         let for_sale = ob::bld(w, bi, k).is_some_and(|b| b.bits_28 & 0x10 != 0);
                         if for_sale {
                             stand = true;
@@ -276,6 +277,59 @@ pub fn buy_step(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         _ => {
             let o = p.order.as_mut().unwrap();
             set_order_flags(o, f | 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod buy_tests {
+    use super::*;
+    use crate::tick::{people, TickState};
+    use crate::world::Ref;
+    use formats::save::city::TileBody;
+
+    #[test]
+    fn buy_order_reads_the_anchor_flag_on_a_linked_tile() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped linked buy test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = ObjId(w.objects.iter().position(|o| matches!(o.data, ObjData::T1F(_))).unwrap() as u32);
+        let (bi, part) = w.tile_links.iter().find_map(|l| {
+            let (bi, k) = (l.block as usize, l.tile as usize);
+            let t = &w.game.city.blocks[bi].tiles[k];
+            (t.kind == 3 && t.a >= 0).then_some((bi, k))
+        }).unwrap();
+        let (_, anchor) = ob::fwd(&w, bi, part);
+        assert_ne!(part, anchor);
+        w.tile_links.find_mut(bi, anchor).unwrap().f_2c = Ref::Null;
+        let bw = w.game.city.blocks_w as usize;
+        let mut st = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut st;
+        let d = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &d, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        // Force opposite flags on the two tiles and try each as the order's destination.
+        for (k, closed) in [(part, true), (part, false), (anchor, true), (anchor, false)] {
+            for (i, bit) in [(part, !closed), (anchor, closed)] {
+                let TileBody::Kind3 { building, .. } = &mut w.game.city.blocks[bi].tiles[i].body else { unreachable!() };
+                building.bits_28 = (building.bits_28 & !0x10) | (u8::from(bit) << 4);
+            }
+            let ObjData::T1F(lt) = &mut w.obj_mut(id).data else { unreachable!() };
+            lt.base.b_0 &= !1;
+            let mut p = r.load(&w, id).unwrap();
+            p.goals.clear();
+            let mut o = people::new_order(r.next_order_id);
+            o.f_10 = 6;
+            o.pos_14.x = (bi % bw * 5 + k % 5) as i16;
+            o.pos_14.y = (bi / bw * 5 + k / 5) as i16;
+            set_order_flags(&mut o, with_phase(0, 3));
+            p.order = Some(o);
+            buy_step(&mut p, &mut w, &mut r);
+            let ObjData::T1F(lt) = &w.obj(id).data else { unreachable!() };
+            assert_eq!(lt.base.b_0 & 1 != 0, !closed);
+            assert_eq!(p.goals.front().map(|g| (g.kind(), g.i16(8))), closed.then_some((1, 500)));
         }
     }
 }

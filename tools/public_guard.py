@@ -58,6 +58,8 @@ KEEP_OUT = [
 GENERATED = ['*_gold*', '*/golden.txt', 'golden.txt', '*.gold']
 BAD_EXT = {'.exe', '.dll', '.spr', '.tyl', '.xtx', '.xtable', '.dat', '.raw', '.wav', '.mp3', '.bmp', '.png', '.jpg',
            '.gif', '.ico', '.smk', '.ogg', '.mid', '.pkl', '.bin', '.gob', '.gpr', '.pdb', '.lib', '.obj'}
+# Project-owned logo artwork, not files extracted from the game. Only the binary-type rule is waived.
+ARTWORK = frozenset({'assets/opengoc-256.png', 'assets/opengoc-512.png', 'assets/opengoc.ico', 'assets/editor.ico'})
 SAVE_NUMBER = re.compile(r'\.\d{2,3}$')
 MAX_BYTES = 1_000_000
 DISASM = re.compile(r'^\s*(?:0x)?[0-9a-f]{6,8}[: ]+(?:[0-9a-f]{2} ){3,}[0-9a-f]{2}\s+[a-z]{2,6}\b', re.I)
@@ -133,7 +135,7 @@ def public_export_scope(rel):
         except OSError:
             return False
         return rel in listed
-    if pathlib.PurePosixPath(low).suffix in BAD_EXT or SAVE_NUMBER.search(low):
+    if (pathlib.PurePosixPath(low).suffix in BAD_EXT and rel not in ARTWORK) or SAVE_NUMBER.search(low):
         return False
     return True
 
@@ -147,7 +149,7 @@ def check_file(rel, data):
     if why:
         problems.append(why)
     low = rel.lower()
-    if pathlib.PurePosixPath(low).suffix in BAD_EXT:
+    if pathlib.PurePosixPath(low).suffix in BAD_EXT and rel not in ARTWORK:
         problems.append('game-data or binary file type')
     if SAVE_NUMBER.search(low):
         problems.append('looks like a numbered game save')

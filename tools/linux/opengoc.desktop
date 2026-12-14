@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=OpenGOC
+Exec=opengoc.sh
+Icon=opengoc
+Categories=Game;
+Terminal=true

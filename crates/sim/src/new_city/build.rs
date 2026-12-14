@@ -561,12 +561,10 @@ pub fn build_with_clock(
         a.game_id = chief_id as u32;
     }
     w.sync_game_id(police);
-    // ... and he is the police HQ's controller from now on (his stand-in leaves the World: it would stand on the
-    // HQ tile as a second person)
-    if super::owners::set_person_controller(&mut w, sites.chief, police) {
-        if let Some(&s) = stand_ins.first() {
-            w.remove_object(s);
-        }
+    // The chief replaces his stand-in even when construction was refused and there is no HQ to control.
+    super::owners::set_person_controller(&mut w, sites.chief, police);
+    if let Some(&s) = stand_ins.first() {
+        w.remove_object(s);
     }
     // step 16d: the FBI head and his agents, replacing his stand-in as the FBI building's controller
     if super::populate::place_fbi(&mut w, &pop, sites.fbi_head, &people.fbi).is_some() {
@@ -799,8 +797,7 @@ pub fn build_with_clock(
     let car_weeks = super::week_tail::gang_start_car_weeks(&mut w, &start_cars);
     // `Business_tally_week` 0x669390 (row after 0x6608E0; no draws): the per-gang record counts the legend reads; it
     // runs again below once the HQ runners control their buildings (run 34 L: the residential record's run counts
-    // `+0x70` = 1 per gang in the emulator). TODO: 0x6608E0 (`PowerShare_week`, game `+0x2598`) before it is not run
-    // here.
+    // `+0x70` = 1 per gang in the emulator). The power shares are calculated below once cash has been restored.
     crate::week::business_tally(&mut w);
     super::week_tail::capacity_shake(&mut w);
     // the tiles' location pieces for the street view (the generator keeps only the look records; no draws)
@@ -861,22 +858,9 @@ pub fn build_with_clock(
         }
         // ... the gangs' hostility decay
         super::gangs::week_tail_attitudes(&mut w);
-        // ... `PowerShare_week` 0x6608E0 (no draws; the row before `Business_tally_week`), on the cash after the
-        // finance close (run 49 E: the template kept the scenario's `+0x2598`; EmuNewCity8 G dumps, test
-        // `run33_newcity::power_shares_and_portrait_base`)
-        let kept: Vec<u32> = (0..gangs.len())
-            .map(|g| match w.gangs.get(g).map(|s| &w.obj(s.boss).data) {
-                Some(ObjData::Gang(d)) => d.cash,
-                _ => 0,
-            })
-            .collect();
-        for (g, &cash) in close_cash.iter().enumerate() {
-            set_gang_cash(&mut w, g, cash as u32);
-        }
+        // Game_new_city (0x654C50) restores each starting balance before PowerShare_week (0x6608E0).
+        // Only the records below need the balance from the finance close.
         crate::week::power_share(&mut w);
-        for (g, &cash) in kept.iter().enumerate() {
-            set_gang_cash(&mut w, g, cash);
-        }
         // ... the tally with the runners in place (no draws; capacity_shake does not read it)
         crate::week::business_tally(&mut w);
         // ... and its records `+0x4D4..+0x4E0` (`Gang_ctor` 0x6CAB20 zeroed them; run 34 L, EmuNewCity8 every set-up):
@@ -1023,13 +1007,5 @@ fn hq_centre_fields(w: &mut World, gangs: &[GangStart]) {
         if let Some(r) = w.game.economy.illegal.get_mut(10) {
             r.u_6c = r.u_6c.wrapping_add(0x40);
         }
-    }
-}
-
-/// Sets gang `g`'s cash `+0x514` (no gang object: nothing).
-fn set_gang_cash(w: &mut World, g: usize, cash: u32) {
-    let Some(boss) = w.gangs.get(g).map(|s| s.boss) else { return };
-    if let ObjData::Gang(d) = &mut w.obj_mut(boss).data {
-        d.cash = cash;
     }
 }

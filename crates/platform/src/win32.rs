@@ -149,6 +149,7 @@ extern "system" {
     fn InvalidateRect(hwnd: HWND, rect: *const RECT, erase: i32) -> i32;
     fn UpdateWindow(hwnd: HWND) -> i32;
     fn LoadCursorW(inst: HINSTANCE, name: *const u16) -> HANDLE;
+    fn LoadIconW(inst: HINSTANCE, name: *const u16) -> HANDLE;
     fn AdjustWindowRectEx(rect: *mut RECT, style: u32, menu: i32, ex_style: u32) -> i32;
     fn SetWindowTextW(hwnd: HWND, text: *const u16) -> i32;
     fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> i32;
@@ -903,12 +904,12 @@ impl Window {
                     cb_cls_extra: 0,
                     cb_wnd_extra: 0,
                     h_instance: inst,
-                    h_icon: null_mut(),
+                    h_icon: LoadIconW(inst, 1usize as *const u16),
                     h_cursor: LoadCursorW(null_mut(), IDC_ARROW as *const u16),
                     hbr_background: null_mut(),
                     lpsz_menu_name: null(),
                     lpsz_class_name: class.as_ptr(),
-                    h_icon_sm: null_mut(),
+                    h_icon_sm: LoadIconW(inst, 1usize as *const u16),
                 };
                 if RegisterClassExW(&wc) == 0 {
                     Err("RegisterClassExW failed".into())

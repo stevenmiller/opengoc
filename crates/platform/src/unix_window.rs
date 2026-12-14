@@ -87,9 +87,10 @@ impl Window {
             // a 1x request opens at 2x when the monitor has room: 640x480 is tiny on a modern screen
             if client_w == frame_w && client_h == frame_h {
                 if let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) {
-                    let m = monitor.size();
+                    let reported = monitor.size();
+                    let m = sane_monitor_size(reported.width, reported.height);
                     let (w, h) = display::initial_client(frame_w as i32, frame_h as i32, 192,
-                        (m.width * 9 / 10) as i32, (m.height * 9 / 10) as i32, settings.mode);
+                        (m.0 * 9 / 10) as i32, (m.1 * 9 / 10) as i32, settings.mode);
                     let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(w as u32, h as u32));
                 }
             }
@@ -294,6 +295,33 @@ fn physical_key(key: PhysicalKey) -> u32 {
         KeyCode::ShiftLeft | KeyCode::ShiftRight => 0x10, KeyCode::ControlLeft | KeyCode::ControlRight => 0x11,
         KeyCode::AltLeft | KeyCode::AltRight => 0x12,
         _ => 0,
+    }
+}
+
+/// Ignore invalid compositor monitor sizes rather than feeding them to the initial window scale calculation.
+fn sane_monitor_size(width: u32, height: u32) -> (u32, u32) {
+    const MIN_WIDTH: u32 = 320;
+    const MIN_HEIGHT: u32 = 200;
+    const MAX: u32 = 16_384;
+    if !(MIN_WIDTH..=MAX).contains(&width) || !(MIN_HEIGHT..=MAX).contains(&height) {
+        (640, 480)
+    } else {
+        (width, height)
+    }
+}
+
+#[cfg(test)]
+mod monitor_size_tests {
+    use super::sane_monitor_size;
+
+    #[test]
+    fn rejects_absurd_monitor_sizes_and_keeps_normal_sizes() {
+        assert_eq!(sane_monitor_size(1280, 800), (1280, 800));
+        assert_eq!(sane_monitor_size(131_072, 1), (640, 480));
+        assert_eq!(sane_monitor_size(16_385, 768), (640, 480));
+        assert_eq!(sane_monitor_size(319, 600), (640, 480));
+        assert_eq!(sane_monitor_size(640, 199), (640, 480));
+        assert_eq!(sane_monitor_size(640, 200), (640, 200));
     }
 }
 

@@ -236,7 +236,7 @@ impl City {
     /// Reads `Graphics\Map Graphics\locations.dat` of an install: needed for the building edits (category and door
     /// checks). Read only.
     pub fn set_locations(&mut self, game_dir: &Path) -> Result<()> {
-        let data = std::fs::read(game_dir.join("Graphics").join("Map Graphics").join("locations.dat"))?;
+        let data = formats::GameDir::new(game_dir).read("Graphics/Map Graphics/locations.dat")?;
         let l = formats::locations::parse_locations(&data)?;
         self.locations = Some(Locations {
             table: l.table.clone(),

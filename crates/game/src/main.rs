@@ -2879,6 +2879,32 @@ fn apply_edition(args: &[String], e: edition::Edition, display_toml: Option<&str
     street_zoom
 }
 
+fn early_output(args: &[String]) -> Option<String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        Some(concat!(
+            "Usage: game [--game-dir <path>] [--save <name> | --new <scenario>] [options]\n",
+            "Options include --save-out <path>, --ticks <count>, --png <path>, --fullscreen, and --windowed.\n"
+        ).to_owned())
+    } else if args.iter().any(|arg| arg == "--version") {
+        Some(format!("{}\n", diagnostics::version_line(APP_NAME, env!("CARGO_PKG_VERSION"), BUILD_ID)))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod early_output_tests {
+    use super::early_output;
+
+    #[test]
+    fn help_and_version_are_early_outputs() {
+        assert!(early_output(&["game".into(), "--help".into()]).unwrap().contains("Usage"));
+        assert!(early_output(&["game".into(), "-h".into()]).unwrap().contains("Usage"));
+        assert!(early_output(&["game".into(), "--version".into()]).unwrap().starts_with("OpenGOC"));
+        assert!(early_output(&["game".into()]).is_none());
+    }
+}
+
 fn direct_launch(args: &[String]) -> bool {
     !["--menu", "--menu-click"].iter().any(|n| args.iter().any(|a| a == n))
         && ["--save", "--new", "--png", "--save-out"].iter().any(|n| args.iter().any(|a| a == n))
@@ -2900,12 +2926,12 @@ fn direct_start(g: &GameDir, args: &[String], clock: Option<fn() -> u32>) -> Res
 }
 
 fn main() {
-    install_panic_handler();
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|arg| arg == "--version") {
-        println!("{}", diagnostics::version_line(APP_NAME, env!("CARGO_PKG_VERSION"), BUILD_ID));
+    if let Some(output) = early_output(&args) {
+        print!("{output}");
         return;
     }
+    install_panic_handler();
     // The build's one-line answer to "has this program the mod layer?" (crates/launcher, docs/mods-launcher.md).
     // It is a per-feature constant on purpose: the sentence is stored in the binary as it is, so a program
     // can be told apart **without starting it** — the launcher reads these bytes out of the file instead of
@@ -2946,6 +2972,10 @@ fn main() {
             }
             std::process::exit(1);
         }
+    };
+    let g = match std::env::var_os("OPENGOC_ASSET_PACK") {
+        Some(root) => g.with_pack(root, std::env::var("OPENGOC_ASSET_MODE").is_ok_and(|mode| mode.eq_ignore_ascii_case("packonly"))),
+        None => g,
     };
     let art = Art::load(&g).unwrap_or_else(|e| fail(e));
     org_art::init(&g);

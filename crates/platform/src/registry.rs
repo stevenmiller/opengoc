@@ -2,7 +2,7 @@
 //! DWORD and string values under an application-owned `HKEY_CURRENT_USER\<key>` (the game's settings,
 //! docs/systems/audio.md "Settings"). OpenGOC reads and writes only its own per-user key; no other application's
 //! registry values are accessed unless the user explicitly opts into a one-time import.
-//! Off Windows nothing is stored.
+//! Off Windows, values are stored under `$XDG_CONFIG_HOME/opengoc` (or `~/.config/opengoc`).
 
 #[cfg(windows)]
 mod imp {
@@ -103,17 +103,58 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn read_dword(_key: &str, _name: &str) -> Option<u32> {
-        None
+    use std::path::{Path, PathBuf};
+
+    fn config_root() -> Option<PathBuf> {
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .map(|root| root.join("opengoc"))
     }
-    pub fn write_dwords(_key: &str, _values: &[(&str, u32)]) -> bool {
-        false
+
+    fn value_path(root: &Path, key: &str, name: &str) -> PathBuf {
+        let mut path = root.to_path_buf();
+        for part in key.split(['\\', '/']).filter(|part| !part.is_empty()) { path.push(part); }
+        path.push(name);
+        path
     }
-    pub fn read_string(_key: &str, _name: &str, _max: usize) -> Option<String> {
-        None
+
+    fn read(root: &Path, key: &str, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(value_path(root, key, name)).ok()
     }
-    pub fn write_strings(_key: &str, _values: &[(&str, &str)]) -> bool {
-        false
+
+    fn write(root: &Path, key: &str, name: &str, value: &[u8]) -> bool {
+        let path = value_path(root, key, name);
+        let Some(parent) = path.parent() else { return false };
+        std::fs::create_dir_all(parent).is_ok() && std::fs::write(path, value).is_ok()
+    }
+
+    pub fn read_dword(key: &str, name: &str) -> Option<u32> {
+        let root = config_root()?;
+        std::str::from_utf8(&read(&root, key, name)?).ok()?.parse().ok()
+    }
+
+    pub fn write_dwords(key: &str, values: &[(&str, u32)]) -> bool {
+        let Some(root) = config_root() else { return false };
+        values.iter().fold(true, |ok, (name, value)| write(&root, key, name, value.to_string().as_bytes()) && ok)
+    }
+
+    pub fn read_string(key: &str, name: &str, max: usize) -> Option<String> {
+        let root = config_root()?;
+        let bytes = read(&root, key, name)?;
+        Some(String::from_utf8_lossy(&bytes[..bytes.len().min(max.saturating_sub(1))]).into_owned())
+    }
+
+    pub fn write_strings(key: &str, values: &[(&str, &str)]) -> bool {
+        let Some(root) = config_root() else { return false };
+        values.iter().fold(true, |ok, (name, value)| write(&root, key, name, value.as_bytes()) && ok)
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_round_trip(root: &Path) {
+        assert!(write(root, r"SOFTWARE\OpenGOC", "NUMBER", b"42"));
+        assert_eq!(read(&root, r"SOFTWARE\OpenGOC", "NUMBER").unwrap(), b"42");
+        assert!(write(root, r"SOFTWARE\OpenGOC", "TEXT", b"portable"));
+        assert_eq!(read(&root, r"SOFTWARE\OpenGOC", "TEXT").unwrap(), b"portable");
     }
 }
 
@@ -140,6 +181,16 @@ pub fn write_strings(key: &str, values: &[(&str, &str)]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(not(windows))]
+    fn non_windows_values_round_trip_in_a_private_config_folder() {
+        let root = std::env::temp_dir().join(format!("opengoc-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        super::imp::test_round_trip(&root);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Writes and reads back a value under `HKEY_CURRENT_USER\SOFTWARE\gangsters-rs-test` (left behind: remove it
     /// with `reg delete HKCU\SOFTWARE\gangsters-rs-test /f`). `cargo test -p platform -- --ignored`
     #[test]
