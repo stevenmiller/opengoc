@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.12
+
+- GL9 (gameplay improvement, on by default): witness threshold for police events, so police cases reach trial.
+- GT2: a week ends across a 32-bit clock rollover. GU9: plan-cancel bomb return by the cancelled order.
+- Scenario start lists placed and retired vehicles on their own tiles (overhead view).
+- Exactness: plan cancel, export (verb 31), run for office; lane marks on vehicle retirement in the goods and pool-car weeks.
+- Experimental Blender replacement art for the asset pack (off by default, not shipped).
+
 ## 0.2.11
 
 - Contributor exactness fixes from random-game sweeps: shared tile links, starting power shares, west-edge walks, refused civic sites, tile controller after slot replacement, civilian fire flag, elected-official links, linked-building anchor flag, reserve list walk, detective car stops, stale tile objects at weekly clean-up.

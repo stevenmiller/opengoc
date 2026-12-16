@@ -1026,7 +1026,9 @@ impl Organiser {
         if yes {
             self.card_again_yes(s, g, lt, id, edit_of, bomb, retry);
         } else {
-            let _ = s.with_serial(|w, n| sim::plans::world::cancel_plan(w, g, lt, id, n));
+            // 0x5BA550 -> 0x5BA630 returns a bomb by the card class (`+0x2DD0` = 0x15), the class the Retry Order
+            // took its bomb by (bug GU9), not by the plan's type
+            let _ = s.with_serial(|w, n| sim::plans::world::cancel_plan_with(w, g, lt, id, n, bomb));
         }
     }
 

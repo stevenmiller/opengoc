@@ -4,6 +4,7 @@
 //! Every parser takes bytes (or text) and returns plain Rust structs; file access is left to the caller
 //! except for the small [`GameDir`] helper. Specs: `docs/formats/*.md`.
 
+pub mod actor_desc;
 pub mod bmp;
 pub mod chunks;
 pub mod help;
@@ -18,6 +19,7 @@ pub mod sound;
 pub mod spr;
 pub mod tables;
 pub mod tyl;
+pub mod street_masks;
 pub mod vehscript;
 // people / vehicle sprites and portrait tables (+ their shared reader)
 mod cur;
@@ -194,6 +196,24 @@ impl GameDir {
         self.pack.is_some()
     }
 
+    /// Whether a selected pack permits install fallback for presentation assets.
+    pub fn has_mixed_pack(&self) -> bool {
+        self.pack.as_ref().is_some_and(|pack| !pack.packonly)
+    }
+
+    /// An optional pack-supplied actor description; malformed or unreadable files are errors.
+    pub fn pack_actor_description(&self) -> Result<Option<actor_desc::ActorDescription>> {
+        let Some(pack) = &self.pack else { return Ok(None) };
+        let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
+        let json_path = source.path("actors.json");
+        let path = if json_path.exists() { json_path } else { source.path("actors.toml") };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => actor_desc::ActorDescription::parse(&text).map(Some),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error::Io(format!("{}: {e}", path.display()))),
+        }
+    }
+
     pub fn path_cat(&self, cat: AssetCategory, rel: &str) -> Result<PathBuf> {
         if rel.starts_with(['/', '\\']) || rel.contains(':') || rel.split(['/', '\\']).any(|part| part == "..") {
             return Err(Error::Invalid("asset name must be a relative path without parent components".into()));
@@ -353,6 +373,20 @@ mod game_dir_tests {
         for rel in ["../art.dat", "a/../art.dat", "a\\..\\art.dat", "/art.dat", "\\art.dat", "C:art.dat"] {
             assert!(strict.read_cat(AssetCategory::UiArt, rel).is_err(), "{rel}");
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn actor_description_prefers_json_and_accepts_legacy_filename() {
+        let (root, game) = temp_game_dir("actor-description-name");
+        let pack = root.join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let legacy = r#"{"looks":[],"look_groups":[],"anims":[],"layer_bases":[],"vehicles":{"types":[]},"scripts":[]}"#;
+        std::fs::write(pack.join("actors.toml"), legacy).unwrap();
+        let packed = game.clone().with_pack(&pack, true);
+        assert!(packed.pack_actor_description().unwrap().unwrap().looks.is_empty());
+        std::fs::write(pack.join("actors.json"), r#"{"generated":"procedural-v1"}"#).unwrap();
+        assert_eq!(packed.pack_actor_description().unwrap().unwrap().looks.len(), 65_536);
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -29,7 +29,7 @@ pub const SWITCHES: &[&str] = &[
     "GU10", "GU12", "GY1", "GA9", "GX9", "GX10", "GX11", "GL5", "GX12", "NC1", "NC2", "GW10",
     "GU13", "GU14", "GX13", "GU15", "GU16", "GU18", "GU19", "GU20", "GL6", "GP8", "GW12", "GU22",
     "GU23", "GU24", "GU25", "GU27", "GU28", "GZ3", "GA11", "GA13", "GB4", "GB7", "GB8", "GW6",
-    "GM2", "GK1", "GX1", "GQ10", "GQ4",
+    "GM2", "GK1", "GX1", "GQ10", "GQ4", "GT2", "GL9",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -175,6 +175,7 @@ impl FixSet {
     pub fn tick_options(&self) -> TickOptions {
         let mut o = TickOptions::default();
         o.fix_gc1 = self.has("GC1");
+        o.fix_gt2 = self.has("GT2");
         o.people.fix_gk1 = self.has("GK1");
         o.people.fix_gs1 = self.has("GS1");
         o.people.fix_gt1 = self.has("GT1");
@@ -190,6 +191,7 @@ impl FixSet {
         o.people.fix_gy1 = self.has("GY1");
         o.people.fix_gq10 = self.has("GQ10");
         o.people.fix_gq4 = self.has("GQ4");
+        o.people.witness_min = self.has("GL9").then_some(sim::tick::crime_commit::GL9_WITNESS_MIN);
         o
     }
 }
@@ -274,6 +276,13 @@ mod tests {
         assert!(!FixSet::original().tick_options().people.fix_gq10);
         assert!(FixSet::parse(&a(&["--fix-bug", "GQ4"]), None).tick_options().people.fix_gq4);
         assert!(!FixSet::original().tick_options().people.fix_gq4);
+        // GL9 (witness threshold): on with every fix, the original's value (None = 64) under --original-bugs / --keep-bug
+        assert_eq!(FixSet::all().tick_options().people.witness_min, Some(sim::tick::crime_commit::GL9_WITNESS_MIN));
+        assert_eq!(FixSet::original().tick_options().people.witness_min, None);
+        let kept = FixSet::for_game(&a(&["x", "--keep-bug", "GL9"]), None);
+        assert_eq!(kept.tick_options().people.witness_min, None);
+        assert!(kept.has("GP1"));
+        assert_eq!(FixSet::for_game(&a(&["x", "--original-bugs"]), None).tick_options().people.witness_min, None);
         assert!(f.unknown().is_empty());
         let g = FixSet::parse(
             &a(&["--fix-bug", "ga2,GA17,go3,g8,ge1,gp2"]),
@@ -301,6 +310,9 @@ mod tests {
         assert!(!FixSet::original().week_options().fix_g7);
         assert!(FixSet::all().tick_options().fix_gc1);
         assert!(!FixSet::original().tick_options().fix_gc1);
+        assert!(FixSet::all().tick_options().fix_gt2);
+        assert!(!FixSet::original().tick_options().fix_gt2);
+        assert!(!FixSet::for_game(&a(&["game", "--keep-bug", "gt2"]), None).tick_options().fix_gt2);
         assert!(
             all.ai.ga4
                 && all.ai.ga22

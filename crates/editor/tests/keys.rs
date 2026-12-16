@@ -97,7 +97,7 @@ fn cli(g: &Path, args: &[&str]) {
 /// the file `--save-as` writes.
 #[test]
 fn every_edit_key_matches_its_command_line_edit() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -151,7 +151,7 @@ fn every_edit_key_matches_its_command_line_edit() {
 /// The result of each key in the panel: the message (green) and the unsaved mark, the dirty flag, undo.
 #[test]
 fn edit_keys_report_and_undo() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -185,7 +185,7 @@ fn edit_keys_report_and_undo() {
 /// Refused edits show their reason in red and change nothing.
 #[test]
 fn refusals_are_red_and_change_nothing() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -219,7 +219,7 @@ fn refusals_are_red_and_change_nothing() {
 /// A generated city (`new:<seed>`) has a file model: it is edited and saved like a file.
 #[test]
 fn generated_city_edits_and_saves() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -236,7 +236,7 @@ fn generated_city_edits_and_saves() {
 /// click off the map keeps the pin.
 #[test]
 fn pin_with_a_click() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -259,7 +259,7 @@ fn pin_with_a_click() {
 /// (all tiles of a multi-tile one), W / Esc cancel, a click off the map keeps picking.
 #[test]
 fn pick_with_highlight() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -296,7 +296,7 @@ fn pick_with_highlight() {
 /// Backspace deletes, Esc cancels, a refused name keeps the entry open with the reason in red.
 #[test]
 fn rename_entry() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -326,7 +326,7 @@ fn rename_entry() {
 /// written) and the entry stays; a temporary path saves, the unsaved mark goes and the panel tells how to play it.
 #[test]
 fn save_as_guard() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -369,7 +369,7 @@ fn save_as_guard() {
 /// Ctrl+E exports the city as a scenario into the typed folder.
 #[test]
 fn export_key() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -389,7 +389,7 @@ fn export_key() {
 /// and the same request again leaves; an edit, a save or an opened entry in between asks again.
 #[test]
 fn leaving_with_unsaved_changes_asks_first() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -432,7 +432,7 @@ fn leaving_with_unsaved_changes_asks_first() {
 /// overlay toggles, S / Esc the street view.
 #[test]
 fn view_keys_and_mouse() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -463,7 +463,7 @@ fn view_keys_and_mouse() {
 /// (the tile's information stops above the key help).
 #[test]
 fn panel_text_fits_the_window() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -503,7 +503,7 @@ fn panel_text_fits_the_window() {
 /// The scripted input's own checks: unknown steps and tiles off the screen stop with an error.
 #[test]
 fn script_errors() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;

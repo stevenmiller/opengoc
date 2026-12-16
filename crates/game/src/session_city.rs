@@ -54,9 +54,14 @@ impl Session {
         // run 82 k (gate P9): only the base's world, source and chunk list are used; its tick state goes at once
         let Session { world: mut base_world, source: base_source, raw: base_raw, .. } = Session::load(g, "Scene1.dat")?;
         // the vehicle sprite table's direction counts: the street furniture's directions (run 32 I)
-        let vehicles = g.read("Graphics/VehicleAndStreetFurnitureSprites.dat").ok().and_then(|b| formats::vehicles::parse(&b).ok());
-        if let Some(v) = &vehicles {
-            base_world.assets = base_world.assets.take().map(|a| a.with_vehicle_dirs(v));
+        let description = g.pack_actor_description().map_err(|e| e.to_string())?;
+        if let Some(d) = &description {
+            base_world.assets = base_world.assets.take().map(|a| a.with_vehicle_description(&d.vehicles));
+        } else {
+            let vehicles = g.read("Graphics/VehicleAndStreetFurnitureSprites.dat").ok().and_then(|b| formats::vehicles::parse(&b).ok());
+            if let Some(v) = &vehicles {
+                base_world.assets = base_world.assets.take().map(|a| a.with_vehicle_dirs(v));
+            }
         }
         // the street name pools (`Data\Street.ver` / `.hor`, one name per line): the original's own pick (`0x6548A0`
         // through `0x654AD0`) on a city of the original size, and the Fan large city's extra streets ([`extend`])
@@ -125,14 +130,18 @@ impl Session {
         world.game.city.g_16dc = time;
         world.game.city.g_944 = week_start;
         let mut tick = TickState::new(&world);
-        if let Ok(p) = g.read("Graphics/PeopleSprites.dat").map_err(|e| e.to_string()).and_then(|b| formats::people::parse(&b).map_err(|e| e.to_string())) {
-            tick = tick.with_people_sprites(&p);
-        }
-        if let Ok(v) = g.read("Graphics/VehicleAndStreetFurnitureSprites.dat").map_err(|e| e.to_string()).and_then(|b| formats::vehicles::parse(&b).map_err(|e| e.to_string())) {
-            tick = tick.with_vehicle_sprites(&v);
-        }
-        if let Ok(v) = g.read("Graphics/VehicleScript.vs").map_err(|e| e.to_string()).and_then(|b| formats::vehscript::parse(&b).map_err(|e| e.to_string())) {
-            tick = tick.with_vehicle_scripts(&v);
+        if let Some(d) = &description {
+            tick = tick.with_actor_description(d);
+        } else {
+            if let Ok(p) = g.read("Graphics/PeopleSprites.dat").map_err(|e| e.to_string()).and_then(|b| formats::people::parse(&b).map_err(|e| e.to_string())) {
+                tick = tick.with_people_sprites(&p);
+            }
+            if let Ok(v) = g.read("Graphics/VehicleAndStreetFurnitureSprites.dat").map_err(|e| e.to_string()).and_then(|b| formats::vehicles::parse(&b).map_err(|e| e.to_string())) {
+                tick = tick.with_vehicle_sprites(&v);
+            }
+            if let Ok(v) = g.read("Graphics/VehicleScript.vs").map_err(|e| e.to_string()).and_then(|b| formats::vehscript::parse(&b).map_err(|e| e.to_string())) {
+                tick = tick.with_vehicle_scripts(&v);
+            }
         }
         let fixes = crate::fixes::global();
         tick.opts = fixes.tick_options();

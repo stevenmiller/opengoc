@@ -36,7 +36,7 @@ fn owned_open(c: &City) -> (u32, u32) {
 
 #[test]
 fn hq_targets_as_move_hq() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(w) = City::load(&g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     // gang 0 owns three more HQ-type (illegal type 10) buildings; the others none
     assert_eq!(w.hq_targets(0), vec![(7, 57), (42, 12), (72, 57)]);
@@ -59,7 +59,7 @@ fn hq_targets_as_move_hq() {
 
 #[test]
 fn open_close_sale_round_trip() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     for file in ["Saved Games/Week 25.011", "Scenarios/Scene1.dat"] {
         let path = g.join(file);
         let Ok(orig) = std::fs::read(&path) else { eprintln!("skipped: private game data is not in this install"); return; };
@@ -84,7 +84,7 @@ fn open_close_sale_round_trip() {
 
 #[test]
 fn building_state_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(orig) = std::fs::read(g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let mut c = City::from_bytes(&orig).unwrap();
     let (w, h) = c.size_tiles();

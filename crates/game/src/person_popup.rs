@@ -209,7 +209,7 @@ impl HudPortrait {
         let view = StreetView { sx, sy, w: self.canvas.w, h: self.canvas.h, flip: self.flip };
         let opts = st.opts_for(s, &view, false);
         draw(&mut self.canvas, &st.art, &s.world, &st.map, &view, &opts);
-        let pal = crate::street::street_palette(&art.rgb, opts.fan_colours.is_some());
+        let pal = st.art.palette(&art.rgb, opts.fan_colours.is_some());
         for cy in 0..self.canvas.h {
             for cx in 0..self.canvas.w {
                 let (fx, fy) = (x + cx, y + cy);
@@ -692,7 +692,7 @@ impl PersonPopup {
             draw(&mut self.canvas, &st.art, &s.world, &st.map, &view, &opts);
             let c = &self.canvas;
             // Fan, more than four gangs (run 82 aa): the street palette with the colours of slots 4..7
-            let pal = crate::street::street_palette(&art.rgb, opts.fan_colours.is_some());
+            let pal = st.art.palette(&art.rgb, opts.fan_colours.is_some());
             for yy in 0..c.h {
                 for xx in 0..c.w {
                     let v = c.px[(yy * c.w + xx) as usize];

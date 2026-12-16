@@ -537,9 +537,9 @@ fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, laye
                 match (art.map_tiles.get(t), art.eco.get(t), colour) {
                     (Some(_), Some(eco), Some(c)) => {
                         f.fill(x, y, BLOCK, BLOCK, art.rgb[usize::from(c)]);
-                        f.tile_keyed(&art.rgb, eco, BLOCK, x, y);
+                        f.tile_keyed(&art.map_rgb, eco, BLOCK, x, y);
                     }
-                    (Some(px), _, _) => f.tile(&art.rgb, px, BLOCK, x, y),
+                    (Some(px), _, _) => f.tile(&art.map_rgb, px, BLOCK, x, y),
                     // Types >= 71 (past the 0x47 tile slots `+0x52C`, docs/formats/tyl.md) are not made: the generator's and
                     // the lot rebuilds' block types stop at 0x44 (run 49 f6), so this is a guard only.
                     _ => f.fill(x, y, BLOCK, BLOCK, 0xFF00FF),
@@ -549,7 +549,7 @@ fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, laye
                     f.sprite(&gang_mark_palette(w, ctl, &art.rgb), s, x, y);
                 }
             } else if let Some(px) = border_piece(bx, by, bw, bh).and_then(|i| art.borders.get(i)) {
-                f.tile(&art.rgb, px, BLOCK, x, y);
+                f.tile(&art.map_rgb, px, BLOCK, x, y);
             } else {
                 f.fill(x, y, BLOCK, BLOCK, art.rgb[0]);
             }

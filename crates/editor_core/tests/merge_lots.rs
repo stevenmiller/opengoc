@@ -40,7 +40,7 @@ fn survey(c: &City, t: (u32, u32), w: u32, h: u32) -> Vec<(u32, u32)> {
 
 #[test]
 fn split_then_merge_gives_the_file_back() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     for (f, b, n) in [("Saved Games/Week 25.011", (28, 29), (4, 2)), ("Tutorials/Tutorial1.dat", (23, 1), (4, 2)), ("Tutorials/Tutorial2.dat", (9, 7), (2, 2))] {
         let Ok(orig) = std::fs::read(g.join(f)) else { eprintln!("skipped: private game data is not in this install"); return; };
         let o = City::from_bytes(&orig).unwrap();
@@ -108,7 +108,7 @@ fn check_merged(f: &str, before: &City, c: &City, t: &City, plan: &editor_core::
 
 #[test]
 fn merge_new_lot_group() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // Tutorial1: the parks (15..18, 30..31) on the map's bottom edge take the tiles of the 4 x 2 lot at (23..26, 1..2)
     let Ok(t1) = City::load(&g.join("Tutorials/Tutorial1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let mut c = t1.clone();
@@ -143,7 +143,7 @@ fn merge_new_lot_group() {
 
 #[test]
 fn merge_lot_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(w) = City::load(&g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let Ok(t1) = City::load(&g.join("Tutorials/Tutorial1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let mut split = w.clone();

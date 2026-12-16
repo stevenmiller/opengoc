@@ -70,7 +70,7 @@ fn cli_save(g: &Path, src: &str, out: &Path) -> Vec<u8> {
 /// yellow; the preview's layout line is the command-line form.
 #[test]
 fn panel_shows_the_seed_layout() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let d = keys(&g, "Plus*6 L");
     assert_eq!(d.get("screen"), "list");
     assert_eq!(d.get("layout spec"), "new:7:cols=6,11,26,38:rows=4,11,21,28:rail=35:station=24:river=3/3,1/1,2/1,6/0,0/3,2/2,0");
@@ -92,7 +92,7 @@ fn panel_shows_the_seed_layout() {
 /// Moved tram avenues chosen in the panel open the city the `new:` source builds: the saved files are equal.
 #[test]
 fn panel_city_equals_the_command_line_city() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("same");
     let (a, b) = (dir.join("panel.01"), dir.join("cli.01"));
     // column 2 (index 1) 11 -> 12, row 3 (index 2) 21 -> 23
@@ -120,7 +120,7 @@ fn panel_city_equals_the_command_line_city() {
 /// the choice for the list's new-city row; the railway / river step through draw, yes, no.
 #[test]
 fn panel_choices_and_draws() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let d = keys(&g, "Plus*6 L Down*4 Left");
     // column 1 draws 6; Left -> 5
     assert_eq!(d.line("Tram avenue column 1:"), ("FFE080".into(), "Tram avenue column 1: 5  [4..7]".into()));
@@ -156,7 +156,7 @@ fn panel_choices_and_draws() {
 /// Enter does not open the city (the error is shown, the panel stays).
 #[test]
 fn panel_refusals_are_live() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // seed 7's column 13 is a diagonal river column
     let d = keys(&g, "Plus*6 L Down*5 Right*2");
     assert_eq!(d.line("Tram avenue column 2:"), ("FF6060".into(), "Tram avenue column 2: 13  [11..14]".into()));

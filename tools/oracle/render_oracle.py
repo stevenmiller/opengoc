@@ -1342,6 +1342,36 @@ class Scene:
             pathlib.Path('%s.%s.surf' % (self.out, name)).write_bytes(px)
 
 
+    def rooftop(self, name, x, y, w, h, sx, sy, overlay=0):
+        """RooftopView_draw 0x756FE0: the window is built with its own constructor 0x7534F0 (x, y, w, h), its scroll
+        `+0x118` / `+0x11C` set (Rooftop pixels, 20 a tile) and drawn into the Display's back buffer, which goes to
+        OUT.<name>.surf. Like `plan`, no window-manager registration and no slot 2 (opened) call."""
+        m = self.m
+        back = m.surfaces[m.u32(m.u32(DISPLAY_PTR) + 0x24)]
+        m.poke(back.buf, bytes(back.pitch * back.h))
+        win = m.alloc(0x400)
+        ok = m.call(0x7534F0, win, x, y, w, h)
+        trace = []
+        if os.environ.get('RO_ROOF_SPRITES'):  # the sprite calls (0x6A0820): sheet object, x, y, frame
+            def log_sprite(mm):
+                esp = mm.reg(UC_X86_REG_ESP)
+                trace.append((mm.reg(UC_X86_REG_ECX),) + struct.unpack('<3i', mm.peek(esp + 4, 12)))
+            m.watch(0x6A0820, log_sprite)
+        if ok:
+            m.w32(win + 0x118, sx)
+            m.w32(win + 0x11C, sy)
+            m.w32(win + 0x200, overlay)
+            ok = m.call(0x756FE0, win)
+        if trace:
+            with open('%s.%s.sprites' % (self.out, name), 'w') as f:
+                for t in trace:
+                    f.write('%x %d %d %d\n' % t)
+        step(m, 'rooftop %s: RooftopView_draw %d %d %d %d %d %d' % (name, x, y, w, h, sx, sy), ok)
+        px = m.peek(back.buf, back.pitch * back.h)
+        m.log('  %s: %d / %d back-buffer bytes non-zero' % (name, sum(1 for b in px if b), len(px)))
+        if self.out and ok:
+            pathlib.Path('%s.%s.surf' % (self.out, name)).write_bytes(px)
+
     def windows(self):
         """The window objects in the window manager's list order (list head 0x80CA1C, nodes: next at +4, table index at +8,
         table 0x80C828: object pointer, flag byte at +4), as `UI_frame` 0x62D850 walks them."""
@@ -1498,7 +1528,9 @@ class Scene:
 
 def run_script(scene, lines):
     """Script lines: `screen WxH`, `ticks N` (absolute), `street NAME sx sy w h flip c2534 c984 main [winx winy]`,
-    `plan NAME x y w h scroll_x scroll_y`, `organiser NAME left right` (page ids); `#` comments."""
+    `plan NAME x y w h scroll_x scroll_y`, `rooftop NAME x y w h scroll_x scroll_y [overlay_flag]` (0x756FE0; with
+    `RO_ROOF_SPRITES=1` also OUT.NAME.sprites: one `sheet x y frame` line per 0x6A0820 call), `organiser NAME left right`
+    (page ids); `#` comments."""
     for raw in lines:
         f = raw.split('#')[0].split()
         if not f:
@@ -1522,6 +1554,8 @@ def run_script(scene, lines):
             scene.building(f[1], int(f[2], 0), int(f[3], 0))
         elif f[0] == 'plan':  # `plan NAME x y w h scroll_x scroll_y [overlay_flag]`
             scene.plan(f[1], *(int(x) for x in f[2:8]), overlay=int(f[8], 0) if len(f) > 8 else 0)
+        elif f[0] == 'rooftop':  # `rooftop NAME x y w h scroll_x scroll_y [overlay_flag]`
+            scene.rooftop(f[1], *(int(x) for x in f[2:8]), overlay=int(f[8], 0) if len(f) > 8 else 0)
         elif f[0] == 'organiser':
             scene.organiser(f[1], int(f[2], 0), int(f[3], 0), nobook=len(f) > 4 and f[4] == 'nobook')
         elif f[0] == 'organiser-ui':  # `organiser-ui NAME left right [scroll_x scroll_y]`

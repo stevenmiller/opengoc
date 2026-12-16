@@ -25,7 +25,7 @@ const SAVE: &str = "Week 25.011";
 
 #[test]
 fn park_save_reload_undo() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -55,7 +55,7 @@ fn park_save_reload_undo() {
 
 #[test]
 fn park_refusals_write_nothing() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;

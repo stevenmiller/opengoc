@@ -49,13 +49,19 @@ class LinuxScripts(unittest.TestCase):
         repo = self.root / "repo space"
         (repo / "tools/linux").mkdir(parents=True)
         shutil.copyfile(ROOT / "tools/package_linux.sh", repo / "tools/package_linux.sh")
+        shutil.copyfile(ROOT / "tools/linux/build_package.sh", repo / "tools/linux/build_package.sh")
         shutil.copyfile(ROOT / "tools/linux/opengoc.sh", repo / "tools/linux/opengoc.sh")
         shutil.copyfile(ROOT / "tools/linux/opengoc.desktop", repo / "tools/linux/opengoc.desktop")
         (repo / "assets").mkdir()
         for name in ("opengoc-256.png", "opengoc-512.png"):
             shutil.copyfile(ROOT / "assets" / name, repo / "assets" / name)
-        for name in ("README.md", "THIRD_PARTY.md", "LICENSE", "NOTICE", "Cargo.toml"):
+        for name in ("README.md", "THIRD_PARTY.md", "LICENSE", "NOTICE"):
             (repo / name).write_text("fixture\n", encoding="ascii")
+        # build_package.sh reads the workspace version, touches the game's main.rs and checks --version.
+        (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "9.9.9"\n', encoding="ascii")
+        (repo / "crates/game/src").mkdir(parents=True)
+        (repo / "crates/game/src/main.rs").write_text("fn main() {}\n", encoding="ascii")
+        self.script(repo / "mock-bin/strip", "#!/bin/sh\nexit 0\n")
         self.script(repo / "mock-bin/cargo", """#!/bin/bash
 set -eu
 manifest= target=${CARGO_TARGET_DIR:-}
@@ -68,7 +74,11 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$target" ] || target=$(dirname "$manifest")/target
 mkdir -p "$target/release"
-printf 'fresh mocked game\\n' > "$target/release/game"
+cat > "$target/release/game" <<'GAME'
+#!/bin/sh
+if [ "${1:-}" = --version ]; then echo "opengoc 9.9.9"; else echo "fresh mocked game"; fi
+GAME
+chmod +x "$target/release/game"
 """)
         self.env["PATH"] = str(repo / "mock-bin") + os.pathsep + self.env["PATH"]
         return repo
@@ -81,7 +91,9 @@ printf 'fresh mocked game\\n' > "$target/release/game"
                                 cwd=self.root, env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with tarfile.open(out) as archive:
-            self.assertEqual(archive.extractfile("opengoc-linux/opengoc").read(), b"fresh mocked game\n")
+            packaged = archive.extractfile("opengoc-linux/opengoc").read()
+            self.assertIn(b"fresh mocked game", packaged)
+            self.assertNotIn(b"stale game", packaged)
             if os.name != "nt":  # Git Bash on NTFS cannot preserve Unix mode bits in its tar output.
                 self.assertEqual(archive.getmember("opengoc-linux/opengoc").mode & 0o111, 0o111)
             self.assertIn("opengoc-linux/opengoc.sh", archive.getnames())

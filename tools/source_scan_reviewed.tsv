@@ -551,3 +551,6 @@ crates/game/src/organiser/ui_order_tests.rs	f389fb603f44	our own test log label
 crates/sim/src/fix_refs_people.rs	569a79fa684e	save folder name used by an install-data test
 crates/sim/src/resources.rs	569a79fa684e	save folder name used by an install-data test
 crates/sim/src/court_week.rs	569a79fa684e	save folder name used by the fixture-backed conviction/reload regression test
+crates/sim/src/vehicle_week.rs	3ca8f5487b17	name of an object child list (the police car pool) the world code looks vehicles up in; a format identifier, not drawn text
+crates/editor/tests/fan_records.rs	569a79fa684e	the install's save folder name, read by the test; an engine path, not drawn text
+crates/sim/src/plans/world.rs	569a79fa684e	the install's save folder name, read by a test fixture; an engine path, not drawn text

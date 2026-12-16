@@ -21,7 +21,8 @@ pub fn parse(data: &[u8]) -> Result<Vec<Chunk>> {
     let r = Reader::new(data, "chunk container");
     let count = r.u32(0)? as usize;
     let mut pos = 4;
-    let mut out = Vec::with_capacity(count);
+    // a chunk takes at least 9 bytes: a damaged count must end in an error below, not in a huge allocation
+    let mut out = Vec::with_capacity(count.min(data.len() / 9));
     for _ in 0..count {
         let id = r.bytes(pos, 1)?[0];
         let flags = r.u32(pos + 1)?;
@@ -77,6 +78,15 @@ pub fn load_packed_fan(file: &[u8]) -> Result<(Vec<Chunk>, Option<Vec<u8>>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A packed file read as a container (a count of billions) is an error, not a 40 GB allocation (the
+    /// `newgame_fields` tool tries both forms).
+    #[test]
+    fn a_damaged_count_is_an_error() {
+        let mut d = u32::MAX.to_le_bytes().to_vec();
+        d.extend_from_slice(&[0x5A; 12]);
+        assert!(parse(&d).is_err());
+    }
 
     #[test]
     fn two_chunks() {

@@ -58,6 +58,8 @@ mod launch_tests;
 #[cfg(test)]
 mod monkey_soak;
 #[cfg(test)]
+mod trials_check;
+#[cfg(test)]
 mod stress_tests;
 #[cfg(test)]
 mod screen_audit_tests;

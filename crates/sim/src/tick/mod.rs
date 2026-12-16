@@ -164,9 +164,19 @@ impl Clock {
     /// End of `Game_tick` (0x664CDF..0x664D40): flips the slow-phase flag, sets the end-of-week flag when less than
     /// 60 time units of the week remain, advances the clock by `speed * 30` and the tick byte by one.
     pub fn end(&mut self) {
+        self.end_with_rollover(false);
+    }
+
+    /// [`Clock::end`] with the BUGS.md GT2 switch. The original compares the unsigned clock with the week start
+    /// (`JBE` at 0x664D03) and skips the deadline test when the clock is not above it, so a week whose clock
+    /// passes 2^32 never ends: the clock is then below its start. With `fix_gt2` the elapsed time is taken
+    /// modulo 2^32, which keeps the test working across one wrap.
+    pub fn end_with_rollover(&mut self, fix_gt2: bool) {
         self.slow_phase = !self.slow_phase;
-        // unsigned compares, as in the original (`JBE` / `JA`)
-        if self.time > self.week_start && self.time - self.week_start >= self.week_length.wrapping_sub(60) {
+        let elapsed = self.time.wrapping_sub(self.week_start);
+        // unsigned compares, as in the original (`JBE` / `JA`) unless GT2 is on
+        let started = fix_gt2 || self.time > self.week_start;
+        if started && elapsed >= self.week_length.wrapping_sub(60) {
             self.end_of_week = true;
         }
         self.time = self.time.wrapping_add(u32::from(self.speed) * TIME_PER_TICK_AND_SPEED);
@@ -397,6 +407,43 @@ mod tests {
         c.end_of_week = true;
         assert_eq!(run(&mut c, &mut rng), None);
         assert_eq!((c.time, c.tick, c.slow_phase, rng.seed), (720_940, 0, false, 12345));
+    }
+
+    /// BUGS.md GT2: a week that starts shortly before the 32-bit clock wraps. The original never sets the
+    /// end-of-week flag once the clock is below the week start; with the fix it is set at the same elapsed time
+    /// (week length - 60) as in a week without a wrap.
+    #[test]
+    fn week_ends_across_the_clock_rollover() {
+        let start = u32::MAX - 99;
+        for (fix, ends) in [(false, false), (true, true)] {
+            for elapsed in [300u32, 719_939, 719_940, 720_000] {
+                let mut c = Clock::new(start.wrapping_add(elapsed), start, 720_000, 10);
+                c.end_with_rollover(fix);
+                // the original only ends the week while the clock has not wrapped (elapsed <= 99)
+                let expected = ends && elapsed >= 719_940;
+                assert_eq!(c.end_of_week, expected, "fix {fix}, elapsed {elapsed}");
+            }
+        }
+        // before the wrap both behave as before
+        for fix in [false, true] {
+            let mut c = Clock::new(start.wrapping_add(50), start, 720_000, 10);
+            c.end_with_rollover(fix);
+            assert!(!c.end_of_week);
+            let mut c = Clock::new(1000 + 719_940, 1000, 720_000, 10);
+            c.end_with_rollover(fix);
+            assert!(c.end_of_week);
+        }
+        // a whole week run tick by tick over the wrap
+        for (fix, ends) in [(false, false), (true, true)] {
+            let mut rng = GameRng::new(1);
+            let mut c = Clock::new(start, start, 720_000, 1);
+            for _ in 0..23_999 {
+                if c.begin(&mut rng).is_some() {
+                    c.end_with_rollover(fix);
+                }
+            }
+            assert_eq!(c.end_of_week, ends, "fix {fix}");
+        }
     }
 
     /// `Week_end` 0x65FA00 step 1: `+0x86F8` = 0. A week's 23,999 ran ticks (the flag is set by the 23,999th, the

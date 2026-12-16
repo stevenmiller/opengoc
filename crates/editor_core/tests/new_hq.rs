@@ -18,7 +18,7 @@ fn all(c: &City) -> Vec<(u32, u32)> {
 
 #[test]
 fn new_hq_sites_on_shipped_files() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(c) = City::load(&g.join("Scenarios/Scene1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
     // the tattoo parlour (112, 16): its block centre (112, 17) is kind 1, the parlour is right above it
     assert_eq!(c.new_hq_site(0, (112, 16)).unwrap(), NewHqSite { building: (112, 16), front: (112, 16), centre: (112, 17) });
@@ -42,7 +42,7 @@ fn new_hq_sites_on_shipped_files() {
 
 #[test]
 fn new_hq_site_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(c) = City::load(&g.join("Scenarios/Scene1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let no = |gi: usize, at: (u32, u32), why: &str| {
         let e = c.new_hq_site(gi, at).unwrap_err().to_string();

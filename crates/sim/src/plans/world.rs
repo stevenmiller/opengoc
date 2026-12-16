@@ -889,9 +889,19 @@ pub fn check_lieutenant_at(
 /// The cancel-order action (0x5BA630 single player, network kind 0x16 0x6826A0): the plan leaves the list, the plans are
 /// checked again (the time indicator), and a cancelled bomb order gives its bomb back (after the check).
 pub fn cancel_plan(w: &mut World, g: ObjId, lt: ObjId, id: i32, next_order_id: &mut i16) -> Result<i32, CheckError> {
+    cancel_plan_with(w, g, lt, id, next_order_id, None)
+}
+
+/// [`cancel_plan`] with the bomb decision of 0x5BA630 given. The single-player routine gives a bomb back when the job
+/// card's class `+0x2DD0` is 0x15 (Bomb), not by the removed plan's type (the network twin 0x6826A0 reads the
+/// plan's type), and only when 0x48FAE0 found the plan: the lieutenant holds more bombs than are in use
+/// (`+0x198 - +0x19C > 0`) and the gang's stock `+0x340` is below 200 (one bomb moves, whether or not this order had
+/// taken one). A card's own Edit / Cancel has the class of its plan; the repeat-order box's No after a Retry Order
+/// (bug GU9) has the stale class, which the caller passes as `Some`. `None`: by the plan's type.
+pub fn cancel_plan_with(w: &mut World, g: ObjId, lt: ObjId, id: i32, next_order_id: &mut i16, bomb: Option<bool>) -> Result<i32, CheckError> {
     let kind = remove_plan(w, lt, id);
     let r = check_lieutenant(w, g, lt, next_order_id);
-    if kind == Some(0x19) {
+    if kind.is_some() && bomb.unwrap_or(kind == Some(0x19)) {
         return_bomb(w, g, lt);
     }
     r
@@ -963,4 +973,82 @@ pub fn tile_area(tiles: &[(i32, i32)]) -> BitGrid {
 /// Number of cells of a plan's area.
 pub fn area_cells(p: &Plan) -> i32 {
     gcount(&p.head.grid_28)
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+
+    /// A shipped save with a gang boss and a lieutenant (read from the player's install at run time; the test
+    /// returns when there is none).
+    fn fixture() -> Option<(World, ObjId, ObjId)> {
+        let dir = formats::test_game_dir()?;
+        let tables = formats::tables::Tables::load(&dir).ok()?;
+        std::fs::read_dir(dir.path("Saved Games")).ok()?.flatten().find_map(|f| {
+            let save = formats::save::parse(&std::fs::read(f.path()).ok()?).ok()?;
+            let w = World::from_save(save, tables.clone()).after_game_load();
+            w.gangs.iter().find_map(|g| {
+                let lt = w.obj(g.boss).child_list("t1f_a").first().copied()?;
+                Some((g.boss, lt))
+            })
+            .map(|(boss, lt)| (w, boss, lt))
+        })
+    }
+
+    fn bombs(w: &World, g: ObjId, lt: ObjId) -> (u32, u32) {
+        let stock = match &w.obj(g).data {
+            ObjData::Gang(p) => p.stock_explosives,
+            _ => unreachable!(),
+        };
+        (t1f(w, lt).f_198, stock)
+    }
+
+    fn set_bombs(w: &mut World, g: ObjId, lt: ObjId, held: u32, used: u32, stock: u32) {
+        let f = t1f_mut(w, lt);
+        f.f_198 = held;
+        f.f_19c = used;
+        if let ObjData::Gang(p) = &mut w.obj_mut(g).data {
+            p.stock_explosives = stock;
+        }
+    }
+
+    /// 0x5BA630 (single player): after 0x48FAE0 found the plan and the check ran, a bomb moves from the lieutenant to
+    /// the gang's stock when the card class is Bomb, the lieutenant holds more bombs than are in use and the stock is
+    /// below 200. The class is the removed plan's own on a card's Edit / Cancel (`None`) and the stale card's after a
+    /// Retry Order (`Some`, bug GU9). A plan that is not in the list moves no bomb.
+    #[test]
+    fn cancel_returns_a_bomb_by_the_card_class_when_the_plan_was_found() {
+        let Some((mut w, g, lt)) = fixture() else { return };
+        let mut serial = w.order_serial;
+        fn give(w: &mut World, lt: ObjId, serial: &mut i16, kind: u8) -> i32 {
+            add_plan(w, lt, &OrderCard::new(kind), serial).1
+        }
+        let cases: [(u8, Option<bool>, bool); 6] = [
+            (0x19, None, true),          // a bomb order: its own class
+            (0x19, Some(true), true),
+            (0x19, Some(false), false),  // retried under another card's class: none
+            (0x15, None, false),         // a raid: none
+            (0x15, Some(true), true),    // retried under a bomb card's class: one
+            (0x15, Some(false), false),
+        ];
+        for (kind, bomb, moves) in cases {
+            set_bombs(&mut w, g, lt, 2, 0, 3);
+            let id = give(&mut w, lt, &mut serial, kind);
+            let _ = cancel_plan_with(&mut w, g, lt, id, &mut serial, bomb);
+            let want = if moves { (1, 4) } else { (2, 3) };
+            assert_eq!(bombs(&w, g, lt), want, "kind {kind:#x} bomb {bomb:?}");
+        }
+        // no plan with that id: nothing moves, whatever the class
+        set_bombs(&mut w, g, lt, 2, 0, 3);
+        let _ = cancel_plan_with(&mut w, g, lt, 0x7FFF, &mut serial, Some(true));
+        assert_eq!(bombs(&w, g, lt), (2, 3));
+        // the check starts from `+0x19C` = 0 and counts the bombs the remaining plans use, so a lieutenant with no spare
+        // bomb or a full stock moves none
+        for (held, used, stock) in [(0, 0, 3), (2, 0, 200)] {
+            set_bombs(&mut w, g, lt, held, used, stock);
+            let id = give(&mut w, lt, &mut serial, 0x19);
+            let _ = cancel_plan_with(&mut w, g, lt, id, &mut serial, None);
+            assert_eq!(bombs(&w, g, lt), (held, stock), "held {held} used {used} stock {stock}");
+        }
+    }
 }

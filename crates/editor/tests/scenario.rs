@@ -42,7 +42,7 @@ fn entries(list: &str) -> Vec<(String, String)> {
 
 #[test]
 fn scenario_exports_unchanged_with_list_entry() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("scen").join("Scenarios out");
     let o = editor(&g, &["Scene1.dat", "--export-scenario", dir.to_str().unwrap(), "--title", "MY CITY", "--description", "MY CITY.~Made in the editor.", "--file", "My City.dat"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -73,7 +73,7 @@ fn scenario_exports_unchanged_with_list_entry() {
 
 #[test]
 fn saved_layout_city_converts_to_scenario_layout() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("scen-tut");
     let o = editor(&g, &["Tutorial1.dat", "--rename", "h:3:editor st", "--export-scenario", dir.to_str().unwrap(), "--title", "TUTORIAL CITY", "--file", "Tut1.dat"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -93,7 +93,7 @@ fn saved_layout_city_converts_to_scenario_layout() {
 
 #[test]
 fn export_refuses_the_install_and_bad_entries() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let before = std::fs::read_dir(g.join("Scenarios")).unwrap().count();
     let o = editor(&g, &["Scene1.dat", "--export-scenario", g.join("Scenarios").to_str().unwrap(), "--file", "Zz editor test.dat"]);
     assert!(!o.status.success());
@@ -196,7 +196,7 @@ fn pool_and_station(w: &World) -> (usize, usize, usize) {
 
 #[test]
 fn generated_city_and_saved_game_export_with_station_squads() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join("Saved Games/Week 25.011").exists() {
         eprintln!("skipped: the install has no Saved Games/Week 25.011 (the reference save)");
         return;
@@ -238,7 +238,7 @@ fn generated_city_and_saved_game_export_with_station_squads() {
 /// (kind 0, place -1), which 0x748A60 drops and the retirement frees.
 #[test]
 fn station_restore_reverses_the_allocation() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let mut w = world_of(&g, &std::fs::read(g.join("Scenarios/Scene1.dat")).unwrap());
     sim::new_game::to_saved_layout(&mut w);
     let police = w.lists.t21.unwrap();
@@ -271,7 +271,7 @@ fn station_restore_reverses_the_allocation() {
 /// his policeman no longer in game list `+0x24`.
 #[test]
 fn station_restore_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join("Saved Games/Week 25.011").exists() {
         eprintln!("skipped: the install has no Saved Games/Week 25.011 (the reference save)");
         return;

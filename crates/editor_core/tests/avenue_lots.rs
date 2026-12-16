@@ -27,7 +27,7 @@ fn kind(c: &City, x: u32, y: u32) -> u8 {
 /// across the tram avenues, 5 x 5 in the crossings) and every junction index has its table entry.
 #[test]
 fn every_shipped_file_passes_the_whole_map_junction_check() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let mut n = 0;
     for d in ["Saved Games", "Scenarios", "Tutorials"] {
         for e in std::fs::read_dir(g.join(d)).unwrap() {
@@ -47,7 +47,7 @@ fn every_shipped_file_passes_the_whole_map_junction_check() {
 /// `Week 25.011`'s 4 x 2 lot at blocks (14..17, 1..2) lies east of the tram avenue column 13: split it, merge it back.
 #[test]
 fn split_and_merge_beside_an_avenue_column() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(orig) = std::fs::read(g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let shipped = City::from_bytes(&orig).unwrap();
     let mut c = shipped.clone();
@@ -93,7 +93,7 @@ fn split_and_merge_beside_an_avenue_column() {
 /// kinds needed (the edited city's are the split's): refused.
 #[test]
 fn merge_beside_an_avenue_with_a_plain_template() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(orig) = std::fs::read(g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let Ok(t1) = City::load(&g.join("Tutorials/Tutorial1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let shipped = City::from_bytes(&orig).unwrap();
@@ -125,7 +125,7 @@ fn merge_beside_an_avenue_with_a_plain_template() {
 
 #[test]
 fn avenue_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(orig) = std::fs::read(g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let shipped = City::from_bytes(&orig).unwrap();
     let mut c = shipped.clone();
@@ -147,7 +147,7 @@ fn avenue_refusals() {
 /// avenue block with those kinds); now the corner is 9 as in every park of the shipped files beside such a corner.
 #[test]
 fn split_beside_an_avenue_corner_a_crossing_re_kinds() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let file = g.join("Scenarios/Scene5.dat");
     let Ok(orig) = std::fs::read(&file) else { eprintln!("skipped: private game data is not in this install"); return; };
     let mut c = City::from_bytes(&orig).unwrap();

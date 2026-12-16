@@ -94,7 +94,7 @@ fn edit(g: &Path, file: &str, orig_path: &str, args: &[&str], undos: usize) -> O
 
 #[test]
 fn remove_on_a_save() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Some((src, c, changed)) = edit(&g, "Week 25.011", "Saved Games/Week 25.011", &["--remove", "177,7", "--remove", "16,6", "--remove", "28,13", "--remove", "102,62"], 4) else { return };
     // chunk 1 tally / supply, 2 tiles, 5 retired civilian owner, 6 gang 0 (lists, the lieutenant sent home), 12 refs,
     // 15 the newspaper's text records
@@ -137,7 +137,7 @@ fn remove_on_a_save() {
 
 #[test]
 fn clear_block_then_park() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // Week 25.011 block (7, 2): eight one-tile businesses protected by gang 0, run by their civilian owners
     let Some((src, c, changed)) = edit(&g, "Week 25.011", "Saved Games/Week 25.011", &["--clear-block", "37,12", "--park", "37,12:2,2"], 2) else { return };
     assert_eq!(changed, vec![1, 2, 3, 5, 6, 12, 15]);
@@ -161,7 +161,7 @@ fn clear_block_then_park() {
 
 #[test]
 fn remove_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join("Saved Games/Week 25.011").exists() {
         eprintln!("skipped: the install has no Saved Games/Week 25.011 (the reference save)");
         return;
@@ -212,7 +212,7 @@ fn standing(g: &Path, c: &City, tiles: &[(u32, u32)]) -> (Vec<Vec<sim::world::Ob
 /// (`Tile_set_controller(0)`: a gangster goes home, a civilian owner retires).
 #[test]
 fn people_stay_in_removed_buildings() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Some((src, c, _)) = edit(&g, "Week 25.011", "Saved Games/Week 25.011", &["--remove", "166,2", "--remove", "181,8"], 2) else { return };
     for at in [(166u32, 2u32), (181, 8)] {
         let site = src.remove_site(at).unwrap();
@@ -241,7 +241,7 @@ fn people_stay_in_removed_buildings() {
 /// the gang's lots (`Gang_sell_property` 0x6D8E60 as the week end) frees them and pays the land price, then Make park.
 #[test]
 fn clear_sell_lots_then_park() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join("Saved Games/Week 25.011").exists() {
         eprintln!("skipped: the install has no Saved Games/Week 25.011 (the reference save)");
         return;
@@ -275,7 +275,7 @@ fn clear_sell_lots_then_park() {
 /// the block's illegal business and its front.
 #[test]
 fn kinds_6_7_and_fronts() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let kind = |c: &City, p: (u32, u32)| tile(c, p).kind;
     // (177, 57): a 3 x 3 store of nobody (anchor (176, 56)): every kind-6 tile of the block becomes a lot
     let Some((src, c, changed)) = edit(&g, "Week 25.011", "Saved Games/Week 25.011", &["--remove", "177,57"], 1) else { return };

@@ -27,6 +27,8 @@ pub struct TickOptions {
     pub people: PeopleOptions,
     /// Fix of BUGS.md GC1: check each neighboring impact tile once.
     pub fix_gc1: bool,
+    /// Fix of BUGS.md GT2: the end-of-week test of the tick tail still works after the 32-bit clock wraps.
+    pub fix_gt2: bool,
 }
 
 /// Frame counts of the vehicle sprite table (game `+0x940`, `VehicleAndStreetFurnitureSprites*.dat`): sprite type
@@ -41,6 +43,10 @@ pub struct VehicleAnims {
 
 impl VehicleAnims {
     pub fn from_sprites(s: &formats::vehicles::VehicleSprites) -> VehicleAnims {
+        Self::from_description(&formats::actor_desc::VehicleDescription::from_install(s))
+    }
+
+    pub fn from_description(s: &formats::actor_desc::VehicleDescription) -> VehicleAnims {
         VehicleAnims {
             counts: s.types.iter().map(|t| t.anims.iter().map(|a| a.dirs.iter().map(|d| d.len().min(255) as u8).collect()).collect()).collect(),
             parts: s
@@ -127,6 +133,14 @@ impl TickState {
             markers: Default::default(),
             lod: super::lod::Lod::for_city(w.map_size()),
         }
+    }
+
+    /// Use the animation and manoeuvre metadata supplied by an actor description.
+    pub fn with_actor_description(mut self, d: &formats::actor_desc::ActorDescription) -> TickState {
+        self.anims = PeopleAnims::from_description(&d.anims);
+        self.vehicle_anims = VehicleAnims::from_description(&d.vehicles);
+        self.maneuvers = std::sync::Arc::new(super::vehicle_move::Maneuvers::from_description(&d.scripts));
+        self
     }
 
     /// The people animation table from `PeopleSprites*.dat`.
@@ -278,7 +292,7 @@ pub fn run_tick(w: &mut World, st: &mut TickState) -> TickReport {
     // reset to normal speed during the slow half (0x481C20 -> 0x74E470).
     st.clock.speed = w.game.city.g_16d8.max(1);
     apply_tile_marks(w, st);
-    st.clock.end();
+    st.clock.end_with_rollover(st.opts.fix_gt2);
     sync_clock(w, st);
     w.order_serial = st.next_order_id;
     TickReport { ran: true, slow: plan.slow, end_of_week: st.clock.end_of_week }

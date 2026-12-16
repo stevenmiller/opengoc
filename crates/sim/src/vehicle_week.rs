@@ -140,6 +140,13 @@ pub fn free_vehicles_week(w: &mut World) -> VehicleWeek {
             }
         }
     }
+    // The original changes the one map in place, in the order the week's steps run. A lane count (`+0x2C` bits
+    // 8..23) that this step lowered is an absolute value in the mark; a vehicle retired by a *later* step (the
+    // delivery vehicles `GoodsWeek` frees, [`crate::vehicle_retire`]) would be applied before the mark by
+    // `week_map` (leaves first, marks after) and the mark would put the count back (found with an export order:
+    // one lane count no vehicle holds, docs/status/verb31.md). So the step's changes reach the World's tiles now
+    // and later retirements apply on top of them.
+    crate::world::apply_week_marks(w);
     r
 }
 
@@ -391,6 +398,10 @@ pub fn pool_cars_week(w: &mut World, cars: &[ObjId], at: Pos) -> PoolCarsWeek {
             }
         }
     }
+    // As [`free_vehicles_week`]: the marks hold absolute lane counts, so a vehicle retired by a later step of the same
+    // turn (the detectives' cars of `Detective_week`, the next police step, the leaders' cars, `GoodsWeek`) would be
+    // applied before them and its count put back. The changes reach the World's tiles now, in the original's order.
+    crate::world::apply_week_marks(w);
     r
 }
 
@@ -519,7 +530,7 @@ pub(crate) fn place_pool_car(w: &mut World, map: &mut Map, id: ObjId, at: Pos) -
 
 #[cfg(test)]
 mod tests {
-    use super::leave_junction_on_set_pos;
+    use super::{free_vehicles_week, leave_junction_on_set_pos};
 
     #[test]
     fn set_pos_calls_leave_before_clearing_an_active_junction() {
@@ -537,5 +548,187 @@ mod tests {
         let (junction, _) = leave_junction_on_set_pos(-1, 0x80, Some(0), |j, _| calls.push(j));
         assert_eq!(junction, -1);
         assert_eq!(calls, vec![3]);
+    }
+
+    /// Lane counts (`+0x2C` bits 8..23) of the street tile (x, y) on the World's own tiles.
+    fn lane_counts(w: &crate::world::World, x: i32, y: i32) -> u32 {
+        crate::map::Map::from_world(w).tile(x, y).unwrap().flags2c & 0xFF_FF00
+    }
+
+    /// Sets the lane counts of the lanes in `lanes` of street tile (x, y) to `n`, on the World's own tiles.
+    fn set_counts(w: &mut crate::world::World, x: i32, y: i32, lanes: u32, n: u8) {
+        use formats::save::city::TileBody;
+        let bw = w.game.city.blocks_w as usize;
+        let (ux, uy) = (x as usize, y as usize);
+        let t = &mut w.game.city.blocks[(uy / 5) * bw + ux / 5].tiles[(uy % 5) * 5 + ux % 5];
+        let (TileBody::Kind0 { bits_2c, .. } | TileBody::Kind0B { bits_2c, .. }) = &mut t.body else { panic!("a street tile") };
+        let mut v = u32::from(bits_2c[0]) | u32::from(bits_2c[1]) << 8 | u32::from(bits_2c[2]) << 16;
+        for (bit, sh) in [(4u32, 8u32), (1, 12), (8, 20), (2, 16)] {
+            if lanes & bit != 0 {
+                v = (v & !(0xF << sh)) | (u32::from(n) << sh);
+            }
+        }
+        *bits_2c = [v as u8, (v >> 8) as u8, (v >> 16) as u8];
+    }
+
+    /// A free vehicle's weekly lowers the lane counts of its old tiles (an absolute value in its mark); a vehicle
+    /// that a *later* step of the same turn retires (the delivery vehicles `GoodsWeek` frees) must still lower the
+    /// count it holds on the same tile. Found with an export order whose delivery truck was on the road at the
+    /// week's end: the free vehicles' mark put the truck's lane count back (docs/status/verb31.md). Built from the
+    /// installed Scene1 save (skipped without an install); no table value is compared.
+    #[test]
+    fn a_vehicle_retired_after_the_free_vehicles_step_still_releases_its_lane_counts() {
+        use crate::world::{GameList, ObjId, World};
+        use formats::save::objects::vehicle::VehicleTile;
+        use formats::save::objects::CoordOr;
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped lane count order test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let base = World::from_save(save, tables);
+        let free: Vec<ObjId> = base.lists.trucks.iter().chain(base.lists.cars.iter()).copied().collect();
+        assert!(free.len() >= 2, "the scenario has free vehicles");
+        let counters: [(u32, u32); 4] = [(4, 8), (1, 12), (8, 20), (2, 16)];
+        let mut checked = 0;
+        for (n, &c) in free.iter().enumerate() {
+            // the vehicle stands on a street tile and holds it with slot 0 (lanes 4 and 1)
+            let (x, y) = match base.obj(c).data.vehicle() {
+                Some(v) => (i32::from(v.base.pos.x), i32::from(v.base.pos.y)),
+                None => continue,
+            };
+            if x < 0 || y < 0 || crate::map::Map::from_world(&base).kind_at(x, y) != Some(0) {
+                continue;
+            }
+            let slot = VehicleTile { x: CoordOr(x as u16), y: CoordOr(y as u16), bits: [5, 0] };
+            let lanes = crate::tick::vehicle_slots_run::unpack_slot_bits(slot.bits) & 0xF;
+            // `d` is another free vehicle, taken out of the free lists and given the same first tile slot
+            let Some(&d) = free.iter().enumerate().find(|&(i, _)| i != n).map(|(_, d)| d) else { continue };
+            let mut w = base.clone();
+            for l in [GameList::Trucks, GameList::Cars] {
+                w.list_remove(l, d);
+            }
+            if let Some(v) = super::base_mut(&mut w.obj_mut(c).data) {
+                v.tiles.0 = (0..12).map(|_| VehicleTile { x: CoordOr::NONE, y: CoordOr::NONE, bits: [0, 0] }).collect();
+                v.tiles.0[0] = slot.clone();
+                v.f_144 = 1;
+            }
+            if let Some(v) = super::base_mut(&mut w.obj_mut(d).data) {
+                v.tiles.0 = (0..12).map(|_| VehicleTile { x: CoordOr::NONE, y: CoordOr::NONE, bits: [0, 0] }).collect();
+                v.tiles.0[0] = slot.clone();
+                v.f_144 = 1;
+            }
+            // the tile holds both vehicles' counts on the slot's lanes
+            let mut with_d = w.clone();
+            set_counts(&mut with_d, x, y, lanes, 2);
+            // reference: the free vehicles' step alone
+            let mut alone = with_d.clone();
+            free_vehicles_week(&mut alone);
+            crate::world::apply_week_marks(&mut alone);
+            // the step, then `d` retired by a later step
+            let mut both = with_d.clone();
+            free_vehicles_week(&mut both);
+            crate::vehicle_retire::retire_vehicle(&mut both, d, true);
+            crate::world::apply_week_marks(&mut both);
+            let (a, b) = (lane_counts(&alone, x, y), lane_counts(&both, x, y));
+            let mut observable = false;
+            for (bit, sh) in counters {
+                if lanes & bit == 0 {
+                    continue;
+                }
+                let (ca, cb) = ((a >> sh) & 0xF, (b >> sh) & 0xF);
+                if ca > 0 {
+                    observable = true;
+                    assert_eq!(cb, ca - 1, "lane {bit} of tile ({x}, {y}): retired vehicle's count released");
+                }
+            }
+            if observable {
+                checked += 1;
+                if checked == 3 {
+                    break;
+                }
+            }
+        }
+        assert!(checked > 0, "no free vehicle made the case observable");
+    }
+
+    /// The police car pool's weekly ([`pool_cars_week`], `Police_week` step 2) lowers the lane counts of the old
+    /// tile slots of the cars it deletes; a vehicle that a later step retires (a detective's car, `Detective_week`
+    /// 0x7425E0, the next police step) holding the same lane of the same tile must still release its count.
+    /// Built from the installed first scenario at run time (skipped without it); no table value is compared.
+    #[test]
+    fn a_vehicle_retired_after_the_police_pool_step_still_releases_its_lane_counts() {
+        use crate::world::{GameList, World};
+        use formats::save::objects::vehicle::VehicleTile;
+        use formats::save::objects::CoordOr;
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped pool lane count order test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let base = World::from_save(save, tables);
+        let Some(police) = base.lists.t21 else { return };
+        let free: Vec<_> = base.lists.cars.iter().copied().collect();
+        assert!(free.len() >= 2, "the scenario has free cars");
+        let counters: [(u32, u32); 4] = [(4, 8), (1, 12), (8, 20), (2, 16)];
+        let mut checked = 0;
+        for (n, &c) in free.iter().enumerate() {
+            // the pool car stands on a street tile and holds it with slot 0 (lanes 4 and 1)
+            let (x, y) = match base.obj(c).data.vehicle() {
+                Some(v) => (i32::from(v.base.pos.x), i32::from(v.base.pos.y)),
+                None => continue,
+            };
+            if x < 0 || y < 0 || crate::map::Map::from_world(&base).kind_at(x, y) != Some(0) {
+                continue;
+            }
+            let slot = VehicleTile { x: CoordOr(x as u16), y: CoordOr(y as u16), bits: [5, 0] };
+            let lanes = crate::tick::vehicle_slots_run::unpack_slot_bits(slot.bits) & 0xF;
+            let Some(&d) = free.iter().enumerate().find(|&(i, _)| i != n).map(|(_, d)| d) else { continue };
+            let mut w = base.clone();
+            for l in [GameList::Trucks, GameList::Cars] {
+                w.list_remove(l, c);
+                w.list_remove(l, d);
+            }
+            // `c` goes into the police car pool, `d` stays out of every free list
+            crate::actions::attach(&mut w, c, police, "vehicles");
+            for id in [c, d] {
+                if let Some(v) = super::base_mut(&mut w.obj_mut(id).data) {
+                    v.tiles.0 = (0..12).map(|_| VehicleTile { x: CoordOr::NONE, y: CoordOr::NONE, bits: [0, 0] }).collect();
+                    v.tiles.0[0] = slot.clone();
+                    v.f_144 = 1;
+                }
+            }
+            set_counts(&mut w, x, y, lanes, 2);
+            // reference: the pool step alone
+            let mut alone = w.clone();
+            assert_eq!(crate::police_week::delete_police_cars(&mut alone), Some(1));
+            crate::world::apply_week_marks(&mut alone);
+            // the pool step, then `d` retired by a later step
+            let mut both = w.clone();
+            crate::police_week::delete_police_cars(&mut both);
+            crate::vehicle_retire::retire_vehicle(&mut both, d, true);
+            crate::world::apply_week_marks(&mut both);
+            let (a, b) = (lane_counts(&alone, x, y), lane_counts(&both, x, y));
+            let mut observable = false;
+            for (bit, sh) in counters {
+                if lanes & bit == 0 {
+                    continue;
+                }
+                let (ca, cb) = ((a >> sh) & 0xF, (b >> sh) & 0xF);
+                if ca > 0 {
+                    observable = true;
+                    assert_eq!(cb, ca - 1, "lane {bit} of tile ({x}, {y}): retired vehicle's count released");
+                }
+            }
+            if observable {
+                checked += 1;
+                if checked == 3 {
+                    break;
+                }
+            }
+        }
+        assert!(checked > 0, "no free car made the case observable");
     }
 }

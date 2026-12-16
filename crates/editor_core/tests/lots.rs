@@ -26,7 +26,7 @@ fn template(c: &City, near: (u32, u32)) -> (u32, u32) {
 
 #[test]
 fn shipped_files_pass_the_junction_checks() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     for f in [
         "Saved Games/Week 25.011",
         "Saved Games/sds.02",
@@ -43,7 +43,7 @@ fn shipped_files_pass_the_junction_checks() {
 
 #[test]
 fn split_lot_group_round_trip() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // Week 25.011: the 4 x 2 big lot at blocks (28..31, 29..30); Tutorial1: the 4 x 2 one at (23..26, 1..2)
     for (f, b) in [("Saved Games/Week 25.011", (29, 29)), ("Tutorials/Tutorial1.dat", (24, 1))] {
         let Ok(orig) = std::fs::read(g.join(f)) else { eprintln!("skipped: private game data is not in this install"); return; };
@@ -101,7 +101,7 @@ fn split_lot_group_round_trip() {
 
 #[test]
 fn split_lot_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(c) = City::load(&g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let t = template(&c, (29, 29));
     let t = (t.0 * 5 + 2, t.1 * 5 + 2);

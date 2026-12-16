@@ -43,7 +43,7 @@ fn relayout(city: &City, template: (u32, u32)) -> (u32, u32) {
 
 #[test]
 fn shipped_files_pass_the_map_checks() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     for f in ["Saved Games/Week 25.011", "Saved Games/sds.02", "Scenarios/Scene1.dat", "Scenarios/Scene5.dat", "Tutorials/Tutorial1.dat"] {
         let Ok(c) = City::load(&g.join(f)) else { eprintln!("skipped: private game data is not in this install"); return; };
         let v = c.validate();
@@ -54,7 +54,7 @@ fn shipped_files_pass_the_map_checks() {
 
 #[test]
 fn park_relayout_round_trip() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     for f in ["Saved Games/Week 25.011", "Scenarios/Scene1.dat", "Tutorials/Tutorial1.dat"] {
         let Ok(orig) = std::fs::read(g.join(f)) else { eprintln!("skipped: private game data is not in this install"); return; };
         let mut c = City::from_bytes(&orig).unwrap();
@@ -86,7 +86,7 @@ fn park_relayout_round_trip() {
 
 #[test]
 fn make_park_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(orig) = std::fs::read(g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let c = City::from_bytes(&orig).unwrap();
     let park = (2, 2); // block (0, 0), a park

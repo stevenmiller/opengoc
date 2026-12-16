@@ -82,7 +82,7 @@ fn edit(g: &Path, file: &str, orig_path: &str, args: &[&str]) -> Option<(City, C
 
 #[test]
 fn owner_protection_change_scenario() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // (107, 101): a business gang 0 protects (owner gang 0, run by its civilian owner) goes to gang 2
     let at = (107, 101);
     let Some((src, c, changed)) = edit(&g, "Scene1.dat", "Scenarios/Scene1.dat", &["--owner", "2:107,101"]) else { return };
@@ -103,7 +103,7 @@ fn owner_protection_change_scenario() {
 
 #[test]
 fn controller_change_scenario() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // (76, 6): an unowned business run by its civilian owner; gang 1 takes it over (the civilian retires)
     let at = (76, 6);
     let Some((src, c, changed)) = edit(&g, "Scene1.dat", "Scenarios/Scene1.dat", &["--controller", "1:76,6"]) else { return };
@@ -124,7 +124,7 @@ fn controller_change_scenario() {
 
 #[test]
 fn controller_to_nobody_saved_game() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // (106, 102): a business gang 2 runs itself (controller = the gang object) is given up
     let at = (106, 102);
     let Some((src, c, changed)) = edit(&g, "Week 25.011", "Saved Games/Week 25.011", &["--controller", "-:106,102"]) else { return };
@@ -141,7 +141,7 @@ fn controller_to_nobody_saved_game() {
 
 #[test]
 fn new_hq_look_and_counts() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // Tutorial1 (26, 12): the start HQs' look byte `+0x4C` (house 0x55; a business of income group 15..17 0x76 /
     // 0x71 / 0x6C, else kept) and the tally: gang 0 owns and runs the building and the HQ business
     let at = (26, 12);
@@ -166,7 +166,7 @@ fn new_hq_look_and_counts() {
 
 #[test]
 fn owner_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join("Saved Games/Week 25.011").exists() {
         eprintln!("skipped: the install has no Saved Games/Week 25.011 (the reference save)");
         return;

@@ -64,10 +64,10 @@ pub fn init(g: &formats::GameDir) {
 }
 
 fn load(g: &formats::GameDir) -> Option<RoofArt> {
-    let roofs = formats::tyl::parse_raw(&g.read("Graphics/Map Graphics/mediumroofs.tyl").ok()?, 20).ok()?;
-    let borders = formats::tyl::parse_counted(&g.read("Graphics/Map Graphics/medborders.tyl").ok()?, 20).ok()?;
+    let roofs = formats::tyl::parse_raw(&g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/mediumroofs.tyl").ok()?, 20).ok()?;
+    let borders = formats::tyl::parse_counted(&g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/medborders.tyl").ok()?, 20).ok()?;
     let loc = formats::locations::parse_locations(&g.read("Graphics/Map Graphics/locations.dat").ok()?).ok()?;
-    let spr = |n: &str| g.read(n).ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
+    let spr = |n: &str| g.read_cat(formats::AssetCategory::GraphicsSprites, n).ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
     // 0x727DB0: size / 800 pairs of 400-byte tiles, the plain one first
     let (mut plain, mut over) = (Vec::new(), Vec::new());
     for p in roofs.chunks_exact(2) {
@@ -515,7 +515,7 @@ impl Roof {
                 let on_map = tx >= 0 && ty >= 0 && tx < self.tiles.0 && ty < self.tiles.1;
                 if !on_map {
                     match border_piece(border, tx, ty).and_then(|i| ra.borders.get(i)) {
-                        Some(px) => f.tile(rgb, px, CELL, x, y),
+                        Some(px) => f.tile(&art.map_rgb, px, CELL, x, y),
                         None => f.fill(x, y, CELL, CELL, rgb[0]),
                     }
                     continue;
@@ -531,11 +531,11 @@ impl Roof {
                     Some(c) => {
                         f.fill(x, y, CELL, CELL, rgb[usize::from(c)]);
                         if let Some(px) = ra.over.get(roof) {
-                            f.tile_keyed(rgb, px, CELL, x, y);
+                            f.tile_keyed(&art.map_rgb, px, CELL, x, y);
                         }
                     }
                     None => match ra.roofs.get(roof) {
-                        Some(px) => f.tile(rgb, px, CELL, x, y),
+                        Some(px) => f.tile(&art.map_rgb, px, CELL, x, y),
                         None => f.fill(x, y, CELL, CELL, rgb[0]),
                     },
                 }
@@ -589,7 +589,7 @@ impl Roof {
                 let roof = ra.rail.get(t.b6 as usize).and_then(|&l| ra.roof_of.get(usize::from(l))).map(|&r| usize::from(r));
                 if let Some(px) = roof.and_then(|r| ra.roofs.get(r)) {
                     let (x, y) = cell(rail, ty);
-                    f.tile_keyed(rgb, px, CELL, x, y);
+                    f.tile_keyed(&art.map_rgb, px, CELL, x, y);
                 }
             }
             for ty in (ty0 - 1..=ty1).filter(|_| !week_over) {
@@ -935,6 +935,19 @@ fn lane_shift(b: u8, n: u8) -> (i32, i32) {
     }
 }
 
+/// A truck's / car's frame of `MEDMAP_VEHICLES.spr` (0x756FE0, classes 0xC / 0xD): the look's first frame
+/// (`base`: 0x20..0x50 trucks by `+0x0C`, 0 / 0x10 / 0x60 cars) plus the facing `+0x0E` turned by 8 (a half turn), the
+/// 16 frames of a set wrapping. The facing is the object's own byte, not derived from its tile or street.
+fn road_frame(base: usize, dir: usize) -> usize {
+    base + ((dir + 8) & 0xF)
+}
+
+/// A tram's frame (0x756FE0, class 8): `0x70` + the low bit of the facing `+0x0E` plus one, so an even facing
+/// (heading east / west, 0 and 2) draws frame 0x71 and an odd one (north / south, 1 and 3) frame 0x70.
+fn tram_frame(dir: usize) -> usize {
+    0x70 + ((dir + 1) & 1)
+}
+
 /// The sprite of an object on a tile (0x756FE0): (true = `MEDMAP_VEHICLES.spr` / false = `Dots.spr`, frame).
 /// (Fan, run 82 aa: the third value is the colour slot of the remapped palette, see [`business_icon`].)
 fn object_frame(w: &World, d: &crate::street::Drawable, street: bool, local: usize, colours: &[u8]) -> Option<(bool, usize, usize)> {
@@ -952,7 +965,7 @@ fn object_frame(w: &World, d: &crate::street::Drawable, street: bool, local: usi
     };
     let seen = d.seen.get(local).is_some_and(|&v| v != 0);
     let (bank, frame, pc) = match d.class {
-        8 => (true, 0x70 + ((dir + 1) & 1), 0),
+        8 => (true, tram_frame(dir), 0),
         0xC => {
             let base = match d.f0c {
                 0x10 => 0x40,
@@ -960,7 +973,7 @@ fn object_frame(w: &World, d: &crate::street::Drawable, street: bool, local: usi
                 0x12 => 0x20,
                 _ => 0x50,
             };
-            (true, base + ((dir + 8) & 0xF), 0)
+            (true, road_frame(base, dir), 0)
         }
         0xD => {
             let base = match d.f0c {
@@ -968,7 +981,7 @@ fn object_frame(w: &World, d: &crate::street::Drawable, street: bool, local: usi
                 0xE => 0x10,
                 _ => 0,
             };
-            (true, base + ((dir + 8) & 0xF), 0)
+            (true, road_frame(base, dir), 0)
         }
         0x10 | 0x19 | 0x23 | 0x24 if street && alive => (false, civilian, 0),
         0x11 | 0x12 | 0x21 if street && alive => (false, 4, 0),
@@ -1050,6 +1063,29 @@ mod tests {
         // the tram's template (model 4) has 4 facings; its +0x4A is the heading 0..3 (sim::tick::tram)
         let shifts: Vec<_> = (0..4).map(|h| lane_shift(h, 4)).collect();
         assert_eq!(shifts, [(-1, 0), (0, -1), (2, 0), (0, 2)]);
+    }
+
+    /// 0x756FE0's vehicle frames by facing (the port matched the original's picture of every car and tram of a
+    /// saved game, docs/status/rooftop-vehicles.md): a car / truck set is 16 frames starting at its base, indexed by
+    /// the facing turned by 8; a tram has two frames by the facing's parity.
+    #[test]
+    fn vehicle_frames_follow_the_facing() {
+        for base in [0usize, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60] {
+            // the 16 facings use the 16 frames of the set once each
+            let mut seen: Vec<usize> = (0..16).map(|d| road_frame(base, d)).collect();
+            seen.sort_unstable();
+            assert_eq!(seen, (base..base + 16).collect::<Vec<_>>());
+            // a half turn of the facing is a half set of frames
+            for d in 0..16 {
+                assert_eq!(road_frame(base, d) - base, (road_frame(base, (d + 8) & 0xF) - base + 8) & 0xF);
+            }
+            // facing 0 and 8 are the first / last half of the set, 4 and 12 the quarter frames
+            assert_eq!((road_frame(base, 0), road_frame(base, 8)), (base + 8, base));
+            assert_eq!((road_frame(base, 4), road_frame(base, 12)), (base + 12, base + 4));
+        }
+        assert_eq!([0, 1, 2, 3].map(tram_frame), [0x71, 0x70, 0x71, 0x70]);
+        // a tram's facing 0..3 against its lane shift: east / west keep the lane in y, north / south in x
+        assert_eq!([0u8, 1, 2, 3].map(|h| lane_shift(h, 4)), [(-1, 0), (0, -1), (2, 0), (0, 2)]);
     }
 
     #[test]

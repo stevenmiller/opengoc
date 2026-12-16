@@ -26,7 +26,7 @@ const SAVE: &str = "Week 25.011";
 
 #[test]
 fn rename_save_reload() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -61,7 +61,7 @@ fn rename_save_reload() {
 
 #[test]
 fn undo_redo_and_swap() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -88,7 +88,7 @@ fn undo_redo_and_swap() {
 
 #[test]
 fn refused_edits_and_targets() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -124,7 +124,7 @@ const SAVE26: &str = "Week 26.012";
 
 #[test]
 fn lot_build_and_multi_swap_save_reload() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -185,7 +185,7 @@ fn lot_build_and_multi_swap_save_reload() {
 
 #[test]
 fn lot_build_multi_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;

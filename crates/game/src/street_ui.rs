@@ -366,7 +366,7 @@ impl Street {
             self.canvas.zoom = zoom;
         }
         // Fan, more than four gangs (run 82 aa): the upscaler sees the street palette's gang colours
-        let pal = crate::street::street_palette(pal, fan_colours(&s.world).is_some());
+        let pal = self.art.palette(pal, fan_colours(&s.world).is_some());
         self.canvas.set_zoom(q, (cw, ch), &pal);
         self.zoom_q = q;
         self.view.w = w;
@@ -455,7 +455,7 @@ impl Street {
         let copy_start = profile.then(std::time::Instant::now);
         let c = &self.canvas;
         // Fan, more than four gangs (run 82 aa): the street palette with the colours of slots 4..7
-        let pal = crate::street::street_palette(&art.rgb, opts.fan_colours.is_some());
+        let pal = self.art.palette(&art.rgb, opts.fan_colours.is_some());
         let rgb: &[u32; 256] = &pal;
         if let Some(z) = &c.zoom {
             let (zw, zh) = (z.w, z.h);

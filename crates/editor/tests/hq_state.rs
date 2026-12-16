@@ -31,7 +31,7 @@ const SAVE: &str = "Week 25.011";
 
 #[test]
 fn move_hq_save_reload() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -69,7 +69,7 @@ fn move_hq_save_reload() {
 
 #[test]
 fn building_state_save_reload() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -97,7 +97,7 @@ fn building_state_save_reload() {
 
 #[test]
 fn move_hq_and_state_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;

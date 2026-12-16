@@ -59,7 +59,7 @@ fn others_unchanged(a: &City, b: &City, edited: &[(u32, u32)], pred: &dyn Fn(u32
 /// lot group (three junctions inside the group removed), then split again.
 #[test]
 fn merge_and_split_beside_the_river() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(orig) = std::fs::read(g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let shipped = City::from_bytes(&orig).unwrap();
     let Ok(s1) = City::load(&g.join("Scenarios/Scene1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
@@ -91,7 +91,7 @@ fn merge_and_split_beside_the_river() {
 /// `Week 25.011`: (31..32, 0) lies west of the railway column 33: merged into Scene1's 2 x 1 lot group, then split.
 #[test]
 fn merge_and_split_beside_the_railway() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(orig) = std::fs::read(g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let shipped = City::from_bytes(&orig).unwrap();
     let Ok(s1) = City::load(&g.join("Scenarios/Scene1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
@@ -117,7 +117,7 @@ fn merge_and_split_beside_the_railway() {
 /// `Scene5.dat`'s 4 x 1 lot group (1..4, 10) beside the river splits into parks.
 #[test]
 fn split_a_scenario_lot_beside_the_river() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(c0) = City::load(&g.join("Scenarios/Scene5.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let mut c = c0.clone();
     let plan = c.split_lot((7, 52), (2, 52)).unwrap();

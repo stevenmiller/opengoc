@@ -268,7 +268,7 @@ fn golden(text: &str) -> Vec<(usize, u32, u32, usize, u64)> {
 
 #[test]
 fn edited_cities_play_as_the_original() {
-    let Some(gp) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(gp) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let g = GameDir::new(gp.clone());
     if !g.root.join("Saved Games/Week 25.011").exists() {
         eprintln!("skipped: the install has no Saved Games/Week 25.011 (the reference save)");
@@ -385,7 +385,7 @@ fn plans_lines(w: &World, i: usize) -> Vec<String> {
 /// seed at the end and every lieutenant's plans.
 #[test]
 fn edited_cities_end_the_week_as_the_original() {
-    let Some(gp) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(gp) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let g = GameDir::new(gp.clone());
     if !g.root.join("Saved Games/Week 25.011").exists() {
         eprintln!("skipped: the install has no Saved Games/Week 25.011 (the reference save)");
@@ -525,7 +525,7 @@ fn saved(w: &World, raw: Vec<formats::chunks::Chunk>) -> Vec<u8> {
 /// run 55 c's `we<k>` stage). A week (23 999 ticks) takes the port about 25 s per case in a release build.
 #[test]
 fn edited_cities_play_a_whole_week_as_the_original() {
-    let Some(gp) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(gp) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let g = GameDir::new(gp.clone());
     if !g.root.join("Saved Games/Week 25.011").exists() {
         eprintln!("skipped: the install has no Saved Games/Week 25.011 (the reference save)");

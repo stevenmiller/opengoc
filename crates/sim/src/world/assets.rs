@@ -76,6 +76,16 @@ impl GameAssets {
         look_groups: &[formats::people::LookGroup],
         names: &formats::names::Names,
     ) -> GameAssets {
+        let groups = formats::actor_desc::LookGroup::from_install(look_groups);
+        Self::from_descriptions(loc, heads, &groups, names)
+    }
+
+    pub fn from_descriptions(
+        loc: &formats::locations::LocationsDat,
+        heads: &formats::heads::Heads,
+        look_groups: &[formats::actor_desc::LookGroup],
+        names: &formats::names::Names,
+    ) -> GameAssets {
         let kind = |f: &formats::heads::Face, i: usize| f.kinds.get(i).map_or(0, |&v| v as i32);
         GameAssets {
             category_start: loc.table.clone(),
@@ -134,7 +144,11 @@ impl GameAssets {
     }
 
     /// Adds [`GameAssets::furniture_dirs`] from a `VehicleAndStreetFurnitureSprites*.dat`.
-    pub fn with_vehicle_dirs(mut self, s: &formats::vehicles::VehicleSprites) -> GameAssets {
+    pub fn with_vehicle_dirs(self, s: &formats::vehicles::VehicleSprites) -> GameAssets {
+        self.with_vehicle_description(&formats::actor_desc::VehicleDescription::from_install(s))
+    }
+
+    pub fn with_vehicle_description(mut self, s: &formats::actor_desc::VehicleDescription) -> GameAssets {
         self.furniture_dirs = Some(s.types.iter().map(|t| t.anims.first().map_or(0, |a| a.dirs.len().min(255) as u8)).collect());
         self.vehicle_parts = Some(s.types.iter().map(|t| t.parts.len().min(255) as u8).collect());
         self.bird_frames = s.types.get(0x14).and_then(|t| t.anims.first()).and_then(|a| a.dirs.first()).map(|d| d.len().min(255) as u8);
@@ -143,7 +157,11 @@ impl GameAssets {
 
     /// Adds only [`GameAssets::vehicle_parts`] from a `VehicleAndStreetFurnitureSprites*.dat` (run 43 n: the part
     /// count of the cars made while ticking, `police_car`).
-    pub fn with_vehicle_parts(mut self, s: &formats::vehicles::VehicleSprites) -> GameAssets {
+    pub fn with_vehicle_parts(self, s: &formats::vehicles::VehicleSprites) -> GameAssets {
+        self.with_vehicle_part_description(&formats::actor_desc::VehicleDescription::from_install(s))
+    }
+
+    pub fn with_vehicle_part_description(mut self, s: &formats::actor_desc::VehicleDescription) -> GameAssets {
         self.vehicle_parts = Some(s.types.iter().map(|t| t.parts.len().min(255) as u8).collect());
         self
     }

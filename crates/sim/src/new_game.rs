@@ -237,6 +237,11 @@ pub fn start_scenario(w: &mut World, players: &[Option<LeaderDetails>], crt: &mu
         }
     }
     to_saved_layout(w);
+    // `Vehicle_place_at` 0x614E10 moves each gang car / truck with its position virtual (`Entity_set_pos` 0x7125C0),
+    // which leaves the old tile's list and joins the new one; the lists were built before the placement
+    // ([`place_reporter_groups`]). Without this the placed cars stay on the file's tile until the first tick's sync
+    // (rooftop view: the HQ cars drawn two tiles off, sideways to their kerb).
+    w.sync_all_tiles();
     levels
 }
 
@@ -629,6 +634,10 @@ pub fn cap_free_vehicles(w: &mut World) -> usize {
             _ => continue,
         };
         set_tile_mark(w, pos.0, pos.1, 0x80, 0);
+        // and its tile's entity list: game list `+0x24` is the list the loaders take off the map (a saved game
+        // reloaded from this start has it off the tiles; the rooftop view drew the retired truck of Scene 1 at
+        // (45, 77) where the original draws none)
+        w.unlink_from_map(*id);
     }
     w.reindex();
     retired.len()
@@ -818,6 +827,37 @@ mod tests {
         }
         let (a, c) = crate::rng::GameRng::jump_by(u64::from(want));
         assert_eq!(w.rng.seed, before.wrapping_mul(a).wrapping_add(c), "{want} constructor draws");
+    }
+
+    /// After a scenario start every car / truck stands on the tile list of its own position, and a retired free
+    /// vehicle (game list `+0x24`) is on none (rooftop view of a new game: the placed HQ cars were drawn two tiles
+    /// off, sideways to their kerb, and a retired truck was drawn at all). The same lists a save of the start
+    /// reloads to. Skips without the game install.
+    #[test]
+    fn scenario_start_lists_vehicles_on_their_own_tiles() {
+        use formats::GameDir;
+        let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));
+        let Ok(bytes) = std::fs::read(g.path("Scenarios/Scene1.dat")) else { return };
+        let Ok(tables) = formats::tables::Tables::load(&g) else { return };
+        let mut w = crate::world::World::from_save(formats::save::parse(&bytes).unwrap(), tables);
+        super::start_scenario(&mut w, &[None], &mut crate::rng::CrtRng::default());
+        let retired: std::collections::HashSet<_> = w.lists.objects.iter().copied().collect();
+        let mut checked = 0;
+        for i in 0..w.objects.len() {
+            let id = crate::world::ObjId(i as u32);
+            if w.is_removed(id) || !matches!(w.obj(id).class, crate::world::Class::Car | crate::world::Class::Truck) {
+                continue;
+            }
+            let Some(e) = w.obj(id).data.entity() else { continue };
+            let own = (e.pos.x, e.pos.y);
+            if retired.contains(&id) {
+                assert_eq!(w.tile_people.tile_of(id), None, "retired vehicle {i} is still on a tile");
+            } else {
+                assert_eq!(w.tile_people.tile_of(id), Some(own), "vehicle {i} is listed away from its own tile");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
     }
 
     #[test]

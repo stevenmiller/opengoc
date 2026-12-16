@@ -16,14 +16,29 @@ use sim::world::{ObjId, World};
 
 /// The street view's art (loaded by `Game_load_map_graphics` 0x5C1E50 / `Map_loadSpriteFiles` 0x5C1E80).
 pub struct StreetArt {
+    /// Optional pack palette for the street canvas only, never the panel or smaller maps.
+    palette: Option<Box<[u32; 256]>>,
     /// `locations.tyl` (game `+0x7C8`): 32×32 pieces; `kind` 1 or 4 are drawn (two 32×16 halves).
     pub pieces: Vec<LocationTile>,
+    /// Strict pack: interchangeable pieces with identical coverage, indexed by piece ID.
+    pub piece_variants: Vec<Vec<usize>>,
     /// `locations.dat` (game `+0x7B8`): locations (`+0x7DC`), building records (`+0x7BC`), the four special
     /// locations `words` (`+0x80C..+0x812`) and the tile-overlay list `lists[2]` (`+0x828`).
     pub loc: LocationsDat,
     /// `PeopleSprites.dat` (map object `+0x838`: animations `+0x858`, looks `+0x84C`, layer bases `+0x85C`,
     /// sprites `+0x840`).
     pub people: PeopleSprites,
+    /// Optional pack: four picture blocks sharing procedural-v1's layer layout.
+    pub posed_people: bool,
+    /// Optional pack: outfit variants per slot inside each pose block (1 = the four plain outfits).
+    pub people_variants: usize,
+    /// Optional pack (`vehicle-variants.tsv`): per vehicle sprite type, how many further complete turntables follow
+    /// the shadows and where the first starts, as (count, first sprite). Empty without the file.
+    pub vehicle_variants: Vec<(usize, usize)>,
+    /// The optional turntable pack supplies a tram body and matching footprint.
+    pub pack_tram: bool,
+    /// Metadata shared by the street renderer and simulation.
+    pub actor: formats::actor_desc::ActorDescription,
     /// `VehicleAndStreetFurnitureSprites.dat` (`+0x934`: types `+0x940`, sprites `+0x938`).
     pub veh: VehicleSprites,
     /// `shadow.spr` (`+0x844`): drawn under every person.
@@ -35,6 +50,13 @@ pub struct StreetArt {
     /// sprite type 33 ([`StreetArt::add_fan_marks`]); `None` when type 33 has not the original's 20 animations.
     pub fan_marks: Option<usize>,
 }
+
+/// Directions of a road vehicle's body; the sprite of type `t`, direction `d` is `t * 16 + d` in the generated bank.
+pub const VEHICLE_DIRECTIONS: usize = 16;
+
+/// Four outfit slots, eight directions and four frames: one variant round of a pose block. A pack may hold
+/// several rounds per pose (`StreetArt::people_variants`), each a full set of the four slots.
+pub const PEOPLE_POSE_SIZE: usize = 4 * 8 * 4;
 
 /// The palette index of the red gang's markers (sprite type 33, animations 0, 6, 12 and 16 use only it: test
 /// `fan_marks_from_the_red_ones`).
@@ -77,15 +99,149 @@ fn replace_actor_pixels(g: &GameDir, rel: &str, sprites: &mut [Sprite]) {
     }
 }
 
+/// Optional pack picture overrides: type, then the first of one shadow sprite per direction.
+/// The procedural description otherwise draws the body again at the lower shadow anchor.
+fn vehicle_shadows(types: &mut [formats::actor_desc::VehicleType], count: usize, text: &str) -> Result<bool, String> {
+    let mut tram = false;
+    for (row, line) in text.lines().enumerate() {
+        let invalid = || format!("invalid vehicle shadow at row {}", row + 1);
+        let (kind, start) = line.split_once('\t').ok_or_else(invalid)?;
+        let kind = kind.parse::<usize>().map_err(|_| invalid())?;
+        let start = start.parse::<u16>().map_err(|_| invalid())?;
+        let shadow = types.get_mut(kind).and_then(|t| t.anims.get_mut(1)).ok_or_else(invalid)?;
+        tram |= kind == 7;
+        for (d, frames) in shadow.dirs.iter_mut().enumerate() {
+            let index = start.checked_add(u16::try_from(d).map_err(|_| invalid())?).ok_or_else(invalid)?;
+            if usize::from(index) >= count { return Err(invalid()); }
+            frames.first_mut().ok_or_else(invalid)?.sprites = vec![index];
+        }
+    }
+    Ok(tram)
+}
+
+/// Optional pack picture choices: `type`, `count` further turntables, `first` sprite of the first. Each turntable is one
+/// body of [`VEHICLE_DIRECTIONS`] directions; the plain body stays at `type * 16`.
+fn vehicle_variants(count: usize, text: &str) -> Result<Vec<(usize, usize)>, String> {
+    let mut table: Vec<(usize, usize)> = Vec::new();
+    for (row, line) in text.lines().enumerate() {
+        let invalid = || format!("invalid vehicle variants at row {}", row + 1);
+        let mut f = line.split('\t').map(|v| v.parse::<usize>().map_err(|_| invalid()));
+        let (kind, n, first) = (f.next().ok_or_else(invalid)??, f.next().ok_or_else(invalid)??, f.next().ok_or_else(invalid)??);
+        if f.next().is_some() || n == 0 || first + n * VEHICLE_DIRECTIONS > count || (kind + 1) * VEHICLE_DIRECTIONS > first {
+            return Err(invalid());
+        }
+        if table.len() <= kind {
+            table.resize(kind + 1, (0, 0));
+        }
+        if table[kind].0 != 0 {
+            return Err(invalid());
+        }
+        table[kind] = (n, first);
+    }
+    Ok(table)
+}
+
+fn piece_variants(pieces: &[LocationTile], text: &str) -> Result<Vec<Vec<usize>>, String> {
+    let mut table = Vec::new();
+    for (row, line) in text.lines().enumerate() {
+        let invalid = || format!("invalid street variants at row {}", row + 1);
+        let ids = line.split('\t').map(|v| v.parse::<usize>().map_err(|_| invalid())).collect::<Result<Vec<_>, _>>()?;
+        // Bound the copies per row; all IDs must be unique across the file.
+        if !(2..=16).contains(&ids.len()) { return Err(invalid()); }
+        let first = pieces.get(ids[0]).ok_or_else(invalid)?;
+        for &i in &ids {
+            let tile = pieces.get(i).ok_or_else(invalid)?;
+            if tile.kind != first.kind || tile.pixels.iter().zip(&first.pixels).any(|(&a, &b)| (a == 0) != (b == 0)) {
+                return Err(invalid());
+            }
+            if table.len() <= i { table.resize(i + 1, Vec::new()); }
+            if !table[i].is_empty() { return Err(invalid()); }
+            table[i] = ids.clone();
+        }
+    }
+    Ok(table)
+}
+
+fn preserve_location_masks(pieces: &mut [formats::tyl::LocationTile], source: &[formats::tyl::LocationTile]) {
+    for (piece, original) in pieces.iter_mut().zip(source) {
+        for (pixel, &mask) in piece.pixels.iter_mut().zip(&original.pixels) {
+            if mask == 0 { *pixel = 0; }
+        }
+        piece.kind = original.kind;
+        piece.value = original.value;
+        piece.extra = original.extra;
+    }
+}
+
 impl StreetArt {
+    pub fn palette<'a>(&'a self, base: &'a [u32; 256], wide: bool) -> std::borrow::Cow<'a, [u32; 256]> {
+        street_palette(self.palette.as_deref().unwrap_or(base), wide)
+    }
+
     pub fn load(g: &GameDir) -> Result<StreetArt, String> {
         let read = |p: &str| g.read(p).map_err(|e| format!("{p}: {e}"));
-        let pieces = formats::tyl::parse_locations(&g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/locations.tyl").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let mut pieces = formats::tyl::parse_locations(&g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/locations.tyl").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let mut variants = Vec::new();
+        if g.has_mixed_pack() {
+            if let Ok(source) = read("Graphics/Map Graphics/locations.tyl").and_then(|b| formats::tyl::parse_locations(&b).map_err(|e| e.to_string())) {
+                preserve_location_masks(&mut pieces, &source);
+            }
+        } else if g.has_pack() {
+            let path = g.path_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/street-masks.tsv").map_err(|e| e.to_string())?;
+            if path.exists() {
+                let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                let shapes = formats::street_masks::parse(&text, pieces.len()).map_err(|e| e.to_string())?;
+                for (piece, shape) in pieces.iter_mut().zip(shapes) {
+                    for (i, pixel) in piece.pixels.iter_mut().enumerate() {
+                        if !shape.contains(i % 32, i / 32) { *pixel = 0; }
+                    }
+                }
+            }
+            let path = g.path_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/street-variants.tsv").map_err(|e| e.to_string())?;
+            if path.try_exists().map_err(|e| e.to_string())? {
+                variants = piece_variants(&pieces, &std::fs::read_to_string(path).map_err(|e| e.to_string())?)?;
+            }
+        }
         let loc = formats::locations::parse_locations(&read("Graphics/Map Graphics/locations.dat")?).map_err(|e| e.to_string())?;
-        let mut people = formats::people::parse(&read("Graphics/PeopleSprites.dat")?).map_err(|e| e.to_string())?;
-        let mut veh = formats::vehicles::parse(&read("Graphics/VehicleAndStreetFurnitureSprites.dat")?).map_err(|e| e.to_string())?;
-        replace_actor_pixels(g, "Graphics/PlaceholderPeople.spr", &mut people.sprites);
-        replace_actor_pixels(g, "Graphics/PlaceholderVehicles.spr", &mut veh.sprites);
+        let mut posed_people = false;
+        let mut people_variants = 1;
+        let mut vehicle_variants_table = Vec::new();
+        let mut pack_tram = false;
+        let (people, veh, actor) = if let Some(mut actor) = g.pack_actor_description().map_err(|e| e.to_string())? {
+            let bank = |rel| g.read_cat(formats::AssetCategory::GraphicsSprites, rel)
+                .map_err(|e| e.to_string()).and_then(|b| formats::spr::parse(&b).map_err(|e| e.to_string()));
+            let people = actor.people_sprites(bank("Graphics/PlaceholderPeople.spr")?);
+            let poses = g.path_cat(formats::AssetCategory::GraphicsSprites, "Graphics/people-poses.txt").map_err(|e| e.to_string())?;
+            if poses.try_exists().map_err(|e| e.to_string())? {
+                let order = std::fs::read_to_string(poses).map_err(|e| e.to_string())?;
+                let rounds = people.sprites.len() / (4 * PEOPLE_POSE_SIZE);
+                if order.trim() != "walk stand shoot fall" || rounds == 0 || people.sprites.len() != rounds * 4 * PEOPLE_POSE_SIZE {
+                    return Err("unexpected people pose layout".into());
+                }
+                posed_people = true;
+                people_variants = rounds;
+            }
+            let sprites = bank("Graphics/PlaceholderVehicles.spr")?;
+            let path = g.path_cat(formats::AssetCategory::GraphicsSprites, "Graphics/vehicle-shadows.tsv").map_err(|e| e.to_string())?;
+            if path.try_exists().map_err(|e| e.to_string())? {
+                let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                pack_tram = vehicle_shadows(&mut actor.vehicles.types, sprites.len(), &text)?;
+            }
+            let path = g.path_cat(formats::AssetCategory::GraphicsSprites, "Graphics/vehicle-variants.tsv").map_err(|e| e.to_string())?;
+            if path.try_exists().map_err(|e| e.to_string())? {
+                let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                vehicle_variants_table = vehicle_variants(sprites.len(), &text)?;
+            }
+            let veh = actor.vehicles.sprites(sprites);
+            (people, veh, actor)
+        } else {
+            let mut people = formats::people::parse(&read("Graphics/PeopleSprites.dat")?).map_err(|e| e.to_string())?;
+            let mut veh = formats::vehicles::parse(&read("Graphics/VehicleAndStreetFurnitureSprites.dat")?).map_err(|e| e.to_string())?;
+            replace_actor_pixels(g, "Graphics/PlaceholderPeople.spr", &mut people.sprites);
+            replace_actor_pixels(g, "Graphics/PlaceholderVehicles.spr", &mut veh.sprites);
+            let actor = formats::actor_desc::ActorDescription::from_install(&people, &veh, &[]);
+            (people, veh, actor)
+        };
         let shadow = formats::spr::parse(&g.read_cat(formats::AssetCategory::GraphicsSprites, "Graphics/shadow.spr").map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?
             .into_iter()
@@ -105,7 +261,19 @@ impl StreetArt {
                     .collect()
             })
             .unwrap_or_default();
-        let mut art = StreetArt { pieces, loc, people, veh, shadow, damage, fan_marks: None };
+        let mut palette = None;
+        if g.has_pack() {
+            let path = g.path_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/street.pal").map_err(|e| e.to_string())?;
+            if path.try_exists().map_err(|e| e.to_string())? {
+                let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                let pal = formats::pal::Palette::parse_jasc(&text).map_err(|e| format!("street.pal: {e}"))?;
+                palette = Some(Box::new(std::array::from_fn(|i| {
+                    let p = pal.get(i as u8);
+                    u32::from_be_bytes([0, p.r, p.g, p.b])
+                })));
+            }
+        }
+        let mut art = StreetArt { palette, pieces, piece_variants: variants, loc, people, posed_people, people_variants, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
         art.add_fan_marks();
         Ok(art)
     }
@@ -124,14 +292,14 @@ impl StreetArt {
     /// one copy per slot whose sprites are the red ones with [`RED_MARK`] turned to the slot's
     /// [`FAN_MARK_INDEX`] (new sprites at the end of the sprite list). Order: offset-major, then slot.
     fn add_fan_marks(&mut self) {
-        let Some(t) = self.veh.types.get(33) else { return };
+        let Some(t) = self.actor.vehicles.types.get(33) else { return };
         if t.anims.len() != 20 {
             return;
         }
         let mut anims = Vec::new();
         for off in [0usize, 6, 12, 16] {
             for &idx in &FAN_MARK_INDEX {
-                let mut a = self.veh.types[33].anims[off].clone();
+                let mut a = self.actor.vehicles.types[33].anims[off].clone();
                 for d in a.dirs.iter_mut() {
                     for f in d.iter_mut() {
                         for sid in f.sprites.iter_mut() {
@@ -148,7 +316,7 @@ impl StreetArt {
                 anims.push(a);
             }
         }
-        let t = &mut self.veh.types[33];
+        let t = &mut self.actor.vehicles.types[33];
         self.fan_marks = Some(t.anims.len());
         t.anims.extend(anims);
     }
@@ -1547,6 +1715,65 @@ fn tile_items(
 mod tests {
     use super::*;
 
+    #[test]
+    fn pack_shadow_changes_only_the_shadow_picture() {
+        use formats::actor_desc::{VehicleAnim, VehicleFrame, VehicleType};
+        let anim = VehicleAnim { dirs: vec![vec![VehicleFrame { sprites: vec![0] }; 2]; 2] };
+        let mut types = [VehicleType { anims: vec![anim.clone(), anim.clone()], parts: vec![] }];
+        vehicle_shadows(&mut types, 4, "0\t2").unwrap();
+        assert_eq!(types[0].anims[0], anim);
+        assert_eq!(types[0].anims[1].dirs[0][0].sprites, [2]);
+        assert_eq!(types[0].anims[1].dirs[1][0].sprites, [3]);
+        assert_eq!(types[0].anims[1].dirs[1][1].sprites, [0]);
+        for bad in ["0\t3", "1\t0", "0\t65535", "nonsense"] {
+            assert!(vehicle_shadows(&mut types, 4, bad).is_err());
+        }
+    }
+
+    #[test]
+    fn pack_piece_variants_preserve_coverage() {
+        let tile = |pixels| LocationTile { pixels, kind: 4, value: 0, extra: 0 };
+        let pieces = [tile(vec![0, 1]), tile(vec![0, 2]), tile(vec![1, 0])];
+        assert_eq!(piece_variants(&pieces, "0\t1").unwrap(), [vec![0, 1], vec![0, 1]]);
+        for bad in ["0\t2", "1\t1", "0\t1\n1\t0", "0\t3", "1", "0\tx"] {
+            assert!(piece_variants(&pieces, bad).is_err());
+        }
+    }
+
+    #[test]
+    fn pack_vehicle_variants_are_read_and_checked() {
+        // type 9 owns turntables 1 and 2 at sprites 1100 and 1116; the plain body of type 9 is 144..160
+        let table = vehicle_variants(1200, "9\t2\t1100").unwrap();
+        assert_eq!(table[9], (2, 1100));
+        assert!(table[..9].iter().all(|&e| e == (0, 0)));
+        assert!(vehicle_variants(1200, "").unwrap().is_empty());
+        // past the bank, no turntables, inside the plain sprites, a type twice, wrong shape
+        for bad in ["9\t2\t1180", "9\t0\t1100", "9\t1\t150", "9\t1\t1100\n9\t1\t1120", "9\t1", "9\t1\t1100\t5", "x\t1\t1100"] {
+            assert!(vehicle_variants(1200, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn mixed_art_preserves_location_mask_and_kind() {
+        let mut pack = vec![formats::tyl::LocationTile { pixels: vec![9, 9, 9], kind: 4, value: 0, extra: 0 }];
+        let original = vec![formats::tyl::LocationTile { pixels: vec![0, 8, 0], kind: 1, value: 2, extra: 3 }];
+        preserve_location_masks(&mut pack, &original);
+        assert_eq!(pack[0].pixels, [0, 9, 0]);
+        assert_eq!((pack[0].kind, pack[0].value, pack[0].extra), (1, 2, 3));
+    }
+
+    #[test]
+    fn invented_pack_loads_without_actor_install_files() {
+        let (Some(install), Some(pack)) = (std::env::var_os("OPENGOC_TEST_ACTOR_INSTALL"), std::env::var_os("OPENGOC_TEST_ACTOR_PACK")) else { return };
+        let g = GameDir::new(install).with_pack(pack, true);
+        for path in ["Graphics/PeopleSprites.dat", "Graphics/VehicleAndStreetFurnitureSprites.dat", "Graphics/VehicleScript.vs"] {
+            assert!(!g.path(path).exists());
+        }
+        let art = StreetArt::load(&g).unwrap();
+        assert!(!art.actor.looks.is_empty() && !art.people.sprites.is_empty() && !art.veh.sprites.is_empty());
+        assert!(crate::session::Session::load(&g, "Scene1.dat").is_ok());
+    }
+
     /// Run 82 aa (Fan, more than four gangs): the red markers (type 33, animations 0, 6, 12, 16) use only
     /// [`RED_MARK`]; the colour slots 4..7 get copies with [`FAN_MARK_INDEX`] in its place; no street art uses the
     /// four indexes (so a game of up to four gangs never draws them and the street palette changes nothing there).
@@ -1558,7 +1785,7 @@ mod tests {
         }
         let a = StreetArt::load(&g).unwrap();
         assert_eq!(a.fan_marks, Some(20));
-        let t = &a.veh.types[33];
+        let t = &a.actor.vehicles.types[33];
         assert_eq!(t.anims.len(), 36);
         let mut used = [false; 256];
         for p in a.pieces.iter().map(|t| &t.pixels).chain(a.people.sprites.iter().map(|s| &s.pixels)).chain(std::iter::once(&a.shadow.pixels)) {

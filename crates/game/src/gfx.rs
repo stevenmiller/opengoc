@@ -8,6 +8,9 @@ use formats::{pal::Palette, spr, tyl, GameDir};
 pub struct Art {
     /// `game.pal` as 0x00RRGGBB.
     pub rgb: [u32; 256],
+    /// The colours of the city plan's and the Rooftop view's own pictures (tiles, borders): `game.pal` unless an
+    /// art pack supplies `Graphics/Map Graphics/map.pal`. Sprites, overlay fills and text keep using [`Art::rgb`].
+    pub map_rgb: [u32; 256],
     /// `maptiles.tyl`: the first 71 32×32 tiles (the game reads only 0x47 into game `+0x52C`), one per block type.
     pub map_tiles: Vec<Vec<u8>>,
     /// `EcoOverlay.tyl`: the first 71 tiles (game `+0x648`), drawn over an overlay colour (index 0 transparent).
@@ -51,6 +54,24 @@ pub struct Art {
     pub icons: Vec<spr::Sprite>,
 }
 
+/// An art pack's own palette for the map pictures (`Graphics/Map Graphics/map.pal`, the street's `street.pal` for the
+/// other two views); `base` without a pack or without the file. A malformed file is an error.
+fn map_palette(g: &GameDir, base: &[u32; 256]) -> Result<[u32; 256], String> {
+    if !g.has_pack() {
+        return Ok(*base);
+    }
+    let path = g.path_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/map.pal").map_err(|e| e.to_string())?;
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(*base);
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let pal = Palette::parse_jasc(&text).map_err(|e| format!("map.pal: {e}"))?;
+    Ok(std::array::from_fn(|i| {
+        let p = pal.get(i as u8);
+        (p.r as u32) << 16 | (p.g as u32) << 8 | p.b as u32
+    }))
+}
+
 impl Art {
     /// The glyphs `Frame::text` draws with: `org_font` while the organiser draws, else `TextFont.spr`.
     pub fn glyphs(&self) -> &[spr::Sprite] {
@@ -75,6 +96,7 @@ impl Art {
             let p = pal.get(i as u8);
             *c = (p.r as u32) << 16 | (p.g as u32) << 8 | p.b as u32;
         }
+        let map_rgb = map_palette(g, &rgb)?;
         // Fan "up to 8 gangs" (run 82 ac): the text inks of colour slots 4..7 (building window, message log)
         sim::message_log::set_fan_inks(std::array::from_fn(|i| {
             crate::gang_colour::ink_index(&rgb, &sim::message_log::GANG_INK, 4 + i).unwrap_or(0)
@@ -83,10 +105,12 @@ impl Art {
         let eco = tyl::parse_raw(&read("Graphics/Map Graphics/EcoOverlay.tyl")?, 32).map_err(|e| e.to_string())?;
         let borders = tyl::parse_counted(&read("Graphics/Map Graphics/lowborders.tyl")?, 32).map_err(|e| e.to_string())?;
         let dots = spr::parse(&read("Graphics/Dots.spr")?).map_err(|e| e.to_string())?;
-        let font = spr::parse(&read("Graphics/TextFont.spr")?).map_err(|e| e.to_string())?;
+        let font_data = g.read_cat(formats::AssetCategory::Fonts, "Graphics/TextFont.spr").map_err(|e| e.to_string())?;
+        let font = spr::parse(&font_data).map_err(|e| e.to_string())?;
         let bw = g.read_cat(formats::AssetCategory::UiArt, "Graphics/BuildingWindow.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default();
         Ok(Art {
             rgb,
+            map_rgb,
             map_tiles: tiles.into_iter().take(0x47).map(|t| t.pixels).collect(),
             eco: eco.into_iter().take(0x47).map(|t| t.pixels).collect(),
             borders: borders.into_iter().map(|t| t.pixels).collect(),
@@ -604,6 +628,30 @@ pub fn flow_lines(art: &Art, text: &str, width: i32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `map.pal` of an art pack recolours only the map pictures: no pack, or a pack without the file, keeps `game.pal`;
+    /// a pack with the file reads its 256 entries; a broken file is an error. (A private folder, no game files.)
+    #[test]
+    fn map_palette_is_optional_and_pack_only() {
+        let root = std::env::temp_dir().join(format!("opengoc-map-pal-test-{}", std::process::id()));
+        let tiles = root.join("Graphics/Map Graphics");
+        std::fs::create_dir_all(&tiles).unwrap();
+        let base = [0x00AA_BBCCu32; 256];
+        let plain = GameDir::new(&root);
+        assert_eq!(map_palette(&plain, &base).unwrap(), base, "no pack");
+        let strict = GameDir::new(&root).with_pack(&root, true);
+        assert_eq!(map_palette(&strict, &base).unwrap(), base, "a pack without the file");
+        let mut text = String::from("JASC-PAL\n0100\n256\n");
+        for i in 0..256 {
+            text.push_str(&format!("{} {} {}\n", i, 255 - i, 7));
+        }
+        std::fs::write(tiles.join("map.pal"), &text).unwrap();
+        let got = map_palette(&strict, &base).unwrap();
+        assert_eq!((got[0], got[1], got[255]), (0x0000_FF07, 0x0001_FE07, 0x00FF_0007));
+        std::fs::write(tiles.join("map.pal"), "not a palette").unwrap();
+        assert!(map_palette(&strict, &base).is_err(), "a malformed file is reported");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// The organiser font switch: `Interface/800/Font.spr` ('A' 9 x 11 at y 5, pixels 255) while the organiser
     /// draws, `TextFont.spr` ('A' 9 x 9 at y 3, pixels 1) otherwise; both drawn as masks in one ink.

@@ -64,7 +64,11 @@ pub struct PeopleAnims {
 
 impl PeopleAnims {
     pub fn from_sprites(s: &formats::people::PeopleSprites) -> PeopleAnims {
-        PeopleAnims { anims: s.anims.iter().map(|a| a.dirs.iter().map(|d| d.iter().map(|f| f.tag as i8).collect()).collect()).collect() }
+        Self::from_description(&formats::actor_desc::PeopleAnim::from_install(&s.anims))
+    }
+
+    pub fn from_description(anims: &[formats::actor_desc::PeopleAnim]) -> PeopleAnims {
+        PeopleAnims { anims: anims.iter().map(|a| a.dirs.iter().map(|d| d.iter().map(|f| f.tag as i8).collect()).collect()).collect() }
     }
 
     /// Without the sprite file: 64 animations of 8 directions × 8 frames, step 2 (a port-only stand-in so that the
@@ -1479,6 +1483,10 @@ pub struct PeopleOptions {
     pub fix_gq10: bool,
     /// BUGS.md GQ4: generic arrest/body markers include every member of a squad leader.
     pub fix_gq4: bool,
+    /// BUGS.md GL9 (a gameplay improvement, not a confirmed original defect): a civilian in sight of a crime becomes
+    /// a witness when his hostility minus fear toward the criminal's gang is above this value; `None` = the
+    /// original's 64 (`crime_commit::WITNESS_MIN`).
+    pub witness_min: Option<i32>,
 }
 
 /// Everything the class ticks need besides the world.

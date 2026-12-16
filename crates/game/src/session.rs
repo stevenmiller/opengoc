@@ -105,7 +105,11 @@ pub(crate) fn load_assets(g: &GameDir) -> Result<(GameAssets, formats::people::P
     let read = |p: &str| g.read(p).map_err(|e| format!("{p}: {e}"));
     let loc = formats::locations::parse_locations(&read("Graphics/Map Graphics/locations.dat")?).map_err(|e| e.to_string())?;
     let heads = formats::heads::parse(&read("Graphics/Interface/640/Heads.dat")?).map_err(|e| e.to_string())?;
-    let people = formats::people::parse(&read("Graphics/PeopleSprites.dat")?).map_err(|e| e.to_string())?;
+    let description = g.pack_actor_description().map_err(|e| e.to_string())?;
+    let people = match &description {
+        Some(d) => d.people_sprites(Vec::new()),
+        None => formats::people::parse(&read("Graphics/PeopleSprites.dat")?).map_err(|e| e.to_string())?,
+    };
     let names = formats::names::parse(&formats::pack::unpack(&read("Data/Names/Names.dat")?).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     let mut assets = GameAssets::from_files(&loc, &heads, &people.look_groups, &names).with_people_anims(&people);
@@ -114,7 +118,9 @@ pub(crate) fn load_assets(g: &GameDir) -> Result<(GameAssets, formats::people::P
         assets = assets.with_damage(&d);
     }
     // the vehicle part counts (the cars made while playing, sim::police_car)
-    if let Ok(v) = read("Graphics/VehicleAndStreetFurnitureSprites.dat").and_then(|b| formats::vehicles::parse(&b).map_err(|e| e.to_string())) {
+    if let Some(d) = &description {
+        assets = assets.with_vehicle_part_description(&d.vehicles);
+    } else if let Ok(v) = read("Graphics/VehicleAndStreetFurnitureSprites.dat").and_then(|b| formats::vehicles::parse(&b).map_err(|e| e.to_string())) {
         assets = assets.with_vehicle_parts(&v);
     }
     Ok((assets, people))
@@ -159,12 +165,16 @@ impl Session {
         let mut tick = TickState::new(&world).with_people_sprites(&people);
         // run 76 b: the arrest markers of a mid-week save (chunk 20; none in a week-end save)
         tick.markers = sim::tick::arrest_marker::Markers::from_saved(&world.game.chunk20);
-        // The vehicle frame counts are optional (the tick falls back to its defaults without them).
-        if let Ok(v) = g.read("Graphics/VehicleAndStreetFurnitureSprites.dat").map_err(|e| e.to_string()).and_then(|b| formats::vehicles::parse(&b).map_err(|e| e.to_string())) {
-            tick = tick.with_vehicle_sprites(&v);
-        }
-        if let Ok(v) = g.read("Graphics/VehicleScript.vs").map_err(|e| e.to_string()).and_then(|b| formats::vehscript::parse(&b).map_err(|e| e.to_string())) {
-            tick = tick.with_vehicle_scripts(&v);
+        if let Some(d) = g.pack_actor_description().map_err(|e| e.to_string())? {
+            tick = tick.with_actor_description(&d);
+        } else {
+            // The vehicle frame counts are optional (the tick falls back to its defaults without them).
+            if let Ok(v) = g.read("Graphics/VehicleAndStreetFurnitureSprites.dat").map_err(|e| e.to_string()).and_then(|b| formats::vehicles::parse(&b).map_err(|e| e.to_string())) {
+                tick = tick.with_vehicle_sprites(&v);
+            }
+            if let Ok(v) = g.read("Graphics/VehicleScript.vs").map_err(|e| e.to_string()).and_then(|b| formats::vehscript::parse(&b).map_err(|e| e.to_string())) {
+                tick = tick.with_vehicle_scripts(&v);
+            }
         }
         let fixes = crate::fixes::global();
         tick.opts = fixes.tick_options();

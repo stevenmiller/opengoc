@@ -114,7 +114,7 @@ fn case(g: &Path, file: &str, orig_path: &str, at: (u32, u32), centre: (u32, u32
 
 #[test]
 fn new_hq_lieutenant_scenario() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // plain New HQ: 1, 2, 3, 5, 6, 12, 15; the person adds 4 (name pool) and the order serial every object list
     // chunk carries (7, 8, 9, 10, 22)
     case(&g, "Scene1.dat", "Scenarios/Scene1.dat", (112, 16), (112, 17), &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 22]);
@@ -122,20 +122,20 @@ fn new_hq_lieutenant_scenario() {
 
 #[test]
 fn new_hq_lieutenant_tutorial() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     case(&g, "Tutorial1.dat", "Tutorials/Tutorial1.dat", (26, 12), (27, 12), &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 22]);
 }
 
 #[test]
 fn new_hq_lieutenant_saved_game() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     // the save's chunk 3 is not redone (as plain New HQ there); chunk 18 (the report) also carries the serial
     case(&g, "Week 25.011", "Saved Games/Week 25.011", (18, 12), (17, 12), &[1, 2, 4, 5, 6, 7, 8, 9, 10, 12, 15, 18, 22]);
 }
 
 #[test]
 fn new_hq_lieutenant_refusals_write_nothing() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("newhqlt-refuse");
     let out = dir.join("x.dat");
     for (arg, why) in [

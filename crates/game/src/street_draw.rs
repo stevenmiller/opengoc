@@ -771,18 +771,53 @@ fn draw_item(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, objs: &
             // 0x5C35D0 case 7: location list `+0x828`[tile `+6`], first grid, no level offset
             let Some(t) = sm.tiles.get(w, x.into(), y.into()) else { return };
             if let Some(&l) = art.loc.lists[2].get(t.b6 as u8 as usize) {
-                draw_location(c, art, l.into(), usize::from(g.flip), it.col, it.row, 0, g);
+                draw_location(c, art, l.into(), usize::from(g.flip), it.col, it.row, 0, g, (x.into(), y.into()));
             }
         }
         _ => {
             let Some(d) = objs.all.get(it.obj as usize) else { return };
+            // At scene start both tram facings and even the heading can be zero.
+            // Orient the optional body and its shadow from the first straight
+            // way-point until Tram08_tick sets the facings. Picture only.
+            let mut first;
+            let d = if pack_tram_needs_start_facing(art.pack_tram, d) {
+                first = *d;
+                if let Thing::Obj(id) = d.thing {
+                    if let Some(wp) = w.obj(id).data.vehicle().and_then(|v| v.waypoints.first()) {
+                        if let Some(pair) = pack_tram_facing(wp.head.f_0a as i8, wp.head.f_0b as i8) {
+                            (first.dir, first.dir2) = pair;
+                        }
+                    }
+                }
+                &first
+            } else {
+                d
+            };
             if it.kind == ItemKind::Shadow {
                 draw_shadow(c, art, sm, d, it, g);
             } else {
-                draw_object(c, art, sm, d, it, g, marks);
+                draw_object(c, art, w, sm, d, it, g, marks);
             }
         }
     }
+}
+
+/// The way-point facing stand-in is for the optional pack's tram art only. With the install's art (`pack == false`) a
+/// tram is drawn from its own facing bytes, so at tick 0, before the first `Tram08_tick` sets them, it shows facing 0
+/// exactly as the original does (docs/status/tram-start.md).
+fn pack_tram_needs_start_facing(pack: bool, d: &crate::street::Drawable) -> bool {
+    pack && d.class == 8 && d.f0c == 7 && d.dir == 0 && d.dir2 == 0
+}
+
+fn pack_tram_facing(dx: i8, dy: i8) -> Option<(u8, u8)> {
+    let heading = match (dx, dy) {
+        (0, -1) => 0,
+        (1, 0) => 1,
+        (0, 1) => 2,
+        (-1, 0) => 3,
+        _ => return None,
+    };
+    Some(sim::tick::tram::facing(heading, 4))
 }
 
 /// One location (0x34-byte record of `locations.dat`): grid `grid` (0 normal, 1 flipped view, 2 / 3 building
@@ -790,7 +825,7 @@ fn draw_item(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, objs: &
 /// Column c of the grid holds `n − 1` pieces when c is even, `n` when odd; the pieces of a column are stacked
 /// top to bottom (0x5C7430 / 0x5C35D0 case 7).
 #[allow(clippy::too_many_arguments)]
-fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: i32, row: i32, level: i32, g: &Geo) {
+fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: i32, row: i32, level: i32, g: &Geo, tile: (i32, i32)) {
     let Some(l) = art.loc.locations.get(loc) else { return };
     let gr = &l.grids[grid.min(3)];
     let ncols = gr.rows as i32;
@@ -812,11 +847,20 @@ fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: 
             }
             if r > -2 {
                 if let Some(&p) = cells.get(j as usize) {
-                    draw_piece(c, art, p as usize, sc * 32 - g.ox, r * 32 - (sc & 1) * 16 - g.oy);
+                    let p = pack_piece(&art.piece_variants, p as usize, tile);
+                    draw_piece(c, art, p, sc * 32 - g.ox, r * 32 - (sc & 1) * 16 - g.oy);
                 }
             }
         }
     }
+}
+
+/// Seed from map coordinates, not screen cells: water must not swim when the camera scrolls.
+fn pack_piece(variants: &[Vec<usize>], piece: usize, (x, y): (i32, i32)) -> usize {
+    let Some(ids) = variants.get(piece).filter(|ids| !ids.is_empty()) else { return piece };
+    let mut h = ((x as u32) << 16 | y as u32).wrapping_mul(0x9E37_79B1) ^ piece as u32;
+    h = (h ^ (h >> 15)).wrapping_mul(0x85EB_CA6B);
+    ids[(h >> 11) as usize % ids.len()]
 }
 
 /// `Kind8_subtype` 0x6FD860: the kind-8 tile's byte `+0x44` (0 for other tiles).
@@ -942,7 +986,7 @@ fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32,
         // behind the building (0x5C7430, drawn under it): location `+0x812` and, in state 2 (burning), in front of
         // that the tile's type-4 objects with `+0x28` clear (the fire of a map marker, `sim::map_markers`; the tile
         // list is newest first and drawn under, so here oldest first, each over the last)
-        draw_location(c, art, usize::from(words[3]), 0, col, row, 0, g);
+        draw_location(c, art, usize::from(words[3]), 0, col, row, 0, g, (x, y));
         if t.state == 2 {
             for (k, e) in w.map_markers.effects.iter().enumerate() {
                 if (i32::from(e.x), i32::from(e.y)) == (x, y) && e.b_28 == 0 {
@@ -953,7 +997,7 @@ fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32,
         }
     }
     for &(l, grid, h) in list.iter().rev() {
-        draw_location(c, art, l, grid, col, row, h, g);
+        draw_location(c, art, l, grid, col, row, h, g, (x, y));
     }
 }
 
@@ -1045,14 +1089,14 @@ fn put(c: &mut Canvas, s: &Sprite, src: Src, ax: i32, ay: i32) {
 
 /// The first sprite of animation `anim`, direction `dir`, frame `frame` of vehicle-sprite type `ty`.
 fn veh_frame(art: &StreetArt, ty: usize, anim: usize, dir: usize, frame: usize) -> Option<&[u16]> {
-    let f = art.veh.types.get(ty)?.anims.get(anim)?.dirs.get(dir)?.get(frame)?;
+    let f = art.actor.vehicles.types.get(ty)?.anims.get(anim)?.dirs.get(dir)?.get(frame)?;
     Some(&f.sprites)
 }
 
 fn draw_shadow(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it: &Item, g: &Geo) {
     if d.class < 0x10 {
         // the first sprite of animation 1 of the object's sprite type (types with one animation have none)
-        let Some(t) = art.veh.types.get(usize::from(d.f0c)) else { return };
+        let Some(t) = art.actor.vehicles.types.get(usize::from(d.f0c)) else { return };
         if t.anims.len() > 1 && d.class != 5 {
             if let Some(&i) = veh_frame(art, usize::from(d.f0c), 1, facing(d, g), 0).and_then(|f| f.first()) {
                 if let Some(s) = art.veh.sprites.get(usize::from(i)) {
@@ -1067,7 +1111,66 @@ fn draw_shadow(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it
     }
 }
 
-fn draw_object(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it: &Item, g: &Geo, marks: &[u16]) {
+/// Picture choices for the optional pack, not animation IDs. All procedural-v1 animations
+/// share one layer sequence, and body_reroll shifts looks left by two (so look % 4
+/// alone would keep picking the suit). Select a representative slot without changing the look.
+/// A pack with several variant rounds per pose block adds a stable choice of round, [`pack_round`].
+fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, frame: usize, round: usize, rounds: usize) -> (usize, usize, usize) {
+    use sim::behaviour::action;
+    let look = match class {
+        0x11 | 0x12 => 1,
+        0x1A..=0x1F => 0,
+        _ if female => 3,
+        _ => 2,
+    };
+    let (pose, frame) = match action {
+        _ if flat || action == 0xD => (3, 3),
+        0x17..=0x1A | 0x1C..=0x1F => (3, frame),
+        action::WALK | action::RUN | action::FLEE => (0, frame),
+        action::USE if shooting => (2, frame),
+        8 if shooting => (2, 0),
+        _ => (1, frame),
+    };
+    let size = crate::street::PEOPLE_POSE_SIZE;
+    (look, (pose * rounds + round % rounds.max(1)) * size, frame)
+}
+
+/// Which variant round of a posed pack one person wears: a fixed mix of the look and the class, so the same look
+/// keeps its outfit in every pose, direction and tick. It reads no random numbers and changes no state.
+fn pack_round(look: u16, class: u8, rounds: usize) -> usize {
+    let h = (u32::from(look) << 8 | u32::from(class)).wrapping_mul(0x9E37_79B1);
+    ((h >> 13) as usize) % rounds.max(1)
+}
+
+/// Which complete turntable of a vehicle type a pack with `vehicle-variants.tsv` shows for one vehicle: 0 the plain
+/// body, 1..=n the further ones. A fixed mix of the object's slot and its sprite type, so a car keeps its paint and
+/// body in every direction, tick and camera, and its shadow (shared by all of them) never disagrees. No random
+/// numbers, no state.
+fn pack_variant(id: u32, ty: u16, count: usize) -> usize {
+    let mut h = (id ^ (u32::from(ty) << 24)).wrapping_mul(0x9E37_79B1);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    ((h >> 11) as usize) % (count + 1)
+}
+
+/// The body sprite to draw: `sprite` of the plain bank, or the same direction of the vehicle's chosen turntable.
+fn vehicle_body(art: &StreetArt, d: &Drawable, sprite: u16) -> u16 {
+    let ty = usize::from(d.f0c);
+    let Some(&(count, first)) = art.vehicle_variants.get(ty) else { return sprite };
+    let dirs = crate::street::VEHICLE_DIRECTIONS;
+    let id = match d.thing {
+        Thing::Obj(id) => id.0,
+        _ => d.f40 as u32,
+    };
+    let k = pack_variant(id, d.f0c, count);
+    if count == 0 || k == 0 || usize::from(sprite) / dirs != ty {
+        return sprite;
+    }
+    (first + (k - 1) * dirs + usize::from(sprite) % dirs) as u16
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &Drawable, it: &Item, g: &Geo, marks: &[u16]) {
     let (ax, ay) = anchor(sm, d, it.col, it.row, g, true);
     // the markers are drawn under the body (after it, front to back) in the original: here first, last to first
     for &s in marks {
@@ -1088,6 +1191,7 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it
         // TODO: the door / light parts (0x6151F0) and the passengers of cars and trucks (0x618D60)
         if let Some(f) = veh_frame(art, usize::from(d.f0c), usize::from(d.f11), facing(d, g), usize::from(d.frame)) {
             for &i in f {
+                let i = vehicle_body(art, d, i);
                 if let Some(s) = art.veh.sprites.get(usize::from(i)) {
                     put(c, s, Src::Veh(i.into()), ax, ay);
                 }
@@ -1104,15 +1208,27 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it
             let _ = writeln!(f, "{} {} {} {} {} {} {} {} {} {} {} {} {}", d.f40, d.class, d.x, d.y, d.sub_x, d.sub_y, d.f0c, d.dir, d.frame, d.dir2, d.anim, ax, ay);
         }
     }
-    let p = &art.people;
+    let p = &art.actor;
     if let Some(a) = p.anims.get(usize::from(d.anim)) {
         let dir = if facing(d, g) < a.dirs.len() { facing(d, g) } else { 0 };
         if let Some(frames) = a.dirs.get(dir) {
             let fr = if usize::from(d.frame) < frames.len() { usize::from(d.frame) } else { 0 };
+            let (look, offset, fr) = if art.posed_people {
+                let Thing::Obj(id) = d.thing else { return };
+                let female = w.obj(id).data.actor().and_then(|a| sim::new_game::sex_and_group(w.layout, a))
+                    .is_some_and(|(sex, _)| sex & 1 != 0);
+                // Action 7 is also used for non-shooting goals.
+                let shooting = matches!(d.f11, 7 | 8) && matches!(sim::tick::people::head_goal(w, id), Some((3, _, _)));
+                pack_pose(d.class, female, d.f11, shooting, it.kind == ItemKind::Flat, fr,
+                    pack_round(d.f0c, d.class, art.people_variants), art.people_variants)
+            } else {
+                (usize::from(d.f0c), 0, fr)
+            };
             if let Some(f) = frames.get(fr) {
                 for &(n, layer) in &f.layers {
-                    if let Some(i) = p.sprite_index(usize::from(d.f0c), layer, n) {
-                        put(c, &p.sprites[i], Src::People(i as u32), ax, ay);
+                    if let Some(i) = p.sprite_index(look, layer, n, art.people.sprites.len() - offset) {
+                        let i = i + offset;
+                        put(c, &art.people.sprites[i], Src::People(i as u32), ax, ay);
                     }
                 }
             }
@@ -1252,6 +1368,129 @@ mod marker_tests {
     use super::*;
     use crate::street::{StreetArt, StreetView};
     use formats::save::city::TileBody;
+
+    #[test]
+    fn pack_pose_uses_the_action_and_holds_the_final_fall() {
+        let p = formats::actor_desc::ActorDescription::parse(r#"{"generated":"procedural-v1"}"#).unwrap();
+        let index = |class, female, action, shooting, flat| {
+            let (look, offset, fr) = pack_pose(class, female, action, shooting, flat, 1, 0, 1);
+            let (n, layer) = p.anims[0].dirs[7][fr].layers[0];
+            offset + p.sprite_index(look, layer, n, crate::street::PEOPLE_POSE_SIZE).unwrap()
+        };
+        assert_eq!(index(0x1C, false, 0, false, false), 29);
+        assert_eq!(index(0x11, false, 2, false, false), 128 + 32 + 29);
+        assert_eq!(index(0x10, false, 7, false, false), 128 + 64 + 29);
+        assert_eq!(index(0x1C, false, 7, true, false), 256 + 29);
+        assert_eq!(index(0x10, true, 0x17, false, false), 509);
+        assert_eq!(index(0x10, true, 0xD, false, false), 511);
+        assert_eq!(index(0x10, true, 0, false, true), 511);
+    }
+
+    /// A pack with several variant rounds keeps one person in one round, and every pose block holds all rounds.
+    #[test]
+    fn pack_rounds_are_stable_and_stay_inside_their_pose_block() {
+        let size = crate::street::PEOPLE_POSE_SIZE;
+        for rounds in [1, 3, 4] {
+            let mut seen = std::collections::HashSet::new();
+            for look in 0..2000u16 {
+                let r = pack_round(look, 0x10, rounds);
+                assert!(r < rounds);
+                assert_eq!(r, pack_round(look, 0x10, rounds));
+                seen.insert(r);
+                for pose_action in [0u8, 7, 0x17, 0xD] {
+                    let (slot, offset, _) = pack_pose(0x10, look % 2 == 0, pose_action, false, false, 0, r, rounds);
+                    assert!(slot < 4 && offset % size == 0);
+                    assert!(offset + size <= 4 * rounds * size);
+                }
+            }
+            assert_eq!(seen.len(), rounds);
+        }
+        // the first round of a one-round pack is the plain pose layout
+        assert_eq!(pack_pose(0x10, true, 0, false, false, 2, 0, 1), (3, 0, 2));
+        // slots by class, as before; the fall pose block sits after all rounds of the others
+        assert_eq!(pack_pose(0x1C, false, 0x17, false, false, 1, 2, 4), (0, (3 * 4 + 2) * size, 1));
+    }
+
+    #[test]
+    fn pack_tram_starts_along_the_track_in_both_views() {
+        assert_eq!(pack_tram_facing(1, 0), Some((2, 0)));
+        assert_eq!(pack_tram_facing(-1, 0), Some((0, 2)));
+        assert_eq!(pack_tram_facing(0, 1), Some((3, 1)));
+        assert_eq!(pack_tram_facing(0, -1), Some((1, 3)));
+        assert_eq!(pack_tram_facing(0, 0), None);
+    }
+
+    /// Install art: a tram with both facings still 0 (tick 0) keeps them; only the pack's art takes the first
+    /// way-point's direction. The original draws the facing byte as it is (docs/status/tram-start.md).
+    #[test]
+    fn install_tram_keeps_its_own_facing_at_tick_0() {
+        let tram = crate::street::Drawable {
+            thing: Thing::Tile(0, 0),
+            class: 8,
+            x: 0,
+            y: 0,
+            sub_x: 0,
+            sub_y: 0,
+            f0c: 7,
+            dir: 0,
+            frame: 0,
+            dir2: 0,
+            f11: 0,
+            anim: 0,
+            f24: 0,
+            f40: 0,
+            f84: 0,
+            seen: [1; 4],
+            order_mark: false,
+            weapon: 0,
+            rider: None,
+            height: 0,
+            f54: 0,
+            wobble: 0,
+            off: (0, 0),
+            goal_kind: None,
+            fight_health: None,
+            fight_stance: 0,
+            addr: 0,
+        };
+        assert!(!pack_tram_needs_start_facing(false, &tram));
+        assert!(pack_tram_needs_start_facing(true, &tram));
+        // once the tram's tick has set a facing, the pack leaves it alone too
+        assert!(!pack_tram_needs_start_facing(true, &crate::street::Drawable { dir: 2, ..tram }));
+    }
+
+    #[test]
+    fn pack_water_varies_along_both_axes() {
+        let table = [vec![], vec![1, 2, 3]];
+        for i in 0..32 {
+            assert_eq!(pack_piece(&table, 0, (i, 0)), 0);
+            assert_eq!(pack_piece(&[], 1, (0, i)), 1);
+        }
+        for axis in [(1, 0), (0, 1)] {
+            let used: std::collections::BTreeSet<_> = (0..32).map(|i| pack_piece(&table, 1, (axis.0 * i, axis.1 * i))).collect();
+            assert_eq!(used, [1, 2, 3].into());
+        }
+    }
+
+    /// A vehicle keeps one body choice for good; every choice of a type is used; no choice lies outside the table.
+    #[test]
+    fn pack_variants_are_stable_and_all_used() {
+        for count in [1, 3, 6] {
+            let mut seen = std::collections::HashSet::new();
+            for id in 0..3000u32 {
+                let k = pack_variant(id, 9, count);
+                assert!(k <= count);
+                assert_eq!(k, pack_variant(id, 9, count));
+                seen.insert(k);
+            }
+            assert_eq!(seen.len(), count + 1);
+        }
+        // neighbouring slots and different types do not move in lockstep
+        let a: Vec<_> = (0..64).map(|id| pack_variant(id, 9, 6)).collect();
+        let b: Vec<_> = (0..64).map(|id| pack_variant(id, 14, 6)).collect();
+        assert_ne!(a, b);
+        assert!(a.windows(2).any(|w| w[0] != w[1]));
+    }
 
     /// Run 82 aa (Fan, more than four gangs): a hood's marker takes its gang's colour from `fan_colours` (slots 4..7:
     /// the appended copies, `StreetArt::mark_anim`); without them (any game of up to four gangs) as before, also for

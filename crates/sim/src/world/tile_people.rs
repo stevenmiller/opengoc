@@ -483,6 +483,9 @@ pub struct TilePeople {
     stale: Vec<((i16, i16), ObjId, (i16, i16))>,
     /// Run 55 c: riders loaded in a car, with the tile of their load entry ([`TilePeople::leave_stale_rider`]).
     stale_riders: IdMap<(i16, i16)>,
+    /// A stale entry can cut its original furniture tail only on the first new head
+    /// insertion (0x61EEA0). Later moves replace the shared link behind the same prefix.
+    pending_stale_cut: super::IdSet,
     /// A stale entry (see `stale_riders`) that joined another list head took its link `+0x14` with it: the old
     /// list ended at the entry, so the tile subs behind it (the ones read with the city and the ones made in play
     /// before its join) are no longer reachable from that tile. (tile, the entry's join stamp there), waiting for
@@ -559,7 +562,7 @@ impl TilePeople {
         // (emulator, Scene1 week 4 `w3m` tick 7970: tile (110, 49) reads the list of (109, 51) after him)
         if let Some(&t) = self.stale_riders.get(&id) {
             if t != (x, y) {
-                if self.tiles.get(&t).is_some_and(|v| v.contains(&id)) {
+                if self.tiles.get(&t).is_some_and(|v| v.contains(&id)) && self.pending_stale_cut.remove(&id) {
                     self.sub_cuts.push((t, old_stamp.unwrap_or(0)));
                 }
                 self.mirrors.retain(|m| m.1 != id);
@@ -609,6 +612,7 @@ impl TilePeople {
         // count, so the original found an enemy)
         if listed != pos {
             self.stale_riders.insert(id, listed);
+            self.pending_stale_cut.insert(id);
         }
     }
 
@@ -924,6 +928,7 @@ impl TilePeople {
         if let Some(t) = self.at.get(&id).copied() {
             self.off.insert(id);
             self.stale_riders.insert(id, t);
+            self.pending_stale_cut.insert(id);
         }
     }
 
@@ -934,6 +939,7 @@ impl TilePeople {
         let Some(&t) = self.stale_riders.get(&id) else { return false };
         if !self.tiles.get(&t).is_some_and(|v| v.contains(&id)) {
             self.stale_riders.remove(&id);
+            self.pending_stale_cut.remove(&id);
             return false;
         }
         if !self.off.contains(&id) {
@@ -1444,6 +1450,50 @@ impl World {
             self.tile_people.dirty = SyncDirty { all: false, bits: Vec::new(), side: Vec::new(), keys: Vec::new() };
         }
     }
+
+    /// Tile_write 0x61F690 follows the full chain. An actor in two lists shares
+    /// the furniture behind him, including its original position, until unlinked.
+    /// Write into the snapshot only. The live map still has one copy of each object.
+    pub(super) fn write_mirrored_subs(&self, blocks: &mut formats::save::city::Blocks) {
+        use crate::tick::building_attack::save_tile;
+        let lists = &self.tile_people;
+        let mut written = std::collections::BTreeSet::new();
+        for &(dest, _, _) in &lists.mirrors {
+            if !written.insert(dest) {
+                continue;
+            }
+            let Some((bi, k)) = save_tile(self, dest.0, dest.1) else { continue };
+            let tile = &mut blocks[bi].tiles[k].base;
+            let mut seen = vec![dest];
+            let mut at = dest;
+            let mut chain = lists.at(at.0, at.1);
+            // Follow only reachable links, in list order. A source can itself have a shared tail.
+            while let Some(&(_, id, next)) = chain.iter().find_map(|&h| {
+                lists.mirrors.iter().find(|&&(from, who, _)| from == at && who == h)
+            }) {
+                if seen.contains(&next) {
+                    break;
+                }
+                seen.push(next);
+                let (sx, sy) = next;
+                let Some((si, sk)) = save_tile(self, sx, sy) else { break };
+                let members = lists.at(sx, sy);
+                let Some(j) = members.iter().position(|&h| h == id) else { break };
+                let Some(stamp) = lists.stamp_of(id) else { break };
+                let source = &self.game.city.blocks[si].tiles[sk].base.subs;
+                // Furniture added after the actor joined is in front of the shared link.
+                let front = (0..source.len())
+                    .take_while(|&i| lists.sub_stamp(sx, sy, i, source.len()).is_some_and(|s| s > stamp))
+                    .count();
+                if front < source.len() {
+                    tile.subs.extend_from_slice(&source[front..]);
+                    tile.sub_count = tile.subs.len() as u32;
+                }
+                at = next;
+                chain = &members[j + 1..];
+            }
+        }
+    }
 }
 
 /// Run 68 a: what [`World::wanted_tile`] reads of the object itself (life state, entity kind and tile x, y), packed
@@ -1520,6 +1570,23 @@ mod tests {
         assert!(t.drop_stale_entry(d, (5, 5)));
         assert!(!t.at(5, 5).contains(&d));
         assert_eq!(t.at(7, 7), [d]);
+    }
+
+    #[test]
+    fn moving_again_keeps_the_furniture_ahead_of_a_stale_entry() {
+        let mut t = TilePeople::default();
+        let actor = ObjId(1);
+        t.add_sub(2, 2);
+        t.join_off_pos(actor, (2, 2), (1, 2));
+        t.add_sub(2, 2);
+        let front = t.sub_stamp(2, 2, 0, 2).unwrap();
+        t.leave(actor);
+        t.join(actor, 3, 3);
+        assert_eq!(t.take_sub_cuts(), vec![((2, 2), 1)]);
+        t.leave(actor);
+        t.join(actor, 4, 4);
+        let _ = t.take_sub_cuts();
+        assert_eq!(t.sub_stamp(2, 2, 0, 1), Some(front));
     }
 
     #[test]
@@ -1760,6 +1827,76 @@ mod tests {
         t.leave(ObjId(2));
         assert!(t.at(3, 4).is_empty());
         assert_eq!(t.tile_of(ObjId(1)), Some((5, 5)));
+    }
+
+    fn shared_tile_world() -> Option<World> {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped shared tile save test without the installed scenario");
+            return None;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        Some(World::from_save(save, formats::tables::Tables::load(&dir).unwrap()))
+    }
+
+    #[test]
+    fn saving_a_shared_tile_link_copies_only_the_furniture_behind_it() {
+        use formats::save::{city::TileSub, report::Rec6};
+        let Some(mut w) = shared_tile_world() else { return };
+        let id = w.lists.t15[0];
+        let old = TileSub { b_e: 0, b_10: 0, b_f: 0, w_c: 1, b_11: 0, kind: 2, pos: Rec6 { a: 3, b: 3, c: 0, d: 0 } };
+        let newer = TileSub { w_c: 2, ..old };
+        w.tile_people = TilePeople::default();
+        w.tile_people.join_off_pos(id, (2, 2), (3, 2));
+        w.tile_people.join(id, 3, 3);
+        let _ = w.tile_people.take_sub_cuts();
+        w.tile_people.add_sub(3, 3);
+        for (i, subs) in [(12, vec![]), (18, vec![newer, old])] {
+            let tile = &mut w.game.city.blocks[0].tiles[i].base;
+            tile.sub_count = subs.len() as u32;
+            tile.subs = subs;
+        }
+        let saved = w.game_save(Vec::new());
+        assert_eq!(saved.game.city.blocks[0].tiles[12].base.subs, [old]);
+        assert_eq!(saved.game.city.blocks[0].tiles[12].base.sub_count, 1);
+        assert!(w.game.city.blocks[0].tiles[12].base.subs.is_empty());
+        assert_eq!(w.game.city.blocks[0].tiles[18].base.subs, [newer, old]);
+        w.tile_people.leave(id);
+        assert!(w.game_save(Vec::new()).game.city.blocks[0].tiles[12].base.subs.is_empty());
+    }
+
+    #[test]
+    fn saving_a_shared_tile_link_follows_only_reachable_entries_in_either_join_order() {
+        use formats::save::{city::TileSub, report::Rec6};
+        let Some(mut w) = shared_tile_world() else { return };
+        let (a, b) = (w.lists.t15[0], w.lists.t15[1]);
+        let old = TileSub { b_e: 0, b_10: 0, b_f: 0, w_c: 1, b_11: 0, kind: 2, pos: Rec6 { a: 4, b: 4, c: 0, d: 0 } };
+        for (later, replaced) in [(false, false), (true, false), (false, true)] {
+            // b links the middle tile to the last. In the third case a replaces b on the first tile.
+            let mut t = TilePeople::default();
+            t.join_off_pos(b, if replaced { (2, 2) } else { (3, 3) }, (1, 2));
+            if !later {
+                t.join(b, 4, 4);
+            }
+            t.join_off_pos(a, (2, 2), (1, 2));
+            t.join(a, 3, 3);
+            if later {
+                t.join(b, 4, 4);
+            }
+            let _ = t.take_sub_cuts();
+            w.tile_people = t;
+            for (i, subs) in [(12, vec![]), (18, vec![]), (24, vec![old])] {
+                let tile = &mut w.game.city.blocks[0].tiles[i].base;
+                tile.sub_count = subs.len() as u32;
+                tile.subs = subs;
+            }
+            let saved = w.game_save(Vec::new());
+            let tiles = &saved.game.city.blocks[0].tiles;
+            let expected = if replaced { vec![] } else { vec![old] };
+            assert_eq!(tiles[12].base.subs, expected);
+            assert_eq!(tiles[18].base.subs, expected);
+            assert_eq!(tiles[24].base.subs, [old]);
+            assert!(w.game.city.blocks[0].tiles[12].base.subs.is_empty());
+        }
     }
 
     #[test]

@@ -17,5 +17,6 @@ table-dump-like text, secrets and local-machine paths.
   `pre-push` also refuses any remote other than the private `opengoc` repo.
 
 **Consequence the owner should know:** the tests need some of the kept-out files (the `*_gold` tables and
-text are included by the test modules). They stay in the working folder only, so a fresh clone of this repo will not pass `cargo test` (the release build is unaffected; to be confirmed on a fresh clone)
-until those readers are replaced by run-time readers of the player's install (or removed). Nothing has been moved or deleted.
+text are included by the test modules). They stay in the working folder only, so the tests that compare against them skip with a message on a fresh clone instead of failing (confirmed on a fresh clone
+of `828c6a0`: build and `cargo test` pass, with and without an install; `docs/status/fresh-clone.md` lists exactly which
+tests skip). Nothing has been moved or deleted.

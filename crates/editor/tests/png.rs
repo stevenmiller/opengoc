@@ -71,7 +71,7 @@ fn render(city: &str, extra: &[&str], out: &str) -> Option<(usize, usize, Vec<u3
 #[test]
 fn renders_a_shipped_save() {
     if game_dir().is_none() {
-        eprintln!("re/original missing: skipped");
+        eprintln!("no game install (set OPENGOC_GAME_DIR): skipped");
         return;
     }
     let Some((w, h, px)) = render("Week 25.011", &[], "editor_test_w25.png") else { return };

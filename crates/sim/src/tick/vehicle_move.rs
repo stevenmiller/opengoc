@@ -67,12 +67,10 @@ pub struct Maneuvers(pub Vec<Vec<ScriptStep>>);
 
 impl Maneuvers {
     pub fn from_file(scripts: &[formats::vehscript::Script]) -> Maneuvers {
-        Maneuvers(
-            scripts
-                .iter()
-                .map(|s| s.steps.iter().map(|st| ScriptStep { delta: st.a as i8, len: st.b, items: st.items.clone() }).collect())
-                .collect(),
-        )
+        Self::from_description(&formats::actor_desc::ScriptStep::from_install(scripts))
+    }
+    pub fn from_description(scripts: &[Vec<formats::actor_desc::ScriptStep>]) -> Maneuvers {
+        Maneuvers(scripts.iter().map(|s| s.iter().map(|st| ScriptStep { delta: st.a as i8, len: st.b, items: st.items.clone() }).collect()).collect())
     }
     fn steps(&self, m: u16) -> &[ScriptStep] {
         self.0.get(usize::from(m)).map_or(&[], |v| v.as_slice())

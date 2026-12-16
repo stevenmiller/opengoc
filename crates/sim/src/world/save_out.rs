@@ -510,6 +510,7 @@ impl World {
         crate::tick::vehicle_leave::trim_lane_counts(self);
         crate::fix_refs::week_fix_references(self);
         let mut s = self.to_save(raw);
+        self.write_mirrored_subs(&mut s.game.city.blocks);
         super::tree_links::mask_saved_bribe_pointers(&mut s.objects);
         // run 76 b: chunk 20 = the running game's arrest markers (game list `+0x2A8`, kept in the tick state; empty
         // between weeks). Without a tick state the World's loaded list is written back.

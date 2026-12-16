@@ -18,7 +18,7 @@ fn all_tiles(c: &City) -> Vec<(u32, u32)> {
 
 #[test]
 fn remove_sites() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     for f in ["Scenarios/Scene1.dat", "Tutorials/Tutorial1.dat", "Saved Games/Week 25.011"] {
         let Ok(c) = City::load(&g.join(f)) else { eprintln!("skipped: private game data is not in this install"); return; };
         let mut sites = 0;
@@ -61,7 +61,7 @@ fn remove_sites() {
 
 #[test]
 fn remove_site_examples() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(c) = City::load(&g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     // (176, 6): a 3 x 3 business run by a lieutenant (9 tiles); a part gives the same site
     let s = c.remove_site((176, 6)).unwrap();
@@ -94,7 +94,7 @@ fn remove_site_examples() {
 #[test]
 fn kind67_sites_and_fronts() {
     use editor_core::SiteContext;
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(c) = City::load(&g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let a = |p| SiteContext { anchor67: Some(p), centre_goes: false };
     // without an anchor kinds 6 / 7 stay refused

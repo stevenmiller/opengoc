@@ -35,7 +35,7 @@ const PARK: &str = "147,157";
 
 #[test]
 fn split_lot_save_reload_undo() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -92,7 +92,7 @@ fn split_lot_save_reload_undo() {
 
 #[test]
 fn split_lot_tutorial() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -110,7 +110,7 @@ fn split_lot_tutorial() {
 
 #[test]
 fn split_lot_refusals_write_nothing() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;

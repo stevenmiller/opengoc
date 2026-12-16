@@ -2,7 +2,13 @@
 
 OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
 
-## Latest changes (0.2.11)
+## Latest changes (0.2.12)
+
+- Changed on purpose in 0.2.12 (`GL9`, on by default): police street-crime cases can now be solved and reach a trial, as F.B.I. cases always could. In the original, ordinary witnesses almost never count, so police cases were almost never solved. This is a gameplay improvement, not a confirmed original defect; `--original-bugs` or `--keep-bug GL9` restores the original.
+- Fixed in 0.2.12: a week now ends if the game clock wraps past its largest value during it (`GT2`; the original never ends such a week), and cancelling a plan gives the bomb back by the order cancelled (`GU9`).
+- Experimental and optional: a replacement asset pack (people, vehicles, buildings, street pieces) can be used instead of the original pictures. It is off by default and not included in the download; see [display and audio](display-and-audio.md).
+
+## Changes in 0.2.11
 
 - Fixed in 0.2.11: about a dozen more rare differences from the original found in random games (shared street links, starting power, map-edge walks, parked police and detective cars, week-end clean-up). The Linux build now starts on a normal install; it has been tested under WSL only.
 
@@ -73,6 +79,7 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 | AI and business accounting | `OD1` | Credit the gang with the takings actually transferred from a completed order. |
 | People and street behavior | `GS1` | Correct the scan-goal timing test. |
 | People and street behavior | `GT1` | Update the affected gang hoods in the life-state check. |
+| People and street behavior | `GT2` | Let the week end if the game clock wraps past its maximum value during the week; the original never ends such a week. |
 | People and street behavior | `GB2` | Stop adding seen people when the four-entry list is full. |
 | People and street behavior | `GB3` | Decrement sightings for the hood's gang, not gang 0. |
 | People and street behavior | `GO5` | Look up the witness, so an intimidation order can affect the crime event. |
@@ -88,6 +95,7 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 | People and street behavior | `GM2` | Report no route when the starting building has no usable door. |
 | Police and investigation | `GP1` | Correct the witness-withdrawal test used by detectives. |
 | Police and investigation | `GP2` | Check the next witness after removing one from the list. |
+| Police and investigation | `GL9` | Gameplay improvement, not a confirmed original defect: a civilian who clearly dislikes a gang more than he fears it (by more than 16 points instead of 64) can act as a witness to its crimes. Without it police street-crime cases are almost never solved and only F.B.I. cases reach a trial; with it a few police cases per game do. |
 | Police and investigation | `GP4` | Allow police to select a lone plain hood as a target. |
 | Police and investigation | `GP5` | Preserve patrols already assigned when allocating patrols to a multi-gang area. |
 | Police and investigation | `GP6` | Transfer a dead FBI leader's car only once. |
@@ -120,7 +128,7 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 | Organiser and job cards | `GU3` | Make lieutenant swap mode select a target and enable the move action. |
 | Organiser and job cards | `GU4` | Show the prison and captive overlays on squad-hood cards. |
 | Organiser and job cards | `GU5` | Keep the first map selection made from a person-targeting job card. |
-| Organiser and job cards | `GU9` | Take a bomb from the correct stock when retrying an order. |
+| Organiser and job cards | `GU9` | Take a bomb from the correct stock when retrying an order, and give it back by the cancelled order when a plan is cancelled. |
 | Organiser and job cards | `GU10` | Handle an empty interrogation result list without reading an entry. |
 | Organiser and job cards | `GU12` | Show each accountant card's own order. |
 | Organiser and job cards | `GU13` | Show the protection level stored on each order. |
@@ -164,5 +172,6 @@ The main-menu Multiplayer entry is not available in this release. There is no im
 ## Game and display options
 
 - The game has one gameplay mode. Display options include original-size and wide/custom high-resolution layouts, with scaling and filtering choices. Resizing, filtering and scaling can change how the picture looks; some screens keep their original layout.
+- An experimental replacement asset pack is optional and off by default. Setting it up does not change what happens in the game, only how it looks (a pack that carries its own actor data can also change movement timing). It still needs your own game install for text, tables, scenarios and anything the pack lacks. See [display and audio](display-and-audio.md).
 - Mods are optional additions, not part of a vanilla run. The built-in vanilla profile starts with mods disabled. A modded profile can change presentation or other behavior; keep separate saves or backups if you switch profiles.
 - The launcher checkbox and `--original-bugs` opt back into original behavior; otherwise implemented fixes are enabled by default. See [display and audio](display-and-audio.md) and [mods](mods.md).

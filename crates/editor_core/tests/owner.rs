@@ -12,7 +12,7 @@ fn game_dir() -> Option<PathBuf> {
 
 #[test]
 fn gang_refs_and_sites() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     for f in ["Scenarios/Scene1.dat", "Tutorials/Tutorial1.dat", "Saved Games/Week 25.011"] {
         let Ok(c) = City::load(&g.join(f)) else { eprintln!("skipped: private game data is not in this install"); return; };
         // each live gang owns its HQ business: the owner reference names its gang object
@@ -42,7 +42,7 @@ fn gang_refs_and_sites() {
 
 #[test]
 fn site_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(c) = City::load(&g.join("Scenarios/Scene1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
     for (at, why) in [((110, 90), "no building"), ((112, 92), "HQ business"), ((112, 91), "office"), ((500, 1), "off the map")] {
         let e = c.owner_site(at).unwrap_err().to_string();
@@ -56,7 +56,7 @@ fn site_refusals() {
 /// gang's bit (files made by changing the parsed save directly, as no edit would).
 #[test]
 fn validate_owner_checks() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(bytes) = std::fs::read(g.join("Scenarios/Scene1.dat")) else { eprintln!("skipped: private game data is not in this install"); return; };
     let mut s = formats::save::parse(&bytes).unwrap();
     s.refs.gangs[1].0.tiles_1dc.push([110, 90]); // a street

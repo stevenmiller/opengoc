@@ -102,19 +102,19 @@ fn case(g: &Path, file: &str, orig_path: &str, at: (u32, u32), centre: (u32, u32
 
 #[test]
 fn new_hq_scenario() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     case(&g, "Scene1.dat", "Scenarios/Scene1.dat", (112, 16), (112, 17));
 }
 
 #[test]
 fn new_hq_tutorial() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     case(&g, "Tutorial1.dat", "Tutorials/Tutorial1.dat", (26, 12), (27, 12));
 }
 
 #[test]
 fn new_hq_saved_game() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let Ok(orig) = std::fs::read(g.join("Saved Games/Week 25.011")) else { eprintln!("skipped: private game data is not in this install"); return; };
     // gang 0 of the save already has three other HQ buildings: the new one comes after them
     let dir = temp_dir("newhq-save");
@@ -139,7 +139,7 @@ fn new_hq_saved_game() {
 
 #[test]
 fn new_hq_refusals() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("newhq-refusals");
     let out = dir.join("x.dat");
     for (args, why) in [

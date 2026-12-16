@@ -38,7 +38,7 @@ const RECT: &str = "140,145:159,154";
 
 #[test]
 fn split_then_merge_and_another_citys_lot() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -112,7 +112,7 @@ fn split_then_merge_and_another_citys_lot() {
 
 #[test]
 fn merge_lot_refusals_write_nothing() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;

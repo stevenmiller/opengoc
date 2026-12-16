@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Generate an independently created, partial sound and font asset pack."""
 import argparse
+import math
 import pathlib
 import re
 import struct
@@ -29,6 +30,116 @@ def tile(number):
     return bytes(pixels)
 
 
+def cue_samples(seed, rate=22050, duration=0.24):
+    """Create an original, short, identifiable tone from a stable path-derived seed."""
+    count = int(rate * duration)
+    frequency = 220 + seed * 17
+    samples = bytearray()
+    for i in range(count):
+        envelope = min(1.0, i / 300, (count - i) / 900)
+        value = int(9000 * envelope * math.sin(2 * math.pi * frequency * i / rate))
+        samples.extend(struct.pack("<h", value))
+    return bytes(samples)
+
+
+GLYPHS = {
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
+    "C": ("01111", "10000", "10000", "10000", "10000", "10000", "01111"),
+    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
+    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    "G": ("01111", "10000", "10000", "10111", "10001", "10001", "01111"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("11111", "00100", "00100", "00100", "00100", "00100", "11111"),
+    "J": ("00111", "00010", "00010", "00010", "10010", "10010", "01100"),
+    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
+    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
+    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
+    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
+    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    "2": ("01110", "10001", "00001", "00010", "00100", "01000", "11111"),
+    "3": ("11110", "00001", "00001", "01110", "00001", "00001", "11110"),
+    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    "5": ("11111", "10000", "10000", "11110", "00001", "00001", "11110"),
+    "6": ("01110", "10000", "10000", "11110", "10001", "10001", "01110"),
+    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    "9": ("01110", "10001", "10001", "01111", "00001", "00001", "01110"),
+    "?": ("01110", "10001", "00001", "00010", "00100", "00000", "00100"),
+    "!": ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
+    ".": ("00000", "00000", "00000", "00000", "00000", "00110", "00110"),
+    ",": ("00000", "00000", "00000", "00000", "00110", "00110", "00100"),
+    ":": ("00000", "00110", "00110", "00000", "00110", "00110", "00000"),
+    ";": ("00000", "00110", "00110", "00000", "00110", "00110", "00100"),
+    "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
+    "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
+    "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
+    "'": ("00100", "00100", "00010", "00000", "00000", "00000", "00000"),
+    "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
+    ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
+    "=": ("00000", "11111", "00000", "11111", "00000", "00000", "00000"),
+    "_": ("00000", "00000", "00000", "00000", "00000", "00000", "11111"),
+    '"': ("01010", "01010", "01010", "00000", "00000", "00000", "00000"),
+    "#": ("01010", "11111", "01010", "01010", "11111", "01010", "00000"),
+    "$": ("00100", "01111", "10100", "01110", "00101", "11110", "00100"),
+    "%": ("11001", "11010", "00100", "01000", "10110", "00110", "00000"),
+    "&": ("01100", "10010", "10100", "01000", "10101", "10010", "01101"),
+    "*": ("00000", "10101", "01110", "11111", "01110", "10101", "00000"),
+    "<": ("00010", "00100", "01000", "10000", "01000", "00100", "00010"),
+    ">": ("01000", "00100", "00010", "00001", "00010", "00100", "01000"),
+    "@": ("01110", "10001", "10111", "10101", "10111", "10000", "01110"),
+    "[": ("01110", "01000", "01000", "01000", "01000", "01000", "01110"),
+    "\\": ("10000", "01000", "01000", "00100", "00010", "00010", "00001"),
+    "]": ("01110", "00010", "00010", "00010", "00010", "00010", "01110"),
+    "^": ("00100", "01010", "10001", "00000", "00000", "00000", "00000"),
+    "`": ("01000", "00100", "00000", "00000", "00000", "00000", "00000"),
+    "{": ("00010", "00100", "00100", "01000", "00100", "00100", "00010"),
+    "|": ("00100", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "}": ("01000", "00100", "00100", "00010", "00100", "00100", "01000"),
+    "~": ("00000", "00000", "01001", "10110", "00000", "00000", "00000"),
+}
+
+
+def glyph_bank(ink):
+    """Pack 256 codepoints as 6x8 masks, with independently drawn printable ASCII."""
+    sprites = []
+    for code in range(256):
+        char = chr(code)
+        rows = GLYPHS.get(char, GLYPHS.get(char.upper(), GLYPHS["?"]))
+        pixels = bytearray(6 * 8)
+        if char == " ":
+            pass
+        elif 32 <= code <= 126:
+            for y, row in enumerate(rows):
+                for x, bit in enumerate(row):
+                    if bit == "1":
+                        pixels[(y + 1) * 6 + x] = ink
+        sprites.append((6, 8, bytes(pixels)))
+    table_end = 4 + 16 * len(sprites)
+    out = bytearray(struct.pack("<I", len(sprites)))
+    offset = table_end
+    for w, h, pixels in sprites:
+        out.extend(struct.pack("<hhhhhhI", w, h, 0, 0, w, h, offset))
+        offset += len(pixels)
+    for _, _, pixels in sprites:
+        out.extend(pixels)
+    return bytes(out), sprites
+
+
 def bitmap(width, height):
     stride = (width + 3) & ~3
     offset = 14 + 40 + 256 * 4
@@ -37,6 +148,14 @@ def bitmap(width, height):
     header += struct.pack("<IiiHHIIiiII", 40, width, height, 1, 8, 0, size, 0, 0, 256, 0)
     palette = b"".join(bytes((i, i, i, 0)) for i in range(256))
     return header + palette + bytes([48]) * size
+
+
+def art_bank():
+    art_count = 256
+    table_end = 4 + 16 * art_count
+    art = struct.pack("<I", art_count)
+    art += b"".join(struct.pack("<hhhhhhI", 32, 32, 0, 0, 32, 32, table_end + i * 1024) for i in range(art_count))
+    return art + b"".join(tile(i) for i in range(art_count))
 
 
 def main():
@@ -56,20 +175,26 @@ def main():
         raise SystemExit("loader source did not contain the expected sound names")
     root = args.output
     root.mkdir(parents=True, exist_ok=True)
-    (root / "manifest.toml").write_text('version = 1\nid = "opengoc-placeholder"\nlicence = "CC0-1.0"\ncategories = ["sound", "fonts", "graphics", "map-tiles", "music"]\n', encoding="utf-8")
-    for rel in raw + [f"Sound/{name}.raw" for name in construction]:
+    # Remove older generated overrides so rebuilding a pack cannot retain fake simulation rules.
+    (root / "actors.json").unlink(missing_ok=True)
+    (root / "actors.toml").unlink(missing_ok=True)
+    (root / "manifest.toml").write_text('version = 1\nid = "opengoc-placeholder"\nlicence = "CC0-1.0"\nprovenance = "Generated from scratch by tools/make_placeholder_pack.py; no external sources"\ncategories = ["sound", "fonts", "graphics", "map-tiles", "music"]\n', encoding="utf-8")
+    # Deliberately omit actor descriptions: they override simulation metadata. Preserve the
+    # install's actor rules while using the pack's replacement sprite pixels.
+    raw_cues = raw + [f"Sound/{name}.raw" for name in construction]
+    for cue_id, rel in enumerate(raw_cues):
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(bytes(2))
+        path.write_bytes(cue_samples(cue_id))
     wavs = ["Sound/Test.wav"] + [f"Samples/{gender}/{name}.wav" for gender in ("Male", "Female") for name in names]
-    for rel in wavs:
+    for cue_id, rel in enumerate(wavs, start=len(raw_cues)):
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         with wave.open(str(path), "wb") as output:
             output.setnchannels(1)
             output.setsampwidth(2)
             output.setframerate(22050)
-            output.writeframes(bytes(2))
+            output.writeframes(cue_samples(cue_id))
     music = root / "Music"
     music.mkdir(parents=True, exist_ok=True)
     # MPEG-1 Layer III frames with zero side information and zero spectral data.
@@ -89,12 +214,9 @@ def main():
     fonts.update("Graphics/Interface/800/" + name for name in re.findall(r'"(SP_[A-Z_]+_FONT\.spr)"', gfx))
     if not fonts:
         raise SystemExit("loader source did not contain the expected font names")
-    count = 256
-    table_end = 4 + 16 * count
-    bank = struct.pack("<I", count)
-    bank += b"".join(struct.pack("<hhhhhhI", 1, 1, 0, 0, 1, 1, table_end + i) for i in range(count))
-    bank += bytes([1]) * count
     for rel in sorted(fonts):
+        ink = 255 if "Interface/" in rel or "SP_" in rel else 1
+        bank, _ = glyph_bank(ink)
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(bank)
@@ -114,11 +236,7 @@ def main():
     art_paths = set(re.findall(r'"(Graphics/[^"\n]+\.spr)"', gfx + street + menu)) - fonts
     org_names = re.findall(r'"([^"\n]+\.spr)"', section(org, "const FILES:", "];"))
     art_paths.update(f"Graphics/Interface/{size}/{name}" for size in (640, 800) for name in org_names)
-    art_count = 256
-    table_end = 4 + 16 * art_count
-    art = struct.pack("<I", art_count)
-    art += b"".join(struct.pack("<hhhhhhI", 32, 32, 0, 0, 32, 32, table_end + i * 1024) for i in range(art_count))
-    art += b"".join(tile(i) for i in range(art_count))
+    art = art_bank()
     for rel in sorted(art_paths):
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)

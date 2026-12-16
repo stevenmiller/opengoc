@@ -2365,16 +2365,11 @@ pub fn leader_week(w: &mut World, map: &Map, fbi: ObjId, d: ObjId, rep: &mut Lea
     }
     rep.into_custody += leader_hand_over(w, map, fbi, d);
     let dead = w.obj(d).data.life_state().unwrap_or(0) != 0;
-    let kind = match &mut w.obj_mut(d).data {
+    let officer = w.obj_mut(d);
+    let kind = match &mut officer.data {
         ObjData::T14(t) => {
-            let t: &mut formats::save::objects::person::Type14 = t;
-            // the queue +0x78: every order's flags lose bits 10-14 (& 0xFFFF83FF), the last one becomes the
-            // current route (the old one deleted), the queue is emptied
-            if let Some(mut r) = t.base.routes.pop() {
-                r.head.bits_0c[1] &= 0x83; // l.142, on every queued order (the last one stays)
-                t.base.routes.clear();
-                t.base.base.base.route = Some(r);
-            }
+            // 0x580652..0x58069D replaces the entire order, including its target.
+            take_last_queued_order(&mut t.base.base.base.route, &mut t.base.routes, &mut officer.links);
             // the current route's flags & 0xFFFF83FF again and its goal list cleared (0x5631B0; goal lists are
             // not in the World): only for a living leader (0x580360 l.276 is the else branch of `route == 0 ||
             // +0x24 & 0x38000000`, as the detective's 0x7425E0): a dead leader without a queue keeps his phase
@@ -2700,6 +2695,30 @@ pub fn fbi_cars_week(w: &mut World) -> Option<crate::vehicle_week::PoolCarsWeek>
     Some(crate::vehicle_week::pool_cars_week(w, &cars, hq))
 }
 
+fn take_last_queued_order(
+    route: &mut Option<formats::save::objects::person::Route>,
+    queue: &mut Vec<formats::save::objects::person::Route>,
+    links: &mut Vec<Link>,
+) {
+    if let Some(mut last) = queue.pop() {
+        let k = queue.len() as u32;
+        queue.clear();
+        let f = crate::tick::people::order_flags(&last.head) & 0x83FF;
+        crate::tick::people::set_order_flags(&mut last.head, f);
+        *route = Some(last);
+        links.retain(|l| l.field != "route.+0x1C" && l.field != "route.step" && !(l.field.starts_with("routes_78") && l.at[0] != k));
+        for l in links.iter_mut() {
+            if l.field == "routes_78.+0x1C" {
+                l.field = "route.+0x1C";
+                l.at[0] = 0;
+            } else if l.field == "routes_78.step" {
+                l.field = "route.step";
+                l.at[0] = 0;
+            }
+        }
+    }
+}
+
 /// 0x74AF90 (fastcall, the detective; disassembly-read, helper run10_fbi; emulator golden on four detectives of
 /// a shipped save, `run29_weekly::clear_orders_golden`) on one detective:
 /// 1. when his order queue `+0x78` is not empty: the current order `+0x54` is deleted (vtable `+0`(1)); every
@@ -2723,23 +2742,7 @@ pub fn clear_orders(w: &mut World, id: ObjId) -> bool {
         ObjData::T14(t) => (&mut t.base.base.base.route, &mut t.base.routes, true),
         _ => return false,
     };
-    if let Some(mut last) = queue.pop() {
-        let k = queue.len() as u32;
-        queue.clear();
-        let f = crate::tick::people::order_flags(&last.head) & 0x83FF;
-        crate::tick::people::set_order_flags(&mut last.head, f);
-        *route = Some(last);
-        o.links.retain(|l| l.field != "route.+0x1C" && l.field != "route.step" && !(l.field.starts_with("routes_78") && l.at[0] != k));
-        for l in o.links.iter_mut() {
-            if l.field == "routes_78.+0x1C" {
-                l.field = "route.+0x1C";
-                l.at[0] = 0;
-            } else if l.field == "routes_78.step" {
-                l.field = "route.step";
-                l.at[0] = 0;
-            }
-        }
-    }
+    take_last_queued_order(route, queue, &mut o.links);
     let delete = route.as_ref().is_some_and(|r| {
         if leader {
             r.head.f_10 != crate::patrol::orders::order::INVESTIGATE
@@ -4032,6 +4035,35 @@ mod run17_tests {
         let tables = formats::tables::Tables::load(&dir).unwrap();
         let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
         World::from_save(save, tables)
+    }
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn dissolved_leader_keeps_only_the_last_queued_target() {
+        use crate::patrol::officer::{link_obj, set_link};
+        use formats::save::objects::person::Route;
+        let mut w = scene_world();
+        let fbi = w.lists.t22.unwrap();
+        let map = Map::from_world(&w);
+        let old = w.gangs[0].boss;
+        for target in [None, Some(w.gangs[1].boss)] {
+            let id = fbi_new_leader(&mut w, fbi).unwrap();
+            let ObjData::T14(t) = &mut w.obj_mut(id).data else { unreachable!() };
+            let mut serial = 1;
+            let mut order = || Route { head: crate::tick::people::new_order(&mut serial), steps: Vec::new() };
+            t.base.base.base.route = Some(order());
+            t.base.routes = vec![order(), order()];
+            t.base.routes[1].head.f_10 = crate::patrol::orders::order::INVESTIGATE;
+            set_link(&mut w, id, "route.+0x1C", Some(old));
+            if let Some(t) = target {
+                w.obj_mut(id).links.push(Link { field: "routes_78.+0x1C", at: [1, 0, 0], target: Ref::To(t) });
+            }
+            leader_week(&mut w, &map, fbi, id, &mut LeadersWeek::default());
+            let copy = *w.obj(fbi).child_list("type13").last().unwrap();
+            let r = w.obj(copy).data.civilian().unwrap().base.route.as_ref().unwrap();
+            assert_eq!(r.head.f_04, 3);
+            assert_eq!(link_obj(&w, copy, "route.+0x1C"), target);
+        }
     }
 
     #[test]

@@ -25,7 +25,7 @@ fn editor(g: &Path, args: &[&str]) -> Output {
 
 #[test]
 fn generated_city_rename_save_reload() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("newcity");
     let out = dir.join("Edited Cities").join("New city 7.01");
     let o = editor(&g, &["new:7", "--rename", "h:3:editor st", "--save-as", out.to_str().unwrap()]);

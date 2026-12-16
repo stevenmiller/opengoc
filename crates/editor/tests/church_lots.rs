@@ -42,7 +42,7 @@ fn priest(g: &Path, c: &City, id: u32, at: (u32, u32)) -> (Option<u8>, bool) {
 
 #[test]
 fn split_church_lot() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -98,7 +98,7 @@ fn split_church_lot() {
 /// with no anchor; the emulated original stopped on such a city, editor/src/remove.rs module docs); the file stays.
 #[test]
 fn remove_church_is_refused() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;
@@ -120,7 +120,7 @@ fn remove_church_is_refused() {
 /// tile still refuses it.
 #[test]
 fn make_park_over_a_retired_priest() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     if !g.join(SAVE).exists() {
         eprintln!("skipped: the install has no Saved Games/{SAVE}");
         return;

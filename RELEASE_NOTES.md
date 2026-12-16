@@ -1,6 +1,14 @@
-# OpenGOC 0.2.11
+# OpenGOC 0.2.12
 
-## What's new in 0.2.11
+## What's new in 0.2.12
+
+- **Police cases now reach trial:** in the original, a crime handled by the police almost never got a witness, so police cases never went to court; only F.B.I. cases did. Witnesses now come forward more readily, and a long game has a few police trials, about as many as F.B.I. trials. This is a deliberate gameplay improvement (switch `GL9`). Tick **Use original behavior** in the launcher, or use `--keep-bug GL9`, to play it the original way.
+- **Fixes:** a week now ends normally if the game clock passes its largest value during it (`GT2`, thanks to a contributor); cancelling a plan gives a bomb back by the order you cancelled (`GU9`); gang cars placed at the start of a scenario are now drawn on the right street in the overhead view.
+- **Closer to the original:** cancelling a plan, the export order and running for office were compared with the original. They match, after small fixes to street lane marks when vehicles are retired at the end of a week.
+- **Experimental replacement art (off by default):** OpenGOC can draw the city with replacement art that we model ourselves in Blender: buildings, streets, water, trees and lamps, people, vehicles, and the rooftop and city-plan views. It is not included in the download and changes nothing unless you build a pack from the source code and point the game at it. Everything else still comes from your own game install.
+- **Honest limit:** the original crashes or hangs in some very long games, and a few runs differ from run to run even in the original, so those cannot be compared further.
+
+## Also in 0.2.11
 
 - **Closer to the original:** about a dozen more rare differences found by running many random games against the original are fixed. They cover shared street links, the starting power of each gang, walks at the edge of the map, parked police and detective cars, officials in refused building sites, and clean-up at the end of a week. Thanks to a contributor for these.
 - **Linux fixes (experimental):** the Linux build now finds game files whatever their upper or lower case (before, it could not start on a normal install), keeps its settings in a plain file instead of reporting a registry error, reports the right version, and prints help with `--help`. It has been tested under WSL only, not yet on a real Linux desktop, so treat it as experimental.

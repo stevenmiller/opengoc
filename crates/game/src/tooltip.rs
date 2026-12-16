@@ -52,7 +52,7 @@ impl Tooltips {
     pub fn load(g: &formats::GameDir) -> Tooltips {
         let idx = g.read("Help/Tooltips.idx").ok().and_then(|d| formats::help::parse_index(&d).ok()).unwrap_or_default();
         let dat = g.read("Help/Tooltips.dat").unwrap_or_default();
-        let font = g.read("Graphics/TooltipFont.spr").ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
+        let font = g.read_cat(formats::AssetCategory::Fonts, "Graphics/TooltipFont.spr").ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
         Tooltips { idx, dat, font, want: 0, want_text: None, pos: (0, 0), shown: 0, shown_text: None, at: (0, 0), boxed: None, show_at: 0, waiting: false, quiet_until: 0 }
     }
 

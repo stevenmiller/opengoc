@@ -45,7 +45,7 @@ fn avenues(c: &City) -> (Vec<u32>, Vec<u32>) {
 
 #[test]
 fn chosen_layout_builds_the_original_generator_city() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("layout");
     let (plain, spec) = build(&g, &dir, "plain.01", "new:7");
     assert_eq!(spec, "cols=6,11,26,38:rows=4,11,21,28:rail=35:station=24:river=3/3,1/1,2/1,6/0,0/3,2/2,0");
@@ -84,7 +84,7 @@ fn chosen_layout_builds_the_original_generator_city() {
 /// `validate()` passes, the printed layout gives the file back.
 #[test]
 fn chosen_railway_and_river_presence() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("layout_rail");
     let t = |c: &City, x: u32, y: u32| c.block(x, y).unwrap().block_type;
     for (src, want) in [
@@ -115,7 +115,7 @@ fn chosen_railway_and_river_presence() {
 
 #[test]
 fn layout_choices_the_generator_rejects_are_refused() {
-    let Some(g) = game_dir() else { return eprintln!("skip: no re/original") };
+    let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
     let dir = temp_dir("layout_refused");
     for (src, why) in [
         // seed 7's column 13 is a diagonal river column (the generator redraws there)

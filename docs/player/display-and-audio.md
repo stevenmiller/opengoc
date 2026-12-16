@@ -37,6 +37,15 @@ Mods are optional and disabled in the built-in vanilla profile. Enable them in t
 
 The command palette adds another way to access existing commands, but does not change the underlying view. Mod settings and ordering are profile-specific; use the launcher to review what is enabled.
 
+## Experimental replacement asset pack
+
+OpenGOC can draw people, vehicles, buildings and street pieces from a pack of replacement pictures made by the project, instead of the original pictures. This is **optional and experimental**, and it is off by default: nothing changes unless you set it up. No pack is included in the download, and you still need your own game install for the text, tables and scenarios and for anything the pack does not cover.
+
+- Build a pack from the source tree, as described in the art pack guide (`docs/art-pack-guide.md`), then set the environment variable `OPENGOC_ASSET_PACK` to the pack folder before starting the game. Remove the setting to go back.
+- By default the game uses the pack where it has a picture and your install otherwise. `OPENGOC_ASSET_MODE=packonly` uses only the pack, which is useful to see what it does not cover yet.
+- A pack changes the look, not the rules. The exception is a pack that carries its own actor data (`actors.json`): it also supplies movement data, so timing and save compatibility are not promised. Keep separate saves when you try one.
+- Expect gaps: some pictures, sounds and videos are not covered, and moving cars and walking people in the newest art are not yet checked in play.
+
 ## Audio settings
 
 Open the in-game organiser and select its settings page to find the sound controls. Sound effects and music have separate volume controls and mute switches. The music controls also offer playback modes, track selection, and separate ambient-music choices for the city and organiser. Changing a volume or mute setting takes effect immediately.
@@ -49,4 +58,5 @@ The music mute control silences playback; it does not act as a stop button. The 
 - Wide-view layouts enlarge the playable street area, but some menus and planning screens retain their original layout and size.
 - Optional view mods add overlays or controls and therefore do not reproduce a vanilla screen exactly.
 - Audio parity is still in progress. Some modulated ambient loops are not yet wired, and the exact conditions for spatial pitch changes are not fully verified. As a result, some ambient behavior may differ from the original.
+- The asset pack is experimental; see the section above for what it does and does not cover.
 - The game uses the data files in the selected game installation. Missing or inaccessible audio data can prevent some sounds or music from playing.

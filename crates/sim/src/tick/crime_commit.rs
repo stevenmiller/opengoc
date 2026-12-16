@@ -97,6 +97,15 @@ pub fn squeal(w: &World, id: ObjId, g: u8) -> u8 {
     w.obj(id).data.actor().map_or(0, |a| a.attitude[usize::from(g)])
 }
 
+/// The original's witness threshold: `Witness_scan_tile` 0x4DBD10 accepts a civilian whose hostility minus fear
+/// toward the criminal's gang is above this (0x4DBE11 / 0x4DBEBB).
+pub const WITNESS_MIN: i32 = 0x40;
+
+/// BUGS.md GL9 (gameplay improvement, switch on by default): the threshold with the improvement. A civilian in sight
+/// whose hostility exceeds his fear toward the criminal's gang by more than this becomes a witness (tuned with
+/// `trials_check`: a few police cases per 32-week game reach a trial; 0 gave 8 to 33, the original's 64 gave none).
+pub const GL9_WITNESS_MIN: i32 = 16;
+
 /// `Actor_hostility` 0x5A2AB0 − `Actor_fear` 0x5A42B0 toward gang `g` (0 − 0 for g > 3).
 fn hostility_minus_fear(w: &World, id: ObjId, g: u8) -> i32 {
     if usize::from(g) >= crate::gang_slots::MAX_GANGS {
@@ -197,7 +206,7 @@ fn scan_tile(w: &mut World, r: &mut PeopleRun, e: ObjId, g: u8, at: Pos, radius:
                 continue;
             }
         }
-        if hostility_minus_fear(w, c, g) > 0x40 {
+        if hostility_minus_fear(w, c, g) > r.opts.witness_min.unwrap_or(WITNESS_MIN) {
             add_witness(w, e, c);
         }
     }
