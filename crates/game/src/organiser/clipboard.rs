@@ -181,12 +181,28 @@ pub(super) struct Item {
     pub mark: bool,
     /// The search key: "Surname First" of a person (0x5076E0 "%s %s"), the record name of a building.
     pub key: Vec<u8>,
+    /// BUGS.md GL11: the case a detective works on, shown after his name in the lawyer's Bribe Officials picker
+    /// (empty for every other row, and always empty without the switch). Not part of the search key.
+    pub note: String,
 }
 
 impl Item {
     #[cfg(test)]
     fn plain(target: Target, text: String) -> Item {
-        Item { target, key: latin1(&text), text, colour: 0, mark: false }
+        Item { target, key: latin1(&text), text, colour: 0, mark: false, note: String::new() }
+    }
+
+    /// The row as drawn: the name, and for a GL11 detective " - " and his case, shortened (letters dropped from the
+    /// end) to at most `max` pixels wide.
+    pub fn shown(&self, art: &Art, max: i32) -> String {
+        if self.note.is_empty() {
+            return self.text.clone();
+        }
+        let mut t = format!("{} - {}", self.text, self.note);
+        while t.chars().count() > self.text.chars().count() + 3 && Frame::text_width(art, &t) > max {
+            t.pop();
+        }
+        t
     }
 }
 
@@ -1164,7 +1180,7 @@ pub fn card_template(w: &World, me: u8, n: usize) -> Option<[u8; 16]> {
 fn row_item(c: &Ctx, t: &Target, mode: u8) -> Item {
     let Target::Person(id) = *t else {
         let text = entry_text(c, t);
-        return Item { target: *t, key: latin1(&text), text, colour: 0, mark: false };
+        return Item { target: *t, key: latin1(&text), text, colour: 0, mark: false, note: String::new() };
     };
     let (sur, first) = name_parts(c.w, id).unwrap_or_else(|| ("?".into(), String::new()));
     let key = latin1(&format!("{sur} {first}"));
@@ -1189,7 +1205,7 @@ fn row_item(c: &Ctx, t: &Target, mode: u8) -> Item {
         1 => false,
         _ => c.bribed(id),
     };
-    Item { target: *t, text, colour, mark, key }
+    Item { target: *t, text, colour, mark, key, note: String::new() }
 }
 
 /// Builds the lists of modes 0..3 from the builder lists ([`build_lists`], sorted): People [`PEOPLE_LISTS`],
@@ -1847,8 +1863,8 @@ impl Organiser {
             let ink = if state == 0 && it.colour != 0 { it.colour } else { rec.r800.ink[state].0 };
             art.ink.set(Some(oa.ink(ink)));
             let (x, y) = rec.at(f, ox, oy);
-            f.text(art, x, y, &it.text);
             let (w, h) = if f.small { (rec.r640.w, rec.r640.h) } else { (rec.r800.w, rec.r800.h) };
+            f.text(art, x, y, &it.shown(art, w));
             let y0 = y.max(below);
             self.buttons.push((x, y0, w + 1, y + h + 1 - y0, Btn::Clip(ClipBtn::Row(top + i))));
             below = y + h + 1;
@@ -2065,6 +2081,11 @@ impl Organiser {
             if self.law_row_pick(s, p) || self.acc_row_pick(p) {
                 return;
             }
+            // GL11: a detective on a case of the gang, clicked on the lawyer page with no card open: the Bribe
+            // Officials card with him as its person, as if picked from its own list
+            if self.law_detective_pick(s, p) {
+                return;
+            }
         }
         if !self.ord.open || self.ord.view.is_some() {
             return;
@@ -2152,6 +2173,18 @@ impl ClipUi {
         }
         self.open_lists(l, None, 0);
         self.kinds_off = true;
+    }
+
+    /// BUGS.md GL11: the picker's rows of the detectives in `cases` (detective, case text) carry the case
+    /// ([`Item::note`]).
+    pub fn note_cases(&mut self, cases: &std::collections::HashMap<ObjId, String>) {
+        for it in self.lists.iter_mut().flatten().flatten().flatten() {
+            if let Target::Person(p) = it.target {
+                if let Some(c) = cases.get(&p) {
+                    it.note = c.clone();
+                }
+            }
+        }
     }
 
     /// Every row target of People (mode 0) / Buildings (mode 1) (tests).

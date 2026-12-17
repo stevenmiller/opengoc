@@ -103,18 +103,31 @@ pub struct NewOrder {
     pub target: Option<ObjId>,
 }
 
-/// `Gangster_take_order` 0x4C8A70: a vehicle goal (kind 10) at the head of the current goals is kept (the car's
-/// slot `+0x40` first: a stub); the current order is queued ([`queue_current`]); a new order object (next order
+// 0x4C8AB5 calls the vehicle named by the goal before removing it from the queue.
+fn keep_vehicle_goal(goals: &mut GoalQueue, park: impl FnOnce(ObjId)) -> Option<Goal> {
+    let head = goals.front().filter(|g| g.kind() == 10)?;
+    if let Some(car) = people::obj_of(head.u32(8)) {
+        park(car);
+    }
+    goals.pop_front()
+}
+
+/// `Gangster_take_order` 0x4C8A70: a vehicle goal (kind 10) at the head of the current goals is kept (first park its
+/// car via slot `+0x40`); the current order is queued ([`queue_current`]); a new order object (next order
 /// id) gets a copy of `new` (`Order_copy_goals` 0x568CF0 → `Order_copy` 0x567220, which copies the ids as well); the kept vehicle goal gets my position
 /// (`+0x10` / `+0x14`), moved onto the pavement (0x606450 no → on the network 0x609060: `Pos_pavement_sub`
 /// 0x607E80, else `Pos_spiral_to_street` 0x608B00) and goes back at the head; then [`copy_order_to_squad`]
 /// (slot `+0xC8`) and `Hood_start_goal` (slot `+0x80`). Always returns 1 (not modelled).
 pub fn take_order(p: &mut Person, w: &mut World, r: &mut PeopleRun, new: NewOrder) {
-    let mut car_goal: Option<Goal> = None;
-    if p.order.is_some() && p.goals.front().is_some_and(|g| g.kind() == 10) {
-        r.stubs.hit("Gangster_take_order: car slot +0x40 of a kept vehicle goal");
-        car_goal = p.goals.pop_front();
-    }
+    let car_goal = if p.order.is_some() {
+        keep_vehicle_goal(&mut p.goals, |car| {
+            if car.index() < w.objects.len() {
+                super::officer_die::park_car(w, r, car);
+            }
+        })
+    } else {
+        None
+    };
     queue_current(p, w, r);
     // Order_ctor draws an order id, `Order_copy` 0x567220 then copies the head with its ids `+4` / `+6` (run 24
     // piece S, emulator golden run24_streetsquad: the leader's and the squad's orders carry the template's id)
@@ -177,6 +190,24 @@ pub fn copy_order_to_squad(p: &Person, w: &mut World, r: &mut PeopleRun) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_leading_vehicle_goal_parks_its_car() {
+        let car = ObjId(7);
+        let mut goal = Goal::new(10);
+        goal.set_u32(8, people::handle(car));
+        let mut goals = GoalQueue::from([Goal::new(6), goal.clone(), Goal::new(10)]);
+        let mut parked = Vec::new();
+
+        assert!(keep_vehicle_goal(&mut goals, |id| parked.push(id)).is_none());
+        assert_eq!(goals.len(), 3);
+        goals.pop_front();
+        assert_eq!(keep_vehicle_goal(&mut goals, |id| parked.push(id)), Some(goal));
+        assert_eq!(goals.len(), 1);
+        // A missing handle must never select the first vehicle.
+        assert!(keep_vehicle_goal(&mut goals, |id| parked.push(id)).is_some());
+        assert_eq!(parked, [car]);
+    }
 
     #[test]
     fn queue_reset_rules() {

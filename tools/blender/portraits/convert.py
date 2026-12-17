@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Cut the original studio strips into indexed layers for the existing compositor."""
+from pathlib import Path
+
+from PIL import Image, ImageChops
+
+from . import layout
+
+
+SIZES = (80, 64)
+STRIPS = {**{f'face-{i}': 6 for i in range(layout.FACES)},
+          **dict.fromkeys(('suit', 'dress', 'tie', 'scarf', 'pin', 'hat', 'bonnet'), 8), 'uniform': 2}
+
+
+def atlas(folder):
+    """One colour reduction for both sizes. Zero is the key; 255 is the card stock."""
+    sheet = Image.new('RGBA', (8 * max(SIZES), len(STRIPS) * sum(SIZES)))
+    boxes = {}
+    y = 0
+    for name, count in STRIPS.items():
+        path = Path(folder) / (name + '.png')
+        with Image.open(path) as strip:
+            if strip.width != count * strip.height or strip.mode != 'RGBA':
+                raise ValueError(f'{path}: expected {count} square RGBA frames')
+            for size in SIZES:
+                for i in range(count):
+                    n = strip.height
+                    frame = strip.crop((i*n, 0, (i+1)*n, n)).resize((size, size), Image.Resampling.LANCZOS)
+                    sheet.paste(frame, (i*size, y))
+                    boxes[size, name, i] = (i*size, y, (i+1)*size, y+size)
+                y += size
+    indexed = sheet.convert('RGB').quantize(colors=254, dither=Image.Dither.NONE)
+    rgb = indexed.getpalette()[:254*3]
+    rgb.extend([0] * (254*3 - len(rgb)))
+    palette = [(0, 0, 0), *zip(rgb[::3], rgb[1::3], rgb[2::3]), (251, 247, 235)]
+    ink = Image.frombytes('L', sheet.size, indexed.tobytes()).point(lambda v: v + 1)
+    ink.paste(0, mask=sheet.getchannel('A').point(lambda v: 255 if v < 112 else 0))
+    return {key: ink.crop(box) for key, box in boxes.items()}, palette
+
+
+def parts(takes, woman):
+    """One head, four hairstyles, six expressions, two noses, four mouths and photo ground.
+
+    Cut all takes at the same landmarks after scaling. Keep the locks beside
+    the face in the hair sprite; never cut the spectacle rims with the nose.
+    """
+    n = takes[0].width
+    def mask(radius, top, bottom):
+        x, hi = layout.fit(woman, radius, top)
+        _, lo = layout.fit(woman, radius, bottom)
+        region = Image.new('L', (n, n))
+        bounds = (40-x, 80-hi, 40+x, min(80, 80-lo))
+        region.paste(255, tuple(round(v*n/80) for v in bounds))
+        return region
+    # Keep the ends of a bob together, including the curl below the jaw.
+    if woman:
+        core = ImageChops.lighter(mask(14, 58, 42), mask(10, 42, -16))
+    else:
+        core = mask(15, 58, 0)
+    hair = ImageChops.invert(core)
+    eyes = mask(14, 58, 42)
+    nose = mask(6, 42, 35)
+    mouth = mask(10, 35, 26)
+    yield ImageChops.multiply(takes[0], core)
+    for region, count in [(hair, 4), (eyes, 6), (nose, 2), (mouth, 4)]:
+        for frame in takes[:count]:
+            yield ImageChops.multiply(frame, region)
+    yield Image.new('L', (n, n), 255)
+
+
+def record(image):
+    box = image.getbbox() or (0, 0, 1, 1)
+    crop = image.crop(box)
+    return (*crop.size, *box[:2], *image.size), crop.tobytes()
+
+
+def replace(root, folder, framed_bank):
+    cells, palette = atlas(folder)
+    for n in SIZES:
+        dest = root / str(n)
+        dest.mkdir(parents=True, exist_ok=True)
+        empty = Image.new('L', (n, n))
+        for i in range(layout.FACES):
+            name = f'face-{i}'
+            takes = [cells[n, name, j] for j in range(6)]
+            (dest / f'{name}.spr').write_bytes(framed_bank([record(p) for p in parts(takes, layout.female(i))]))
+        for i in layout.COSTUMES:
+            frames = [cells[(n,) + cell] if cell else empty for cell in layout.costume(i)]
+            (dest / f'outfit-{i}.spr').write_bytes(framed_bank([record(p) for p in frames]))
+    return palette

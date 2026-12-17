@@ -554,3 +554,7 @@ crates/sim/src/court_week.rs	569a79fa684e	save folder name used by the fixture-b
 crates/sim/src/vehicle_week.rs	3ca8f5487b17	name of an object child list (the police car pool) the world code looks vehicles up in; a format identifier, not drawn text
 crates/editor/tests/fan_records.rs	569a79fa684e	the install's save folder name, read by the test; an engine path, not drawn text
 crates/sim/src/plans/world.rs	569a79fa684e	the install's save folder name, read by a test fixture; an engine path, not drawn text
+crates/formats/src/independent.rs	d814d3e7d55a	loader id of a table family (a format identifier the pack routing names), not drawn text
+crates/formats/src/independent.rs	7c6a4216ea75	loader id of a table family (a format identifier the pack routing names), not drawn text
+tools/ui_art/catalog.py	87acec17cd9d	the ten decimal digits in glyph order for our own drawn number sprites; not copied text
+tools/ui_art/render.py	87acec17cd9d	the ten decimal digits in glyph order for our own drawn number sprites; not copied text

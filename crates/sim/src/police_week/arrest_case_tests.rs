@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! BUGS.md GL10: an arrested hood named by an open police event brings the event to court (`custody_week_with`).
+use super::*;
+
+#[test]
+fn arrest_case_decision() {
+    use ArrestCase::*;
+    // off: never; human: only a human gang's prisoner; all: any gang's; and only a pending (1) or investigated (2) event
+    for state in 0..=7u8 {
+        let open = matches!(state, 1 | 2);
+        assert!(!arrest_case_solves(Off, true, state));
+        assert_eq!(arrest_case_solves(Human, true, state), open, "human gang, state {state}");
+        assert!(!arrest_case_solves(Human, false, state));
+        assert_eq!(arrest_case_solves(All, false, state), open, "computer gang, state {state}");
+    }
+    // the state word's other bits do not matter
+    assert!(arrest_case_solves(All, true, 0x22));
+}
+
+fn scene_world() -> World {
+    let dir = formats::GameDir::locate(&[]).expect("game installation");
+    let tables = formats::tables::Tables::load(&dir).unwrap();
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    World::from_save(save, tables)
+}
+
+/// A hood of gang slot `g`, arrested and in the police custody list, named by a new pending event.
+fn arrest_named_hood(w: &mut World, g: usize, n: usize) -> (ObjId, ObjId) {
+    let police = w.lists.t21.expect("police");
+    let boss = w.gangs[g].boss;
+    // the n-th plain hood of the gang's pool or of its lieutenants' squads (a hood of his own for each case)
+    let mut hoods: Vec<ObjId> = w.obj(boss).child_list("hoods_a").to_vec();
+    for &lt in w.obj(boss).child_list("t1f_a") {
+        hoods.extend(w.obj(lt).child_list("hoods_a").iter().copied());
+    }
+    let p = hoods.into_iter().filter(|&h| w.obj(h).class == Class::Hood).nth(n).expect("a plain hood");
+    if let Some(f) = crate::court_week::hood_flags_mut(&mut w.obj_mut(p).data) {
+        *f = (*f & !0x1F & !ce::flag84::WANTED) | g as u32 | ce::flag84::ARRESTED;
+    }
+    custody_add(w, police, false, p);
+    let e = tax_evasion_event(w, police, false, p, 1);
+    if let ObjData::CrimeEvent(d) = &mut w.obj_mut(e).data {
+        d.bits_14a = ce::state::PENDING;
+        d.crime_type = 0x19;
+    }
+    (p, e)
+}
+
+fn state_of(w: &World, e: ObjId) -> u8 {
+    match &w.obj(e).data {
+        ObjData::CrimeEvent(d) => (d.bits_14a & 0x1F) as u8,
+        _ => 0xFF,
+    }
+}
+
+#[test]
+#[ignore = "requires the installed Scene1 scenario"]
+fn arrest_of_a_named_hood_solves_his_open_event() {
+    let mut w = scene_world();
+    let police = w.lists.t21.unwrap();
+    w.values.per_player[0] = 0; // gang 0 is played by a person
+    w.values.per_player[1] = 1; // gang 1 is a computer gang
+    let investigation = w.tables.crimes[0x19].investigation;
+
+    // the original: not wanted, so he is let go and the event stays pending
+    let (p, e) = arrest_named_hood(&mut w, 0, 0);
+    let rep = custody_week_with(&mut w, false, ArrestCase::Off).unwrap();
+    assert_eq!((rep.kept, rep.released, rep.solved_by_arrest), (0, 1, 0));
+    assert_eq!(state_of(&w, e), ce::state::PENDING);
+    assert!(!custody_list(&w, police, false).contains(&p));
+    assert_eq!(w.obj(p).data.hood_base().unwrap().flags & ce::flag84::ARRESTED, 0);
+
+    // GL10 for human gangs: the event is solved, he is wanted and stays
+    let (p, e) = arrest_named_hood(&mut w, 0, 1);
+    let rep = custody_week_with(&mut w, false, ArrestCase::Human).unwrap();
+    assert_eq!((rep.kept, rep.solved_by_arrest), (1, 1));
+    assert_eq!(state_of(&w, e), ce::state::SOLVED);
+    assert!(custody_list(&w, police, false).contains(&p));
+    let ObjData::CrimeEvent(d) = &w.obj(e).data else { unreachable!() };
+    assert_eq!(d.weeks_left, investigation);
+    assert_ne!(w.obj(p).data.hood_base().unwrap().flags & ce::flag84::WANTED, 0);
+
+    // a computer gang's prisoner: only with the scope "all"
+    let (q, f) = arrest_named_hood(&mut w, 1, 0);
+    custody_week_with(&mut w, false, ArrestCase::Human).unwrap();
+    assert_eq!(state_of(&w, f), ce::state::PENDING);
+    assert!(!custody_list(&w, police, false).contains(&q));
+    let (q, f) = arrest_named_hood(&mut w, 1, 1);
+    custody_week_with(&mut w, false, ArrestCase::All).unwrap();
+    assert_eq!(state_of(&w, f), ce::state::SOLVED);
+    assert!(custody_list(&w, police, false).contains(&q));
+}
+
+#[test]
+#[ignore = "requires the installed Scene1 scenario"]
+fn arrest_case_lets_the_detective_go_and_leaves_solved_events_alone() {
+    let mut w = scene_world();
+    let police = w.lists.t21.unwrap();
+    w.values.per_player[0] = 0;
+    let (p, e) = arrest_named_hood(&mut w, 0, 0);
+    // an investigated event: the detective's link to it is cut when the arrest solves it
+    let pool = *w.obj(police).child_list("type11").first().expect("a pool policeman");
+    let det = detective_from_policeman(&mut w, police, pool, "type12.2", |_| {});
+    set_link(&mut w, e, "+0x2C", det);
+    set_link(&mut w, det, "+0xC0", e);
+    if let ObjData::CrimeEvent(d) = &mut w.obj_mut(e).data {
+        d.bits_14a = ce::state::INVESTIGATING;
+    }
+    custody_week_with(&mut w, false, ArrestCase::Human).unwrap();
+    assert_eq!(state_of(&w, e), ce::state::SOLVED);
+    assert_eq!(link_of(&w, det, "+0xC0"), None);
+    // already solved (4): nothing more happens, he is kept as before
+    let rep = custody_week_with(&mut w, false, ArrestCase::Human).unwrap();
+    assert_eq!((rep.kept, rep.solved_by_arrest), (1, 0));
+    assert!(custody_list(&w, police, false).contains(&p));
+}

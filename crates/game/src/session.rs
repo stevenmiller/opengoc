@@ -100,6 +100,17 @@ pub fn find_save(g: &GameDir, name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Pack name pools must be at least as large as the name pool the loaded save or scenario records (chunk 4): a
+/// smaller list would leave generated people without a name. Nothing to check when the names are the install's.
+fn check_name_pool(g: &GameDir, used: &formats::save::names_used::NamesUsed) -> Result<(), String> {
+    if !g.pack_has(formats::names::PACK_FILE) {
+        return Ok(());
+    }
+    let (names, _) = formats::names::load(g).map_err(|e| e.to_string())?;
+    let pool: Vec<(u32, u32, u32)> = used.groups.iter().map(|[m, f]| (m.firsts, f.firsts, m.lasts)).collect();
+    formats::names::check_covers(&names, &pool).map_err(|e| format!("pack names ({}): {e}", formats::names::PACK_FILE))
+}
+
 /// Loads the data-file tables of `World::with_assets` (as crates/sim/tests/world_assets.rs does).
 pub(crate) fn load_assets(g: &GameDir) -> Result<(GameAssets, formats::people::PeopleSprites), String> {
     let read = |p: &str| g.read(p).map_err(|e| format!("{p}: {e}"));
@@ -110,8 +121,8 @@ pub(crate) fn load_assets(g: &GameDir) -> Result<(GameAssets, formats::people::P
         Some(d) => d.people_sprites(Vec::new()),
         None => formats::people::parse(&read("Graphics/PeopleSprites.dat")?).map_err(|e| e.to_string())?,
     };
-    let names = formats::names::parse(&formats::pack::unpack(&read("Data/Names/Names.dat")?).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    // the pack's name pools (world/names.json) when it has them, else the install's Names.dat
+    let (names, _) = formats::names::load(g).map_err(|e| e.to_string())?;
     let mut assets = GameAssets::from_files(&loc, &heads, &people.look_groups, &names).with_people_anims(&people);
     // the map markers' scripts (game +0x7E8 / +0x7F0; sim::map_markers): without the file the markers end at once
     if let Ok(d) = read("Graphics/Damage.dat").and_then(|b| formats::locations::parse_damage(&b).map_err(|e| e.to_string())) {
@@ -139,7 +150,16 @@ impl Session {
         // chunk from the World, `write_chunks::chunks`; a Huge city's chunk data is about 13 MB)
         let raw = parsed.raw.iter().map(|c| formats::chunks::Chunk { id: c.id, flags: c.flags, data: Vec::new() }).collect();
         let tables = formats::tables::Tables::load(g).map_err(|e| format!("tables: {e}"))?;
+        if !tables.pack_families.is_empty() || tables.names_from_pack {
+            // a mixed start: the pack's invented rules for these families, the install for the rest (not exact)
+            let mut from = tables.pack_families.join(", ");
+            if tables.names_from_pack {
+                from += if from.is_empty() { "NAMES" } else { ", NAMES" };
+            }
+            eprintln!("note: families from the asset pack, not the install: {from} (non-exact, mixed)");
+        }
         let (assets, people) = load_assets(g)?;
+        check_name_pool(g, &parsed.names_used)?;
         let mut world = World::from_save(parsed, tables).after_game_load().with_assets(assets);
         if let Some(b) = &fan {
             sim::gang_difficulty::load_fan_records(&mut world, b);

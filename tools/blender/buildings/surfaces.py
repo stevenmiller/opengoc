@@ -138,7 +138,11 @@ def stain(m, rng, cell, kind, free, lift, taken):
             hairline(m, x - length * 0.4, y, length, rng)
         elif kind == 'scuff':
             scuff(m, x - length * 0.55, y - 2.5, length, rng)
-        else:
+        elif m.variant == 1 and cx == 96:
+            # Only the centre column can carry a lid. Whole-tile variant
+            # one never appears on adjacent tiles (street_draw::pack_piece).
+            # Reserve the same space even when absent so later wear keeps
+            # its position and the random stream is unchanged.
             manhole(m, x, y, a)
         return
 
@@ -156,7 +160,10 @@ def stains(m, free=lambda x, y: True, kinds=None, lift=0, chance=0.9):
         # The second mark is rarer, so some pieces stay plain and some carry two.
         for roll in (rng.random(), rng.random() * 2):
             if roll < chance:
-                stain(m, rng, (cx, cy), kinds[int(roll / chance * len(kinds))], free, lift, taken)
+                kind = kinds[int(roll / chance * len(kinds))]
+                if kind == 'manhole' and cx == 96 and m.variant in (2, 3):
+                    kind = 'patch' if m.variant == 2 else 'scuff'
+                stain(m, rng, (cx, cy), kind, free, lift, taken)
 
 
 def asphalt(m, free=lambda x, y: True):
@@ -170,7 +177,7 @@ def asphalt(m, free=lambda x, y: True):
     stains(m, free)
 
 
-def paving(m, u=0, v=0, inside=False):
+def paving(m, u=0, v=0, inside=False, margin=24):
     if u or v:
         # Slabs and kerb occupy the first 43 units from each paved edge; keep stains clear.
         def road(x, y):
@@ -189,8 +196,8 @@ def paving(m, u=0, v=0, inside=False):
         block('joint', -24, -24, 60, 144, 2.55)
         block('joint', 36, -24, 84, 60, 2.55)
     else:
-        block('joint', -24, -24, width+24, depth+24, 2.55)
-    for x in range(-24, width, 12):
+        block('joint', -margin, -24, width+margin, depth+24, 2.55)
+    for x in range(-margin, width, 12):
         for y in range(-24, depth, 12):
             if inside and x >= 36 and y >= 36:
                 continue
@@ -392,15 +399,48 @@ COURSES = (
 )
 
 
+def ashlar(m, side, start, end):
+    # Project just beyond the common wall core. Keep course heights and
+    # mortar lines fixed across cuts; only the lengths and wear change.
+    rng = Random(f'wall:{side}:{m.variant}')
+    repair = rng.randrange(12, 84)
+    for row in range(5):
+        z = -56 + row*10
+        x = start
+        while x < end:
+            width = min(end-x, rng.choice((12, 16, 20, 24, 28)))
+            fresh = row in (2, 3) and abs(x+width/2-repair) < 15
+            if fresh:
+                ink = rng.choice(('chalk', 'stone'))
+            elif row == 0:
+                ink = rng.choice(('granite', 'joint', 'wet_stone'))
+            else:
+                ink = rng.choice(('granite', 'paver', 'quay_stone', 'quay_stone'))
+            strip(m, side, ink, x+0.4, x+width-0.4, 11.9, 0.42, z+0.5, 9.2)
+            if not fresh and width > 8 and rng.randrange(4) == 0:
+                # Runoff starts at the bed joint, thinning to drips.
+                for i in range(3):
+                    h = rng.uniform(2, 9)
+                    u = x+1+i*1.7
+                    strip(m, side, 'wet_stone' if not row else 'joint', u, u+1.5,
+                          12.3, 0.13, z+9.8-h, h)
+            x += width
+    # Coping joints are visible on the near banks even when the courses aren't.
+    for x in range(start, end, 16):
+        strip(m, side, 'joint', x, x+0.9, 1, 11, -1.3, 1.45)
+        if rng.randrange(3) == 0:
+            strip(m, side, 'paver', x+1, min(x+16, end), 4, 5, -0.2, 0.32)
+
+
 # A far wall projects through the neighbouring diamond below its copings.
 # Continue it past the nominal 96 units so shared cells also see its foot.
 def wall(m, side, start=-96, end=192):
     strip(m, side, 'paver', start, end, -32, 32, -20, 4)
     for ink, offset, width, z, height in COURSES:
-        strip(m, side, ink, start, end, offset, width, z, height)
+        strip(m, side, 'joint' if ink == 'quay_stone' else ink, start, end, offset, width, z, height)
+    ashlar(m, side, start, end)
     for i in range(-96, 192, 24):
         if start <= i < end:
-            strip(m, side, 'granite', i, i+1.35, -0.1, 12.3, -56, 50)
             # Froth caught on the wet step. Leave both ends of the course
             # alone so the same profile still meets the bevel on a return.
             rng = Random(19 + i)

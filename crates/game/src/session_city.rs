@@ -100,7 +100,13 @@ impl Session {
         let mut world = nc.world;
         // `Game_new_city` step 3: `Cart_load` 0x464A80 on `Data\Cart.txt` (the template's records are cleared by the
         // map, `new_city::template::set_city`); without the file the city keeps none, as before
-        if let Ok(b) = formats::tables::load(g, "Data\\Cart.txt") {
+        // (the pack's `CART` family when it has one: the same file the tables took, in independent mode required)
+        let cart_text = match formats::tables::family_text(g, formats::tables::pack_families::CART, "Data\\Cart.txt") {
+            Ok((b, _)) => Some(b),
+            Err(e) if g.pack_has("tables/CART.txt") || g.is_independent() => return Err(format!("tables: {e}")),
+            Err(_) => None,
+        };
+        if let Some(b) = cart_text {
             if let Ok(cart) = formats::tables::cart::parse(&b) {
                 world.game.city.cart = cart;
             }

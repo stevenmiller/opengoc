@@ -841,6 +841,22 @@ fn arrest(ctx: &Ctx, n: &mut Newspaper, person: Option<ObjId>, ev: Option<ObjId>
     }
 }
 
+/// The name the one-person court item prints (0x5987A0, bug GE5): the original keeps a person's name in one shared text
+/// buffer and hands its address on, and the crime text of a death (0x595F70, type 0x1A) builds the **victim's** name in
+/// that same buffer before the item is formatted, so the item names the victim twice, as the accused and as the
+/// victim. Any other crime text leaves the buffer alone. The two or more people lines copy each name
+/// at once and are not affected; nor is the headline, which names the gang boss with a call of its own. Measured on the
+/// original by calling 0x5987A0 on stand-in events for every pairing of the accused's and the victim's types
+/// (docs/status/weekend-news.md). A death event without a victim read a null pointer in the original (`TODO(verify)`);
+/// the accused's own name stays there.
+fn single_person_name(ctx: &Ctx, ev: ObjId, accused: ObjId) -> String {
+    let victim = match &ctx.w.obj(ev).data {
+        ObjData::CrimeEvent(e) if e.crime_type == 0x1A => ctx.w.obj(ev).link("+0x44").and_then(Ref::obj),
+        _ => None,
+    };
+    ctx.person_name(victim.unwrap_or(accused))
+}
+
 /// 0x5987A0: a court case closed this week (chunk 16 entry in state 3, `verdict` = its byte `+3`, `ev` = its crime
 /// event, 0x484640: case `+2` set → the police list, else the F.B.I.'s). With `n` = the event's people `+0xC` and
 /// their names (`+0x10`, at most 10 in the lists) and `crime` = 0x595F70:
@@ -871,7 +887,7 @@ fn court_case(ctx: &Ctx, n: &mut Newspaper, ev: Option<ObjId>, verdict: u8) {
     let crime = crime_text(ctx, ev);
     let item = match count {
         0 => exe().fmt(News::CourtDroppedNobody, &[&crime]),
-        1 => exe().fmt(single, &[&ctx.person_name(people[0]), &crime]),
+        1 => exe().fmt(single, &[&single_person_name(ctx, e, people[0]), &crime]),
         _ => {
             let mut s: String = people.iter().take(10).map(|&p| format!("{}, ", ctx.person_name(p))).collect();
             s.push_str(exe().news(joined));
@@ -1260,6 +1276,26 @@ fn back(ctx: &Ctx, n: &mut Newspaper, headline_draw: u32, fix_ge1: bool) -> bool
 mod tests {
     use super::*;
 
+    /// The default headline 0x59D4A0 (the "dry laws" pairs): week 0 has its own pair whatever the draw; later weeks use the
+    /// low three bits of the CRT draw, so eight draws give eight different pairs and `draw + 8` repeats them. Checked
+    /// against the original's jump table by reading the exe (docs/status/chief-prohibition.md). Skipped without the install.
+    #[test]
+    fn default_headline_uses_the_low_three_bits_of_the_draw() {
+        if !formats::test_install_present() {
+            eprintln!("skipped: no game install (the text comes from it)");
+            return;
+        }
+        let week0 = default_headline(0, 0);
+        assert!((0..32).all(|d| default_headline(0, d) == week0));
+        let pairs: Vec<_> = (0..8).map(|d| default_headline(1, d)).collect();
+        for (i, p) in pairs.iter().enumerate() {
+            assert!(!p.0.is_empty() && !p.1.is_empty() && *p != week0);
+            assert!(pairs[i + 1..].iter().all(|q| q != p), "pair {i} repeats");
+            assert_eq!(default_headline(7, i as u32 + 8), *p);
+            assert_eq!(default_headline(7, i as u32 + 0x1000_0000), *p);
+        }
+    }
+
     /// The original 0x70A8A0 / 0x596490 in the emulator on fabricated maps / strings (tools/newscases.py).
     #[test]
     fn location_and_title_case_golden() {
@@ -1325,6 +1361,47 @@ mod tests {
             (197, 155, "On H31 ST between V39 AVE & V40 AVE"),
         ] {
             assert_eq!(location(&m, x, y).as_deref(), Some(want), "({x}, {y})");
+        }
+    }
+
+    /// Bug GE5 (0x5987A0, measured on the original with stand-in events): the one-person court item of a death crime
+    /// names the victim in the accused's place; any other crime names the accused. Needs the install's names.
+    #[test]
+    fn one_person_court_item_names_the_victim_for_a_death() {
+        if !formats::test_install_present() {
+            eprintln!("skipped: no game install (the names come from it)");
+            return;
+        }
+        use crate::world::{Class, Link};
+        use formats::save::objects::person::CrimeEvent;
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let names = formats::names::parse(&formats::pack::unpack(&dir.read("Data/Names/Names.dat").unwrap()).unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let boss = w.gangs[0].boss;
+        let hoods: Vec<ObjId> = w.objects.iter().enumerate().filter(|(_, o)| o.class == Class::Hood).take(40).map(|(i, _)| ObjId(i as u32)).collect();
+        let ctx_names = |w: &World, a: ObjId| Ctx::new(w, Some(&names)).person_name(a);
+        // two people whose names differ
+        let (a, b) = hoods.iter().flat_map(|&x| hoods.iter().map(move |&y| (x, y))).find(|&(x, y)| ctx_names(&w, x) != ctx_names(&w, y)).expect("two hoods with different names");
+        let (na, nb) = (ctx_names(&w, a), ctx_names(&w, b));
+        for (crime, accused_named) in [(0x1Au8, false), (0x25, true), (0x1C, true)] {
+            let ev = CrimeEvent {
+                pos: w.obj(boss).data.entity().unwrap().pos.clone(), crime_type: crime, event_id: 1,
+                bits_14a: 3, bits_14b: 0, bits_14c: 0, evidence: 0, weeks_left: 1, owner: 0, f_07: 0, room: 0,
+            };
+            let e = w.add_object(Class::CrimeEvent, ObjData::CrimeEvent(Box::new(ev)), None);
+            w.obj_mut(e).links.push(Link { field: "+0x10", at: [0, 0, 0], target: Ref::To(a) });
+            w.obj_mut(e).links.push(Link { field: "+0x44", at: [0, 0, 0], target: Ref::To(b) });
+            let ctx = Ctx::new(&w, Some(&names));
+            let mut n = Newspaper::default();
+            court_case(&ctx, &mut n, Some(e), 2);
+            let item = n.sections[1][0].clone();
+            let first = if accused_named { &na } else { &nb };
+            assert!(item.starts_with(first.as_str()), "crime {crime:#x}: {item:?} should start with {first:?}");
+            if crime == 0x1A {
+                assert_eq!(item.matches(nb.as_str()).count(), 2, "{item:?}");
+                assert!(!item.contains(na.as_str()), "{item:?}");
+            }
         }
     }
 }

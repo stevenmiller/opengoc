@@ -80,6 +80,7 @@ DOCS_ALLOWLIST = 'docs/release/public-docs.txt'
 EXTRA_DROP = [('docs/release/', 'release-lane working material: drafts and process notes, replaced by the final files at the repository root'),
               ('AGENTS.md', 'private contributor and AI-tool guide: it describes the private repository and tooling'),
               ('docs/design/asset-replacement.md', 'private asset replacement planning note'),
+              ('tools/fleet/', 'contributor parity-testing harness (#62): development only, not part of the player release'),
               ('README-SOURCE.txt', 'the previous author\'s source-package note: the public README replaces it and it names private folders')]
 
 

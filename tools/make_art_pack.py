@@ -240,7 +240,7 @@ def roof_tile(number):
     return bytes(p)
 
 
-def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead_pngs=None):
+def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead_pngs=None, portrait_pngs=None, ui_pngs=None):
     root = pathlib.Path(root)
     graphics = root / 'Graphics'
     graphics.mkdir(parents=True, exist_ok=True)
@@ -304,6 +304,7 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
     # The rooftop and plan pictures (roof, plan and border tiles) have their own 256 colours: only those
     # pictures use them, so the panel, the clock and the street keep theirs.
     map_palette = tiles / 'map.pal'
+    (tiles / 'roof-variants.tsv').unlink(missing_ok=True)
     if overhead_pngs is not None:
         from blender.buildings import overhead_convert as overhead
         map_colours = panel.copy()
@@ -311,6 +312,29 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
         write_palette(map_palette, map_colours)
     else:
         map_palette.unlink(missing_ok=True)
+    portraits = graphics / 'Portraits'
+    portrait_palette = portraits / 'portraits.pal'
+    if portrait_pngs is not None:
+        from blender.portraits import convert as portrait_art
+        write_palette(portrait_palette, portrait_art.replace(portraits, portrait_pngs, framed_bank))
+    elif portrait_palette.is_file():
+        from blender.portraits import layout
+        portrait_palette.unlink()
+        for size in ('80', '64'):
+            for i in range(layout.FACES):
+                (portraits / size / f'face-{i}.spr').unlink(missing_ok=True)
+            for i in layout.COSTUMES:
+                (portraits / size / f'outfit-{i}.spr').unlink(missing_ok=True)
+            folder = portraits / size
+            if folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()
+        if not any(portraits.iterdir()):
+            portraits.rmdir()
+    # The interface (organiser frame and toolbar, main menu) replaces entries of the generated placeholder
+    # banks and bitmaps, which the placeholder step writes afresh on every run.
+    if ui_pngs is not None:
+        from ui_art import convert as ui_art
+        ui_art.replace(root, ui_pngs, framed_bank)
     manifest = root / 'manifest.toml'
     if manifest.exists():
         with manifest.open('a', encoding='utf-8') as out:
@@ -326,13 +350,16 @@ def main():
     parser.add_argument('--building-pngs', type=pathlib.Path, help='optional directory of rendered street modules')
     parser.add_argument('--overhead-pngs', type=pathlib.Path,
                         help='optional directory of straight-down renders: rooftop roofs and borders, plan blocks')
+    parser.add_argument('--portrait-pngs', type=pathlib.Path, help='optional directory of rendered bust and costume strips')
+    parser.add_argument('--ui-pngs', type=pathlib.Path,
+                        help='optional directory of interface kit pictures (tools/ui_art/render.py): organiser frame, toolbar, main menu')
     args = parser.parse_args()
     if args.blender_pngs is not None and args.building_pngs is not None:
         parser.error('the pilot and modular building options both replace street pieces')
     import sys
     sys.argv = [sys.argv[0], str(args.output)]
     make_placeholder_pack.main()
-    make(args.output, args.vehicle_pngs, args.people_pngs, args.building_pngs, args.overhead_pngs)
+    make(args.output, args.vehicle_pngs, args.people_pngs, args.building_pngs, args.overhead_pngs, args.portrait_pngs, args.ui_pngs)
     if args.blender_pngs is not None:
         from blender.convert import apply
         apply(args.output, args.blender_pngs)

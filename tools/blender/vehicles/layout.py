@@ -10,7 +10,7 @@ PROPS = {
     'lamp-twin': ((64, 90), (9, 4)),
     'tree-round': ((42, 86), (21, 9)),
     'tree-columnar': ((42, 86), (19, 9)),
-    'hydrant': ((64, 90), (7, 4)),
+    'hydrant': ((63, 89), (6, 3)),
     'bin': ((64, 90), (10, 5)),
 }
 CARS = ('sedan', 'pickup', 'police', 'coupe', 'delivery')

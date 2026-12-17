@@ -3653,6 +3653,8 @@ pub struct CustodyWeek {
     pub released: u32,
     /// Tax-evasion events (0x25) made for wanted accountants with records.
     pub tax_events: u32,
+    /// Events solved by the arrest of a prisoner they name (GL10, [`ArrestCase`]).
+    pub solved_by_arrest: u32,
 }
 
 /// The tax-evasion event 0x25 of the custody step: `CrimeEvent_new` 0x722DF0(0x25) (state 1, age 2, room 0xF,
@@ -3713,6 +3715,57 @@ fn tax_evasion_event(w: &mut World, owner: ObjId, fbi: bool, p: ObjId, records: 
 ///
 /// No draws. `None` without the owner object.
 pub fn custody_week(w: &mut World, fbi: bool) -> Option<CustodyWeek> {
+    custody_week_with(w, fbi, ArrestCase::Off)
+}
+
+/// BUGS.md GL10 (gameplay improvement, on by default in the game): whose arrest brings the case to court.
+/// In the original a police event is only solved by a detective who has a witness, so a hood caught on the street
+/// is let go at the week's end (the custody step keeps him only while he is wanted **and** named by an event, and
+/// nothing solves the event). With this the police's custody step treats a prisoner who is named by an open event
+/// (pending or investigated) as caught for it: the event is solved, the hood is wanted and kept, and the same
+/// week's event update draws the jury and sends the event to court.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ArrestCase {
+    /// The original: an arrest alone solves nothing.
+    #[default]
+    Off,
+    /// Only prisoners of a gang a person plays (not a computer gang).
+    Human,
+    /// Prisoners of every gang.
+    All,
+}
+
+/// Whether the arrest of a hood of a (human / computer) gang whose lowest-state event naming him is in state
+/// `event_state` solves that event ([`ArrestCase`]): only open events, state 1 (pending) or 2 (investigated).
+pub fn arrest_case_solves(mode: ArrestCase, human_gang: bool, event_state: u8) -> bool {
+    let open = matches!(event_state & 0x1F, 1 | 2);
+    open && match mode {
+        ArrestCase::Off => false,
+        ArrestCase::Human => human_gang,
+        ArrestCase::All => true,
+    }
+}
+
+/// An open police event whose accused is in custody is solved ([`ArrestCase`]): state 4, the timer the crime's
+/// investigation-period weeks (`CrimeEvent_reset_timer` 0x724750, as the detective's solve), and its detective let go
+/// (`+0xC0` = 0: his next weekly dissolves him, as after a solve). The event's own update, later in the same
+/// weekly, draws the jury and moves it to court when the accused is arrested.
+fn solve_for_arrest(w: &mut World, e: ObjId) {
+    let ObjData::CrimeEvent(d) = &w.obj(e).data else { return };
+    let investigation = w.tables.crimes.get(usize::from(d.crime_type)).map_or(0, |c| c.investigation);
+    if let Some(det) = link_of(w, e, "+0x2C") {
+        if link_of(w, det, "+0xC0") == Some(e) {
+            clear_link(w, det, "+0xC0");
+        }
+    }
+    if let ObjData::CrimeEvent(d) = &mut w.obj_mut(e).data {
+        d.bits_14a = ce::state::SOLVED;
+        d.weeks_left = investigation;
+    }
+}
+
+/// [`custody_week`] with the GL10 arrest-case improvement for the police's list ([`ArrestCase`]).
+pub fn custody_week_with(w: &mut World, fbi: bool, arrest_case: ArrestCase) -> Option<CustodyWeek> {
     let owner = if fbi { w.lists.t22? } else { w.lists.t21? };
     let map = w.place_map_shared();
     let station = owner_station(w, fbi);
@@ -3724,6 +3777,26 @@ pub fn custody_week(w: &mut World, fbi: bool) -> Option<CustodyWeek> {
         drop_current_route(w, p);
         clear_job_link(w, p);
         let t = type_of(w, p);
+        // GL10: a prisoner named by an open event is caught for it (not an accountant: his tax-evasion events are
+        // already solved)
+        if !fbi && t != 0x1A && arrest_case != ArrestCase::Off {
+            let f = w.obj(p).data.hood_base().map_or(0, |h| h.flags);
+            let g = (f & 0x1F) as usize;
+            let human = g < 4 && !crate::week::gang_is_ai(w, g);
+            if let Some(e) = owner_event_of(w, owner, p) {
+                let state = match &w.obj(e).data {
+                    ObjData::CrimeEvent(d) => (d.bits_14a & 0x1F) as u8,
+                    _ => 0,
+                };
+                if arrest_case_solves(arrest_case, human, state) {
+                    solve_for_arrest(w, e);
+                    if let Some(f) = crate::court_week::hood_flags_mut(&mut w.obj_mut(p).data) {
+                        *f |= ce::flag84::WANTED;
+                    }
+                    rep.solved_by_arrest += 1;
+                }
+            }
+        }
         let f84 = w.obj(p).data.hood_base().map_or(0, |h| h.flags);
         let wanted = f84 & ce::flag84::WANTED != 0;
         let release = |w: &mut World, clear: u32| {
@@ -3968,6 +4041,9 @@ pub fn release_event(w: &mut World, e: ObjId) -> Released {
     w.obj_mut(e).links.retain(|l| !matches!(l.field, "+0x10" | "+0x1C" | "+0x3C"));
     r
 }
+
+#[cfg(test)]
+mod arrest_case_tests;
 
 #[cfg(test)]
 mod business_item_tests {

@@ -1,6 +1,15 @@
-# OpenGOC 0.2.12
+# OpenGOC 0.2.13
 
-## What's new in 0.2.12
+## What's new in 0.2.13
+
+- **Arrests now lead to trials:** in the original, arresting one of your hoods did not solve the police case against him, so he was let go and no trial followed. Now, when your hood is arrested and an open police case names him, that case goes to court with a judge, attorney and jury. This is a gameplay improvement (switch `GL10`) and only affects gangs played by a person.
+- **Bribe the detective on your case:** the lawyer's **Bribe Officials** list now also offers the detective investigating your gang. If he accepts, the case is dropped; a detective who dislikes your gang too much refuses. The original had no way for a player to reach him (switch `GL11`).
+- **Closer to the original:** police chief replacement, the week-end newspaper, and a few save details now match the original exactly; raids and bombings by the player were compared with the original and behave the same.
+- The main menu no longer shows the original's version number.
+- To play any of these the original way, tick **Use original behavior** in the launcher, or use `--keep-bug GL10` / `--keep-bug GL11`.
+- **Experimental replacement art (off by default):** new portraits, interface art, lighter rooftop and city-plan views, and many street fixes. It is not in the download; see 0.2.12 for how to build a pack.
+
+## Also in 0.2.12
 
 - **Police cases now reach trial:** in the original, a crime handled by the police almost never got a witness, so police cases never went to court; only F.B.I. cases did. Witnesses now come forward more readily, and a long game has a few police trials, about as many as F.B.I. trials. This is a deliberate gameplay improvement (switch `GL9`). Tick **Use original behavior** in the launcher, or use `--keep-bug GL9`, to play it the original way.
 - **Fixes:** a week now ends normally if the game clock passes its largest value during it (`GT2`, thanks to a contributor); cancelling a plan gives a bomb back by the order you cancelled (`GU9`); gang cars placed at the start of a scenario are now drawn on the right street in the overhead view.

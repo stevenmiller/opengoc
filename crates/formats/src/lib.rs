@@ -24,7 +24,9 @@ pub mod vehscript;
 // people / vehicle sprites and portrait tables (+ their shared reader)
 mod cur;
 pub mod heads;
+pub mod independent;
 pub mod people;
+pub mod read_trace;
 pub mod vehicles;
 pub mod xtx;
 
@@ -70,6 +72,10 @@ impl AssetCategory {
 pub struct AssetPack {
     root: PathBuf,
     packonly: bool,
+    /// Independent mode (docs/status/stage5-step2.md): implies `packonly`; every family the pack can supply is
+    /// required from it, and anything else still read from the install must be named in `allow`.
+    independent: bool,
+    allow: Vec<String>,
 }
 
 /// The player's selected install folder and the exact executable chosen for its data.
@@ -167,7 +173,15 @@ impl GameDir {
     }
 
     /// `rel` uses `/` or `\\`; missing components are matched without ASCII case on case-sensitive filesystems.
+    /// A caller that takes this path and reads it itself is recorded by [`read_trace`] (kind `path`).
     pub fn path(&self, rel: &str) -> PathBuf {
+        let path = self.resolve(rel);
+        read_trace::record(&self.root, &path, "path");
+        path
+    }
+
+    /// [`GameDir::path`] without the trace entry (used by the reads that record themselves, and for pack folders).
+    fn resolve(&self, rel: &str) -> PathBuf {
         let mut path = self.root.clone();
         for part in rel.split(['/', '\\']).filter(|part| !part.is_empty()) {
             let exact = path.join(part);
@@ -188,8 +202,43 @@ impl GameDir {
     }
 
     pub fn with_pack(mut self, root: impl Into<PathBuf>, packonly: bool) -> Self {
-        self.pack = Some(AssetPack { root: root.into(), packonly });
+        self.pack = Some(AssetPack { root: root.into(), packonly, independent: false, allow: Vec::new() });
         self
+    }
+
+    /// Explicit independent mode for the selected pack (no effect without one): presentation reads are pack-only,
+    /// every input family the pack can supply is required from it (no install fallback), and each input still read
+    /// from the install must be named in `allow` (ids of [`independent::INPUTS`], or `*` for all). A start that
+    /// breaks this fails naming the inputs ([`GameDir::check_independent`]). `allow` is the owner's explicit
+    /// acknowledgement of a mixed start; it is not independence.
+    pub fn with_independent(mut self, allow: Vec<String>) -> Self {
+        if let Some(pack) = &mut self.pack {
+            pack.packonly = true;
+            pack.independent = true;
+            pack.allow = allow;
+        }
+        self
+    }
+
+    pub fn is_independent(&self) -> bool {
+        self.pack.as_ref().is_some_and(|p| p.independent)
+    }
+
+    /// The inputs the independent-mode allow list accepts from the install (empty outside independent mode).
+    pub fn independent_allow(&self) -> &[String] {
+        self.pack.as_ref().map_or(&[], |p| &p.allow)
+    }
+
+    /// Whether the selected pack has `rel` (case-insensitive path under the pack root).
+    pub fn pack_has(&self, rel: &str) -> bool {
+        let Some(pack) = &self.pack else { return false };
+        let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
+        source.resolve(rel).is_file()
+    }
+
+    /// Independent mode's start check; `Ok` outside independent mode. See [`independent::check`].
+    pub fn check_independent(&self) -> Result<()> {
+        independent::check(self)
     }
 
     pub fn has_pack(&self) -> bool {
@@ -205,8 +254,8 @@ impl GameDir {
     pub fn pack_actor_description(&self) -> Result<Option<actor_desc::ActorDescription>> {
         let Some(pack) = &self.pack else { return Ok(None) };
         let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
-        let json_path = source.path("actors.json");
-        let path = if json_path.exists() { json_path } else { source.path("actors.toml") };
+        let json_path = source.resolve("actors.json");
+        let path = if json_path.exists() { json_path } else { source.resolve("actors.toml") };
         match std::fs::read_to_string(&path) {
             Ok(text) => actor_desc::ActorDescription::parse(&text).map(Some),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -214,14 +263,53 @@ impl GameDir {
         }
     }
 
-    pub fn path_cat(&self, cat: AssetCategory, rel: &str) -> Result<PathBuf> {
+    /// A table family the selected pack supplies: the bytes of `tables/<id>.txt` in the pack root (`id` is a
+    /// loader family name such as `HIT_TABLE`: ASCII capitals, digits and `_`). `Ok(None)` when no pack is selected
+    /// or the pack has no such file; any other read problem (a directory, no permission) is an error, never a quiet
+    /// install fallback. The pack route is not exact: the caller validates the content and must not fall back to
+    /// the install once this returns `Some`.
+    pub fn pack_table(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+            return Err(Error::Invalid(format!("table family id {id:?} must be capitals, digits and underscores")));
+        }
+        let Some(pack) = &self.pack else { return Ok(None) };
+        let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
+        let path = source.resolve(&format!("tables/{id}.txt"));
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error::Io(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    fn check_rel(rel: &str) -> Result<()> {
         if rel.starts_with(['/', '\\']) || rel.contains(':') || rel.split(['/', '\\']).any(|part| part == "..") {
             return Err(Error::Invalid("asset name must be a relative path without parent components".into()));
         }
+        Ok(())
+    }
+
+    /// Any other file the selected pack supplies, by path under its root (for example `world/names.json`): the
+    /// bytes, `Ok(None)` when no pack is selected or the pack lacks the file, an error for an unsafe path or any
+    /// other read problem (never a quiet install fallback). The caller validates the content.
+    pub fn pack_file(&self, rel: &str) -> Result<Option<Vec<u8>>> {
+        Self::check_rel(rel)?;
+        let Some(pack) = &self.pack else { return Ok(None) };
+        let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
+        let path = source.resolve(rel);
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error::Io(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    pub fn path_cat(&self, cat: AssetCategory, rel: &str) -> Result<PathBuf> {
+        Self::check_rel(rel)?;
         if cat.is_presentation() {
             if let Some(pack) = &self.pack {
                 let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
-                let path = source.path(rel);
+                let path = source.resolve(rel);
                 if pack.packonly || path.exists() { return Ok(path); }
             }
         }
@@ -229,11 +317,11 @@ impl GameDir {
     }
 
     pub fn read_cat(&self, cat: AssetCategory, rel: &str) -> Result<Vec<u8>> {
-        self.path_cat(cat, rel)?;
+        Self::check_rel(rel)?;
         if cat.is_presentation() {
             if let Some(pack) = &self.pack {
                 let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
-                let path = source.path(rel);
+                let path = source.resolve(rel);
                 match std::fs::read(&path) {
                     Ok(bytes) => return Ok(bytes),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound && !pack.packonly => {},
@@ -245,12 +333,14 @@ impl GameDir {
     }
 
     pub fn read(&self, rel: &str) -> Result<Vec<u8>> {
-        let p = self.path(rel);
+        let p = self.resolve(rel);
+        read_trace::record(&self.root, &p, "read");
         std::fs::read(&p).map_err(|e| Error::Io(format!("{}: {e}", p.display())))
     }
 
     pub fn read_executable(&self) -> Result<Vec<u8>> {
         let p = self.executable.as_ref().ok_or_else(|| Error::Io(missing_game_exe_message(Some(&self.root))))?;
+        read_trace::record(&self.root, p, "read");
         std::fs::read(p).map_err(|e| Error::Io(format!("{}: {e}", p.display())))
     }
 
@@ -263,10 +353,14 @@ impl GameDir {
     }
 
     pub fn exists(&self, rel: &str) -> bool {
-        self.path(rel).exists()
+        let p = self.resolve(rel);
+        read_trace::record(&self.root, &p, "exists");
+        p.exists()
     }
 
+    /// The install folder. A caller that builds paths from it is recorded by [`read_trace`] as `.` (kind `root`).
     pub fn root(&self) -> &Path {
+        read_trace::record(&self.root, &self.root, "root");
         &self.root
     }
 }

@@ -1165,6 +1165,19 @@ fn slot_80(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     super::messages::start_goal(p, w, r);
 }
 
+/// Runs `f` (which makes order objects, each taking the next order id of `World::order_serial`) inside a tick: the
+/// tick's counter `r.next_order_id` (global 0x79D59C; the World's copy is written from it at the end of the tick, so a
+/// serial taken from the World's copy alone is lost and the next order gets the same id twice) is the base and
+/// receives what `f` took; the World's copy stays as it was.
+fn with_tick_serial<T>(w: &mut World, r: &mut PeopleRun, f: impl FnOnce(&mut World) -> T) -> T {
+    let kept = w.order_serial;
+    w.order_serial = *r.next_order_id;
+    let out = f(w);
+    *r.next_order_id = w.order_serial;
+    w.order_serial = kept;
+    out
+}
+
 /// Slot `+0x30` (die) of a person of the world (not the one being ticked: he is written back first by the
 /// caller). Hoods (`Hood_die` 0x6F84B0, read for 0x1D; 0x1C / 0x1F / 0x1A / 0x1B have their own methods, here the
 /// same as 0x1D plus a counted stub): weapon out of the stocks ([`crate::combat::lose_weapon`]), his seen list
@@ -1184,11 +1197,11 @@ pub fn die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
     // (PoliceChief_die 0x578B40 / FbiHead_die 0x4F80D0, crate::chief_die, run 34 N)
     match w.obj(id).data {
         ObjData::T21(_) => {
-            crate::chief_die::police_chief_die(w, id);
+            with_tick_serial(w, r, |w| crate::chief_die::police_chief_die(w, id));
             return;
         }
         ObjData::T22(_) => {
-            crate::chief_die::fbi_head_die(w, id);
+            with_tick_serial(w, r, |w| crate::chief_die::fbi_head_die(w, id));
             return;
         }
         _ => {}
@@ -1456,10 +1469,7 @@ pub fn civilian_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     // every entry in the dying person's seen list. The original leaves this counter unchanged here (verified against
     // the resident and staff branches). Retain the existing transient-list reset; only the notification is removed.
     set_seen_list(w, p.id, &SeenList::default());
-    // The burning path at 0x5D348A enters life state 2 with the current flee flags intact.
-    if !burning {
-        clear_civilian_death_flags(&mut p.body.flags);
-    }
+    // The observed fall and burning paths retain the existing flee flag when retiring the body.
     p.body.life = 2;
     // the tile (corpse flag, body list), then the lists: out of +0x124, into +0x24, out of +0x04, +0xE4, +0x104,
     // +0x144 (0x5D3EA7..0x5D45CC; the burning branch adds to +0x24 before leaving +0x04, same result)
@@ -1474,11 +1484,6 @@ pub fn civilian_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     officer::set_link(w, p.id, "+0x68", None);
     let at = p.body.pos;
     r.markers.body(w, r.stubs, r.d.map, id, at);
-}
-
-/// The fallen path keeps the existing clear of `+0x64` bits 17 and 18. TODO(verify) its exact timing.
-fn clear_civilian_death_flags(flags: &mut u32) {
-    *flags &= !0x6_0000;
 }
 
 /// The fire goal (kind 9) of `Civilian_behave`: while `+0xE` < 100: `+0xE` += speed, the person runs along
@@ -2101,22 +2106,9 @@ mod tests {
     use super::*;
     use crate::rng::GameRng;
 
-    /// `Hood_search_tile` 0x6F6EB0 in the emulator (`tools/tickgoalcases.py search-*`): tiles with the wanted
-    /// person alone, after another person, as a car's passenger, in no car; classes, life, line of sight, seen
-    /// byte, stealth / intelligence; found or not and the number of draws.
-    /// `HoodBase_dtor` 0x4633C0 -> `OrderQueue_dtor` 0x569230 on the die path too (as `actions::retire` does): the
-    /// queue `+0x88` is freed for **every** hood class, so a dying gangster saves no queued route. Only
-    /// `ObjData::Hood` was cleared before, and a dead T1C in the `+0x24` list kept its 1-2 routes (the tenth save's
-    /// week 2: 19 such copies, the whole 61-leaf difference of that week). Skipped without the install.
+    /// The observed fallen and burning transitions retain bit 17 in the saved flags.
     #[test]
-    fn civilian_death_clears_saved_plus_64_bits_17_and_18() {
-        let mut flags = 0x6_0000 | 0x10_0000 | 0x20_0000;
-        clear_civilian_death_flags(&mut flags);
-        assert_eq!(flags, 0x30_0000);
-    }
-
-    #[test]
-    fn burning_civilian_keeps_the_flee_flag_in_the_retired_list() {
+    fn civilian_death_keeps_the_flee_flag_in_the_retired_list() {
         use crate::tick::TickState;
         use crate::world::Class;
         let Ok(dir) = formats::GameDir::locate(&[]) else {
@@ -2130,17 +2122,23 @@ mod tests {
         let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
         let data = people::TickData { map, anims, actions, sin, vehicle_anims };
         let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
-        let mut p = r.load(&w, id).unwrap();
-        p.body.life = 1;
-        p.body.flags |= 1 << 17;
-        p.body.frame = anims.frames(p.body.anim, p.body.dir) - 1;
-        p.body.body = 0xC;
-        p.goals = [Goal::new(4)].into();
-        civilian_die_tick(&mut p, &mut w, &mut r);
-        r.store(&mut w, &p);
-        assert_eq!(p.body.life, 2);
-        assert!(w.list(GameList::Objects).contains(&id));
-        assert_eq!(w.obj(id).data.civilian().unwrap().bits_64[8], 1);
+        for burning in [false, true] {
+            let mut p = r.load(&w, id).unwrap();
+            p.body.life = 1;
+            p.body.flags |= 1 << 17;
+            p.body.frame = anims.frames(p.body.anim, p.body.dir) - 1;
+            if burning {
+                p.body.body = 0xC;
+            }
+            let mut goal = Goal::new(4);
+            goal.b[0xA] = u8::from(!burning);
+            p.goals = [goal].into();
+            civilian_die_tick(&mut p, &mut w, &mut r);
+            r.store(&mut w, &p);
+            assert_eq!(p.body.life, 2);
+            assert!(w.list(GameList::Objects).contains(&id));
+            assert_eq!(w.obj(id).data.civilian().unwrap().bits_64[8], 1);
+        }
     }
 
     #[test]
@@ -2248,6 +2246,55 @@ mod tests {
                 r
             });
             assert_eq!((got, n), (found, draws), "{name}");
+        }
+    }
+
+    /// A chief's replacement inside a tick (`PoliceChief_die` 0x578B40 / `FbiHead_die` 0x4F80D0 through [`die`]): the new
+    /// chief's order takes one id from the tick's counter (global 0x79D59C), so the next order of the tick does not get
+    /// it a second time (before the fix the counter was reset from the World's stale copy at the end of the tick: every
+    /// later order id of the week was one too low against the native original), and the week report's kind-10 / kind-11
+    /// entry names the new chief (`report.+8`, saved as his id). Skipped without the install.
+    #[test]
+    fn chief_replacement_takes_its_order_id_from_the_tick_counter() {
+        use crate::tick::TickState;
+        use crate::world::{GameAssets, Ref};
+        let Ok(g) = formats::GameDir::locate(&[]) else {
+            eprintln!("skipped: the chief replacement needs a scenario and the data files");
+            return;
+        };
+        let (Ok(scene), Ok(tables)) = (g.read("Scenarios/Scene1.dat"), formats::tables::Tables::load(&g)) else { return };
+        let (Ok(loc), Ok(heads), Ok(people), Ok(names)) = (
+            g.read("Graphics/Map Graphics/locations.dat").map(|b| formats::locations::parse_locations(&b)),
+            g.read("Graphics/Interface/640/Heads.dat").map(|b| formats::heads::parse(&b)),
+            g.read("Graphics/PeopleSprites.dat").map(|b| formats::people::parse(&b)),
+            g.read("Data/Names/Names.dat").map(|b| formats::pack::unpack(&b).and_then(|u| formats::names::parse(&u))),
+        ) else {
+            return;
+        };
+        let (Ok(loc), Ok(heads), Ok(people), Ok(names)) = (loc, heads, people, names) else { return };
+        let assets = GameAssets::from_files(&loc, &heads, &people.look_groups, &names);
+        let mut w = World::from_save(formats::save::parse(&scene).unwrap(), tables).after_game_load().with_assets(assets);
+        for kind in [10u32, 11] {
+            let old = if kind == 10 { w.lists.t21 } else { w.lists.t22 }.expect("the chief");
+            let mut state = TickState::new(&w);
+            let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+            // the tick's counter runs ahead of the World's copy, as after orders made earlier in the tick
+            *next_order_id = w.order_serial.wrapping_add(7);
+            let (world_copy, before) = (w.order_serial, *next_order_id);
+            let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+            let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+            let entries = w.game.report.entries.len();
+            die(&mut w, &mut r, old);
+            let new = if kind == 10 { w.lists.t21 } else { w.lists.t22 }.unwrap();
+            assert_ne!(new, old, "a new chief takes over");
+            assert_eq!(*r.next_order_id, before.wrapping_add(1), "one order id taken from the tick's counter");
+            assert_eq!(w.order_serial, world_copy, "the World's copy is left for the tick's end to write");
+            let head = w.obj(new).data.civilian().and_then(|c| c.base.route.as_ref()).map(|r| r.head.f_04);
+            assert_eq!(head, Some(before), "the new chief's order has the tick's next id");
+            assert_eq!(w.game.report.entries.len(), entries + 1);
+            assert_eq!(w.game.report.entries.last().map(|e| e.kind), Some(kind));
+            let link = w.game_links.iter().find(|l| l.field == "report.+8" && l.at[0] == entries as u32);
+            assert_eq!(link.map(|l| l.target), Some(Ref::To(new)), "the entry names the new chief");
         }
     }
 

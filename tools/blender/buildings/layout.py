@@ -240,6 +240,61 @@ runs('pier_s', '- 23 012345 1234 3', 639)
 runs('pier_w', '01 0134 01235 123 3', 652)
 runs('pier_e', '245 2345 12345 235', 667)
 
+# Plus-shaped civic hall: the portico version stands on the five middle tiles of the 3x3 lot (bases 250-252, 254-256, 258, 261).
+EXTRA_ROWS['civic'] = 6
+add('civic', '2 01234 012345 012345 012345 012345 012345 012345 012345 12345 3',
+    *range(1312, 1366))
+
+# The same hall without the porticos, on the four corner tiles (bases 281, 284-286, 301-304); six roof pieces at the left edge are shared with the portico hall, which owns them.
+EXTRA_ROWS['corner'] = 6
+add('corner', '2 0234 12345 2345 0345 012345 012345 012345 012345 12345 3',
+    *range(1898, 1946))
+
+# Gothic nave of the two-tile church (base 271).
+EXTRA_ROWS['nave'] = 5
+add('nave', '- 234 012345 012345 012345 012345 012345 012345 12345 13',
+    *range(1752, 1755), 1269, *range(1755, 1759), 1274, 1275, *range(1759, 1763), *range(1280, 1283), 1763, 1764, *range(1285, 1312))
+
+# The nave again with the square tower and spire behind its gable (base 247); the nave pieces stay with the nave.
+EXTRA_ROWS['steeple'] = 11
+add('steeple', '- 23 23 234 1234 1234 1234 1234 1234 1234 23',
+    *range(1246, 1269), *range(1270, 1274), *range(1276, 1280), 1283, 1284)
+
+
+# The station is three tiles along the line. Flipping exchanges the ends
+# (282 and 283); the middle (259) keeps its grid. The platform also owns
+# the two deck cells at the far end (1439, 1444). Keep the shared paving.
+EXTRA_ROWS.update(station=5, station_hall=5, station_steps=5, viaduct=5, viaduct_span=5)
+runs('station', '- 34 2345 12345 12345 345 2345 01235 1235 3', 1433)
+runs('station_hall', '- - 2345 012345 012345 012345 012345 02345 2345 3', 1967)
+runs('station_steps', '- 234 2345 2345 2345 2345 2345 0235 235 3', 2005)
+
+
+# The separate elevated line (549/550) meets both ends. Three cells
+# of the free span come from the supported span, at the same positions.
+runs('viaduct', '- - 234 012345 012345 12345 2345 235 235 3', 3055)
+runs('viaduct_span', '- 2 234 0345 01245 123 3', 3086)
+
+
+# Alternate whole renders for a tile. Keep these out of MODULES: they
+# supply new pack-only records, never a second owner of a location ID.
+VARIED = dict.fromkeys(('quay_nw', 'quay_ne', 'quay_sw', 'quay_se'), 8)
+# The annex and its raised copy share part of the tar cap. Render their
+# embedded cap in step with the separate tar cells to avoid split lights.
+VARIED.update(dict.fromkeys(('roof', 'pitched', 'mansard', 'tar', 'annex', 'mezzanine'), 4))
+# Alternate the centre-column road wear as a whole tile. Only one of
+# the four choices carries a cover. Isolated asphalt IDs can recur in
+# different cells of the same road and must stay cover-free.
+ROAD_VARIANTS = ('kerb_w-1', 'bend_w-1', 'inside_n', 'bend_s', 'bend_e')
+VARIED.update(dict.fromkeys(ROAD_VARIANTS, 4))
+
+
+def renders():
+    for module in MODULES:
+        yield module, module, 0
+        for variant in range(1, VARIED.get(module, 1)):
+            yield f'{module}-v{variant}', module, variant
+
 
 def height(name):
     return HEIGHT + 32 * EXTRA_ROWS.get(name, 0)

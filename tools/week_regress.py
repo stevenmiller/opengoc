@@ -11,7 +11,14 @@ and exits non-zero on any increase. Rows may go down (an improvement) but not up
     python -I tools/week_regress.py --manifest <private manifest.tsv> --exe <frozen compare executable> \
         --tick-exe <frozen tick-compare executable> [--unit-exe <sim-lib-test executable>] \
         [--baseline tools/week_regress_baseline.tsv] \
-        [--rows id[,id]] [--update-baseline] [--jobs 2]
+        [--rows id[,id]] [--update-baseline] [--jobs N]
+
+`--jobs N` (default 1) runs up to N harness processes at the same time. What runs together is independent work only:
+every `end` / `proc` / `tick` / `unit` row is its own job, and all rows of one save's `chain:<n>` (or `ticked:<n>`)
+group are one job, run in order (one port run, then each week's comparison in manifest order). Each job gets its own
+folder under the temp folder, which is removed at the end (`--keep-work` keeps it). The table is printed in manifest
+order whatever the finishing order was; the verdicts, the exit code and the baseline file are the same as with
+`--jobs 1`. Each harness process is one busy thread, so `--jobs N` uses about N cores.
 
 The manifest is a private TSV (test data paths are game-derived, so they stay outside the repository):
 
@@ -48,6 +55,7 @@ import argparse
 import csv
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -94,64 +102,41 @@ def measure_end(exe, row, work):
     return (int(m.group(1)), int(m.group(2))), out
 
 
-def measure_chain(exe, rows, work, ticks="0"):
-    """One port run per save; each row is compared with its own recorded original. `ticks` > 0 runs the
-    ticked loop instead (WF_TICKS game ticks before every week's turn; the front end's save path)."""
+def measure_group(exe, group, work, ticks="0"):
+    """One port run for one save's `chain:<n>` rows (or, with `ticks` > 0, its `ticked:<n>` rows: WF_TICKS game ticks
+    before every week's turn, the front end's save path); each row is compared with its own recorded original, in
+    the order given. `work` is this group's own folder."""
     results = {}
-    by_save = {}
-    for r in rows:
-        by_save.setdefault((r["dir"], r["save"]), []).append(r)
-    for (d, save), group in by_save.items():
-        weeks = max(int(r["kind"].split(":")[1]) for r in group)
-        tag = abs(hash((d, save, ticks))) % 100000
-        pattern = os.path.join(work, "chain_%d_w{{w}}.bin" % tag)
-        env = {
-            "WF_SAVEDIR": d, "WF_SAVE": save, "WF_SEED": group[0]["seed"], "WF_WEEKS": str(weeks),
-            "WF_KIND": "proc", "WF_OUT": pattern,
-        }
-        if ticks != "0":
-            env["WF_TICKS"] = ticks
-        out, rc = run(exe, "chain", env)
-        played = len(re.findall(r"(?m)^week \d+:", out))
-        for r in group:
-            n = int(r["kind"].split(":")[1])
-            port = pattern.replace("{w}", str(n))
-            if played < n or not os.path.exists(port):
-                results[r["row"]] = (None, out)
-                continue
-            out2, rc2 = run(exe, "pm1_native_pair", {"WF_FILE": r["original"], "WF_PAIR_FILE": port, "WF_SHOW": "0"})
-            m = DIFF.search(out2)
-            results[r["row"]] = ((int(m.group(1)), int(m.group(2))), out2) if m else (None, out2)
+    weeks = max(int(r["kind"].split(":")[1]) for r in group)
+    pattern = os.path.join(work, "chain_w{{w}}.bin")
+    env = {
+        "WF_SAVEDIR": group[0]["dir"], "WF_SAVE": group[0]["save"], "WF_SEED": group[0]["seed"],
+        "WF_WEEKS": str(weeks), "WF_OUT": pattern,
+    }
+    if ticks != "0":
+        env["WF_TICKS"] = ticks
+    else:
+        env["WF_KIND"] = "proc"
+    out, rc = run(exe, "chain", env)
+    played = len(re.findall(r"(?m)^week \d+:", out))
+    for r in group:
+        n = int(r["kind"].split(":")[1])
+        port = pattern.replace("{w}", str(n))
+        if played < n or not os.path.exists(port):
+            results[r["row"]] = (None, out)
+            continue
+        out2, rc2 = run(exe, "pm1_native_pair", {"WF_FILE": r["original"], "WF_PAIR_FILE": port, "WF_SHOW": "0"})
+        m = DIFF.search(out2)
+        results[r["row"]] = ((int(m.group(1)), int(m.group(2))), out2) if m else (None, out2)
     return results
 
 
-def measure_ticked(exe, rows, work):
-    """The live player loop with ticks: one port session per save (`chain` with `WF_TICKS`), a save after each week,
-    each week compared with its own recorded original."""
-    results = {}
+def group_by_save(rows):
+    """Rows of one save (same folder and file) stay together, in manifest order; groups in first-row order."""
     by_save = {}
     for r in rows:
         by_save.setdefault((r["dir"], r["save"]), []).append(r)
-    ticks = os.environ.get("WEEK_REGRESS_TICKS", "24000")
-    for (d, save), group in by_save.items():
-        weeks = max(int(r["kind"].split(":")[1]) for r in group)
-        tag = abs(hash((d, save))) % 100000
-        pattern = os.path.join(work, "ticked_%d_w{{w}}.bin" % tag)
-        out, rc = run(exe, "chain", {
-            "WF_SAVEDIR": d, "WF_SAVE": save, "WF_SEED": group[0]["seed"], "WF_WEEKS": str(weeks),
-            "WF_TICKS": ticks, "WF_OUT": pattern,
-        })
-        played = len(re.findall(r"(?m)^week \d+:", out))
-        for r in group:
-            n = int(r["kind"].split(":")[1])
-            port = pattern.replace("{w}", str(n))
-            if played < n or not os.path.exists(port):
-                results[r["row"]] = (None, out)
-                continue
-            out2, rc2 = run(exe, "pm1_native_pair", {"WF_FILE": r["original"], "WF_PAIR_FILE": port, "WF_SHOW": "0"})
-            m = DIFF.search(out2)
-            results[r["row"]] = ((int(m.group(1)), int(m.group(2))), out2) if m else (None, out2)
-    return results
+    return list(by_save.values())
 
 
 def measure_tick(exe, row, work):
@@ -187,6 +172,76 @@ def read_baseline(path):
     return base
 
 
+def plan_jobs(rows, a, work):
+    """Split the rows into independent jobs: a list of (row labels, callable returning {row: (result, output)}).
+    One job per `end` / `proc` / `tick` / `unit` row; one job per save for its `chain:<n>` rows and one for its
+    `ticked:<n>` rows (those stay together, in order). The long kinds are listed first so that a parallel run does not
+    end on one long job."""
+    jobs = []
+    plain = [r for r in rows if r["kind"] in ("end", "proc")]
+    chain = [r for r in rows if r["kind"].startswith("chain:")]
+    ticked = [r for r in rows if r["kind"].startswith("ticked:")]
+    ticks = [r for r in rows if r["kind"].startswith("tick:")]
+    units = [r for r in rows if r["kind"].startswith("unit:")]
+    ticked_n = os.environ.get("WEEK_REGRESS_TICKS", "24000")
+    seq = [0]
+
+    def folder():
+        seq[0] += 1
+        d = os.path.join(work, "job%03d" % seq[0])
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    # the longest jobs first: ticked sessions, chains, 24,000-tick rows (the list order does not change a result)
+    for g in group_by_save(ticked):
+        jobs.append(([r["row"] for r in g], lambda g=g, d=folder(): measure_group(a.exe, g, d, ticked_n)))
+    for g in group_by_save(chain):
+        jobs.append(([r["row"] for r in g], lambda g=g, d=folder(): measure_group(a.exe, g, d)))
+    for r in ticks:
+        if a.tick_exe:
+            jobs.append(([r["row"]], lambda r=r: {r["row"]: measure_tick(a.tick_exe, r, work)}))
+        else:
+            jobs.append(([r["row"]], lambda r=r: {r["row"]: (None, "no --tick-exe")}))
+    for r in units:
+        if a.unit_exe:
+            jobs.append(([r["row"]], lambda r=r: {r["row"]: measure_unit(a.unit_exe, r)}))
+        else:
+            jobs.append(([r["row"]], lambda r=r: {r["row"]: (None, "no --unit-exe")}))
+    for r in plain:
+        jobs.append(([r["row"]], lambda r=r: {r["row"]: measure_end(a.exe, r, work)}))
+    return jobs
+
+
+def run_jobs(jobs, n):
+    """Run the jobs, `n` at a time (1 = one after the other in this process). A job that raises (a missing
+    executable, say) turns each of its rows into an error row; the other jobs carry on."""
+    got = {}
+
+    def one(job):
+        labels, fn = job
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 - reported as an ERROR row, never swallowed
+            return {lab: (None, "harness job failed: %r" % (e,)) for lab in labels}
+
+    if n <= 1 or len(jobs) <= 1:
+        for job in jobs:
+            got.update(one(job))
+        return got
+    from concurrent.futures import ThreadPoolExecutor
+    # threads only wait on child processes (subprocess.run), so they are cheap; the work is in the children
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        futures = [pool.submit(one, job) for job in jobs]
+        try:
+            for f in futures:
+                got.update(f.result())
+        except BaseException:
+            for f in futures:
+                f.cancel()
+            raise
+    return got
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--manifest", required=True)
@@ -196,6 +251,9 @@ def main(argv=None):
     ap.add_argument("--baseline", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                                        "tools", "week_regress_baseline.tsv"))
     ap.add_argument("--rows", default="", help="only these row labels (comma list)")
+    ap.add_argument("--jobs", type=int, default=1, help="harness processes at the same time (default 1, one after "
+                    "the other); chain / ticked rows of one save stay together and in order")
+    ap.add_argument("--keep-work", action="store_true", help="keep the temp folder with the port's chain saves")
     ap.add_argument("--update-baseline", action="store_true")
     a = ap.parse_args(argv)
     rows = read_manifest(a.manifest)
@@ -205,27 +263,15 @@ def main(argv=None):
     if not rows:
         print("no rows selected")
         return 1
+    if a.jobs < 1:
+        ap.error("--jobs must be at least 1")
     base = read_baseline(a.baseline)
     work = tempfile.mkdtemp(prefix="weekregress_")
-    got = {}
-    plain = [r for r in rows if r["kind"] in ("end", "proc")]
-    chain = [r for r in rows if r["kind"].startswith("chain:")]
-    ticked = [r for r in rows if r["kind"].startswith("ticked:")]
-    ticks = [r for r in rows if r["kind"].startswith("tick:")]
-    units = [r for r in rows if r["kind"].startswith("unit:")]
-    for r in units:
-        got[r["row"]] = measure_unit(a.unit_exe, r) if a.unit_exe else (None, "no --unit-exe")
-    for r in plain:
-        got[r["row"]] = measure_end(a.exe, r, work)
-    for r in ticks:
-        if not a.tick_exe:
-            got[r["row"]] = (None, "no --tick-exe")
-            continue
-        got[r["row"]] = measure_tick(a.tick_exe, r, work)
-    if chain:
-        got.update(measure_chain(a.exe, chain, work))
-    if ticked:
-        got.update(measure_ticked(a.exe, ticked, work))
+    try:
+        got = run_jobs(plan_jobs(rows, a, work), a.jobs)
+    finally:
+        if not a.keep_work:  # the chain saves are about 120 MB per full run and were left behind before
+            shutil.rmtree(work, ignore_errors=True)
     worst = 0
     up = []
     print("%-22s %8s %7s  %8s %7s  %s" % ("row", "diffs", "fields", "base", "bflds", "verdict"))

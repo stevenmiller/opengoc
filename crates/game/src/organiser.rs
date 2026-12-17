@@ -36,7 +36,7 @@ mod bizsheet;
 mod audit_card;
 mod lawyer;
 mod law_card;
-mod legal;
+pub(crate) mod legal;
 mod ltmap;
 mod mapwins;
 mod targets;
@@ -51,6 +51,8 @@ mod retry;
 mod hotkeys;
 #[cfg(test)]
 mod ui_order_tests;
+#[cfg(test)]
+mod bribe_detective;
 mod emu78i;
 mod emu80g;
 /// The game's corrupt-save text (0x7B_DA28), used by the in-game Load and the front end's failed-start box.

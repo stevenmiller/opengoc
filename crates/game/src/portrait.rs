@@ -41,7 +41,7 @@ use formats::{heads, spr, GameDir};
 use sim::rng::CrtRng;
 use sim::world::{Class, ObjId, World};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Portrait size at 800×600 and above (`Heads_load` arguments `+0x28` / `+0x2C`).
 pub const SIZE: i32 = 80;
@@ -50,8 +50,10 @@ pub const SIZE_640: i32 = 64;
 
 pub struct Heads {
     tables: heads::Heads,
-    /// Sprite files of `Faces\` by lower-case name.
+    /// Sprite files by lower-case name, or numeric key in a portrait pack.
     files: HashMap<String, Vec<spr::Sprite>>,
+    /// The optional pack's indices are independent of the book and menu palettes.
+    palette: Option<Arc<[u32; 256]>>,
     /// Portrait width and height.
     size: i32,
 }
@@ -183,6 +185,7 @@ pub fn face_counts(face: usize) -> [u32; 4] {
 
 /// Draws a portrait with its top-left at (x, y) (no 640 mapping).
 pub fn blit_at(f: &mut Frame, rgb: &[u32; 256], p: &Portrait, x: i32, y: i32) {
+    let rgb = p.palette.as_deref().unwrap_or(rgb);
     let (x0, y0, x1, y1) = f.clip;
     let n = p.size;
     for r in 0..n {
@@ -208,8 +211,40 @@ impl Heads {
     }
 
     fn load_file(g: &GameDir, dir: &str, file: &str, size: i32) -> Result<Heads, String> {
-        let tables = heads::parse(&g.read(&format!("{dir}{file}")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let mut tables = heads::parse(&g.read(&format!("{dir}{file}")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let mut files = HashMap::new();
+        // Numeric banks let a pack address the table's IDs without copying its names. Load
+        // them as one set: a missing part must not mix two different palettes or sculpts.
+        let pal = "Graphics/Portraits/portraits.pal";
+        if g.has_pack() && g.path_cat(formats::AssetCategory::UiArt, pal).map_err(|e| e.to_string())?.exists() {
+            let read = |path: &str| g.read_cat(formats::AssetCategory::UiArt, path).map_err(|e| e.to_string());
+            let text = String::from_utf8(read(pal)?).map_err(|e| e.to_string())?;
+            if text.split_ascii_whitespace().nth(2) != Some("256") {
+                return Err("expected 256 portrait colours".into());
+            }
+            let colours = formats::pal::Palette::parse_jasc(&text).map_err(|e| e.to_string())?;
+            let palette = std::array::from_fn(|i| {
+                let formats::pal::Rgb { r, g, b } = colours.get(i as u8);
+                if file == "Hatless Heads.dat" {
+                    // The executable remap only knows the installed palette. Print pack ink by luminance.
+                    let grey = (77 * u32::from(r) + 150 * u32::from(g) + 29 * u32::from(b)) >> 8;
+                    grey * 0x010101
+                } else {
+                    u32::from_be_bytes([0, r, g, b])
+                }
+            });
+            for (id, face) in tables.faces.iter_mut().enumerate() {
+                face.file = format!("face-{id}.spr");
+            }
+            for (id, name) in tables.clothes_files.iter_mut().enumerate() {
+                *name = format!("outfit-{id}.spr");
+            }
+            for name in tables.clothes_files.iter().chain(tables.faces.iter().map(|f| &f.file)) {
+                let data = read(&format!("Graphics/Portraits/{size}/{name}"))?;
+                files.insert(name.clone(), spr::parse(&data).map_err(|e| e.to_string())?);
+            }
+            return Ok(Heads { tables, files, size, palette: Some(Arc::new(palette)) });
+        }
         for name in tables.clothes_files.iter().chain(tables.faces.iter().map(|f| &f.file)) {
             let key = name.to_ascii_lowercase();
             if files.contains_key(&key) {
@@ -222,7 +257,7 @@ impl Heads {
                 }
             }
         }
-        Ok(Heads { tables, files, size })
+        Ok(Heads { tables, files, size, palette: None })
     }
 
     fn sprite(&self, file: &str, idx: u32) -> Option<&spr::Sprite> {
@@ -279,10 +314,11 @@ fn slot(class: Class, id: u32, flags_84: u32) -> usize {
     }
 }
 
-/// An 80×80 (64×64 at 640×480) portrait: palette indices of the organiser palette, 0 = transparent.
+/// An 80×80 (64×64 at 640×480) portrait. Indices use the page palette unless overridden; 0 is transparent.
 pub struct Portrait {
     pub px: Vec<u8>,
     pub size: i32,
+    palette: Option<Arc<[u32; 256]>>,
 }
 
 /// Builds the card portrait of a person (0x53F130 -> 0x53D690; `None` without the Heads art or for an object
@@ -389,7 +425,8 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
             }
         }
     }
-    if let Some(c) = clothes {
+    // The replacement second layer contains only hats, including the uniform cap.
+    if let Some(c) = clothes.filter(|_| style == Style::Photo || h.palette.is_none()) {
         let l1 = &c.layers[1];
         for (i, part) in l1.sprites.iter().enumerate() {
             let p = picks.get(i).copied().unwrap_or(0);
@@ -400,7 +437,7 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
             }
         }
     }
-    if style == Style::News {
+    if style == Style::News && h.palette.is_none() {
         // `FUN_005D0C30` on the surface: every pixel through the exe's table (0 -> 0 keeps the colour key)
         if let Some(Some(sepia)) = SEPIA.get() {
             for p in &mut px {
@@ -408,7 +445,7 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
             }
         }
     }
-    Some(Portrait { px, size })
+    Some(Portrait { px, size, palette: h.palette.clone() })
 }
 
 /// Per-person cache (the original keeps the built portraits in lists, 0x53F130 / 0x53F4E0).
@@ -425,17 +462,7 @@ fn blit(f: &mut Frame, rgb: &[u32; 256], p: &Portrait, x: i32, y: i32) {
     // `Graphics\Interface\640\Heads.dat` + `Faces`, path table 0x79DA2C / 0x79DA30) when the screen is 640 wide
     // ([`set_small`], main.rs).
     let (x, y) = f.map(x, y);
-    let (x0, y0, x1, y1) = f.clip;
-    let n = p.size;
-    for r in 0..n {
-        for c in 0..n {
-            let v = p.px[(r * n + c) as usize];
-            let (fx, fy) = (x + c, y + r);
-            if v != 0 && fx >= x0 && fy >= y0 && fx < x1 && fy < y1 {
-                f.px[(fy * f.w + fx) as usize] = rgb[v as usize];
-            }
-        }
-    }
+    blit_at(f, rgb, p, x, y);
 }
 
 impl Cache {
@@ -505,6 +532,45 @@ mod tests {
 
     fn small_lock() -> std::sync::MutexGuard<'static, ()> {
         SMALL_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn numeric_pack_without_installed_pictures() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("opengoc-portrait-test-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let pack = root.join("pack");
+        let dir = pack.join("Graphics/Portraits");
+        fs::create_dir_all(dir.join("64")).unwrap();
+        // Synthetic metadata: no clothing, one group with one empty slot, one face.
+        let mut dat = Vec::new();
+        let mut words = |values: &[u32]| dat.extend(values.iter().flat_map(|n| n.to_le_bytes()));
+        words(&[0, 0]); // no files or outfits
+        words(&[1, 1, 0]); // group, slot, empty list
+        words(&[0]); // no name groups
+        words(&[1, 0, 0, 6]); // face, empty filename, group index, part count
+        words(&[0, 1, 1, 1, 1, 1]); // ground then a single shared dot
+        words(&[1; 6]); // one option per part
+        dat.extend(0u16.to_le_bytes());
+        fs::write(root.join("Heads.dat"), &dat).unwrap();
+        fs::write(root.join("Hatless Heads.dat"), dat).unwrap();
+        fs::write(dir.join("portraits.pal"), format!("JASC-PAL\n0100\n256\n{}", "50 60 70\n".repeat(256))).unwrap();
+        let dot = |x| spr::Sprite { w: 1, h: 1, x, y: 0, frame_w: 64, frame_h: 64, pixels: vec![1] };
+        fs::write(dir.join("64/face-0.spr"), spr::write(&[dot(0), dot(1)]).unwrap()).unwrap();
+        let g = GameDir::new(&root).with_pack(pack, true);
+        for (file, style) in [("Heads.dat", Style::Photo), ("Hatless Heads.dat", Style::News)] {
+            let h = Heads::load_file(&g, "", file, 64).unwrap();
+            let p = build_parts(&h, 0, 0, 0, style).unwrap();
+            let mut f = Frame::new(64, 64);
+            blit_at(&mut f, &[0; 256], &p, 0, 0);
+            if style == Style::Photo {
+                assert_eq!(&f.px[..2], &[0x323c46, 0x323c46]);
+            } else {
+                assert_eq!(p.px[0], 0);
+                assert_eq!(f.px[1], 0x3a3a3a);
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// Both heads sets load; the 640 set builds 64x64 portraits with pixels in the frame, the 800 set 80x80

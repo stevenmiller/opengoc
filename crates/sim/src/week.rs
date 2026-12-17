@@ -65,6 +65,12 @@ pub struct WeekOptions {
     pub fix_ge1: bool,
     /// Fixes of BUGS.md GP1 / GP2 / GP7 (`police_week::detectives_week_with`).
     pub detective: crate::crime_events::DetectiveFixes,
+    /// BUGS.md GL10 (gameplay improvement): an arrest brings the case to court (`police_week::custody_week_with`).
+    pub arrest_case: crate::police_week::ArrestCase,
+    /// BUGS.md GL11 (gameplay improvement): the lawyer's Bribe Officials list also offers the detectives who work
+    /// on a case of the player's gang (`tick::lawyer_orders::gang_case_detectives`). Read by the game's organiser;
+    /// the simulation itself is the same with it on or off (the order on a detective is the original's).
+    pub bribe_detective: bool,
     /// Fix of BUGS.md GW5 (`crime_events_week`): a crime event deleted by the police / FBI weekly is also taken
     /// out of every type-0x23 object's event list `+0x9C` (the original leaves a stale entry there).
     pub fix_gw5: bool,
@@ -82,7 +88,7 @@ pub struct WeekOptions {
 
 impl Default for WeekOptions {
     fn default() -> Self {
-        WeekOptions { auto_continue: false, ai_turn: true, fix_ga1: false, fix_gn1: false, fix_gl1: false, fix_gl2: false, fix_gl3: false, fix_g4: false, fix_g7: false, fix_k7_record: false, fix_gp5: false, ai: Default::default(), fix_g8: false, fix_gw6: false, fix_ge1: false, detective: Default::default(), fix_gw5: false, news_build: true, goods_ledgers: false, clock: None }
+        WeekOptions { auto_continue: false, ai_turn: true, fix_ga1: false, fix_gn1: false, fix_gl1: false, fix_gl2: false, fix_gl3: false, fix_g4: false, fix_g7: false, fix_k7_record: false, fix_gp5: false, ai: Default::default(), fix_g8: false, fix_gw6: false, fix_ge1: false, detective: Default::default(), arrest_case: crate::police_week::ArrestCase::Off, bribe_detective: false, fix_gw5: false, news_build: true, goods_ledgers: false, clock: None }
     }
 }
 
@@ -2232,7 +2238,8 @@ fn week_end(run: &mut Run, opts: &WeekOptions, at_ending: &mut dyn FnMut(&mut Wo
                 None => Status::Stub("needs the police object and the data-file tables (World::with_assets)"),
             }
         });
-        run.step(0x56D5E0, "police weekly: custody list +0xB8", None, |w, _| match crate::police_week::custody_week(w, false) {
+        let arrest_case = opts.arrest_case;
+        run.step(0x56D5E0, "police weekly: custody list +0xB8", None, move |w, _| match crate::police_week::custody_week_with(w, false, arrest_case) {
             Some(_) => Status::Done,
             None => Status::Skipped,
         });

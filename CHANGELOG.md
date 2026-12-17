@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.13
+
+- GL10 (gameplay improvement, on by default): the arrest of a person-played gang's hood named by an open police case brings that case to court (a trial), instead of the hood being let go at the week's end.
+- GL11 (gameplay improvement, on by default): the lawyer's Bribe Officials list also offers the detectives working on a police case that names a hood of the player's gang (a click on one gives the normal confirm); the bribe itself follows the original's rules.
+- Exactness: police chief replacement and prohibition events (two port fixes), week-end newspaper (GE5), a killed civilian's saved flee flag, order change parks the old vehicle (contributor), player raids and bombings checked against the original.
+- The main menu no longer shows the original's version label.
+- Asset pack (experimental, off by default, not shipped): portraits, interface kit and organiser pages, lighter overhead views, station, church, quay and street fixes; videos are left out. Stage 5: independent mode and pack-supplied rule tables.
+
 ## 0.2.12
 
 - GL9 (gameplay improvement, on by default): witness threshold for police events, so police cases reach trial.

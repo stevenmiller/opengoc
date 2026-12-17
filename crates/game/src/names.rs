@@ -10,8 +10,8 @@ static NAMES: OnceLock<Option<Names>> = OnceLock::new();
 
 pub fn init(g: &GameDir) {
     NAMES.get_or_init(|| {
-        let b = g.read("Data/Names/Names.dat").ok()?;
-        formats::names::parse(&formats::pack::unpack(&b).ok()?).ok()
+        // the pack's name pools when it has them, else the install's (formats::names::load)
+        formats::names::load(g).ok().map(|(n, _)| n)
     });
 }
 

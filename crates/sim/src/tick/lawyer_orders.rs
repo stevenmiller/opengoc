@@ -527,6 +527,36 @@ fn drop_event(w: &mut World, e: ObjId) {
     }
 }
 
+/// BUGS.md GL11 (gameplay improvement): the event a detective works on when it is a police event in the state
+/// under investigation that names a hood of gang `gi`. The detective's event is the one `Order_bribe_step` 0x75F940 drops
+/// on an accepted bribe (`Police_event_of_detective` 0x579770, the first event of the police list whose `+0x2C` is
+/// him) and the one his price 0x74AA20 reads, so only that event counts. `None` for a detective who is dead, works
+/// on no event, on one of another state (a solved event keeps an assigned detective too; what dropping a case in
+/// court does is `TODO(verify)`) or on one with no hood of the gang.
+pub fn gang_case_of_detective(w: &World, det: ObjId, gi: usize) -> Option<ObjId> {
+    if w.is_removed(det) || type_of(w, det) != 0x12 || !alive(w, det) {
+        return None;
+    }
+    let e = crate::gang_ai_handlers3::event_of_detective(w, det)?;
+    let investigated = matches!(&w.obj(e).data, ObjData::CrimeEvent(x) if x.bits_14a & 0x1F == crate::crime_events::state::INVESTIGATING);
+    (investigated && crate::gang_ai_handlers2::event_has_gang(w, e, gi)).then_some(e)
+}
+
+/// BUGS.md GL11: every detective of the police list who works on a case of gang `gi` ([`gang_case_of_detective`]),
+/// by object id, with his event. The lawyer's Bribe Officials list takes them when the switch is on.
+pub fn gang_case_detectives(w: &World, gi: usize) -> Vec<(ObjId, ObjId)> {
+    let Some(police) = w.lists.t21 else { return Vec::new() };
+    let mut v: Vec<(ObjId, ObjId)> = w
+        .obj(police)
+        .child_list("type12.2")
+        .iter()
+        .filter_map(|&d| gang_case_of_detective(w, d, gi).map(|e| (d, e)))
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// The bribe price, virtual `+0x64(g)` of the official: police 0x51B290, detective 0x74AA20, judge 0x487220,
 /// attorney 0x4FBF20, mayor 0x4C3250 (civilian part vtable 0x77EE00), police chief 0x579820, religious leader 0x469250,
 /// reporter and his people 0x702F30. The judge / attorney

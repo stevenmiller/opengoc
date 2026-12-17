@@ -81,7 +81,8 @@ fn weapon_labels() -> Option<Arc<Vec<Option<String>>>> {
     LABELS
         .get_or_init(|| {
             let g = crate::org_art::game_dir()?;
-            let text = formats::tables::load(g, formats::tables::files::HIT_TABLE).ok()?;
+            // the same source the simulation's table came from (the pack's file when the pack supplies one)
+            let (text, _from_pack) = formats::tables::hit_table_text(g).ok()?;
             // The rows as the game parses them: the labels are aligned with this list.
             let table = formats::tables::combat::WeaponTable::parse(&text).ok()?;
             let names = hit_table_labels(&text)?;

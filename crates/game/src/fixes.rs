@@ -29,8 +29,11 @@ pub const SWITCHES: &[&str] = &[
     "GU10", "GU12", "GY1", "GA9", "GX9", "GX10", "GX11", "GL5", "GX12", "NC1", "NC2", "GW10",
     "GU13", "GU14", "GX13", "GU15", "GU16", "GU18", "GU19", "GU20", "GL6", "GP8", "GW12", "GU22",
     "GU23", "GU24", "GU25", "GU27", "GU28", "GZ3", "GA11", "GA13", "GB4", "GB7", "GB8", "GW6",
-    "GM2", "GK1", "GX1", "GQ10", "GQ4", "GT2", "GL9",
+    "GM2", "GK1", "GX1", "GQ10", "GQ4", "GT2", "GL9", "GL10", "GL11",
 ];
+
+/// BUGS.md GL10: whose arrests the improvement covers when its switch is on.
+pub const GL10_SCOPE: sim::police_week::ArrestCase = sim::police_week::ArrestCase::Human;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FixSet {
@@ -166,6 +169,10 @@ impl FixSet {
             },
             fix_gw5: self.has("GW5"),
             fix_gw6: self.has("GW6"),
+            // GL10 (gameplay improvement): an arrest of a hood named by an open police event brings the case to court
+            arrest_case: if self.has("GL10") { GL10_SCOPE } else { sim::police_week::ArrestCase::Off },
+            // GL11 (gameplay improvement): the lawyer's Bribe Officials list offers the detectives on the gang's cases
+            bribe_detective: self.has("GL11"),
             // week-processing step 8 (sim::goods_ledger), run 35 N6
             goods_ledgers: true,
             ..WeekOptions::default()
@@ -283,6 +290,18 @@ mod tests {
         assert_eq!(kept.tick_options().people.witness_min, None);
         assert!(kept.has("GP1"));
         assert_eq!(FixSet::for_game(&a(&["x", "--original-bugs"]), None).tick_options().people.witness_min, None);
+        // GL10 (an arrest of a hood named by an open case brings it to court): human gangs with every fix, off otherwise
+        use sim::police_week::ArrestCase;
+        assert_eq!(FixSet::all().week_options().arrest_case, GL10_SCOPE);
+        assert_eq!(GL10_SCOPE, ArrestCase::Human);
+        assert_eq!(FixSet::original().week_options().arrest_case, ArrestCase::Off);
+        assert_eq!(FixSet::for_game(&a(&["x", "--keep-bug", "GL10"]), None).week_options().arrest_case, ArrestCase::Off);
+        assert_eq!(FixSet::for_game(&a(&["x", "--original-bugs"]), None).week_options().arrest_case, ArrestCase::Off);
+        // GL11 (the lawyer's Bribe Officials list offers the detectives on the gang's cases): on with every fix, off otherwise
+        assert!(FixSet::all().week_options().bribe_detective && FixSet::for_game(&a(&["x"]), None).week_options().bribe_detective);
+        assert!(!FixSet::original().week_options().bribe_detective);
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GL11"]), None).week_options().bribe_detective);
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).week_options().bribe_detective);
         assert!(f.unknown().is_empty());
         let g = FixSet::parse(
             &a(&["--fix-bug", "ga2,GA17,go3,g8,ge1,gp2"]),

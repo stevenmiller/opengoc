@@ -57,6 +57,12 @@ impl<'a> TextReader<'a> {
         self.pos >= self.data.len()
     }
 
+    /// True when only blanks and `#` comment lines remain (nothing left to read).
+    pub fn only_blanks_left(&mut self) -> bool {
+        self.skip();
+        self.at_end()
+    }
+
     fn skip(&mut self) {
         loop {
             while self.pos < self.data.len() && blank(self.data[self.pos]) {

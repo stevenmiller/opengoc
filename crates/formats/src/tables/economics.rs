@@ -235,6 +235,49 @@ impl LandValueTable {
         }
         Ok(LandValueTable { columns, rows })
     }
+
+    /// Columns a pack-supplied income-group table may have (one per profit group; the loader's byte column
+    /// count allows more, but the profit group of a business is checked against this at load).
+    pub const PACK_MAX_COLUMNS: u8 = 64;
+    /// Largest income group a pack-supplied cell may have. The only reader that acts on the value (the new-city
+    /// HQ search, sim `new_city::hq`) names groups 15 to 17; anything above is outside what any consumer handles.
+    /// TODO(verify): what the other values mean to the economy.
+    pub const PACK_MAX_GROUP: i16 = 17;
+
+    /// Strict parse of a pack-supplied `INCOME_GROUPS`: a column count of 1 to [`PACK_MAX_COLUMNS`], then
+    /// [`ROWS`] rows of that many cells, each 0 to [`PACK_MAX_GROUP`], nothing after the last cell.
+    pub fn parse_pack_income(data: &[u8]) -> Result<LandValueTable> {
+        let mut r = TextReader::new(data);
+        let columns = r.int()?;
+        if !(1..=Self::PACK_MAX_COLUMNS as i32).contains(&columns) {
+            return invalid(format!("income groups has {columns} columns, expected 1 to {}", Self::PACK_MAX_COLUMNS));
+        }
+        let mut rows = Vec::with_capacity(Self::ROWS);
+        for row in 0..Self::ROWS {
+            let mut cells = Vec::with_capacity(columns as usize);
+            for col in 0..columns {
+                let v = r.int()?;
+                if !(0..=Self::PACK_MAX_GROUP as i32).contains(&v) {
+                    return invalid(format!("income groups row {row} column {col} is {v}, expected 0 to {}", Self::PACK_MAX_GROUP));
+                }
+                cells.push(v as i16);
+            }
+            rows.push(cells);
+        }
+        if !r.only_blanks_left() {
+            return invalid("income groups has data after its last row".into());
+        }
+        Ok(LandValueTable { columns: columns as u8, rows })
+    }
+
+    /// Cross-check against the economics table the pack will be used with: every business's profit group
+    /// must have a column, otherwise the lookup silently returns group 0.
+    pub fn cross_check_income(&self, economics: &Economics) -> Result<()> {
+        if let Some((i, b)) = economics.businesses.iter().enumerate().find(|(_, b)| b.profit_group >= self.columns) {
+            return invalid(format!("income groups has {} columns but business {i} has profit group {}", self.columns, b.profit_group));
+        }
+        Ok(())
+    }
 }
 
 /// `Market Share.txt` (loader `0x46ED10`): byte count at `+0x64`, byte array at `+0x68`.
@@ -447,6 +490,33 @@ mod tests {
 
     fn data(name: &str) -> Option<Vec<u8>> {
         crate::test_game_dir().map(|g| load(&g, name).unwrap())
+    }
+
+    #[test]
+    fn pack_income_groups_accepts_a_valid_table_and_rejects_each_fault() {
+        let text = |cols: i32, f: &dyn Fn(i32, i32) -> i32| {
+            format!("{cols}\n") + &(0..16).map(|r| (0..cols).map(|c| f(r, c).to_string()).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n") + "\n"
+        };
+        let good = text(4, &|r, c| (r + c) % 18);
+        let t = LandValueTable::parse_pack_income(good.as_bytes()).unwrap();
+        assert_eq!((t.columns, t.rows.len(), t.rows[15][3]), (4, 16, 0));
+        assert_eq!(LandValueTable::parse(good.as_bytes()).unwrap(), t);
+        let err = |s: &str| LandValueTable::parse_pack_income(s.as_bytes()).unwrap_err().to_string();
+        assert!(err(&text(0, &|_, _| 0)).contains("0 columns"));
+        assert!(err(&text(65, &|_, _| 0)).contains("65 columns"));
+        assert!(err(&text(4, &|r, c| if (r, c) == (3, 2) { 18 } else { 0 })).contains("row 3 column 2 is 18"));
+        assert!(err(&text(4, &|r, c| if (r, c) == (3, 2) { -1 } else { 0 })).contains("row 3 column 2 is -1"));
+        assert!(err(&good.lines().take(15).collect::<Vec<_>>().join("\n")).contains("expected a number"));
+        assert!(err(&(good + "1\n")).contains("after its last row"));
+    }
+
+    #[test]
+    fn pack_income_groups_are_checked_against_the_economics_profit_groups() {
+        let eco = |g: u8| Economics { total: 1, groups: vec![], businesses: vec![Business { profit_group: g, ..Default::default() }] };
+        let t = LandValueTable { columns: 4, rows: vec![vec![0; 4]; 16] };
+        assert!(t.cross_check_income(&eco(3)).is_ok());
+        let e = t.cross_check_income(&eco(4)).unwrap_err().to_string();
+        assert!(e.contains("4 columns") && e.contains("business 0") && e.contains("profit group 4"), "{e}");
     }
 
     #[test]

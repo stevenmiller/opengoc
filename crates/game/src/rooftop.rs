@@ -44,6 +44,8 @@ pub struct RoofArt {
     pub roofs: Vec<Vec<u8>>,
     /// Tile 2i + 1: the overlay roof (`+0x7D4`, colour key 0, drawn over an overlay colour).
     pub over: Vec<Vec<u8>>,
+    /// Optional pack: four interchangeable plain/overlay pairs per repeatable roof.
+    variants: Vec<Option<[usize; 4]>>,
     /// `medborders.tyl` (`+0x784`): 13 pieces, 0..7 around the map.
     pub borders: Vec<Vec<u8>>,
     /// `Headquarters.spr` (`+0x86E0`): business icons 9..0x26, events 4..7, legend 8.
@@ -74,7 +76,14 @@ fn load(g: &formats::GameDir) -> Option<RoofArt> {
         plain.push(p[0].pixels.clone());
         over.push(p[1].pixels.clone());
     }
+    let mut variants = Vec::new();
+    if g.has_pack() {
+        if let Ok(text) = g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/roof-variants.tsv") {
+            variants = roof_variants(&plain, &over, &String::from_utf8_lossy(&text));
+        }
+    }
     Some(RoofArt {
+        variants,
         roofs: plain,
         over,
         borders: borders.into_iter().map(|t| t.pixels).collect(),
@@ -83,6 +92,31 @@ fn load(g: &formats::GameDir) -> Option<RoofArt> {
         roof_of: loc.locations.iter().map(|l| l.flag).collect(),
         rail: loc.lists[2].clone(),
     })
+}
+
+/// Ignore malformed optional rows. No alternate may change the silhouette or overlay holes.
+fn roof_variants(plain: &[Vec<u8>], over: &[Vec<u8>], text: &str) -> Vec<Option<[usize; 4]>> {
+    let mut table = vec![None; plain.len()];
+    for row in text.lines() {
+        let Ok(ids) = row.split_ascii_whitespace().map(str::parse::<usize>).collect::<Result<Vec<_>, _>>() else { continue };
+        let Ok(group) = <[usize; 4]>::try_from(ids) else { continue };
+        let base = group[0];
+        if [plain, over].iter().all(|tiles| {
+            group.iter().all(|&i| i < tiles.len()) && group[1..].iter().all(|&i| {
+                tiles[i].iter().zip(&tiles[base]).all(|(&p, &q)| (p == 0) == (q == 0))
+            })
+        }) {
+            table[base] = Some(group);
+        }
+    }
+    table
+}
+
+/// Choose in world space. Adjacent repeats use opposite parities; a hash breaks up the diagonals.
+fn roof_variant(variants: &[Option<[usize; 4]>], roof: usize, x: i32, y: i32) -> usize {
+    let Some(Some(ids)) = variants.get(roof) else { return roof };
+    let hash = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA6B);
+    ids[((x ^ y) & 1) as usize + ((hash >> 24) & 2) as usize]
 }
 
 pub fn art() -> Option<&'static RoofArt> {
@@ -525,6 +559,7 @@ impl Roof {
                     continue;
                 };
                 let roof = t.pieces.last().and_then(|&l| ra.roof_of.get(usize::from(l))).map_or(0, |&r| usize::from(r));
+                let roof = roof_variant(&ra.variants, roof, tx, ty);
                 let bi = ((ty / 5) * bw + tx / 5) as usize;
                 let colour = tile_colour(&chain, &tl, &per, w, bi, (tx, ty), t.kind);
                 match colour {
@@ -1063,6 +1098,26 @@ mod tests {
         // the tram's template (model 4) has 4 facings; its +0x4A is the heading 0..3 (sim::tick::tram)
         let shifts: Vec<_> = (0..4).map(|h| lane_shift(h, 4)).collect();
         assert_eq!(shifts, [(-1, 0), (0, -1), (2, 0), (0, 2)]);
+    }
+
+    #[test]
+    fn optional_roofs_keep_the_overlay_and_break_up_repeats() {
+        let plain = vec![vec![1, 2]; 5];
+        let mut over = vec![vec![1, 0]; 5];
+        over[4][1] = 1;
+        let variants = roof_variants(&plain, &over, "0 1 2 3\n1 2 3 4\n2 3 4 99\n3 bad");
+        assert!(variants[1..].iter().all(Option::is_none));
+        assert_eq!(roof_variant(&[], 3, 1, 2), 3);
+        let at = |x, y| roof_variant(&variants, 0, x, y);
+        let mut seen = [false; 4];
+        for x in 0..20 {
+            for y in 0..20 {
+                seen[at(x, y)] = true;
+                assert_ne!(at(x, y), at(x + 1, y));
+                assert_ne!(at(x, y), at(x, y + 1));
+            }
+        }
+        assert_eq!(seen, [true; 4]);
     }
 
     /// 0x756FE0's vehicle frames by facing (the port matched the original's picture of every car and tram of a

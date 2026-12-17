@@ -953,7 +953,7 @@ fn go_to_text(w: &World, x: i32, y: i32) -> String {
 impl super::Organiser {
     /// The target lists of this organiser visit (`Organiser_ctor` → 0x5AB500; built at the first use).
     pub(super) fn targets_for(&mut self, s: &Session) -> std::rc::Rc<TargetLists> {
-        self.targets.get_or_insert_with(|| std::rc::Rc::new(TargetLists::build(&s.world, s.player()))).clone()
+        self.targets.get_or_insert_with(|| std::rc::Rc::new(TargetLists::build_for(&s.world, s.player(), s.opts.bribe_detective))).clone()
     }
 
     /// 0x5B1D70 for the book-layout card of order `kind` (an order verb, Edit Order): the selection, the map

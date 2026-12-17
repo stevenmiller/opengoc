@@ -56,9 +56,13 @@ mod robustness_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]
+mod pack_table_tests;
+#[cfg(test)]
 mod monkey_soak;
 #[cfg(test)]
 mod trials_check;
+#[cfg(test)]
+mod player_trials;
 #[cfg(test)]
 mod stress_tests;
 #[cfg(test)]
@@ -2907,6 +2911,27 @@ mod early_output_tests {
     }
 }
 
+/// The asset source from the environment: `OPENGOC_ASSET_PACK` (a pack folder), `OPENGOC_ASSET_MODE` (`packonly`,
+/// `independent`, anything else is mixed) and, for independent mode, `OPENGOC_ASSET_INSTALL_ALLOW` (a comma list of
+/// input ids still accepted from the install, or `*`). Independent mode refuses to start naming what is missing from
+/// the pack or still read from the install (formats::independent, docs/status/stage5-step2.md).
+fn asset_source(g: GameDir, pack: Option<std::ffi::OsString>, mode: Option<&str>, allow: Option<&str>) -> Result<GameDir, String> {
+    let independent = mode.is_some_and(|m| m.eq_ignore_ascii_case("independent"));
+    let Some(root) = pack else {
+        return if independent { Err("OPENGOC_ASSET_MODE=independent needs OPENGOC_ASSET_PACK to name the pack folder".into()) } else { Ok(g) };
+    };
+    let mut g = g.with_pack(root, mode.is_some_and(|m| m.eq_ignore_ascii_case("packonly")));
+    if independent {
+        let allow = allow.unwrap_or("").split(',').map(str::trim).filter(|a| !a.is_empty()).map(str::to_string).collect();
+        g = g.with_independent(allow);
+        // independent mode records every install path asked for; printed (and written to OPENGOC_READ_TRACE) at exit
+        formats::read_trace::enable();
+        g.check_independent().map_err(|e| e.to_string())?;
+        eprintln!("note: independent mode; still read from the install (allowed, not independent): {}", formats::independent::from_install(&g).join(", "));
+    }
+    Ok(g)
+}
+
 fn direct_launch(args: &[String]) -> bool {
     !["--menu", "--menu-click"].iter().any(|n| args.iter().any(|a| a == n))
         && ["--save", "--new", "--png", "--save-out"].iter().any(|n| args.iter().any(|a| a == n))
@@ -2948,8 +2973,17 @@ fn main() {
     }
     let fail = |e: String| -> ! {
         eprintln!("{e}");
+        formats::read_trace::finish();
         std::process::exit(1)
     };
+    // the install read trace (independent mode only) is reported when main returns
+    struct TraceAtExit;
+    impl Drop for TraceAtExit {
+        fn drop(&mut self) {
+            formats::read_trace::finish();
+        }
+    }
+    let _trace_at_exit = TraceAtExit;
     let headless = ["--png", "--menu-png", "--menu-click", "--save-out"].iter().any(|n| arg(&args, n).is_some());
     let edition = edition::Edition::Legacy;
     // display only (platform::display): the scale mode (fit / integer / stretch), smooth sampling and fullscreen, kept
@@ -2975,10 +3009,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let g = match std::env::var_os("OPENGOC_ASSET_PACK") {
-        Some(root) => g.with_pack(root, std::env::var("OPENGOC_ASSET_MODE").is_ok_and(|mode| mode.eq_ignore_ascii_case("packonly"))),
-        None => g,
-    };
+    let g = asset_source(g, std::env::var_os("OPENGOC_ASSET_PACK"), std::env::var("OPENGOC_ASSET_MODE").ok().as_deref(), std::env::var("OPENGOC_ASSET_INSTALL_ALLOW").ok().as_deref())
+        .unwrap_or_else(|e| fail(e));
     let art = Art::load(&g).unwrap_or_else(|e| fail(e));
     org_art::init(&g);
     // run 80 b: the organiser's record tables read on a thread of their own while the game loads

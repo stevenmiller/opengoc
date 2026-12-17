@@ -174,6 +174,15 @@ fn set_link(w: &mut World, id: ObjId, field: &'static str, target: ObjId) {
     }
 }
 
+/// The week report's kind-10 / kind-11 entry (0x438DA0 / 0x438E80): `+8` = the new chief's civilian part. The chunk-12
+/// writer saves the id (`+0x40`) of the object that `+8` names, so the game link `report.+8` is the new chief (measured
+/// against the native original, docs/status/chief-prohibition.md: the saved reference is his id, not 0).
+fn report_entry(w: &mut World, kind: u32, new: ObjId) {
+    w.game.report.entries.push(Entry { kind, v0: 0, data: EntryData::Empty });
+    let k = (w.game.report.entries.len() - 1) as u32;
+    w.game_links.push(Link { field: "report.+8", at: [k, 0, 0], target: Ref::To(new) });
+}
+
 /// The old chief's end: life state 2 (`+0x24 & 0xD7FFFFFF | 0x10000000`), then his vt `+8` (Civilian 0x5DC040,
 /// [`crate::actions::retire`]: life state 3, off the map, game list `+0x24`).
 fn bury(w: &mut World, old: ObjId) {
@@ -235,7 +244,7 @@ pub fn police_chief_die(w: &mut World, old: ObjId) -> Option<ObjId> {
         set_link(w, p, "+0x8C", new);
     }
     move_links(w, old, new, "grid", true);
-    w.game.report.entries.push(Entry { kind: 10, v0: 0, data: EntryData::Empty });
+    report_entry(w, 10, new);
     bury(w, old);
     w.reindex();
     Some(new)
@@ -294,7 +303,7 @@ pub fn fbi_head_die(w: &mut World, old: ObjId) -> Option<ObjId> {
             d.base.suspicion = 0;
         }
     }
-    w.game.report.entries.push(Entry { kind: 11, v0: 0, data: EntryData::Empty });
+    report_entry(w, 11, new);
     bury(w, old);
     w.reindex();
     Some(new)

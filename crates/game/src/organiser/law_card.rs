@@ -335,6 +335,14 @@ impl Organiser {
                 let (mask, mode) = if class == 0x19 { (&clipboard::TEMPLATE_BRIBE, 0) } else { (&clipboard::TEMPLATE_POLICE_BUILDINGS, 1) };
                 self.clip_hold();
                 self.clip.open_template(s, mask, Some(&people), Some(&grid), mode);
+                if class == 0x19 && s.opts.bribe_detective {
+                    // GL11: a detective's row says which case he works on
+                    let cases = sim::tick::lawyer_orders::gang_case_detectives(w, me)
+                        .into_iter()
+                        .map(|(d, e)| (d, super::legal::crime_name(w, me, e)))
+                        .collect();
+                    self.clip.note_cases(&cases);
+                }
                 if self.clip.open {
                     self.acc.marks.clear();
                 }
@@ -396,6 +404,23 @@ impl Organiser {
             }
             _ => false,
         }
+    }
+
+    /// BUGS.md GL11: a clipboard row's detective who works on a case of the player's gang, clicked on the lawyer page
+    /// while no lawyer card is open (no Legal Proceedings / Squealers / Employed Police tab): the Bribe Officials card
+    /// opens (0x5B1D70 class 0x19, its picker) and takes him as its person, so the card shows his price and Confirm is
+    /// ready. In the original a detective on the clipboard does nothing there. Returns whether the click was taken.
+    pub(super) fn law_detective_pick(&mut self, s: &Session, p: ObjId) -> bool {
+        if !s.opts.bribe_detective || self.page != super::Page::Lawyer || self.law.card.is_some() || self.rep.tab.is_some() {
+            return false;
+        }
+        let me = s.player();
+        let Some(law) = super::lawyer::lawyer(s) else { return false };
+        if sim::tick::lawyer_orders::gang_case_of_detective(&s.world, p, me).is_none() {
+            return false;
+        }
+        self.law_card_open(s, law, 0x19);
+        self.law_row_pick(s, p)
     }
 
     /// The right page's map click with the Employ Police card in placement: the City Plan view's select mode 3

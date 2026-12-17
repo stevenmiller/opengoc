@@ -692,6 +692,22 @@ impl TargetLists {
         TargetLists::build_with(w, player, true)
     }
 
+    /// [`TargetLists::build`], with BUGS.md GL11 (gameplay improvement, `gl11` = [`sim::week::WeekOptions::bribe_detective`])
+    /// the lawyer's Bribe Officials list 0xE also holds every detective who works on a case of the player's gang
+    /// ([`sim::tick::lawyer_orders::gang_case_detectives`]). The original's list is the same without the switch.
+    /// The detective stays in the station; the order takes the lawyer to his home tile (`Order_bribe_step` 0x75F940),
+    /// so no tile of the list's grid is added for him.
+    pub fn build_for(w: &World, player: usize, gl11: bool) -> TargetLists {
+        let mut t = TargetLists::build(w, player);
+        if gl11 {
+            let list = &mut t.lists[0xE];
+            list.extend(sim::tick::lawyer_orders::gang_case_detectives(w, player).into_iter().map(|(d, _)| d));
+            list.sort();
+            list.dedup();
+        }
+        t
+    }
+
     /// [`TargetLists::build`], or with `fast` false the plain way the run 80 b speed-up is checked against (test
     /// `fast_build_is_the_plain_build`): every tile test worked out when asked, every list's loop over every tile,
     /// the lists one after another on this thread.

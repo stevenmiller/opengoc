@@ -16,6 +16,10 @@ RAIL_ROOFS = (61, 64, 65, 88)
 LAWNS = tuple(range(25, 37)) + (23,)
 WATER = tuple(range(37, 57))
 
+# Three spare pairs for each repeatable roof. Keep the spire, track and ground fixed.
+REPEATS = (57, 58, 59, 60, 62, 63, 66, 68, 69, 70, 71, 72, 73, 74, 75, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87)
+VARIANTS = {n: tuple(range(ROOFS + 3*i, ROOFS + 3*i + 3)) for i, n in enumerate(REPEATS)}
+
 
 def roof_name(n):
     return f'roof-{n:02d}.png'

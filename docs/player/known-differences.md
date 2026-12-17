@@ -2,9 +2,11 @@
 
 OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
 
-## Latest changes (0.2.12)
+## Latest changes (0.2.13 and 0.2.12)
 
 - Changed on purpose in 0.2.12 (`GL9`, on by default): police street-crime cases can now be solved and reach a trial, as F.B.I. cases always could. In the original, ordinary witnesses almost never count, so police cases were almost never solved. This is a gameplay improvement, not a confirmed original defect; `--original-bugs` or `--keep-bug GL9` restores the original.
+- Changed on purpose in 0.2.13 (`GL10`, on by default): when the police arrest a hood of a gang that a person plays and an open police case names him, that case is now brought to court, so his arrest is followed by a trial with a judge, an attorney and a jury. In the original an arrest alone solved nothing and the hood was let go at the end of the week. Computer gangs are not covered. This is a gameplay improvement, not a confirmed original defect; `--original-bugs` or `--keep-bug GL10` restores the original.
+- Changed on purpose in 0.2.13 (`GL11`, on by default): the lawyer's Bribe Officials list now also offers each detective who is working on a police case that names one of your hoods. Open the lawyer's Orders, Bribe Officials, pick the detective on your case (the row shows his name and the case) and confirm; the price and the chance are the usual bribe rules (he refuses if he hates your gang too much, and then hates it more), and if he accepts the case is dropped. In the original a player could not pick a detective at all. This is a gameplay improvement, not a confirmed original defect; `--original-bugs` or `--keep-bug GL11` restores the original.
 - Fixed in 0.2.12: a week now ends if the game clock wraps past its largest value during it (`GT2`; the original never ends such a week), and cancelling a plan gives the bomb back by the order cancelled (`GU9`).
 - Experimental and optional: a replacement asset pack (people, vehicles, buildings, street pieces) can be used instead of the original pictures. It is off by default and not included in the download; see [display and audio](display-and-audio.md).
 
@@ -96,6 +98,8 @@ Every implemented bug-fix switch is enabled by default. Use `--original-bugs` (o
 | Police and investigation | `GP1` | Correct the witness-withdrawal test used by detectives. |
 | Police and investigation | `GP2` | Check the next witness after removing one from the list. |
 | Police and investigation | `GL9` | Gameplay improvement, not a confirmed original defect: a civilian who clearly dislikes a gang more than he fears it (by more than 16 points instead of 64) can act as a witness to its crimes. Without it police street-crime cases are almost never solved and only F.B.I. cases reach a trial; with it a few police cases per game do. |
+| Police and investigation | `GL10` | Gameplay improvement, not a confirmed original defect: a prisoner of a gang a person plays who is named by an open police case is tried for it, instead of being let go at the end of the week because no one solved the case. Computer gangs' prisoners are unchanged. |
+| Police and investigation | `GL11` | Gameplay improvement, not a confirmed original defect: the lawyer's Bribe Officials list also offers the detectives working on a case that names one of your hoods, so you can bribe the one investigating your gang. Prices and refusals are the original's bribe rules. |
 | Police and investigation | `GP4` | Allow police to select a lone plain hood as a target. |
 | Police and investigation | `GP5` | Preserve patrols already assigned when allocating patrols to a multi-gang area. |
 | Police and investigation | `GP6` | Transfer a dead FBI leader's car only once. |

@@ -200,6 +200,14 @@ mod tests {
 
         s.opts = fixes.week_options();
         s.tick.opts = fixes.tick_options();
+        // TRIALS_GL10 = 0 off, 1 human gangs, 2 every gang (whatever the switches say)
+        if let Some(v) = list("TRIALS_GL10") {
+            s.opts.arrest_case = match v.as_str() {
+                "1" => sim::police_week::ArrestCase::Human,
+                "2" => sim::police_week::ArrestCase::All,
+                _ => sim::police_week::ArrestCase::Off,
+            };
+        }
         // tuning knob: the witness threshold (hostility - fear above this), whatever the switches say
         if let Some(v) = list("TRIALS_WITNESS_MIN") {
             s.tick.opts.people.witness_min = Some(v.parse().unwrap());

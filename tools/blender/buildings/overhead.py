@@ -26,6 +26,36 @@ XY = sqrt(2) / K            # one model unit along a wall, in Blender units
 SAMPLES, ROOF_SIZE, PLAN_SIZE = layout.SAMPLES, layout.ROOF_SIZE, layout.PLAN_SIZE
 ROOFS, BORDERS, PLAN, LOWBORDERS = layout.ROOFS, layout.BORDERS, layout.PLAN, layout.LOWBORDERS
 G = -19                     # top of the road surface in model units
+# Overall brightness. The rooftop and plan views show the whole map at once at 20 and 32 pixels, so they
+# are exposed brighter than the street modules (which keep the studio exposure) and the road paint is lifted.
+EXPOSURE = 0.19             # absolute exposure in stops, independent of the street studio
+ROAD_LIGHT = 1.85           # road paint brightness relative to the street module paint
+# Further per-paint brightness for this view only (multiplies the street module colour): roofs read brighter
+# and lawns a little darker than the street palette gives, so road, pavement, roof and lawn keep their order.
+PAINT_LIGHT = {'slate': 2.2, 'zinc': 1.25, 'grass': 0.60, 'moss': 0.60, 'leaf': 0.60}
+WATER_LIGHT = 1.80           # canal and basin water
+PLAN_PAVING = 0.6           # the paving of a plan block is dimmer than a rooftop pavement: blocks are mostly roofs and gaps
+
+
+# The distant plan needs stronger separation between shaded and sunlit blocks,
+# not the same exposure lift on every piece (especially the glazed works).
+def exposure(name):
+    if name.startswith('plan-'):
+        n = int(name[5:])
+        if n in (1, 2, 3):
+            return EXPOSURE - 0.85
+        if n in (8, 10, 11, 12, 13, 14):
+            return EXPOSURE - 0.64
+        if n in (15, 16, 17, 18):
+            return EXPOSURE + 0.05
+    elif name.startswith('roof-'):
+        n = int(name[5:])
+        if n in layout.WATER:
+            return EXPOSURE - 0.66
+        if n in layout.REPEATS or n >= ROOFS:
+            # Keep both sunlit tin and darker tar on a run of identical lots.
+            return EXPOSURE + (-0.64, 0.23, -0.36, 0.06)[n % 4]
+    return EXPOSURE
 
 
 class Top(street.Module):
@@ -81,14 +111,17 @@ def flecks(m, ink_a, ink_b, z, rng, count=260, size=1.4):
 
 def asphalt(m, seed=3):
     underlay(m)
-    flecks(m, 'grit', 'tar', G, Random(seed), 420)
+    flecks(m, 'grit', 'tar', G, Random(seed), 95)
 
 
-def slabs(m, u0, v0, u1, v1):
-    m.box('joint', u0, v0, G, u1 - u0, v1 - v0, 2.55)
-    for x in range(int(u0), int(u1), 12):
-        for y in range(int(v0), int(v1), 12):
-            m.box('paver' if (x // 12 + y // 6) % 4 else 'chalk', x, y, G, 11.45, 11.45, 3)
+def slabs(m, u0, v0, u1, v1, tone=''):
+    """Paving flags; `tone` 'plan_' picks the dimmer paints of the plan blocks."""
+    m.box(tone + 'joint', u0, v0, G, u1 - u0, v1 - v0, 2.55)
+    step = 12 if tone else 24
+    for x in range(int(u0), int(u1), step):
+        for y in range(int(v0), int(v1), step):
+            pale = (x // step + 2 * (y // step)) % 4 == 0
+            m.box(tone + ('chalk' if pale else 'paver'), x, y, G, step - 0.7, step - 0.7, 3)
 
 
 def kerb(m, axis, at, lo, hi, out, lift=0.0):
@@ -150,7 +183,7 @@ def elevated(m, seed=5):
 def lawn(m, seed=15, base='grass'):
     m.box(base, -16, -16, -24, 128, 128, 8)
     rng = Random(seed)
-    for i in range(430):
+    for i in range(120):
         m.box('moss' if i % 3 else 'leaf', rng.uniform(-8, 100), rng.uniform(-8, 100), -16, 2.6, 1.4, 0.55)
 
 
@@ -194,8 +227,8 @@ def grass_piece(m, n):
 def water(m, seed=2):
     m.box('water', -16, -16, -28, 128, 128, 9)
     rng = Random(seed)
-    for _ in range(150):
-        m.box('ripple', rng.uniform(-4, 94), rng.uniform(-4, 98), -19.4, rng.uniform(4, 11), 0.9, 0.05)
+    for _ in range(16):
+        m.box('ripple', rng.uniform(-4, 94), rng.uniform(-4, 98), -18.99, rng.uniform(6, 16), 2.2, 0.05)
 
 
 def quay_walls(m, edges, lift=0.0):
@@ -228,35 +261,15 @@ def quay_nub(m, corner):
 def quay_diag(m, n):
     """Quays that turn: a stone apron with a diagonal edge (45-48) over water."""
     water(m, n)
-    if n in (45, 46):
-        flip = n == 46
-
+    # These corners also meet back-to-back to form a four-tile basin.
+    # Run the same coping and shadow right around it, meeting straight
+    # quays at the same depth on both edges of every turn.
+    m.turns = {45: 0, 46: 1, 47: 2, 48: 3}[n]
+    for ink, edge, z, h in [('tar', 14, -19, 2), ('cream', 9, -17, 4), ('paver', 3, -13, 1)]:
         def span(v):
-            y = (96 - v) / 4.8                      # 20 px grid, down
-            if y < 6.2:
-                return None
-            hi = min(20, max(0, (y - 6.2) / 0.8))
-            return (0, hi * 4.8) if not flip else (96 - hi * 4.8, 96)
-        strips(m, 'stone', -19, 5, span)
-
-        def lip(v):
-            y = (96 - v) / 4.8
-            if y < 6.2:
-                return None
-            hi = min(20, max(0, (y - 6.2) / 0.8))
-            a = hi * 4.8
-            return (a - 4.5, a) if not flip else (96 - a, 96 - a + 4.5)
-        strips(m, 'cream', -14, 1, lip)
-    else:
-        flip = n == 48
-
-        def span(v):
-            y = (96 - v) / 4.8
-            a = (4 + 0.6 * y) * 4.8 if y < 17 else 14 * 4.8
-            if y < 17:
-                return (a, 96) if not flip else (0, 96 - a)
-            return (14 * 4.8, 16 * 4.8) if not flip else (4 * 4.8, 6 * 4.8)
-        strips(m, 'stone', -19, 5, span)
+            end = 96 if v < edge else max(edge, 55 + 1.414*edge - v)
+            return 0, end
+        strips(m, ink, z, h, span, step=1)
 
 
 def pier(m, n):
@@ -305,9 +318,10 @@ def stack(m, x, y, w=14, d=12, h=24, pots=2, ink='clay'):
 def skylight(m, x, y, w, d, z=2, rise=4):
     m.box('iron', x - 2, y - 2, z, w + 4, d + 4, rise)
     m.box('sky', x, y, z + rise, w, d, 1.4)
+    m.box('cream', x, y + d - 3, z + rise + 1.4, w, 3, 0.7)
     n = max(2, int(w // 7))
     for i in range(1, n):
-        m.box('zinc', x + i * w / n - 0.6, y, z + rise + 1.4, 1.2, d, 0.7)
+        m.box('zinc', x + i * w / n - 0.6, y, z + rise + 1.4, 1.2, d, 0.8)
 
 
 def seams(m, ink='lead', z=2, h=0.4, step=9):
@@ -321,14 +335,26 @@ def flat_deck(m, deck='slate'):
 
 def flat_roof(m, seed, lights=((20, 24, 24, 32), (56, 24, 24, 32)), chimney=None, deck='slate'):
     flat_deck(m, deck)
-    seams(m)
+    seams(m, z=3, step=18)
     rng = Random(seed)
     roofs.patch(m, 10 + rng.randrange(8), 62 + rng.randrange(6), 3, 17, 14)
-    party_parapet(m)
+    party_parapet(m, coping=('stone', 'cream', 'iron')[seed % 3], height=5 + seed % 6)
     for x, y, w, d in lights:
         skylight(m, x, y, w, d, 3)
     if chimney:
         stack(m, *chimney)
+
+
+def tank_roof(m, seed):
+    # Cistern on a trestle, with a stepped conical lid and a little vent.
+    flat_roof(m, seed, ((58, 18, 21, 48),), deck='slate')
+    x, y = 30, 55
+    m.box('iron', x-14, y-14, 3, 28, 28, 22)
+    surfaces.disc(m, 'oak', x, y, 19, 25, 19)
+    surfaces.disc(m, 'iron', x, y, 21, 44, 2)
+    for i in range(4):
+        surfaces.disc(m, 'sand', x, y, 18-4*i, 46+3*i, 3)
+    surfaces.disc(m, 'iron', x, y, 4, 58, 5)
 
 
 def gable(m, ink='tile', along='x', seed=1, flash=True):
@@ -339,10 +365,11 @@ def gable(m, ink='tile', along='x', seed=1, flash=True):
         rise = ridge * (i + 4) / 48
         for half in (0, 1):
             y = i if half == 0 else 92 - i
+            paint = ink if half == 0 else ('lead' if ink == 'slate' else 'shade_' + ink)
             if along == 'x':
-                m.box(ink, 0, y, 3, 96, 4, rise - 0.5 + 0.8, 0)
+                m.box(paint, 0, y, 3, 96, 4, rise - 0.5 + 0.8, 0)
             else:
-                m.box(ink, y, 0, 3, 4, 96, rise - 0.5 + 0.8, 0)
+                m.box(paint, y, 0, 3, 4, 96, rise - 0.5 + 0.8, 0)
     # battens on the slopes, ridge cap and flashed end walls
     if along == 'x':
         m.box('clay', 0, 45, 3 + ridge, 96, 6, 1.6)
@@ -424,11 +451,20 @@ def spire_roof(m):
     street.spire(m)
 
 
-def penthouse_roof(m):
-    street.penthouse(m)
+def dock_roof(m):
+    # Joined bays of a goods shed, not separate houses beside the basin.
+    flat_deck(m, 'lead')
+    for x in range(0, 96, 24):
+        m.box('sky', x+3, 4, 3, 16, 88, 2)
+        m.box('iron', x, 0, 3, 4, 96, 4)
+        m.box('zinc', x+4, 0, 3, 4, 96, 4)
+    for y in (0, 91):
+        m.box('slate', 0, y, 7, 96, 5, 1)
 
 
 RECIPES = {
+    'tank': tank_roof,
+    'monitor': lambda m, s: flat_roof(m, s, ((14, 20, 61, 16), (14, 51, 61, 16)), deck='lead'),
     'tar': lambda m, s: flat_roof(m, s, deck='zinc'),
     'tar1': lambda m, s: flat_roof(m, s, ((26, 40, 44, 22),), deck='zinc'),
     'tar_stack': lambda m, s: flat_roof(m, s, ((12, 18, 22, 26),), chimney=(58, 54, 16, 14, 22, 2), deck='sand'),
@@ -446,7 +482,7 @@ RECIPES = {
     'yard': yard,
     'tower': tower_roof,
     'spire': lambda m, s: spire_roof(m),
-    'penthouse': lambda m, s: penthouse_roof(m),
+    'dock': lambda m, s: dock_roof(m),
     'elevated': lambda m, s: elevated(m, s),
 }
 
@@ -456,11 +492,28 @@ BUILDING_ROOFS = {
     62: ('slate_x', 5, 0), 63: ('shed', 6, 0), 64: ('elevated', 2, 0), 65: ('elevated', 3, 0),
     66: ('gable_x', 7, 1), 67: ('yard', 8, 0), 68: ('tar_blank', 9, 0), 69: ('lantern', 10, 0),
     70: ('tar1', 11, 2), 71: ('chimney', 12, 0), 72: ('chimney', 13, 1), 73: ('mansard', 14, 0),
-    74: ('clay_x', 15, 0), 75: ('tar_stack', 16, 0), 76: ('penthouse', 17, 0), 77: ('spire', 18, 0),
+    74: ('clay_x', 15, 0), 75: ('tar_stack', 16, 0), 76: ('dock', 17, 0), 77: ('spire', 18, 0),
     78: ('tower', 19, 0), 79: ('gable_x', 20, 0), 80: ('tar', 21, 1), 81: ('tar1', 22, 3),
     82: ('chimney', 23, 2), 83: ('chimney', 24, 3), 84: ('mansard', 25, 1), 85: ('tar_stack', 26, 2),
     86: ('gable_y', 27, 0), 87: ('tar_blank', 28, 1), 88: ('elevated', 4, 0),
 }
+
+
+# Different silhouettes on adjoining lots, including long runs of one roof id.
+# Keep the two axes of a pitch distinct; alternate roof furniture on the flats.
+def alternate(m, n, variant):
+    recipe, seed, turns = BUILDING_ROOFS[n]
+    if recipe in ('hall', 'tower'):
+        choices = ('tar1', 'slate_x', 'tar_stack')
+    elif recipe.startswith(('gable', 'slate', 'clay', 'shed')):
+        choices = ('slate_y', 'mansard', 'gable_x')
+    elif recipe == 'lantern':
+        choices = ('monitor', 'tar', 'tank')
+    else:
+        choices = ('tank', 'tar1', 'monitor') if seed % 2 else ('tar_stack', 'chimney', 'tar')
+    m.turns = (turns + variant + 1) % 4
+    underlay(m, 'slate')
+    RECIPES[choices[variant]](m, seed + 11 * (variant + 1))
 
 
 def ground_piece(m, n):
@@ -538,7 +591,7 @@ FACING = {0: 'r', 1: 'l', 2: 'b', 3: 't', 4: 'rb', 5: 'lb', 6: 'rt', 7: 'lt'}
 
 def ring(m, seed, w=8):
     asphalt(m, seed)
-    slabs(m, 0, 0, 96, 96)
+    slabs(m, 0, 0, 96, 96, 'plan_')
 
 
 def roof_slab(m, x, y, w, d, ink, top, rim=True):
@@ -608,16 +661,16 @@ def building(m, x, y, w, d, style, rng):
 def city_block(m, seed, tone):
     rng = Random(seed)
     ring(m, seed)
-    pad, gap = 8, 7
-    w = (96 - 2 * pad - gap) / 2
-    cells = [(pad, pad), (pad + w + gap, pad), (pad, pad + w + gap), (pad + w + gap, pad + w + gap)]
-    for cx, cy in cells:
-        # each quarter holds one or two buildings
-        if rng.random() < 0.45:
-            building(m, cx, cy, w, w / 2 - 1.5, rng.choice(tone), rng)
-            building(m, cx, cy + w / 2 + 1.5, w, w / 2 - 1.5, rng.choice(tone), rng)
-        else:
-            building(m, cx, cy, w, w, rng.choice(tone), rng)
+    # Stagger rear courts and alleys so the blocks do not read as one grid.
+    split = rng.choice((38, 48, 58))
+    for x, width in ((8, split - 11), (split + 3, 85 - split)):
+        cut = rng.choice((36, 48, 60))
+        for y, depth in ((8, cut - 11), (cut + 3, 85 - cut)):
+            if depth >= 36 and rng.random() < 0.55:
+                for dy in (0, depth/2 + 1.5):
+                    building(m, x, y + dy, width, depth/2 - 1.5, rng.choice(tone), rng)
+            else:
+                building(m, x, y, width, depth, rng.choice(tone), rng)
 
 
 def lot(m, edges, seed=3, inset=3):
@@ -815,7 +868,7 @@ def plaque(m, n):
 
 def warehouses(m, n):
     asphalt(m, n)
-    slabs(m, 0, 0, 96, 96)
+    slabs(m, 0, 0, 96, 96, 'plan_')
     top = G + 6
     if n == 10:
         for i in range(4):
@@ -879,7 +932,7 @@ def plan_piece(m, n):
         plaque(m, n)
     elif n == 8:   # works with a round tank on a sawtooth roof
         asphalt(m, 8)
-        slabs(m, 0, 0, 96, 96)
+        slabs(m, 0, 0, 96, 96, 'plan_')
         sawtooth(m, 8, 8, 80, 80, G + 6, 'y', 9)
         surfaces.disc(m, 'zinc', 66, 66, 22, G + 7, 3)
         surfaces.disc(m, 'sky', 66, 66, 18, G + 10, 1)
@@ -937,7 +990,7 @@ def plan_piece(m, n):
         lot(m, {62: 'tblr', 63: 'tbr', 64: 'tlr', 65: 'lrb', 66: 'tb', 67: 'lr'}[n], n, 4)
     else:        # unused numbers: plain paving
         asphalt(m, n)
-        slabs(m, 0, 0, 96, 96)
+        slabs(m, 0, 0, 96, 96, 'plan_')
 
 
 def elevated_band(m):
@@ -957,7 +1010,6 @@ def build_scene():
     scene = bpy.context.scene
     scene.world = bpy.data.worlds.new('Sky')
     studio.rig(scene)
-    scene.view_settings.exposure -= 0.35
     scene.cycles.samples = 10
     for light in [o for o in scene.objects if o.type == 'LIGHT']:
         bpy.data.objects.remove(light, do_unlink=True)
@@ -975,13 +1027,22 @@ def build_scene():
 
 
 def paints_for():
-    paints = {name: studio.paint(name, color, roughness=0.65) for name, color in street.COLOURS.items()}
-    # The road is a shade lighter than in the street view: a whole map of it must still read at 20 pixels.
-    paints['asphalt'] = studio.paint('asphalt', tuple(c * 1.7 for c in street.COLOURS['asphalt']), roughness=0.65)
-    paints['water'] = studio.paint('water', (0.022, 0.07, 0.115), roughness=0.3)
-    paints['ripple'] = studio.paint('ripple', (0.07, 0.17, 0.24), roughness=0.3)
+    paints = {name: studio.paint(name, tuple(c * PAINT_LIGHT.get(name, 1) for c in color), roughness=0.65)
+              for name, color in street.COLOURS.items() if name not in ('tile', 'clay', 'lead', 'asphalt')}
+    # Sun-bleached clay instead of the saturated street brick. The shaded
+    # half of a pitch must still be visible after reduction to twenty pixels.
+    for name, colour in {'tile': (0.47, 0.26, 0.17), 'clay': (0.52, 0.29, 0.19), 'lead': (0.20, 0.26, 0.33)}.items():
+        paints[name] = studio.paint(name + '_sun', colour, roughness=0.7)
+        paints['shade_' + name] = studio.paint('shade_' + name, tuple(c * 0.47 for c in colour), roughness=0.7)
+    # The road is lighter than in the street view: a whole map of it must still read at 20 pixels.
+    paints['asphalt'] = studio.paint('asphalt', tuple(c * ROAD_LIGHT for c in street.COLOURS['asphalt']), roughness=0.65)
+    weather.GROUND = weather.GROUND | {'plan_paver', 'plan_chalk'}     # worn like the rooftop paving
+    for name in ('joint', 'paver', 'chalk'):
+        paints['plan_' + name] = studio.paint('plan_' + name, tuple(c * PLAN_PAVING for c in street.COLOURS[name]), roughness=0.65)
+    paints['water'] = studio.paint('water', tuple(c * WATER_LIGHT for c in (0.022, 0.069, 0.125)), roughness=0.3)
+    paints['ripple'] = studio.paint('ripple', tuple(c * WATER_LIGHT for c in (0.084, 0.18, 0.27)), roughness=0.3)
     for paint in paints.values():
-        weather.weather(paint)
+        weather.weather(paint, distant=True)
     return paints
 
 
@@ -989,6 +1050,9 @@ def jobs():
     """(file name, builder, output pixels, noise seed). One file per piece number."""
     for n in range(ROOFS):
         yield f'roof-{n:02d}', (lambda m, n=n: roof_piece(m, n)), ROOF_SIZE, n
+    for roof, numbers in layout.VARIANTS.items():
+        for v, n in enumerate(numbers):
+            yield f'roof-{n:02d}', (lambda m, roof=roof, v=v: alternate(m, roof, v)), ROOF_SIZE, n
     for n in range(BORDERS):
         yield f'border-{n}', (lambda m, n=n: frame(m, FACING[n])), ROOF_SIZE, 100 + n
     for n in range(PLAN):
@@ -1013,6 +1077,7 @@ def main(output, selected):
         scene.camera.data.ortho_scale = 96 * XY
         scene.render.resolution_x = scene.render.resolution_y = pixels * SAMPLES
         path = output / f'{name}.png'
+        scene.view_settings.exposure = exposure(name)
         scene.render.filepath = str(path)
         bpy.ops.render.render(write_still=True)
         street.remove_stamps(path)

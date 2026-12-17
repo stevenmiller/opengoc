@@ -9,8 +9,9 @@ import sys
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from buildings import layout, roofs, surfaces, weather
+from buildings import layout, roofs, station, surfaces, weather
 from vehicles import render as studio
+from vehicles.render import remove_stamps
 
 # Model in projected pixels along the two walls and in vertical screen pixels.
 # The camera looks along +Y: moving 1 along either wall moves 1 across and
@@ -27,6 +28,14 @@ class Module:
         self.lift = 0
         # Street pieces (id, x, y) this module supplies; ground wear is decided per piece.
         self.cells = ()
+        self.variant = 0
+        # Optional squeeze across the width and shift along the length, for
+        # a model that must sit inside a lot smaller than its street tiles.
+        self.squeeze = 0
+        self.shift = 0
+
+    def across(self, x):
+        return self.squeeze + x*(SIDE - 2*self.squeeze)/SIDE
 
     def floor(self, build, rows):
         self.lift += rows*32
@@ -40,12 +49,27 @@ class Module:
     def prism(self, ink, footprint, z, h, slope=0):
         # A four-sided footprint also allows a chamfered quay.
         i = len(self.vertices)
+        if self.squeeze or self.shift:
+            footprint = [(self.across(x), y+self.shift) for x, y in footprint]
         for top in (0, h):
             for j, (x, y) in enumerate(footprint):
                 rise = self.lift + z + top + (slope if j >= 2 else 0)
                 self.vertices.append(((x+y-SIDE)/SCALE, (y-x)/SCALE, rise/RISE))
         for quad in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4),
                      (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+            self.faces.append(tuple(i+j for j in quad))
+            self.inks.append(ink)
+
+    def gable(self, ink, face, x, z, w, h, depth):
+        # A triangular prism standing on a face: base w wide at height z, apex h higher, depth out from the wall.
+        pts = ((x, z), (x+w, z), (x+w/2, z+h))
+        i = len(self.vertices)
+        for d in (0, depth):
+            for a, up in pts:
+                u, v = (a, -d) if face == 'front' else (SIDE+d, a)
+                u, v = (self.across(u), v+self.shift) if face == 'front' else (self.across(SIDE)+d, v+self.shift)
+                self.vertices.append(((u+v-SIDE)/SCALE, (v-u)/SCALE, (self.lift+up)/RISE))
+        for quad in ((0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)):
             self.faces.append(tuple(i+j for j in quad))
             self.inks.append(ink)
 
@@ -181,7 +205,8 @@ def attic(m):
 
 def roof(m):
     b = m.box
-    b('slate', 0, 0, 0, SIDE, SIDE, 2)
+    v = m.variant
+    b(('slate', 'lead', 'granite', 'joint')[v], 0, 0, 0, SIDE, SIDE, 2)
     for i in range(1, SIDE, 8):
         b('zinc', i, 1, 2, 0.65, 94, 0.35)
     roofs.patch(m, 11, 53, 2, 14, 18)
@@ -190,7 +215,7 @@ def roof(m):
     for x, y, w, d, height in ((3, 0, 93, 3, 6), (93, 3, 3, 90, 6),
                                (0, 0, 3, 93, 18), (0, 93, 96, 3, 34)):
         b('rust', x, y, 2, w, d, height)
-        b('sand', x, y, height+2, w, d, 2)
+        b(('sand', 'zinc', 'cream', 'lead')[v], x, y, height+2, w, d, 2)
     # Step the stack onto the deck so its cap clears even the clipped rear edge.
     b('clay', 35, 70, 2, 14, 7, 36)
     b('sand', 34, 69, 38, 16, 9, 2)
@@ -200,6 +225,12 @@ def roof(m):
         b('clay', x, 91, 2, 4, 2, 28)
     for z in (10, 21, 30):
         b('sand', 0, 90, z, 96, 3, 1.2)
+    if v:
+        # Variations keep the back wall, but move the lower flue and lights.
+        for x in ((16, 37), (45,), (15, 43, 64))[v-1]:
+            roofs.skylight(m, x, 18, 2, 16 if v != 2 else 36, 32)
+        roofs.stack(m, (0, 69, 18, 58)[v], 55, 2, 22)
+        return
     # A sawtooth lantern with raised copper mullions and a capped twin flue.
     b('iron', 23, 16, 2, 57, 36, 4)
     for y in (16, 34):
@@ -396,18 +427,22 @@ def penthouse(m):
 
 def tower(m, west=False):
     penthouse(m)
-    x, y = (2, 15) if west else (38, 47)
-    m.box('stone', x, y, 6, 43, 43, 76)
-    for dx in range(4, 42, 9):
-        for z in (28, 55):
-            m.box('enamel', x+dx, y-1, z, 6, 1, 22)
-            m.box('enamel', x+43, y+dx, z, 1, 6, 22)
-            for h in (4, 14):
-                m.box('brass', x+dx, y-2, z+h, 6, 1, 1)
-                m.box('brass', x+44, y+dx, z+h, 1, 6, 1)
-    for i in range(4):
-        m.box('enamel', x+4*i, y+4*i, 82+4*i, 43-8*i, 43-8*i, 4)
-        m.box('brass', x+4*i, y+4*i, 85+4*i, 43-8*i, 43-8*i, 1)
+    # Twin brick ventilation towers run along the rear parapet. Keep the
+    # front skylights clear: those cells still come from the plain roof.
+    b = m.box
+    for offset in (13, 51):
+        x, y = (10, offset) if west else (offset, 70)
+        b('lead', x-2, y-2, 3, 21, 21, 4)
+        top = 67 if west else 77
+        b('rust', x, y, 7, 17, 17, top-7)
+        for z in range(10, top-3, 3):
+            b('clay', x+2, y-0.3, z, 13, 0.5, 2.6)
+            b('clay', x+16.8, y+2, z, 0.5, 13, 2.6)
+        for z in (28, top-18, top-4):
+            b('sand', x-1, y-1, z, 19, 19, 2)
+        b('lead', x-2, y-2, top, 21, 21, 2)
+        b('stone', x-1, y-1, top+2, 19, 19, 1)
+        b('iron', x+2, y+2, top+3, 13, 13, 0.5)
 
 
 def rowhouse(m, base=tenement, upper=balcony):
@@ -488,7 +523,13 @@ def spire(m):
 
 
 def gate(m):
-    surfaces.paving(m)
+    # An open courtyard: stop the flags at the lot edges. Overscan on
+    # the two rear sides would hide the neighbouring bank's facade.
+    m.box('joint', 0, 0, -19, SIDE, SIDE, 2.55)
+    for u in range(0, SIDE, 12):
+        for v in range(0, SIDE, 12):
+            ink = 'paver' if (u//12 + v//6) % 4 else 'chalk'
+            m.box(ink, u, v, -19, 11.45, 11.45, 3)
     for face in (m.front, m.side):
         for x in (0, 42, 84):
             face('rust', x, -16, 12, 69, 4)
@@ -501,9 +542,6 @@ def gate(m):
                 face('brass', x+i*3, h-14, 1.3, 2, 1.4)
             for z in (-9, 9, 20):
                 face('iron', x, z, 30, 2, 2)
-    for x, y, w, d in ((0, 0, 5, 96), (5, 91, 91, 5)):
-        m.box('tile', x, y, -16, w, d, 33)
-        m.box('sand', x, y, 17, w, d, 2)
 
 
 def cutbase(m):
@@ -511,18 +549,201 @@ def cutbase(m):
     roofs.cutaway(m)
 
 
+# Stone civic hall and gothic church. Each is a one-tile model: the hall is one block with a low hip roof and the
+# portico version adds the entrance porches; the church has a nave and a steeple on top of the same nave.
+HALL = 176
+LIGHT_ROOF = ('paver', 'granite')
+
+
+def pyramid(m, z, rise, size=96, start=0, step=1, inks=LIGHT_ROOF):
+    # A hip roof as thin slabs: each slab is a little smaller than the one below.
+    d = start
+    for i in range(int(rise // step)):
+        s = size - 2*(d - start)
+        m.box(inks[i % 2], d, d, z + i*step, s, s, step)
+        d += size/2 * step / rise
+
+
+def courses(face, height, width=96, ink='stone', alt='sand', block=16, row=8):
+    for i in range(int(height // row)):
+        for x in range(-block//2*(i % 2), width, block):
+            tone = alt if (i*3 + x//block) % 5 == 0 else ink
+            face(tone, max(0, x), i*row, min(x+block, width)-max(0, x)-0.45, row-0.45, 0.6)
+
+
+def hall_shell(m, portico):
+    foundation(m)
+    m.box('mortar', 0, 0, 0, 96, 96, HALL)
+    for face in (m.front, m.side):
+        courses(face, HALL)
+        for z, h, ink, depth in ((0, 6, 'sand', 1.8), (70, 3, 'cream', 1.6), (110, 2, 'cream', 1.4),
+                                 (144, 2, 'cream', 1.4), (HALL-12, 4, 'sand', 2.6), (HALL-6, 6, 'cream', 3.4)):
+            face(ink, 0, z, 96, h, depth)
+        for x in (0, 93):
+            face('sand', x, 0, 3, HALL, 2.4)
+    # The upper windows repeat in both halls, so the pieces they share agree.
+    for face in (m.front, m.side):
+        for x in (12, 40, 68):
+            for z in (116, 150):
+                sash(face, x, z, 14, 20, 3+x % 5)
+            if not portico:
+                sash(face, x, 77, 14, 26, 4)
+                sash(face, x, 28, 14, 36, 5)
+                sash(face, x, 10, 14, 10, 2)
+
+
+def portico(m):
+    # Both entrance fronts: a pedimented porch of five columns and two arched doors.
+    for face, side in ((m.front, 'front'), (m.side, 'side')):
+        face('mortar', 6, 0, 84, 68, 1.2)
+        for x in (22, 56):
+            arch_front(face, x, 4, 18, 42, 'oak')
+            face('brass', x+8.4, 6, 1.2, 42, 2.4)
+        for x in (8, 30, 52, 74, 90):
+            face('cream', x-3, 0, 6, 70, 18)
+            face('sand', x-4, 0, 8, 4, 19)
+            face('sand', x-4, 66, 8, 4, 19)
+        face('cream', 2, 70, 92, 6, 21)
+        face('sand', 1, 76, 94, 3, 22)
+        m.gable('cream', side, 2, 79, 92, 24, 21)
+        m.gable('sand', side, 14, 80, 68, 19, 19)
+        m.gable('stone', side, 20, 81, 56, 14, 20)
+
+
+def civic(m):
+    hall_shell(m, True)
+    portico(m)
+    hall_roof(m)
+
+
+def corner(m):
+    hall_shell(m, False)
+    hall_roof(m)
+
+
+def hall_roof(m):
+    m.box('cream', -2, -2, HALL, 100, 100, 2)
+    m.box('slate', -5, -5, HALL+2, 106, 106, 2)
+    pyramid(m, HALL+4, 62, 106, -5)
+    for x, y in ((14, 60), (60, 14)):
+        m.box('clay', x, y, HALL+22, 5, 5, 20)
+        m.box('sand', x-1, y-1, HALL+42, 7, 7, 2)
+
+
+def arch_front(face, x, z, w, h, ink, rim=None, depth=1.3):
+    # A pointed opening made of narrowing steps.
+    face(ink, x, z, w, h, depth)
+    steps = 6
+    for i in range(steps):
+        face(ink, x+w*i/(2*steps)*0.8, z+h+i*1.4, w*(1-0.8*i/steps), 1.4, depth)
+    if rim:
+        face(rim, x-2, z, 2, h+4, 2)
+        face(rim, x+w, z, 2, h+4, 2)
+
+
+def nave(m):
+    m.squeeze, m.shift = NAVE_SQUEEZE, -NAVE_SHIFT
+    foundation(m)
+    m.box('mortar', 0, 0, 0, 96, 96, 96)
+    for face in (m.front, m.side):
+        courses(face, 96, ink='stone', alt='buff')
+        face('sand', 0, 0, 96, 6, 1.8)
+        face('cream', 0, 88, 96, 3, 2.2)
+        for x in (0, 93):
+            face('sand', x, 0, 3, 96, 3.5)
+    # Gable end on the left: pointed door, round windows and a gable of the same stone.
+    f = m.front
+    arch_front(f, 36, 4, 24, 44, 'oak', 'cream')
+    f('brass', 47.5, 6, 1, 44, 2.2)
+    for x in (12, 76):
+        f('cream', x-1, 46, 10, 10, 2)
+        f('ochre', x, 47, 8, 8, 2.4)
+        f('iron', x+3.6, 47, 0.8, 8, 2.6)
+    m.gable('stone', 'front', 0, 96, 96, 72, 1)
+    m.gable('sand', 'front', 5, 98, 86, 63, 1.4)
+    m.gable('stone', 'front', 9, 100, 78, 55, 1.8)
+    arch_front(f, 42, 113, 12, 15, 'smoke', 'cream', depth=2.1)
+    f('brass', 47, 113, 1.4, 21, 2.4)
+    # Long right side: two lancet windows between buttresses.
+    for v in (14, 58):
+        m.side('sand', v, 22, 24, 62, 1.6)
+        m.side('iron', v+4, 26, 16, 50, 2)
+        for i in range(5):
+            m.side('iron', v+4+i*1.6, 76+i*2, 16-i*3.2, 2, 2)
+        for k in range(4):
+            m.side('ochre', v+5+k*4, 27, 2.4, 48, 2.2)
+        m.side('sand', v+10, 26, 3, 56, 2.5)
+    # Each wall contributes the two piers at the start of its bays.
+    # The next wall supplies the third, so the join gets no double cap.
+    for v in (1, 49):
+        for z, depth, height in ((0, 6, 34), (34, 5, 36), (70, 4, 25)):
+            m.side('sand', v, z, 5, height, depth)
+            m.side('cream', v-0.5, z+height-2, 6, 2, depth+0.5)
+    # Two continuous planes. A 72-unit rise puts the back ridge point at
+    # (144, 48), exactly on the first row of the adjoining gable cut.
+    for direction in (-1, 1):
+        for i in range(16):
+            a = 48 + direction*3*i
+            b = a + direction*3
+            edge, end = (96, 0) if direction > 0 else (0, 96)
+            ink = 'lead' if i % 3 else 'slate'
+            m.prism(ink, ((a, edge), (a, end), (b, end), (b, edge)),
+                    165-4.5*i, 3.4, slope=-4.5)
+            for v in range(6*(i % 2), 96, 12):
+                m.prism('iron', ((a, v), (a, v+0.55), (b, v+0.55), (b, v)),
+                        168.4-4.5*i, 0.18, slope=-4.5)
+    m.box('slate', 46.5, 0, 166, 3, 96, 3)
+    m.box('lead', 95, 0, 94, 3, 96, 3)
+    m.squeeze = m.shift = 0
+
+
+def steeple(m):
+    nave(m)
+    m.shift = -NAVE_SHIFT
+    # The square tower stands in the roof and rises behind the gable.
+    x, y, w = 15, 15, 66
+    c = w/2 - 9
+    m.box('stone', x, y, 110, w, w, 150)
+    for i in range(0, 150, 8):
+        tone = 'sand' if (i//8) % 3 == 0 else 'stone'
+        m.box(tone, x+w, y+2, 110+i, 1, w-4, 7.4)
+        m.box(tone, x+2, y-1, 110+i, w-4, 1, 7.4)
+    for z in (170, 250):
+        m.box('cream', x-3, y-3, z, w+6, w+6, 4)
+    # A tall lancet on the two visible faces, then the belfry with its louvres.
+    m.box('iron', x+c, y-2, 190, 18, 1, 40)
+    m.box('iron', x+w+1.5, y+c, 190, 1, 18, 40)
+    for i in range(4):
+        m.box('iron', x+c+i*2.4, y-2, 230+i*2, 18-4.8*i, 1, 2)
+        m.box('iron', x+w+1.5, y+c+i*2.4, 230+i*2, 1, 18-4.8*i, 2)
+    m.box('ochre', x+c+3, y-2.5, 192, 12, 1, 36)
+    m.box('ochre', x+w+2, y+c+3, 192, 1, 12, 36)
+    m.box('iron', x, y, 254, w, w, 32)
+    for k in range(4):
+        m.box('smoke', x+7+k*11, y-1, 262, 6, 1, 22)
+        m.box('smoke', x+w+0.5, y+7+k*11, 262, 1, 6, 22)
+    m.box('cream', x-6, y-6, 286, w+12, w+12, 5)
+    pyramid(m, 291, 102, w+14, x-7, 2)
+    m.box('brass', 47.4, 47.4, 393, 1.2, 1.2, 28)
+
+
+NAVE_SHIFT = 4
+NAVE_SQUEEZE = 4
+
+
 def allowance(m, name):
-    if name == 'gate':
-        m.box('rust', -2, 0, -16, 2, 96, 82)
-        m.box('rust', 0, 96, -16, 96, 2, 82)
+    if name.startswith(('station', 'viaduct')):
         return
-    if surfaces.is_ground(name):
+    if name == 'gate' or surfaces.is_ground(name):
         return
     # Overscan is local to a module, never a crop through the next floor.
     # Give the shop a pavement; other modules have a four-pixel sill return.
     if name in ('shop', 'flats', 'depot', 'cafe', 'bank', 'cutbase', 'rowhouse', 'terrace', 'hall', 'works',
-                'lantern', 'annex', 'mezzanine'):
-        m.box('sand', -32, -32, -19, 160, 160, 3)
+                'lantern', 'annex', 'mezzanine', 'civic', 'corner', 'nave', 'steeple'):
+        if name not in ('nave', 'steeple'):
+            # The church has no ground of its own: the lawn and fence pieces
+            # of the lot show round it, see `convert.SILHOUETTE`.
+            m.box('sand', -32, -32, -19, 160, 160, 3)
     else:
         m.box('slate', 0, 0, -4, 96, 96, 4)
         m.front('sand', 0, -3, 96, 2, 1.6)
@@ -539,13 +760,6 @@ def allowance(m, name):
         m.box('rust', -2, 0, 128, 2, 64, 70)
         m.box('lead', -2, 64, 128, 2, 32, 54)
         m.box('lead', 0, 96, 128, 96, 2, 22)
-    if name in ('tower', 'west'):
-        # The two views have different stepped returns at the roofline.
-        if name == 'west':
-            m.box('stone', -2, 14, 0, 2, 82, 100)
-            m.box('stone', 0, 98, 0, 16, 2, 48)
-        else:
-            m.box('stone', -22, 98, -8, 110, 2, 113)
     if name in ('penthouse', 'tower', 'west'):
         m.box('stone', -2, 0, 0, 2, 96, 24)
         m.box('stone', 0, 96, 0, 96, 2, 30)
@@ -590,21 +804,6 @@ COLOURS = {
 }
 
 
-def remove_stamps(path):
-    # Blender writes the date, render time and source filename even with no
-    # visible stamp. Drop those ancillary chunks, retaining colour management,
-    # compressed pixels and CRCs verbatim. Blender's Python needs no Pillow.
-    data = path.read_bytes()
-    clean = bytearray(data[:8])
-    pos = 8
-    while pos < len(data):
-        end = pos + 12 + int.from_bytes(data[pos:pos+4], 'big')
-        if data[pos+4:pos+8] not in (b'tEXt', b'tIME', b'eXIf'):
-            clean.extend(data[pos:end])
-        pos = end
-    path.write_bytes(clean)
-
-
 def main(output, selected, blends=None):
     if blends is not None:
         if blends.is_relative_to(Path(__file__).resolve().parents[3]):
@@ -641,9 +840,12 @@ def main(output, selected, blends=None):
 
     builders = dict(shop=shop, storey=storey, attic=attic, roof=roof,
                     depot=warehouse, mill=mill, cafe=cafe,
+                    station=station.station, station_hall=lambda m: station.station(m, 'hall'),
+                    station_steps=lambda m: station.station(m, 'steps'),
+                    viaduct=station.viaduct, viaduct_span=lambda m: station.viaduct(m, False),
                     bank=bank, office=office, penthouse=penthouse, rowhouse=rowhouse,
                     tower=tower, spire=spire, west=lambda m: tower(m, True), terrace=lambda m: rowhouse(m, cafe),
-                    hall=hall, lantern=lantern, gate=gate, annex=annex,
+                    hall=hall, lantern=lantern, gate=gate, annex=annex, civic=civic, corner=corner, nave=nave, steeple=steeple,
                     mezzanine=lambda m: annex(m, 1), works=lambda m: rowhouse(m, warehouse, mill),
                     flats=tenement, balcony=balcony, loft=loft, mansard=roofs.mansard,
                     tar=roofs.tar, pitched=roofs.pitched, cutaway=roofs.cutaway, cutbase=cutbase)
@@ -652,6 +854,9 @@ def main(output, selected, blends=None):
                      if name not in builders and surfaces.is_ground(name)})
     previews = {
         'model': [('shop', 0), ('storey', 2), ('storey', 4), ('attic', 6), ('roof', 7)],
+        'model-259': [('station', 0)],
+        'model-282': [('station_hall', 0)],
+        'model-283': [('station_steps', 0)],
         'model-292': [('bank', 0), ('office', 2), ('office', 4), ('office', 6), ('spire', 8)],
         'model-273': [('mezzanine', 0)],
         'model-253': [('annex', 0)],
@@ -668,11 +873,12 @@ def main(output, selected, blends=None):
         'model-264': [('flats', 0), ('balcony', 2), ('balcony', 4), ('loft', 6), ('mansard', 7)],
     }
     assert builders.keys() == layout.MODULES.keys()
-    unknown = set(selected) - builders.keys() - previews.keys()
+    names = [name for name, _, _ in layout.renders()]
+    unknown = set(selected) - set(names) - previews.keys()
     if unknown:
         raise ValueError(f'unknown modules: {unknown}')
     if blends is not None:
-        for name in selected or (*builders, *previews):
+        for name in selected or (*names, *previews):
             target = blends / f'{name}.blend'
             if target.exists():
                 raise FileExistsError(f'choose a new directory to preserve edits to {target}')
@@ -692,17 +898,24 @@ def main(output, selected, blends=None):
         bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.meshes.remove(mesh)
 
-    for name, build in builders.items():
+    for name, part, variant in layout.renders():
         if selected and name not in selected:
             continue
-        light_distance(15 if surfaces.is_ground(name) else 1)
+        continuous = surfaces.is_ground(part) or part.startswith(('station', 'viaduct')) or part in ('nave', 'steeple')
+        light_distance(15 if continuous else 1)
         module = Module()
-        if surfaces.is_ground(name):
-            module.cells = tuple(layout.cells(name))
-        build(module)
-        allowance(module, name)
+        module.variant = variant
+        if surfaces.is_ground(part):
+            module.cells = tuple(layout.cells(part))
+        builders[part](module)
+        allowance(module, part)
         obj = module.finish(name, paints)
-        height = layout.height(name)
+        # Plain pavement cells interrupt the station grid. Don't bake a
+        # deck shadow that would stop abruptly at those cell boundaries.
+        # The viaduct ground joins the station's, with the same lighting.
+        if part.startswith(('station', 'viaduct')):
+            obj.visible_shadow = False
+        height = layout.height(part)
         scene.camera.location.z = 12 * sin(studio.layout.PITCH) + (height-layout.HEIGHT)/2/RISE
         render(name, layout.WIDTH, height)
         discard(obj)

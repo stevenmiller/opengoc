@@ -14,6 +14,14 @@ use formats::{locations::LocationsDat, people::PeopleSprites, spr::Sprite, tyl::
 use sim::map::Map;
 use sim::world::{ObjId, World};
 
+/// A strict-pack choice between identical masks. Whole-tile choices keep
+/// fittings crossing a cell boundary in the same render on both sides.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PieceVariants {
+    pub ids: Vec<usize>,
+    pub whole_tile: bool,
+}
+
 /// The street view's art (loaded by `Game_load_map_graphics` 0x5C1E50 / `Map_loadSpriteFiles` 0x5C1E80).
 pub struct StreetArt {
     /// Optional pack palette for the street canvas only, never the panel or smaller maps.
@@ -21,7 +29,7 @@ pub struct StreetArt {
     /// `locations.tyl` (game `+0x7C8`): 32×32 pieces; `kind` 1 or 4 are drawn (two 32×16 halves).
     pub pieces: Vec<LocationTile>,
     /// Strict pack: interchangeable pieces with identical coverage, indexed by piece ID.
-    pub piece_variants: Vec<Vec<usize>>,
+    pub piece_variants: Vec<PieceVariants>,
     /// `locations.dat` (game `+0x7B8`): locations (`+0x7DC`), building records (`+0x7BC`), the four special
     /// locations `words` (`+0x80C..+0x812`) and the tile-overlay list `lists[2]` (`+0x828`).
     pub loc: LocationsDat,
@@ -141,10 +149,12 @@ fn vehicle_variants(count: usize, text: &str) -> Result<Vec<(usize, usize)>, Str
     Ok(table)
 }
 
-fn piece_variants(pieces: &[LocationTile], text: &str) -> Result<Vec<Vec<usize>>, String> {
+fn piece_variants(pieces: &[LocationTile], text: &str) -> Result<Vec<PieceVariants>, String> {
     let mut table = Vec::new();
     for (row, line) in text.lines().enumerate() {
         let invalid = || format!("invalid street variants at row {}", row + 1);
+        let whole_tile = line.starts_with("tile\t");
+        let line = line.strip_prefix("tile\t").unwrap_or(line);
         let ids = line.split('\t').map(|v| v.parse::<usize>().map_err(|_| invalid())).collect::<Result<Vec<_>, _>>()?;
         // Bound the copies per row; all IDs must be unique across the file.
         if !(2..=16).contains(&ids.len()) { return Err(invalid()); }
@@ -154,9 +164,9 @@ fn piece_variants(pieces: &[LocationTile], text: &str) -> Result<Vec<Vec<usize>>
             if tile.kind != first.kind || tile.pixels.iter().zip(&first.pixels).any(|(&a, &b)| (a == 0) != (b == 0)) {
                 return Err(invalid());
             }
-            if table.len() <= i { table.resize(i + 1, Vec::new()); }
-            if !table[i].is_empty() { return Err(invalid()); }
-            table[i] = ids.clone();
+            if table.len() <= i { table.resize(i + 1, PieceVariants::default()); }
+            if !table[i].ids.is_empty() { return Err(invalid()); }
+            table[i] = PieceVariants { ids: ids.clone(), whole_tile };
         }
     }
     Ok(table)
@@ -1734,8 +1744,10 @@ mod tests {
     fn pack_piece_variants_preserve_coverage() {
         let tile = |pixels| LocationTile { pixels, kind: 4, value: 0, extra: 0 };
         let pieces = [tile(vec![0, 1]), tile(vec![0, 2]), tile(vec![1, 0])];
-        assert_eq!(piece_variants(&pieces, "0\t1").unwrap(), [vec![0, 1], vec![0, 1]]);
-        for bad in ["0\t2", "1\t1", "0\t1\n1\t0", "0\t3", "1", "0\tx"] {
+        for (text, whole_tile) in [("0\t1", false), ("tile\t0\t1", true)] {
+            assert_eq!(piece_variants(&pieces, text).unwrap(), vec![PieceVariants { ids: vec![0, 1], whole_tile }; 2]);
+        }
+        for bad in ["tile\t0\t2", "tile\t0\t1\n1\t0", "0\t2", "1\t1", "0\t1\n1\t0", "0\t3", "1", "0\tx"] {
             assert!(piece_variants(&pieces, bad).is_err());
         }
     }

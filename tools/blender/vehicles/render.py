@@ -363,17 +363,30 @@ def tree(round_top):
     crown(round_top)
 
 
+def hydrant():
+    # Cast standpipe with a bolted foot, two capped hose outlets and a
+    # shallow bell bonnet. Keep the wrench nut distinct at street scale.
+    enamel = paint('Oxide red', (0.53, 0.012, 0.008), 0.25, 0.5)
+    prop_cylinder((0, 0, 0.05), 0.20, 0.10, cast_iron)
+    prop_cylinder((0, 0, 0.43), 0.145, 0.72, enamel)
+    for z, radius in ((0.13, 0.17), (0.72, 0.20)):
+        prop_cylinder((0, 0, z), radius, 0.065, enamel)
+    prop_sphere((0, 0, 0.76), (0.18, 0.18, 0.135), enamel)
+    prop_cylinder((0, 0, 0.91), 0.067, 0.085, prop_brass, 6)
+    disc((0, 0, 0.53), 0.105, 0.54, enamel, 'x')
+    for sign in (-1, 1):
+        disc((sign*0.26, 0, 0.53), 0.12, 0.055, cast_iron, 'x')
+        disc((sign*0.30, 0, 0.53), 0.10, 0.065, enamel, 'x')
+        block((sign*0.34, 0, 0.53), (0.06, 0.08, 0.08), prop_brass, 0.01)
+
+
 def build_prop(name):
     if name.startswith('lamp'):
         post(name == 'lamp-twin')
     elif name.startswith('tree'):
         tree(name == 'tree-round')
     elif name == 'hydrant':
-        prop_cylinder((0, 0, 0.45), 0.18, 0.9, red)
-        for z in (0.08, 0.79):
-            prop_cylinder((0, 0, z), 0.23, 0.09, cast_iron)
-        prop_sphere((0, 0, 0.88), (0.22, 0.22, 0.15), red)
-        disc((0, 0, 0.58), 0.115, 0.65, red, 'x')
+        hydrant()
     elif name == 'bin':
         prop_cylinder((0, 0, 0.57), 0.36, 1.14, zinc)
         for i in range(12):
@@ -410,6 +423,21 @@ def tram(body):
         block((side*3.12, 0, .40), (.16, 1.88, .14), cast_iron)
         disc((side*3.12, 0, .83), .19, .10, brass, 'x')
         disc((side*3.18, 0, .83), .14, .04, lamp if side > 0 else red, 'x')
+
+
+def remove_stamps(path):
+    # Blender writes the date, render time and source filename even with no
+    # visible stamp. Drop those ancillary chunks, retaining colour management,
+    # compressed pixels and CRCs verbatim. Blender's Python needs no Pillow.
+    data = path.read_bytes()
+    clean = bytearray(data[:8])
+    pos = 8
+    while pos < len(data):
+        end = pos + 12 + int.from_bytes(data[pos:pos+4], 'big')
+        if data[pos+4:pos+8] not in (b'tEXt', b'tIME', b'eXIf'):
+            clean.extend(data[pos:end])
+        pos = end
+    path.write_bytes(clean)
 
 
 def rig(scene):
@@ -501,5 +529,6 @@ if __name__ == '__main__':
                                         else layout.yaw(direction * layout.DIRECTIONS // turns))
             scene.render.filepath = str(path)
             bpy.ops.render.render(write_still=True)
+            remove_stamps(path)
         for obj in list(chassis.children) + [chassis]:
             bpy.data.objects.remove(obj, do_unlink=True)

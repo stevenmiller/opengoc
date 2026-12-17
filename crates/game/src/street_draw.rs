@@ -856,11 +856,19 @@ fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: 
 }
 
 /// Seed from map coordinates, not screen cells: water must not swim when the camera scrolls.
-fn pack_piece(variants: &[Vec<usize>], piece: usize, (x, y): (i32, i32)) -> usize {
-    let Some(ids) = variants.get(piece).filter(|ids| !ids.is_empty()) else { return piece };
-    let mut h = ((x as u32) << 16 | y as u32).wrapping_mul(0x9E37_79B1) ^ piece as u32;
+fn pack_piece(variants: &[crate::street::PieceVariants], piece: usize, (x, y): (i32, i32)) -> usize {
+    let Some(group) = variants.get(piece).filter(|v| !v.ids.is_empty()) else { return piece };
+    let n = group.ids.len();
+    let mut h = ((x as u32) << 16 | y as u32).wrapping_mul(0x9E37_79B1);
+    if !group.whole_tile { h ^= piece as u32; }
     h = (h ^ (h >> 15)).wrapping_mul(0x85EB_CA6B);
-    ids[(h >> 11) as usize % ids.len()]
+    let mut choice = (h >> 11) as usize % n;
+    // With an even number of complete renders, adjacent tiles always
+    // choose different ones. Keep the high bits for less regular runs.
+    if group.whole_tile && n % 2 == 0 {
+        choice = (choice & !1) | ((x ^ y) & 1) as usize;
+    }
+    group.ids[choice]
 }
 
 /// `Kind8_subtype` 0x6FD860: the kind-8 tile's byte `+0x44` (0 for other tiles).
@@ -1461,7 +1469,7 @@ mod marker_tests {
 
     #[test]
     fn pack_water_varies_along_both_axes() {
-        let table = [vec![], vec![1, 2, 3]];
+        let table = [Default::default(), crate::street::PieceVariants { ids: vec![1, 2, 3], whole_tile: false }];
         for i in 0..32 {
             assert_eq!(pack_piece(&table, 0, (i, 0)), 0);
             assert_eq!(pack_piece(&[], 1, (0, i)), 1);
@@ -1470,6 +1478,22 @@ mod marker_tests {
             let used: std::collections::BTreeSet<_> = (0..32).map(|i| pack_piece(&table, 1, (axis.0 * i, axis.1 * i))).collect();
             assert_eq!(used, [1, 2, 3].into());
         }
+    }
+
+    #[test]
+    fn pack_tile_variants_keep_cells_together_and_neighbours_distinct() {
+        let table = [0, 1].map(|i| crate::street::PieceVariants { ids: vec![i, i+2, i+4, i+6], whole_tile: true });
+        let mut seen = std::collections::BTreeSet::new();
+        for x in 0..12 {
+            for y in 0..12 {
+                let first = pack_piece(&table, 0, (x, y));
+                seen.insert(first);
+                assert_eq!(pack_piece(&table, 1, (x, y)), first + 1);
+                assert_ne!(pack_piece(&table, 0, (x+1, y)), first);
+                assert_ne!(pack_piece(&table, 0, (x, y+1)), first);
+            }
+        }
+        assert_eq!(seen.len(), 4);
     }
 
     /// A vehicle keeps one body choice for good; every choice of a type is used; no choice lies outside the table.

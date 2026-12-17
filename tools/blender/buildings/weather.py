@@ -8,7 +8,7 @@ GROUND = {'paver', 'chalk', 'granite', 'asphalt', 'repair'}
 ROOF = {'slate', 'lead', 'zinc'}
 
 
-def weather(material):
+def weather(material, distant=False):
     name = material.name
     if name not in WALL | GROUND | ROOF | {'river', 'wash'}:
         return
@@ -65,6 +65,16 @@ def weather(material):
 
     # At 38 screen pixels per Blender unit keep both broad, legible stains
     # and small irregularities. Noise below a pixel vanishes in the 64 inks.
+    if distant:
+        # One soft wash across a roof, not subpixel grain on every slate.
+        wash = noise(0.75, 0, 'Broad weathering')
+        ramp = node('ValToRGB', -340, 0, 'Shade to sun')
+        low, high = ramp.color_ramp.elements
+        low.color = (*(c*0.64 for c in rgb), 1)
+        high.color = (*(c*1.04 for c in rgb), 1)
+        link(wash, ramp.inputs['Fac'])
+        link(ramp.outputs['Color'], base)
+        return
     broad = noise(1.8, 0, 'Grime')
     if name in WALL:
         fine = noise(11, -440, 'Rain streaks', 0.12)

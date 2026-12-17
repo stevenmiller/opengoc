@@ -838,7 +838,9 @@ impl Menu {
                 let texts = main_texts(&self.g);
                 let acts = [Act::NewGame, Act::Continue, Act::LoadPage, Act::Multiplayer, Act::Tutorial, Act::HallOfFame, Act::Credits, Act::Exit];
                 let generic = [formats::tables::ui_text::exe(0x7B4174), formats::tables::ui_text::exe(0x7B4180), formats::tables::ui_text::exe(0x7B4198), formats::tables::ui_text::exe(0x7B41A4), formats::tables::ui_text::exe(0x7B41B8), formats::tables::ui_text::exe(0x7B41C4), "Credits", "Exit"];
-                self.version = texts.map(|t| t.version);
+                // The original also shows its own version label (`t.version`) at (10, 10); OpenGOC leaves it out so
+                // the menu does not show the original's release number (owner request, 2026-12-16).
+                self.version = None;
                 for (i, a) in acts.into_iter().enumerate() {
                     let t = texts.map_or(generic[i], |t| t.items[i]);
                     self.button(0xE0, 0x57 + 0x28 * i as i32, 0xC0, 0x18, t, BIG, a);
@@ -2413,6 +2415,8 @@ fn wrap(s: &str, w: i32) -> Vec<String> {
 /// y 0x57 + 0x28 i). `None` unless the exe has all nine as short printable strings at those addresses and the page's
 /// code pushes exactly those addresses (so another build does not show unrelated bytes).
 struct MainTexts {
+    /// The original's version label; read and checked, but no longer drawn on the main menu.
+    #[allow(dead_code)]
     version: &'static str,
     items: [&'static str; 8],
     advanced: Option<[&'static str; 5]>,
