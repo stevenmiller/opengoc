@@ -28,8 +28,9 @@
 //! | `drag X,Y>X2,Y2` | a left press, the held mouse moved in 2-pixel steps with a frame drawn at each (the organiser's Volume knobs follow the mouse only while it is on them), the release |
 //! | `hold X,Y>X2,Y2` / `up X,Y` | `drag` without the release (the button stays down: a `png` shows the Resources page's dragged item) / the release |
 //! | `sound` | the sound settings (prefs.rs: volumes, mutes, CD player, Advanced Options) and the registry values they would be stored as; the panels' requests to the sound device are printed after each step (`RestartMusic` advances the CD player as `CD_next_track(1)` does) |
-//! | `wheel X,Y N` | the mouse wheel N notches (> 0 in, < 0 out) at X,Y over the street view's map: the Fan street zoom, or the mod layer's when an enabled mod wants the wheel, as the window loop (run 81 h fuzz; the registry is not written) |
+//! | `wheel X,Y N` | the mouse wheel N notches (> 0 in, < 0 out) at X,Y over the street view's map: the Fan street zoom, or the mod layer's when an enabled mod wants the wheel, as the window loop (run 81 h fuzz; the registry is not written); over the organiser's clipboard or business type panel its list scrolls N rows up (GU33) |
 //! | `modclick X,Y` / `moddrag X,Y>X2,Y2` | a left press (a drag in 4-pixel steps, then the release) through the mod layer's pointer path, as the window loop feeds it (the minimap's panel) |
+//! | `feedback [@X,Y] TEXT` / `feedbackbox FILE [TEXT]` | the in-game feedback report of Ctrl+F1 (feedback.rs; needs `OPENGOC_FEEDBACK_DIR`; `\n` = new line) from the frame drawn now / a PNG of its text box over that frame |
 //! | `reload` | the save -> reload check (`crate::reload_check`; loads without `after_game_load` as the soaks do, because the loader's draws move the seed) on the running world as the organiser's Save writes it (`World::game_save` on a copy): prints `reload ok` or `RELOAD FAIL` |
 
 use crate::gfx::{Art, Frame};
@@ -379,8 +380,10 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 ui.left_held = true;
                 click(s, ui, art, marks, x, y);
                 if let (Some(o), true) = (&mut ui.organiser, (x, y) != (x2, y2)) {
-                    o.held(x2, y2);
-                    o.wins_held(art, x2, y2);
+                    // the organiser is on the UI layer ([`crate::uiscale`]); script points are frame pixels
+                    let (ux, uy) = crate::uiscale::to_logical((x2, y2));
+                    o.held(ux, uy);
+                    o.wins_held(art, ux, uy);
                 }
                 ui.left_held = false;
                 release(s, ui, art, x2, y2);
@@ -411,6 +414,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                     let (mx, my) = (x + (x2 - x) * i / steps, y + (y2 - y) * i / steps);
                     render(f, art, s, ui, marks);
                     if let Some(o) = &mut ui.organiser {
+                        let (mx, my) = crate::uiscale::to_logical((mx, my));
                         o.held(mx, my);
                     }
                 }
@@ -431,6 +435,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                     let (mx, my) = (x + (x2 - x) * i / steps, y + (y2 - y) * i / steps);
                     render(f, art, s, ui, marks);
                     if let Some(o) = &mut ui.organiser {
+                        let (mx, my) = crate::uiscale::to_logical((mx, my));
                         o.held(mx, my);
                     }
                 }
@@ -459,6 +464,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 let (Some((x, y)), Some((x2, y2))) = (pair(a), pair(b)) else { return Err(format!("line {}: bad point", n + 1)) };
                 render(f, art, s, ui, marks);
                 if let Some(o) = &mut ui.organiser {
+                    let ((x, y), (x2, y2)) = (crate::uiscale::to_logical((x, y)), crate::uiscale::to_logical((x2, y2)));
                     o.right_drag(true, x, y);
                     o.right_drag(true, x2, y2);
                     o.right_drag(false, x2, y2);
@@ -467,9 +473,11 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
             "rclick" => {
                 let Some((x, y)) = pair(arg) else { return Err(format!("line {}: bad point", n + 1)) };
                 render(f, art, s, ui, marks);
-                // as the window loop: the organiser first (the street's person windows under it get no input)
-                if ui.organiser.as_mut().is_some_and(|o| o.right_click(x, y)) {
-                } else if ui.organiser.is_none() && ui.in_street && ui.persons.right_click(art, s, x, y) {
+                // as the window loop: the organiser first (the street's person windows under it get no input); both
+                // are on the UI layer ([`crate::uiscale`])
+                let (ux, uy) = crate::uiscale::to_logical((x, y));
+                if ui.organiser.as_mut().is_some_and(|o| o.right_click(ux, uy)) {
+                } else if ui.organiser.is_none() && ui.in_street && ui.persons.right_click(art, s, ux, uy) {
                 } else {
                     crate::end_pick(s, ui, None);
                     ui.sel = None;
@@ -508,7 +516,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                     match k {
                         0x1B => crate::esc(s, ui),
                         0x0D => crate::enter_key(s, ui),
-                        0x74..=0x77 => ui.log.open(s, art, k as usize - 0x74, (w, h)),
+                        0x74..=0x77 => ui.log.open(s, art, k as usize - 0x74, ui.clock.screen),
                         0x4F => crate::o_key(s, ui),
                         0x45 => s.skip_to_week_end(),
                         0x50 => ui.paused = !ui.paused,
@@ -521,7 +529,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                         }
                         0x24 if ui.in_street && ui.organiser.is_none() => crate::open_rooftop_from_street(s, ui, art),
                         // J: the map views' Lieutenant's Area (the toolbar's 0x6D, its lieutenant list window)
-                        0x4A if ui.organiser.is_none() => crate::lt_area_toggle(s, ui, art, (w, h)),
+                        0x4A if ui.organiser.is_none() => crate::lt_area_toggle(s, ui, art, ui.clock.screen),
                         0x20 if ui.organiser.is_some() => {
                             if let Some(o) = &mut ui.organiser {
                                 o.space();
@@ -840,7 +848,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
             "popup" => {
                 let id = arg.parse::<u32>().ok().map(sim::world::ObjId).or_else(|| s.world.gang(s.player()).child_list("t1f_a").first().copied());
                 if let Some(id) = id {
-                    let open = ui.persons.open(art, s, id, &[], (w, h));
+                    let open = ui.persons.open(art, s, id, &[], ui.clock.screen);
                     println!("    popup for #{}: {open}", id.0);
                 }
             }
@@ -861,7 +869,16 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 let notches: i32 = notches.trim().parse().map_err(|e| format!("line {}: {e}", n + 1))?;
                 #[cfg_attr(not(feature = "mods"), allow(unused_mut))]
                 let mut mods_took = false;
-                if crate::wheel_on_street(s, ui, art, w, h, x, y) {
+                // GU33: over the organiser's clipboard or business type panel the wheel scrolls its list (as the
+                // window loop)
+                let org_took = ui.organiser.as_mut().is_some_and(|o| o.list_wheel(x, y, notches));
+                if org_took {
+                    let o = ui.organiser.as_ref();
+                    match o.and_then(|o| o.biz_top()) {
+                        Some(top) => println!("    wheel {notches} at {x},{y}: business list top {top}"),
+                        None => println!("    wheel {notches} at {x},{y}: clipboard list top {}", o.and_then(|o| o.clip_top()).unwrap_or(0)),
+                    }
+                } else if crate::wheel_on_street(s, ui, art, w, h, x, y) {
                     #[cfg(feature = "mods")]
                     if !crate::edition::running_fan() && crate::mods_glue::wants_wheel() {
                         crate::mods_glue::wheel(notches * 120, (x, y));
@@ -873,19 +890,19 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                         if q != crate::edition::street_zoom_now() {
                             crate::edition::set_street_zoom(q);
                             if let Some(st) = &mut ui.street {
-                                let (_, _, cw, ch) = crate::toolbar::Layout::new(art, crate::toolbar::Kind::Street, w, h).client();
+                                let (cw, ch) = st.size;
                                 st.zoom_at(q, &art.rgb, (cw, ch), (x - st.at.0, y - st.at.1), s);
                             }
                         }
                     }
                 }
                 render(f, art, s, ui, marks);
-                println!(
+                if !org_took { println!(
                     "    wheel {notches} at {x},{y}: street zoom {} (view {}), mods {}",
                     crate::edition::street_zoom_name(crate::edition::street_zoom_now()),
                     ui.street.as_ref().map_or("none".to_string(), |st| crate::edition::street_zoom_name(st.q())),
                     mods_took
-                );
+                ) }
             }
             // `modclick X,Y` / `moddrag X,Y>X2,Y2`: a left press (and a drag in 4-pixel steps, then the
             // release) through the mod layer's own pointer path, as the window loop feeds it (the minimap's
@@ -904,16 +921,18 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                     // the mods draw from the frame before the press (the window loop draws them every frame;
                     // the script's renders do not, so a mod panel needs one here to exist at all)
                     render(f, art, s, ui, marks);
-                    crate::mods_glue::draw(f, art, s, ui, (x, y));
-                    took |= crate::mods_glue::pointer_click((x, y));
+                    // the mods' panels are on the UI layer ([`crate::uiscale`]); script points are frame pixels
+                    let ui_pt = crate::uiscale::to_logical;
+                    crate::draw_mods(f, art, s, ui, (x, y));
+                    took |= crate::mods_glue::pointer_click(ui_pt((x, y)));
                     if b.is_some() {
                         let steps = ((x2 - x).abs().max((y2 - y).abs()) / 4).max(1);
                         for i in 1..=steps {
                             let (px, py) = (x + (x2 - x) * i / steps, y + (y2 - y) * i / steps);
-                            took |= crate::mods_glue::pointer_move((px, py), true);
+                            took |= crate::mods_glue::pointer_move(ui_pt((px, py)), true);
                         }
                     }
-                    took |= crate::mods_glue::pointer_release(if b.is_some() { (x2, y2) } else { (x, y) });
+                    took |= crate::mods_glue::pointer_release(ui_pt(if b.is_some() { (x2, y2) } else { (x, y) }));
                     crate::dispatch_mod_requests(s, ui, art, (w, h), (x, y));
                 }
                 render(f, art, s, ui, marks);
@@ -937,10 +956,34 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 ui.log.update(s, art);
                 render(f, art, s, ui, marks);
                 #[cfg(feature = "mods")]
-                crate::mods_glue::draw(f, art, s, ui, (0, 0));
+                crate::draw_mods(f, art, s, ui, (0, 0));
                 std::fs::write(arg, platform::png::encode(&f.px, w as usize, h as usize)).map_err(|e| format!("{arg}: {e}"))?;
             }
             "status" => {}
+            // the in-game feedback report (Ctrl+F1, feedback.rs) from the frame as drawn now: `feedback [@X,Y] TEXT`
+            // (`\n` = new line; needs OPENGOC_FEEDBACK_DIR; `@X,Y` is the pointer's place for the context); prints the
+            // report's folder. `feedbackbox FILE [TEXT]`: a PNG of the text box with TEXT typed, over the current frame
+            "feedback" | "feedbackbox" => {
+                ui.log.update(s, art);
+                render(f, art, s, ui, marks);
+                #[cfg(feature = "mods")]
+                crate::draw_mods(f, art, s, ui, (0, 0));
+                if cmd == "feedbackbox" {
+                    let (file, text) = arg.split_once(' ').unwrap_or((arg, ""));
+                    std::fs::write(file, crate::feedback::box_png(art, f, true, text)).map_err(|e| format!("{file}: {e}"))?;
+                } else {
+                    let Some(inbox) = crate::feedback::inbox() else { return Err(format!("line {}: feedback needs {} to be set", n + 1, crate::feedback::ENV_DIR)) };
+                    let (mouse, text) = match arg.strip_prefix('@') {
+                        Some(r) => {
+                            let (p, t) = r.split_once(' ').unwrap_or((r, ""));
+                            (pair(p).unwrap_or((0, 0)), t)
+                        }
+                        None => ((0, 0), arg),
+                    };
+                    let dir = crate::feedback::headless(g, inbox, Some((&*s, &*ui)), f, mouse, "", text).map_err(|e| format!("line {}: feedback: {e}", n + 1))?;
+                    println!("    feedback report: {}", dir.display());
+                }
+            }
             "answer" => {
                 render(f, art, s, ui, marks);
                 let want = format!(", {})", arg.trim());

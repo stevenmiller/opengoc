@@ -64,7 +64,7 @@ pub(super) struct OrdUi {
     pub(super) view_sel: Vec<(i32, i32)>,
     /// Edit Order: the plan this new-order card replaces when confirmed.
     pub(super) edit_of: Option<i32>,
-    /// Viewing mode: the card's option bytes Priority `+0x2DB5`, Repeat `+0x2DB6`, Public `+0x2DB7`, Wait `+0x2DB8`
+    /// Viewing mode: the card's option bytes Priority `+0x2DB5`, Private `+0x2DB6`, Repeat `+0x2DB7`, Wait `+0x2DB8`
     /// as plan flags (2 / 4 / 0x200 / 0x100): 0x5B3440 fills them from the shown plan, the press 0x5B10E0 toggles
     /// them, Edit Order (0x5B5340) keeps them for the new-order card (jobcard.rs).
     pub(super) view_flags: u16,
@@ -199,6 +199,9 @@ impl Organiser {
             let who = p.target.map(|t| format!(" {}", crate::names::person(w, t).unwrap_or_default())).unwrap_or_default();
             let t = format!("{} x{} {place}{who}", label(p.kind), p.men);
             f.text(art, x, y, &t);
+            if self.skill_tips {
+                crate::order_skills::Topic::Order(p.kind).zone(f, (x, y, Frame::text_width(art, label(p.kind)), ROW));
+            }
             self.button(f, art, self.right_edge - 62, y - 3, "Cancel", false, Btn::Ord(OrdBtn::Cancel(p.id)));
             y += 20;
         }
@@ -215,6 +218,9 @@ impl Organiser {
             let a = me.button(f, art, x, y - 3, "<", false, Btn::Ord(minus));
             let tw = Frame::text_width(art, label);
             f.text(art, x + a + 6, y, label);
+            if me.skill_tips && matches!(minus, OrdBtn::Kind(_)) {
+                crate::order_skills::Topic::Order(kind).zone(f, (x + a + 6, y, tw, ROW));
+            }
             me.button(f, art, x + a + tw + 12, y - 3, ">", false, Btn::Ord(plus));
         };
         arrows(self, f, y, label_of(kind), OrdBtn::Kind(-1), OrdBtn::Kind(1));
@@ -265,8 +271,8 @@ impl Organiser {
         // 0x5B1D70 -> `JobCard_set_manpower` 0x5B6900(0): every new card starts at one man (`+0x2DBA` = 0; owner
         // play-test 2026-11-15 B1: the last card's count stayed), its person the hood whose card is shown
         self.ord.men = 1;
-        // 0x5B1D70 also clears the option bytes: Priority `+0x2DB5` / Wait `+0x2DB8` = 0, Repeat `+0x2DB6` /
-        // Public `+0x2DB7` = 2 until the class enables them (off). Run 82 m (player report: "a Repeat order makes the
+        // 0x5B1D70 also clears the option bytes: Priority `+0x2DB5` / Wait `+0x2DB8` = 0, Private `+0x2DB6` /
+        // Repeat `+0x2DB7` = 2 until the class enables them (off). Run 82 m (player report: "a Repeat order makes the
         // next order a Repeat order too"): the last card's options stayed on the next new card.
         self.ord.flags = 0;
         self.ord.person = self.shown_card(s);
@@ -442,7 +448,10 @@ impl Organiser {
     pub(super) fn card_give_bomb(&mut self, s: &mut Session, g: ObjId, lt: ObjId, card: sim::plans::world::OrderCard, bomb: Option<bool>, retry: Option<usize>) {
         let edit_of = self.ord.edit_of.take();
         match s.with_serial(|w, n| sim::plans::world::give_order_with(w, g, lt, &card, n, bomb)) {
-            Given::Added { id, .. } => self.card_added(s, g, lt, id, edit_of, retry),
+            Given::Added { id, .. } => {
+                self.drop_given_tiles();
+                self.card_added(s, g, lt, id, edit_of, retry)
+            }
             // 0x5B9C00 mode 1 (single player): the plan equals a queued one (0x48F860's flag): it stays queued and
             // the box the repeat-order question asks
             // (`+0x3178`, confirm.rs; Yes 0x5BC030, No 0x5BA550)
@@ -475,12 +484,36 @@ impl Organiser {
 }
 
 impl Organiser {
+    /// A given order takes its selected tiles out of the visit's target grid its card picked from, so later cards in the
+    /// same organiser visit no longer offer them. The table at the end of `Org_jobcard_confirm` 0x5B9C00 (0x5BA198..
+    /// 0x5BA333) does this for classes 1, 4, 5, 6, 8, 10, 14 and 15, each on its own list's grid, and not for the
+    /// others. Set up business (2) takes them out of the single lots, its centre out of the centre lots, and makes the
+    /// grids of the larger sizes again (0x5AF9B0).
+    /// TODO(verify): an order that is refused or asks the repeat question.
+    fn drop_given_tiles(&mut self) {
+        let Some(c) = self.ord.sel.as_ref() else { return };
+        let Some(t) = self.targets.as_mut() else { return };
+        match (c.class, c.grid_from) {
+            (1 | 4 | 5 | 6 | 8 | 10 | 14 | 15, Some(super::cardsel::GridFrom::List(n))) => {
+                if let Some(g) = std::rc::Rc::make_mut(t).grids.get_mut(n) {
+                    super::targets::subtract(g, &c.sel);
+                }
+            }
+            (2, _) => std::rc::Rc::make_mut(t).drop_lots(&c.sel),
+            _ => {}
+        }
+    }
+}
+
+impl Organiser {
     /// A given plan `id` (an Edit Order's old plan left the list when Edit was pressed, jobcard.rs `view_edit`): the
     /// lieutenant started in the week, the card in viewing mode on the new plan (0x5B3440(plan, 0)).
     fn card_added(&mut self, s: &mut Session, _g: ObjId, lt: ObjId, id: i32, edit_of: Option<i32>, retry: Option<usize>) {
         if !s.processing_due {
             sim::tick::week_turn::start_week(&mut s.world, &mut s.tick, lt);
         }
+        // 0x5B9C00 clears the category on acceptance, before showing the new plan.
+        self.rep.cat = None;
         if let Some(k) = retry {
             // 0x5B9C00 with the placement off and the rolodex card shown: no card view, Retry disabled
             super::reports::retry_done(&mut s.world, k);
@@ -514,6 +547,38 @@ fn label_of(kind: u8) -> &'static str {
 mod serial_tests {
     use super::*;
     use sim::world::ObjData;
+
+    /// #88. Giving a plan clears the category before the next team is selected.
+    #[test]
+    #[ignore = "requires installed scenario data"]
+    fn accepted_plan_clears_the_category() {
+        use super::super::{player_gang, reports, targets};
+        let g = formats::test_game_dir().expect("select installed game");
+        crate::org_art::init(&g);
+        crate::names::init(&g);
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let mut s = Session::new_game(&g, &tables.scenarios[1].file).unwrap();
+        let gang = player_gang(&s);
+        let teams = reports::lt_slots(&s.world, gang);
+        let mut o = Organiser::new();
+        o.lt = Some(teams[0]);
+        o.rep.panel = reports::Panel::Orders;
+        o.rep.cat = Some(1);
+        let kind = reports::VERB_KINDS[1][3];
+        o.ord_open_kind(&s, kind);
+        o.card_open(&s, kind, None);
+        let area = o.ord.sel.as_ref().unwrap();
+        let tile = targets::cells(&area.layer1)[0];
+        let mut card = oi::card_in(s.world.rule_size(), kind, None, 0, 0, 1, 0);
+        card.area = Some(sim::plans::world::tile_area(&[tile]));
+        assert_eq!(o.rep.cat, Some(1));
+        o.card_give(&mut s, gang, teams[0], card);
+        assert!(o.ord.view.is_some());
+        assert_eq!(o.rep.cat, None);
+        o.lt_card_switch(&s, teams[1]);
+        assert_eq!(o.rep.cat, None);
+        assert!(oi::plan_lines(&s.world, teams[1]).is_empty());
+    }
 
     /// Run 77 c: an organiser order takes its serials from the global 0x79D59C (`World::order_serial` outside the
     /// tick, `Session::with_serial`), as `Org_jobcard_confirm` 0x5B9C00 does: the card's order takes the first
@@ -562,5 +627,130 @@ mod serial_tests {
         // the next tick goes on from there
         s.tick();
         assert!(s.world.order_serial >= after, "{after} -> {}", s.world.order_serial);
+    }
+}
+
+#[cfg(test)]
+mod given_target_tests {
+    use super::super::cardsel::GridFrom;
+    use super::super::targets::cells;
+    use super::*;
+
+    /// The end of `Org_jobcard_confirm` 0x5B9C00: which classes' given orders take their tiles out of the visit's grid.
+    #[test]
+    fn a_given_order_takes_its_tiles_out_of_the_visits_grid_by_class() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        crate::org_art::init(&g);
+        crate::names::init(&g);
+        let s = Session::new_game(&g, "Scene2.dat").unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for (kind, _) in sim::order_issue::CARD_KINDS {
+            let mut o = Organiser::new();
+            o.lt = Some(s.world.obj(super::super::player_gang(&s)).child_list("t1f_a")[0]);
+            o.card_open(&s, kind, None);
+            let Some(sel) = o.ord.sel.as_mut() else { continue };
+            let (class, Some(GridFrom::List(n))) = (sel.class, sel.grid_from) else { continue };
+            // one tile of the list is selected (a list that is empty in this scenario gets one)
+            let t = std::rc::Rc::make_mut(o.targets.as_mut().unwrap());
+            sim::plans::gset(&mut t.grids[n], 7, 8);
+            sel.sel.data.iter_mut().for_each(|b| *b = 0);
+            sim::plans::gset(&mut sel.sel, 7, 8);
+            let before = cells(&t.grids[n]).len();
+            o.drop_given_tiles();
+            let left = cells(&o.targets.as_ref().unwrap().grids[n]).len();
+            let leaves = matches!(class, 1 | 4 | 5 | 6 | 8 | 10 | 14 | 15);
+            assert_eq!(before - left, usize::from(leaves), "class {class}");
+            seen.insert((class, leaves));
+        }
+        assert!(seen.iter().filter(|c| c.1).count() > 1, "{seen:?}");
+    }
+
+    /// Set up business takes its lot from the City Plan window too (0x4ED9B0's mode 6): a press on a block with as many
+    /// lots as the business needs selects them, on one with more it opens the Rooftop View there. The press went past
+    /// the card, so a lot could be picked on the Rooftop window only.
+    #[test]
+    fn a_city_plan_press_takes_the_lot_for_set_up_business() {
+        use super::super::cardsel::Mode;
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        crate::org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        let art = crate::gfx::Art::load(&g).unwrap();
+        let mut s = Session::new_game(&g, "Scene2.dat").unwrap();
+        let mut o = Organiser::new();
+        o.page = super::super::Page::Lieutenants;
+        let mut f = crate::gfx::Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        let &(kind, _) = sim::order_issue::CARD_KINDS.iter().find(|&&(k, _)| super::super::reports::card_class(k) == 2).unwrap();
+        o.card_open(&s, kind, None);
+        o.ord.open = true;
+        o.set_right(2);
+        o.draw(&mut f, &art, &s);
+        // one lot in block (8, 8), two in block (9, 8)
+        let c = o.ord.sel.as_mut().unwrap();
+        c.mode = Mode::Business(1);
+        c.layer1.data.iter_mut().for_each(|b| *b = 0);
+        for (x, y) in [(42, 41), (46, 41), (47, 41)] {
+            sim::plans::gset(&mut c.layer1, x, y);
+        }
+        // a legal business: it needs no front
+        let b = c.biz.as_mut().unwrap();
+        (b.panel.open, b.group, b.ty) = (false, 3, 1);
+        let block = crate::plan::BLOCK;
+        let v = o.acc.view.as_mut().unwrap();
+        (v.sx, v.sy) = (4 * block, 4 * block);
+        o.draw(&mut f, &art, &s);
+        let v = o.acc.view.unwrap();
+        let mut press = |o: &mut Organiser, bx: i32, by: i32, down: i32| {
+            let (x, y) = (v.x + bx * block - v.sx + block / 2, v.y + by * block - v.sy + down);
+            assert_eq!((o.hit(x, y), o.card_mode()), (Some(super::super::Btn::Acc(super::super::accountant::AccBtn::MapClick)), Mode::Business(1)), "on the map");
+            o.click(&mut s, x, y);
+            o.release(&mut s, x, y);
+        };
+        press(&mut o, 8, 8, block / 2);
+        assert_eq!(cells(&o.ord.sel.as_ref().unwrap().sel), [(42, 41)]);
+        assert_eq!(o.right_page(), 2);
+        // the row is taken three pixels lower than the mouse (0x4ED9F1)
+        o.ord.sel.as_mut().unwrap().sel.data.iter_mut().for_each(|b| *b = 0);
+        press(&mut o, 8, 7, block - 3);
+        assert_eq!(cells(&o.ord.sel.as_ref().unwrap().sel), [(42, 41)], "three pixels above the block");
+        press(&mut o, 9, 8, block / 2);
+        assert_eq!(o.right_page(), 4, "the Rooftop View on the block");
+    }
+
+    /// A given Set up business order's lots leave every size (0x5BA1E0..0x5BA28B, then 0x5AF9B0).
+    #[test]
+    fn a_given_set_up_order_leaves_no_larger_lot_over_its_own() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        crate::org_art::init(&g);
+        crate::names::init(&g);
+        let s = Session::new_game(&g, "Scene2.dat").unwrap();
+        let mut o = Organiser::new();
+        o.lt = Some(s.world.obj(super::super::player_gang(&s)).child_list("t1f_a")[0]);
+        let &(kind, _) = sim::order_issue::CARD_KINDS.iter().find(|&&(k, _)| super::super::reports::card_class(k) == 2).unwrap();
+        o.card_open(&s, kind, None);
+        // a block with its eight lots free: three sizes are offered there
+        let ring: Vec<(i32, i32)> = (11..14).flat_map(|y| (11..14).map(move |x| (x, y))).filter(|&c| c != (12, 12)).collect();
+        let t = std::rc::Rc::make_mut(o.targets.as_mut().unwrap());
+        let lots = &mut t.lots;
+        for g in [&mut lots.centre, &mut lots.single, &mut lots.three, &mut lots.ring, &mut lots.nine] {
+            g.data.iter_mut().for_each(|b| *b = 0);
+        }
+        for g in [&mut lots.single, &mut lots.three, &mut lots.ring] {
+            ring.iter().for_each(|&(x, y)| sim::plans::gset(g, x, y));
+        }
+        // the row of three at the top is taken
+        let sel = o.ord.sel.as_mut().unwrap();
+        sel.grid_from = Some(GridFrom::Lot(3));
+        sel.sel = t.lots.three.clone();
+        sel.sel.data.iter_mut().for_each(|b| *b = 0);
+        (11..14).for_each(|x| sim::plans::gset(&mut sel.sel, x, 11));
+        o.drop_given_tiles();
+        let lots = &o.targets.as_ref().unwrap().lots;
+        let left: Vec<_> = ring.iter().copied().filter(|c| c.1 != 11).collect();
+        assert_eq!(cells(&lots.single), left);
+        assert_eq!(cells(&lots.three), [(11, 13), (12, 13), (13, 13)]);
+        assert!(cells(&lots.ring).is_empty(), "eight lots are no longer free");
     }
 }

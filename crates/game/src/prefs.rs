@@ -256,6 +256,9 @@ impl Prefs {
             ("DEFAULT_COLOUR", u32::from(self.colour)),
         ]);
         v.extend(LEADER_DWORDS.iter().zip(self.leader.dwords()).map(|(n, x)| (*n, x)));
+        v.push(("DETECTIVES", st.rules.detectives as u32));
+        v.push(("AI_EXPANSION", st.rules.expansion as u32));
+        v.push(("WITNESSES", st.rules.witnesses as u32));
         v
     }
 
@@ -314,6 +317,7 @@ impl Prefs {
             money: int("DEFAULT_MONEY", ds.money, 3000, 10_000),
             hoods: int("DEFAULT_HOODS", ds.hoods, 6, 10),
             businesses: int("DEFAULT_TERRITORY", ds.businesses, 1, 10),
+            rules: sim::city_rules::CityRules::from_all_codes(small("DETECTIVES", 0, 2), small("AI_EXPANSION", 0, 2), small("WITNESSES", 0, 2)),
         };
         let dl = d.leader;
         let dw = |n: &str, d: u32| get(n).unwrap_or(d);
@@ -466,7 +470,9 @@ mod tests {
         let d = Prefs::default();
         assert_eq!(Prefs::from_values(|_| None), d);
         let v = d.values();
-        assert_eq!(v.len(), 34);
+        assert_eq!(v.len(), 37);
+        // the Game Rules page's choices (Standard: codes 0)
+        assert_eq!(&v[34..], &[("DETECTIVES", 0), ("AI_EXPANSION", 0), ("WITNESSES", 0)]);
         assert_eq!(&v[..4], &[("MIXER_SFX_VOLUME", 200), ("MIXER_CD_VOLUME", 100), ("MIXER_SFX_MUTE", 0), ("MIXER_CD_MUTE", 0)]);
         assert_eq!(v[9], ("CurrentTrack", 2));
         assert_eq!(&v[11..16], &[("SP_SOUND", 1), ("SP_CD", 1), ("SP_VSYNC", 1), ("SP_MMX", 1), ("SP_MOUSE", 0)]);
@@ -476,7 +482,7 @@ mod tests {
         assert_eq!(setup, [0, 20, 100_000, 100, 640, 1, 1, 6000, 6, 1]);
         assert_eq!(v[26], ("DEFAULT_COLOUR", 0));
         // run 35 N: the leader, 0x5949C0's first-run zeros and names
-        assert!(v[27..].iter().map(|x| x.0).eq(LEADER_DWORDS) && v[27..].iter().all(|x| x.1 == 0));
+        assert!(v[27..34].iter().map(|x| x.0).eq(LEADER_DWORDS) && v[27..34].iter().all(|x| x.1 == 0));
         let e = formats::tables::exe::ExeTexts::install();
         assert_eq!(d.strings(), [("DEFAULT_FIRSTNAME", e.leader_first.clone()), ("DEFAULT_SECONDNAME", e.leader_second.clone()), ("DEFAULT_NICKNAME", e.leader_nick.clone())]);
         let mut p = d;
@@ -489,6 +495,7 @@ mod tests {
         p.setup.res = 800;
         p.setup.objective = 2;
         p.setup.money = 9000;
+        p.setup.rules = sim::city_rules::CityRules::from_all_codes(2, 1, 2);
         p.colour = 3;
         p.leader = LeaderPrefs { gender: 1, ethnic: 5, head: 0x21, hair: 2, eyes: 6, nose: 1, mouth: 3, first: name14("Bonnie"), second: name14("Parker"), nick: name14("Gun Moll") };
         let vals = p.values();

@@ -63,7 +63,7 @@ For profiles and mods, run **OpenGOC Mods.exe** instead.
 
 Windows SmartScreen may warn that this is an unrecognised app. To continue, select **More info**, then **Run anyway**. The release page lists the ZIP's SHA-256 hash so you can check the download.
 
-To play with the original's bugs left in, tick **Use original behavior** in the launcher.
+To play with the original's bugs left in, tick **Use original behavior** in the launcher. Balance choices such as how common witnesses are or how fast rival gangs grow are separate: they are on **New Game → Game Options → Game Rules** (see [game rules](docs/player/game-rules.md)).
 
 ---
 
@@ -167,4 +167,4 @@ OpenGOC is released under the [GPL-3.0-or-later](LICENSE) licence.
 
 It is based on the Rust implementation of the engine written by **Evilfreud**. See [AUTHORS.md](AUTHORS.md) and [NOTICE](NOTICE).
 
-More: [changelog](CHANGELOG.md) · [known differences](docs/player/known-differences.md) · [third-party notices](THIRD_PARTY.md)
+More: [changelog](CHANGELOG.md) · [known differences](docs/player/known-differences.md) · [game rules](docs/player/game-rules.md) · [third-party notices](THIRD_PARTY.md)

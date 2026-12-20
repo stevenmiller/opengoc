@@ -23,6 +23,22 @@ pub fn order_zone(vk: u32) -> Option<i32> {
     }
 }
 
+/// The map direction (blocks in x, y) of a key that scrolls the street view (0x708190): Up, Down, Left and Right (scan
+/// codes 0xC8, 0xD0, 0xCB, 0xCD) and the numeric pad's eight outer keys (0x47..0x51), or None.
+pub fn scroll_dir(vk: u32) -> Option<(i32, i32)> {
+    Some(match vk {
+        0x26 | 0x67 => (0, -1),
+        0x28 | 0x63 => (0, 1),
+        0x25 | 0x61 => (-1, 0),
+        0x27 | 0x69 => (1, 0),
+        0x62 => (-1, 1),
+        0x64 => (-1, -1),
+        0x66 => (1, 1),
+        0x68 => (1, -1),
+        _ => return None,
+    })
+}
+
 /// The views' Space latch (`+0x1C5` / `+0x86`): set on a frame without Space.
 static SPACE_ARMED: AtomicBool = AtomicBool::new(false);
 
@@ -62,6 +78,16 @@ pub fn vk_held(vk: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opposite_keys_scroll_opposite_ways() {
+        // Up / Down, Left / Right, pad 8 / 2, 4 / 6, 7 / 3, 9 / 1
+        for (a, b) in [(0x26, 0x28), (0x25, 0x27), (0x68, 0x62), (0x64, 0x66), (0x67, 0x63), (0x69, 0x61)] {
+            let (a, b) = (super::scroll_dir(a).unwrap(), super::scroll_dir(b).unwrap());
+            assert_eq!((a.0 + b.0, a.1 + b.1), (0, 0));
+        }
+        assert_eq!(super::scroll_dir(0x65), None, "pad 5 stops");
+    }
 
     #[test]
     fn order_keys_are_the_column_zones() {

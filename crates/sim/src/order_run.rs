@@ -121,10 +121,7 @@ fn plan_flags_of(h: &formats::save::objects::person::RouteHead) -> u16 {
 /// leader's queue (`OrderQueue_append` 0x568FE0): by order type
 ///
 /// - 1, 3, 14, 20, 23, 24, 26, 29, 31: unchanged; 2, 6, 9: timer `+0x08` = 0;
-/// - 0: `Pos_is_building` 0x4080C6, and when it is not a building `Pos_pavement_sub` 0x408274 ([`crate::path::pavement_sub`])
-///   on the place (disassembly 0x4C8BFD..0x4C8C12). Type-0 plans are the computer gangs' guard-the-HQ orders
-///   (`crate::gang_ai_turn`, `new_order(node, 0)`), whose place comes from `Pos_street_door` (already in a pavement
-///   quarter), so this draws nothing and changes nothing for any plan that exists (run 49 d4); not reproduced;
+/// - 0: the place goes to the pavement, [`go_to_place`] (the caller does it: it needs the map and draws);
 /// - 7, 8, 12, 15, 17, 18, 19, 21, 25, 27, 28, 30: timer = the crime.txt order time (`order_time`);
 /// - 13 (lie low): place = gang `+0x2D6`; 16 (return to base): place = gang `+0x2D0` (`hq`);
 /// - 25, 27, 28 (bomb, smash up, torch): flag bit 2 when the place is at the middle (`x % 5 == 2 && y % 5 == 2`);
@@ -169,6 +166,20 @@ pub fn take_plan_order_in(rule: crate::map_size::MapSize, head: &mut formats::sa
         people::set_order_flags(head, f);
     }
     true
+}
+
+/// 0x4C8BFD..0x4C8C12, type 0 (Go to) at the start of 0x4C8BB0: a place that is not a building (`Pos_is_building`
+/// 0x6064C0) is moved into a pavement quarter of its tile (`Pos_pavement_sub` 0x607E80), in the head it is given. Two
+/// draws when it was not in one. The computer gangs' guard orders are there already, a place the player picked on the
+/// map often is not.
+fn go_to_place(map: &crate::map::Map, rng: &mut crate::rng::GameRng, head: &mut formats::save::objects::person::RouteHead) {
+    let at = &mut head.pos_14;
+    if head.f_10 != 0 || map.tile(at.x.into(), at.y.into()).is_some_and(|t| t.is_building()) {
+        return;
+    }
+    let mut p = crate::behaviour::Pos { x: at.x, y: at.y, sx: at.f_4 as i8, sy: at.f_5 as i8 };
+    crate::path::pavement_sub(map, rng, &mut p);
+    (at.f_4, at.f_5) = (p.sx as u8, p.sy as u8);
 }
 
 /// 0x4912EB passes the weekly plan's own head to 0x4C8BB0. Type 12 allocates the source grid after the queue
@@ -479,6 +490,12 @@ fn start_plan(w: &mut World, g: ObjId, lt: ObjId, leader: ObjId, k: usize, out: 
         return false;
     }
     let target = plan_link(w, lt, "plans_b.head", k);
+    if head.f_10 == 0 {
+        go_to_place(&w.place_map_shared(), &mut w.rng, &mut head);
+        if direct_head {
+            t1f_of_mut(w, lt).plans_b[k].head.pos_14 = head.pos_14.clone();
+        }
+    }
     if direct_head {
         let (hq, lie) = match &w.obj(g).data {
             ObjData::Gang(gd) => ([gd.pos_2d0.x, gd.pos_2d0.y], [gd.pos_2d6.x, gd.pos_2d6.y]),
@@ -1144,6 +1161,41 @@ mod direct_plan_tests {
         assert_eq!((live, w.order_serial), (1003, 1003));
         assert_eq!(w.obj(hood).class, Class::Hood);
         assert_eq!(w.obj(hood).data.hood_base().unwrap().routes.len(), 2);
+    }
+
+    /// A Go to order's place on a street is moved to the pavement with two draws (0x4C8BFD), one that is there already
+    /// or on a building, and any other order's place, are left alone.
+    #[test]
+    fn a_go_to_place_moves_to_the_pavement() {
+        use crate::rng::GameRng;
+        let mut map = crate::map::Map::from_spec("size 1 1");
+        map.quarters = vec![0; 4 * 0x40];
+        // street kind 1: only its last quarter is pavement
+        map.quarters[4 + 3] = 1;
+        {
+            let mut t = map.tile_mut(2, 3).unwrap();
+            (t.kind, t.street_kind, t.flags28) = (crate::map::kind::STREET, 1, 1);
+        }
+        let run = |map: &crate::map::Map, kind: u8, sub: (u8, u8)| {
+            let mut head = crate::tick::people::new_order(&mut 0);
+            head.f_10 = kind;
+            (head.pos_14.x, head.pos_14.y, head.pos_14.f_4, head.pos_14.f_5) = (2, 3, sub.0, sub.1);
+            let mut rng = GameRng::new(5);
+            super::go_to_place(map, &mut rng, &mut head);
+            let (mut again, mut n) = (GameRng::new(5), 0);
+            while again.seed != rng.seed {
+                again.next();
+                n += 1;
+            }
+            ((head.pos_14.f_4, head.pos_14.f_5), n)
+        };
+        let ((sx, sy), draws) = run(&map, 0, (0x10, 0x10));
+        assert!((0x42..0x4E).contains(&sx) && (0x42..0x4E).contains(&sy), "{sx:#x} {sy:#x}");
+        assert_eq!(draws, 2);
+        assert_eq!(run(&map, 0, (0x40, 0x40)), ((0x40, 0x40), 0), "on the pavement already");
+        assert_eq!(run(&map, 1, (0x10, 0x10)), ((0x10, 0x10), 0), "another order");
+        map.tile_mut(2, 3).unwrap().kind = 3;
+        assert_eq!(run(&map, 0, (0x10, 0x10)), ((0x10, 0x10), 0), "a building");
     }
 
     #[test]

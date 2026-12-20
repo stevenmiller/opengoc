@@ -119,6 +119,14 @@ pub struct NewGameSettings {
     /// The number of gang slots (run 82 y, Fan "up to 8 gangs", owner answer 1: 2..=8, default 4 = the original).
     /// The gangs past the fourth are computer gangs ([`Self::is_ai`]) without player records.
     pub gangs: usize,
+    /// The order counter (global 0x79D59C) the city's first order takes: 0 in a fresh program, the running count when
+    /// New City or Restart replaces a city (`Game_clear` 0x653560 leaves it alone).
+    pub first_serial: i16,
+    /// The object counter (game `+0x16F4`) the city's first object takes, carried over in the same way.
+    pub first_id: u32,
+    /// The `Hoods.txt` records that entered the city before ([`formats::save::names_used::NamesUsed::tail`]), carried
+    /// over in the same way. Empty: none.
+    pub entered: Vec<u8>,
 }
 
 impl NewGameSettings {
@@ -127,7 +135,7 @@ impl NewGameSettings {
     /// "human"), which the seed goldens pin. Run 34 T: economy 0, not 1 (every such run's game `+0x25BC` = 0 and
     /// `+0xA04` = 80: nc32i seed1 / real1, nc33c s2 / s6, nc34b s3 / s6 / s7, nc34l s3e).
     pub const EMULATOR: Self =
-        Self { opponents: 0, ai: [false; 4], launch: [0; 10], leaders: [None, None, None, None], colour: None, gang_difficulty: Vec::new(), size: crate::map_size::MapSize::ORIGINAL, street_pool: (Vec::new(), Vec::new()), gangs: crate::gang_slots::ORIGINAL_GANGS };
+        Self { opponents: 0, ai: [false; 4], launch: [0; 10], leaders: [None, None, None, None], colour: None, gang_difficulty: Vec::new(), size: crate::map_size::MapSize::ORIGINAL, street_pool: (Vec::new(), Vec::new()), gangs: crate::gang_slots::ORIGINAL_GANGS, first_serial: 0, first_id: 0, entered: Vec::new() };
 
     /// A single-player game: gang `local` is the human's, the other three are AI, economy 1 Normal (the front end's
     /// default; the Opponents-2 emulator run nc33c/opp2 has it), the rest as [`Self::EMULATOR`].
@@ -248,10 +256,10 @@ pub fn build_with_clock(
     settings.size.scale_economics(&mut tables.economics);
     let mut rng = GameRng::new(seed);
     // `Game_clear` 0x653560 runs first in `Game_new_city` and frees every object; the order serial (global 0x79D59C)
-    // starts again at 0 for the new city. Measured (emulated seed 1): the first new resident's route head carries 36
+    // is not the template's: 0 in a fresh program, the running count when a game is replaced. Measured (emulated seed 1): the first new resident's route head carries 36
     // (36 order serials are taken before the residents), and the serial the save stamps on every head is 2 941; the
     // port kept the template's last serial (3 534) and its residents took 3 535 onwards.
-    scenario.order_serial = 0;
+    scenario.order_serial = settings.first_serial;
 
     // steps 1-11
     // the scenario's constants and a cleared name pool: Economy_new's owners pick their faces from it first (run 34
@@ -263,12 +271,12 @@ pub fn build_with_clock(
             u.bits.iter_mut().for_each(|b| *b = 0);
         }
     }
-    // `Game_clear` 0x653560 frees the name pool as well: the 40 `Hoods.txt` records' "entered" bytes
-    // (`NamesUsed::tail`, read by `Hood_from_record` 0x6A24C0 and `Population_week` step 1) start at 0 for the new
-    // city. Measured (emulated seed 1): the original marks 13 of the 40; the port marked 23 = the template's 13 plus
+    // The 40 `Hoods.txt` records' "entered" bytes (`NamesUsed::tail`, read by `Hood_from_record` 0x6A24C0 and
+    // `Population_week` step 1) are not the template's: 0 in a fresh program, those of the game before when one is
+    // replaced (`Game_clear` 0x653560 leaves them). Measured (emulated seed 1): the original marks 13 of the 40; the port marked 23 = the template's 13 plus
     // its own 10. TODO(verify) the three the original marks besides step 1's ten (an AI hiring path).
-    for b in &mut scenario.names_used.tail {
-        *b = 0;
+    for (k, b) in scenario.names_used.tail.iter_mut().enumerate() {
+        *b = settings.entered.get(k).copied().unwrap_or(0);
     }
     let (bw, bh) = (settings.size.blocks_w as i32, settings.size.blocks_h as i32);
     let mut plan = create_blocks(bw, bh, &mut rng);
@@ -290,7 +298,7 @@ pub fn build_with_clock(
     // vehicles, then the people of steps 13-18 (EmuNewCity8 seed 1: owners 0..2110, trams 2111.., vehicles 2175..,
     // group leaders 2325.., civilians 2361..)
     let owner_tiles = t.owner_tiles();
-    let first_tram_id = owner_tiles.len() as u32;
+    let first_tram_id = settings.first_id.wrapping_add(owner_tiles.len() as u32);
 
     // the scenario's prototypes
     let proto = scenario
@@ -316,7 +324,7 @@ pub fn build_with_clock(
         .ok_or(BuildError::NoPrototype)?;
     let pop = super::populate::Protos::from_scenario(&scenario);
     let territory = crate::world::GangGrids(vec![]);
-    let mut next_id = (owner_tiles.len() + trams.len() + starts.len()) as i32;
+    let mut next_id = first_tram_id.wrapping_add((trams.len() + starts.len()) as u32) as i32;
 
     // steps 13-18 and the HQ pass
     let ht = super::hq::HqTables {
@@ -394,7 +402,10 @@ pub fn build_with_clock(
     // the new city's own train and carriages (run 34 L, `super::train`: Train09_ctor, 0x52B820, Train09_reenter as
     // `Economy_new` ran them) replace the scenario's, keeping the objects (the train is a fixed member of the lists)
     if let Some(nt) = t.new_train() {
-        let (rec, cars) = nt.records(plan.rail_col, &w.values.vehicle_templates);
+        let (mut rec, mut cars) = nt.records(plan.rail_col, &w.values.vehicle_templates);
+        for v in std::iter::once(&mut rec.base).chain(cars.iter_mut().map(|c| &mut c.base)) {
+            v.f_64.0[7] = v.f_64.0[7].wrapping_add(settings.first_id);
+        }
         let train = w.lists.train;
         let ids: Vec<ObjId> = w.obj(train).child_list("carriages").to_vec();
         w.obj_mut(train).data = ObjData::Train(Box::new(rec));
@@ -467,13 +478,17 @@ pub fn build_with_clock(
         .collect();
     created.extend(orphans.iter().map(|&k| (k, (-1, -1))));
     created.sort_by_key(|o| o.0);
+    let numbered = |mut i: crate::new_business::ActorInit| {
+        i.id += settings.first_id as i32;
+        i
+    };
     let owners: Vec<super::owners::OwnerInit> = created
         .iter()
-        .map(|&(k, pos)| super::owners::OwnerInit { pos, init: owner_inits.get(&k).cloned(), orphan: orphans.contains(&k) })
+        .map(|&(k, pos)| super::owners::OwnerInit { pos, init: owner_inits.get(&k).cloned().map(numbered), orphan: orphans.contains(&k) })
         .collect();
     let placed = super::owners::place_owners_with(&mut w, &proto, &owners, &mut |n| match created[n].0 {
         usize::MAX => UNLOGGED_OWNER_ID + n as i32,
-        k => k as i32,
+        k => k as i32 + settings.first_id as i32,
     });
     // owners standing elsewhere in their block (the house owners on tile (3, 3))
     let at = t.owner_positions();
@@ -873,7 +888,12 @@ pub fn build_with_clock(
             let kept = d.cash;
             d.cash = cash as u32;
             // (`Gang_week_update` runs before the tally and `Economy_capacity_shake`)
-            let net_worth = super::week_tail::with_economy(&mut w, &economy_block_week, |w| crate::gang_week_update::net_worth_record(w, g));
+            let net_worth = super::week_tail::with_economy(&mut w, &economy_block_week, |w| {
+                // The same update sets each rival's attack choice (0x6DF4C0). It is not saved, so only the first
+                // week of a generated city that has not been loaded again can show a missing one.
+                crate::gang_week_update::intel_week(w, g);
+                crate::gang_week_update::net_worth_record(w, g)
+            });
             let ObjData::Gang(d) = &mut w.obj_mut(boss).data else { continue };
             d.cash = kept;
             let mut rec = crate::gang_week::Records::default();

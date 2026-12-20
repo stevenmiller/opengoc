@@ -1767,7 +1767,7 @@ pub fn assign_detectives(w: &mut World) -> Option<AssignWeek> {
     child_list_mut(w, police, "events").clone_from(&sorted);
 
     let (ph, pf) = w.obj(police).data.actor().map_or(([0; 8], [0; 8]), |a| (a.hostility.bytes(), a.fear.bytes()));
-    let mut left = 40 - w.obj(police).child_list("type12.2").len() as i32;
+    let mut left = w.city_rules.detectives.limit() - w.obj(police).child_list("type12.2").len() as i32;
     let mut order_serial = w.order_serial; // global 0x79D59C
     // a do-while: the test `left > 0` is at the loop's end (0x576DDD), so the first event is always looked at
     // (run 40 P: a shipped save week 84, 40 detectives in list +0x158, the original still assigns the first pending event)

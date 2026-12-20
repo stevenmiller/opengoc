@@ -640,6 +640,10 @@ fn t23_week(w: &mut World, o: ObjId, map: &Map, _rep: &mut ObjectsWeek) -> bool 
             c.base.route = Some(formats::save::objects::person::Route { head, steps: Vec::new() });
         }
     }
+    // 0x6F040D: every living follower gets his leader `+0x70` again (one who was hit in the week had lost it)
+    for &m in &alive {
+        crate::patrol::officer::set_link(w, m, "+0x70", Some(o));
+    }
     // the hostility loop of 0x6F0320 (same as type 0x18's, around the leader's `+0xCC`)
     owner_hostility_drift(w, map, o, target.x, target.y);
     // the tiles (0x6F0320): each living follower in list order gets vt +4 to `+0xCC`, then the leader is unlinked
@@ -759,6 +763,9 @@ mod church_tests {
             actor.base.f_11 = 9;
             actor.base.pos.x = home.x + 1;
         }
+        // one was hit in the week and is still dying at its end
+        crate::actions::clear_links(&mut w, members[2], &["+0x70"]);
+        w.obj_mut(members[2]).data.actor_mut().unwrap().bits_24b = 1;
 
         let serial = w.order_serial;
         let rng = w.rng.seed;
@@ -766,6 +773,9 @@ mod church_tests {
         assert!(t23_week(&mut w, leader, &map, &mut ObjectsWeek::default()));
         assert_eq!(w.obj(leader).child_list("members"), members);
         assert!(w.list(GameList::T23).contains(&leader));
+        for &m in &members {
+            assert_eq!(crate::patrol::officer::link_obj(&w, m, "+0x70"), Some(leader), "0x6F040D");
+        }
         for &id in members.iter().chain([&leader]) {
             let c = w.obj(id).data.civilian().unwrap();
             assert_eq!(c.base.base.bits_24b, 0);

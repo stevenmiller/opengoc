@@ -513,6 +513,8 @@ pub(crate) fn place_pool_car(w: &mut World, map: &mut Map, id: ObjId, at: Pos) -
         v.f_64.0[i] = *x as u32;
     }
     v.f_48[8] = m.effective;
+    // The speed it drives off with: the model's own, not the one it had before (0x614F11..0x614F28).
+    v.f_48[0] = tb(4).wrapping_add((unpack_158(v.bits_158) >> 2 & 1) as u8);
     v.f_128 = u32::MAX;
     v.bits_140 = 0;
     v.f_144 = 0x0C;

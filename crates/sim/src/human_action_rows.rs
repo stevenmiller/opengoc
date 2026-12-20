@@ -364,8 +364,8 @@ fn apply(w: &mut World, action: &str) {
             let mut serial = w.order_serial;
             let mut head =
                 oi::lawyer_head(w, class, 500, tiles.as_ref(), flag::PRIORITY, &mut serial);
+            let given = oi::lawyer_give(w, law, &mut head, person, &mut serial);
             w.order_serial = serial;
-            let given = oi::lawyer_give(w, law, &mut head, person);
             assert_ne!(given.handle, 0, "queue lawyer class {class:#x}");
         }
         _ => panic!("unknown HUMAN_ACTION {action:?}; expected one of {CASES:?}"),

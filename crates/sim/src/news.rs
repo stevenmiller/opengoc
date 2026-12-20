@@ -626,7 +626,25 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The newspaper offices (blocks of type 7) with the gang controlling their centre tile.
+    /// The gang controlling a newspaper office's centre tile. The centre of an office is a linked part (kind 3 with a
+    /// link), whose own controller slot stays empty: like the tile's virtual controller query in the original, a linked
+    /// part answers with its anchor's controller ([`crate::tile_sale::virtual_tile`]). Emulated original, bot game 102
+    /// after six weeks: two offices taken over by gangs 2 and 3 (controllers on the anchors, the centres empty) hid
+    /// that week's take-overs from the other gangs (building knowledge bits 4 and 8); reading the centre's own slot,
+    /// the port found no office held and told every gang (15).
+    fn office_gang(&self, x: i32, y: i32) -> Option<ObjId> {
+        let (_, key) = self.save_tile(x, y)?;
+        let (bi, k) = crate::tile_sale::virtual_tile(self.w, key.0 as usize, usize::from(key.1));
+        let link = self.w.tile_links.find(bi, k)?;
+        let Ref::To(c) = link.f_2c else { return None };
+        match self.w.obj(c).class {
+            Class::Gang => Some(c),
+            Class::T1C | Class::Hood | Class::T1F => crate::actions::gang_of(self.w, c),
+            _ => None,
+        }
+    }
+
+    /// The newspaper offices (blocks of type 7) with the gang controlling their centre tile ([`Self::office_gang`]).
     fn offices(&self) -> Vec<(i32, i32, Option<ObjId>)> {
         let bw = self.w.game.city.blocks_w as i32;
         self.block_kinds
@@ -635,7 +653,7 @@ impl<'a> Ctx<'a> {
             .filter(|(_, &k)| k == 7)
             .map(|(i, _)| {
                 let (bx, by) = (i as i32 % bw, i as i32 / bw);
-                (bx, by, self.controller_gang(bx * 5 + 2, by * 5 + 2))
+                (bx, by, self.office_gang(bx * 5 + 2, by * 5 + 2))
             })
             .collect()
     }
@@ -759,10 +777,17 @@ fn role_id(ctx: &Ctx, id: ObjId) -> News {
     }
 }
 
+static FIX_GE6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// GE6: print a killing only once per victim in the crime column.
+pub fn set_fix_ge6(on: bool) {
+    FIX_GE6.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// 0x598140: the Crimes item of one police / F.B.I. crime event of this week (`+0x14 & 0x60`, the age bits):
 /// bombings (0x19), killings (0x1A) and arson (0x1C); a victim counts when his life bits (`+0x24 & 0x38000000`)
 /// are set. Formats with fewer `%s` than arguments drop the rest (the fire headline shows only the building).
-fn crime_report(ctx: &Ctx, n: &mut Newspaper, ev: ObjId) {
+fn crime_report(ctx: &Ctx, n: &mut Newspaper, ev: ObjId, printed: Option<&mut std::collections::HashSet<ObjId>>) {
     let ObjData::CrimeEvent(e) = &ctx.w.obj(ev).data else { return };
     if e.bits_14b & 3 == 0 {
         return;
@@ -777,6 +802,9 @@ fn crime_report(ctx: &Ctx, n: &mut Newspaper, ev: ObjId) {
         },
         0x1A => {
             let Some(v) = dead else { return };
+            if printed.is_some_and(|seen| !seen.insert(v)) {
+                return;
+            }
             if ctx.map.tile(x, y).is_some_and(|t| t.is_building()) {
                 exe().fmt(News::ReportKilledAt, &[role(ctx, v), &ctx.building_phrase(x, y, 2), &ctx.place(x, y)])
             } else {
@@ -1187,9 +1215,10 @@ fn front(ctx: &Ctx) -> Newspaper {
         }
     }
     // 0x598140 on the crime events of the police (game +0x29C list +0xF8) and the F.B.I. (+0x2A0 list +0x138).
+    let mut printed = FIX_GE6.load(std::sync::atomic::Ordering::Relaxed).then(std::collections::HashSet::new);
     for force in [police, fbi].into_iter().flatten() {
         for &ev in w.obj(force).child_list("events") {
-            crime_report(ctx, &mut n, ev);
+            crime_report(ctx, &mut n, ev, printed.as_mut());
         }
     }
     // Kind 8: F.B.I. raids (byte +8: 0 = nobody arrested), the tile at (d, e).
@@ -1275,6 +1304,43 @@ fn back(ctx: &Ctx, n: &mut Newspaper, headline_draw: u32, fix_ge1: bool) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    /// A newspaper office's centre tile is a linked part whose own controller slot stays empty; the office counts as
+    /// held by the gang that controls its anchor ([`Ctx::office_gang`]). Emulated original, bot game 102 after six
+    /// weeks: offices held this way by gangs 2 and 3 hid that week's take-overs from the other gangs. Skipped
+    /// without the install.
+    #[test]
+    fn an_office_held_through_its_anchor_counts_as_held() {
+        let Some(dir) = std::env::var_os("OPENGOC_GAME_DIR").or_else(|| std::env::var_os("GANGSTERS_DIR")) else {
+            eprintln!("skipped: no game install");
+            return;
+        };
+        let game = formats::GameDir::new(std::path::PathBuf::from(dir));
+        let (Ok(tables), Ok(bytes)) = (formats::tables::Tables::load(&game), std::fs::read(game.path("Scenarios/Scene2.dat"))) else {
+            eprintln!("skipped: no Scene2.dat");
+            return;
+        };
+        let mut w = World::from_save(formats::save::parse(&bytes).unwrap(), tables).after_game_load();
+        let bw = w.game.city.blocks_w as usize;
+        let linked = w.game.city.blocks.iter().enumerate().find_map(|(bi, b)| {
+            let t = &b.tiles[12];
+            (b.v_64 == 7 && matches!(t.kind, 3 | 9) && t.a != -1).then_some(bi)
+        });
+        let Some(bi) = linked else {
+            eprintln!("skipped: no office with a linked centre in Scene2");
+            return;
+        };
+        let (abi, ak) = crate::tile_sale::virtual_tile(&w, bi, 12);
+        assert_ne!((abi, ak), (bi, 12), "the centre forwards to its anchor");
+        let gang = w.gangs[1].boss;
+        crate::tile_controller::set_controller(&mut w, abi, ak, Some(gang));
+        let (bx, by) = ((bi % bw) as i32, (bi / bw) as i32);
+        let ctx = Ctx::new(&w, None);
+        assert!(!matches!(w.tile_links.find(bi, 12).map(|l| l.f_2c), Some(Ref::To(_))), "the centre's own slot stays empty");
+        let held = ctx.offices().into_iter().find(|o| (o.0, o.1) == (bx, by)).map(|o| o.2);
+        assert_eq!(held, Some(Some(gang)), "the office is held by the anchor's gang");
+    }
 
     /// The default headline 0x59D4A0 (the "dry laws" pairs): week 0 has its own pair whatever the draw; later weeks use the
     /// low three bits of the CRT draw, so eight draws give eight different pairs and `draw + 8` repeats them. Checked
@@ -1362,6 +1428,39 @@ mod tests {
         ] {
             assert_eq!(location(&m, x, y).as_deref(), Some(want), "({x}, {y})");
         }
+    }
+
+    #[test]
+    fn one_killing_item_per_victim() {
+        use crate::world::{Class, Link};
+        use formats::save::objects::person::CrimeEvent;
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let mayor = w.lists.t20.unwrap();
+        let other = w.lists.t15[0];
+        crate::actions::retire(&mut w, mayor);
+        crate::actions::retire(&mut w, other);
+        let mut events = Vec::new();
+        for victim in [mayor, mayor, mayor, mayor, other] {
+            let ev = CrimeEvent {
+                pos: w.obj(mayor).data.entity().unwrap().pos.clone(), crime_type: 0x1A, event_id: events.len() as u32,
+                bits_14a: 1, bits_14b: 1, bits_14c: 0, evidence: 0, weeks_left: 1, owner: 0, f_07: 0, room: 0,
+            };
+            let e = w.add_object(Class::CrimeEvent, ObjData::CrimeEvent(Box::new(ev)), None);
+            w.obj_mut(e).links.push(Link { field: "+0x44", at: [0; 3], target: Ref::To(victim) });
+            events.push(e);
+        }
+        let ctx = Ctx::new(&w, None);
+        let mut original = Newspaper::default();
+        let mut fixed = Newspaper::default();
+        let mut seen = std::collections::HashSet::new();
+        for e in events {
+            crime_report(&ctx, &mut original, e, None);
+            crime_report(&ctx, &mut fixed, e, Some(&mut seen));
+        }
+        assert_eq!(original.sections[0].len(), 5);
+        assert_eq!(fixed.sections[0], [original.sections[0][0].clone(), original.sections[0][4].clone()]);
     }
 
     /// Bug GE5 (0x5987A0, measured on the original with stand-in events): the one-person court item of a death crime

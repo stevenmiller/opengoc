@@ -58,7 +58,7 @@ pub mod files {
 }
 
 /// Table families a selected pack may supply as `tables/<ID>.txt` (docs/status/stage5-step1.md, stage5-step2.md and
-/// stage5-step3.md); every other family still comes from the install.
+/// stage5-step3.md and stage5-step4.md); every other family still comes from the install.
 pub mod pack_families {
     pub const HIT_TABLE: &str = "HIT_TABLE";
     pub const DAMAGE_TABLE: &str = "DAMAGE_TABLE";
@@ -67,9 +67,32 @@ pub mod pack_families {
     pub const CART: &str = "CART";
     pub const CHARACTER_GENERATION: &str = "CHARACTER_GENERATION";
     pub const HOODS: &str = "HOODS";
+    pub const ILLEGAL_ECONOMICS: &str = "ILLEGAL_ECONOMICS";
+    pub const ILLEGAL_PROFIT: &str = "ILLEGAL_PROFIT";
+    pub const CRIME: &str = "CRIME";
+    pub const MARKET_SHARE: &str = "MARKET_SHARE";
+    pub const LAND_VALUE_REDUCTIONS: &str = "LAND_VALUE_REDUCTIONS";
+    /// Routed in step 7 (docs/status/stage5-step7.md), after the playtest passed with the reworked `CRIME`.
+    pub const CONSTANTS: &str = "CONSTANTS";
+    /// Routed in step 8 (docs/status/stage5-step8.md), after the playtest passed with the three together.
+    pub const ECONOMICS: &str = "ECONOMICS";
+    pub const RUNNING_COSTS: &str = "RUNNING_COSTS";
+    pub const EMPTY_LAND_COST: &str = "EMPTY_LAND_COST";
+    /// Routed in step 9 (docs/status/stage5-step9.md): wording and structure only, no balance in them.
+    pub const LAST_WEEK_REPORT: &str = "LAST_WEEK_REPORT";
+    pub const REPORT_MESSAGES: &str = "REPORT_MESSAGES";
+    pub const DEFAULT_HST: &str = "DEFAULT_HST";
+    /// Routed in step 10 (docs/status/stage5-step10.md): the animation of each action, with the people animations of
+    /// the pack's actor description.
+    pub const ACTIONS: &str = "ACTIONS";
+    /// Routed in step 11 (docs/status/stage5-step11.md): the menu lists (structure and wording only).
+    pub const SCENARIO: &str = "SCENARIO";
+    pub const SCENARIO_MULTIPLAYER: &str = "SCENARIO_MULTIPLAYER";
+    pub const TUTORIAL: &str = "TUTORIAL";
     /// All routed table families, in the order `Tables::pack_families` lists them. Independent mode requires each
-    /// (and the name pools, `names::PACK_FILE`, which are not a table).
-    pub const ROUTED: &[&str] = &[HIT_TABLE, DAMAGE_TABLE, BUSINESS_SUSPICION, INCOME_GROUPS, CART, CHARACTER_GENERATION, HOODS];
+    /// (and the name pools and street name lists, `names::PACK_FILE` and `streets::PACK_FILE`, which are not tables).
+    pub const ROUTED: &[&str] =
+        &[HIT_TABLE, DAMAGE_TABLE, BUSINESS_SUSPICION, INCOME_GROUPS, CART, CHARACTER_GENERATION, HOODS, ILLEGAL_ECONOMICS, ILLEGAL_PROFIT, CRIME, MARKET_SHARE, LAND_VALUE_REDUCTIONS, CONSTANTS, ECONOMICS, RUNNING_COSTS, EMPTY_LAND_COST, LAST_WEEK_REPORT, REPORT_MESSAGES, DEFAULT_HST, ACTIONS, SCENARIO, SCENARIO_MULTIPLAYER, TUTORIAL];
 }
 
 /// Strict validation of a pack-supplied family's text (the limits are in each `parse_pack*`).
@@ -82,6 +105,20 @@ fn validate_pack_family(id: &str, bytes: &[u8]) -> Result<()> {
         pack_families::CART => combat::Cart::parse_pack(bytes).map(drop),
         pack_families::CHARACTER_GENERATION => hoods::CharacterGeneration::parse_pack(bytes).map(drop),
         pack_families::HOODS => hoods::Hood::parse_pack_all(bytes).map(drop),
+        pack_families::ILLEGAL_ECONOMICS => economics::IllegalBusiness::parse_pack_all(bytes).map(drop),
+        pack_families::ILLEGAL_PROFIT => economics::IllegalProfit::parse_pack(bytes).map(drop),
+        pack_families::CRIME => crime::CrimeType::parse_pack_all(bytes).map(drop),
+        pack_families::CONSTANTS => Constants::parse_pack(bytes).map(drop),
+        pack_families::ECONOMICS => economics::Economics::parse_pack(bytes).map(drop),
+        pack_families::RUNNING_COSTS => economics::LandValueTable::parse_pack_cost(bytes, "running costs", None).map(drop),
+        pack_families::EMPTY_LAND_COST => economics::LandValueTable::parse_pack_cost(bytes, "empty_land_cost", Some(1)).map(drop),
+        pack_families::LAST_WEEK_REPORT => text::LastWeekReport::parse_pack(bytes).map(drop),
+        pack_families::REPORT_MESSAGES => text::ReportMessages::parse_pack(bytes).map(drop),
+        pack_families::DEFAULT_HST => text::HallOfFameEntry::parse_pack_all(bytes).map(drop),
+        pack_families::ACTIONS => combat::Actions::parse_pack(bytes).map(drop),
+        pack_families::SCENARIO | pack_families::SCENARIO_MULTIPLAYER | pack_families::TUTORIAL => text::MenuEntry::parse_pack_all(bytes).map(drop),
+        pack_families::MARKET_SHARE => economics::MarketShare::parse_pack(bytes).map(drop),
+        pack_families::LAND_VALUE_REDUCTIONS => economics::LandValueReductions::parse_pack(bytes).map(drop),
         _ => Err(Error::Invalid(format!("table family {id} cannot come from a pack yet"))),
     }
 }
@@ -217,43 +254,73 @@ impl Tables {
         let cart_text = routed(pack_families::CART, CART)?;
         let cg_text = routed(pack_families::CHARACTER_GENERATION, CHARACTER_GENERATION)?;
         let hoods_text = routed(pack_families::HOODS, HOODS)?;
+        let illegal_text = routed(pack_families::ILLEGAL_ECONOMICS, ILLEGAL_ECONOMICS)?;
+        let illegal_profit_text = routed(pack_families::ILLEGAL_PROFIT, ILLEGAL_PROFIT)?;
+        let crime_text = routed(pack_families::CRIME, CRIME)?;
+        let market_text = routed(pack_families::MARKET_SHARE, MARKET_SHARE)?;
+        let reductions_text = routed(pack_families::LAND_VALUE_REDUCTIONS, LAND_VALUE_REDUCTIONS)?;
+        let constants_text = routed(pack_families::CONSTANTS, CONSTANTS)?;
+        let economics_text = routed(pack_families::ECONOMICS, ECONOMICS)?;
+        let running_text = routed(pack_families::RUNNING_COSTS, RUNNING_COSTS)?;
+        let empty_land_text = routed(pack_families::EMPTY_LAND_COST, EMPTY_LAND_COST)?;
+        let report_text = routed(pack_families::LAST_WEEK_REPORT, LAST_WEEK_REPORT)?;
+        let messages_text = routed(pack_families::REPORT_MESSAGES, REPORT_MESSAGES)?;
+        let hst_text = routed(pack_families::DEFAULT_HST, DEFAULT_HST)?;
+        // the pack's action table numbers the animations of the pack's own actor description: it applies only where
+        // that description drives the simulation (independent mode, or a strict pack that says so); otherwise the
+        // install's animations stay and so does the install's table
+        let own_animations = dir.simulation_actor_description()?.is_some();
+        if dir.is_independent() && !own_animations {
+            return Err(Error::Invalid("independent mode: ACTIONS numbers the pack's own people animations and the pack has no actor description (actors.json)".into()));
+        }
+        // the menu lists name the pack's own scenario files, so only an independent start takes them; a mixed start
+        // keeps the install's lists (and its scenarios) next to the pack's other tables
+        let (scenario_text, multiplayer_text, tutorial_text) = if dir.is_independent() {
+            (routed(pack_families::SCENARIO, SCENARIO)?, routed(pack_families::SCENARIO_MULTIPLAYER, SCENARIO_MULTIPLAYER)?, routed(pack_families::TUTORIAL, TUTORIAL)?)
+        } else {
+            (f(SCENARIO)?, f(SCENARIO_MULTIPLAYER)?, f(TUTORIAL)?)
+        };
+        let actions_text = if own_animations { routed(pack_families::ACTIONS, ACTIONS)? } else { f(ACTIONS)? };
         let from_pack = |id: &str| pack_families.contains(&id);
-        let (hit_pack, damage_pack, suspicion_pack, income_pack, hoods_pack) = (
+        let (hit_pack, damage_pack, suspicion_pack, income_pack, hoods_pack, illegal_pack) = (
             from_pack(pack_families::HIT_TABLE),
             from_pack(pack_families::DAMAGE_TABLE),
             from_pack(pack_families::BUSINESS_SUSPICION),
             from_pack(pack_families::INCOME_GROUPS),
             from_pack(pack_families::HOODS),
+            from_pack(pack_families::ILLEGAL_ECONOMICS) || from_pack(pack_families::ILLEGAL_PROFIT),
         );
         let t = Tables {
-            constants: Constants::parse(&f(CONSTANTS)?)?,
-            economics: economics::Economics::parse(&f(ECONOMICS)?)?,
-            running_costs: economics::LandValueTable::parse(&f(RUNNING_COSTS)?)?,
+            constants: Constants::parse(&constants_text)?,
+            economics: economics::Economics::parse(&economics_text)?,
+            running_costs: economics::LandValueTable::parse(&running_text)?,
             income_groups: economics::LandValueTable::parse(&income_text)?,
-            empty_land_cost: economics::LandValueTable::parse(&f(EMPTY_LAND_COST)?)?,
-            market_share: economics::MarketShare::parse(&f(MARKET_SHARE)?)?,
-            land_value_reductions: economics::LandValueReductions::parse(&f(LAND_VALUE_REDUCTIONS)?)?,
-            illegal_economics: economics::IllegalBusiness::parse_all(&f(ILLEGAL_ECONOMICS)?)?,
-            illegal_profit: economics::IllegalProfit::parse(&f(ILLEGAL_PROFIT)?)?,
-            last_week_report: text::LastWeekReport::parse(&f(LAST_WEEK_REPORT)?)?,
+            empty_land_cost: economics::LandValueTable::parse(&empty_land_text)?,
+            market_share: economics::MarketShare::parse(&market_text)?,
+            land_value_reductions: economics::LandValueReductions::parse(&reductions_text)?,
+            illegal_economics: economics::IllegalBusiness::parse_all(&illegal_text)?,
+            illegal_profit: economics::IllegalProfit::parse(&illegal_profit_text)?,
+            last_week_report: text::LastWeekReport::parse(&report_text)?,
             cart: combat::Cart::parse(&cart_text)?,
             business_suspicion: crime::BusinessSuspicion::parse(&suspicion_text)?,
-            crimes: crime::CrimeType::parse_all(&f(CRIME)?)?,
-            actions: combat::Actions::parse(&f(ACTIONS)?)?,
+            crimes: crime::CrimeType::parse_all(&crime_text)?,
+            actions: combat::Actions::parse(&actions_text)?,
             hoods: hoods::Hood::parse_all(&hoods_text)?,
             character_generation: hoods::CharacterGeneration::parse(&cg_text)?,
             hit_table: combat::WeaponTable::parse(&hit_text)?,
             damage_table: combat::WeaponTable::parse(&damage_text)?,
-            default_hall_of_fame: text::HallOfFameEntry::parse_all(&f(DEFAULT_HST)?)?,
-            exe: exe::ExeTexts::load(dir),
-            report_messages: text::ReportMessages::parse(&f(REPORT_MESSAGES)?)?,
-            scenarios: text::MenuEntry::parse_all(&f(SCENARIO)?)?,
-            multiplayer_scenarios: text::MenuEntry::parse_all(&f(SCENARIO_MULTIPLAYER)?)?,
-            tutorials: text::MenuEntry::parse_all(&f(TUTORIAL)?)?,
+            default_hall_of_fame: text::HallOfFameEntry::parse_all(&hst_text)?,
+            exe: exe::ExeTexts::try_load(dir)?,
+            report_messages: text::ReportMessages::parse(&messages_text)?,
+            scenarios: text::MenuEntry::parse_all(&scenario_text)?,
+            multiplayer_scenarios: text::MenuEntry::parse_all(&multiplayer_text)?,
+            tutorials: text::MenuEntry::parse_all(&tutorial_text)?,
             pack_families: Vec::new(),
             names_from_pack: false,
         };
-        t.cross_check_pack(hit_pack, damage_pack, suspicion_pack, income_pack)?;
+        let opt = |id: &str| pack_families.contains(&id);
+        let eco_pack = opt(pack_families::ECONOMICS) || opt(pack_families::RUNNING_COSTS);
+        t.cross_check_pack(hit_pack, damage_pack, suspicion_pack, income_pack, illegal_pack || opt(pack_families::RUNNING_COSTS), eco_pack)?;
         let names_from_pack = if hoods_pack {
             // the predefined hoods name people by index: every index must exist in the name pools in use
             let (names, from_pack) = crate::names::load(dir)?;
@@ -266,13 +333,24 @@ impl Tables {
     }
 
     /// Cross-references between the families that came from the pack and the rest of the tables.
-    fn cross_check_pack(&self, hit: bool, damage: bool, suspicion: bool, income: bool) -> Result<()> {
+    fn cross_check_pack(&self, hit: bool, damage: bool, suspicion: bool, income: bool, illegal: bool, economics: bool) -> Result<()> {
         let wrap = |what: &str, e: Error| Error::Invalid(format!("pack tables ({what}): {e}"));
         if hit && damage {
             combat::WeaponTable::cross_check_pack(&self.hit_table, &self.damage_table).map_err(|e| wrap("HIT_TABLE with DAMAGE_TABLE", e))?;
         }
         if income {
             self.income_groups.cross_check_income(&self.economics).map_err(|e| wrap("INCOME_GROUPS with the economics table", e))?;
+        }
+        if illegal {
+            // the groups of the illegal businesses index the income, running-cost and illegal profit tables in use
+            economics::IllegalBusiness::cross_check_pack(&self.illegal_economics, self.income_groups.columns, self.running_costs.columns, self.illegal_profit.cols)
+                .map_err(|e| wrap("ILLEGAL_ECONOMICS and ILLEGAL_PROFIT with the income groups and running costs tables", e))?;
+        }
+        if economics {
+            // the legal records' groups index the income and running-cost tables in use, and the suspicion table has their rows
+            self.economics
+                .cross_check_pack(self.income_groups.columns, self.running_costs.columns, self.business_suspicion.rows.len())
+                .map_err(|e| wrap("ECONOMICS with the income, running costs and business suspicion tables", e))?;
         }
         if suspicion && self.illegal_economics.len() > crime::BusinessSuspicion::COLS {
             return Err(wrap(
@@ -356,6 +434,49 @@ mod tests {
             }
             // 2 hoods: group 0, indices 1, 2 and nickname `v`
             pack_families::HOODS => "2\n".to_string() + &format!("0 100 {} 0 1 2 {v} 4 1 2 0 3\n", ["20"; 10].join(" ")).repeat(2),
+            // 15 records of income group v % 5, one capacity group (0), building reference 0, set-up cost 100 * v
+            pack_families::ILLEGAL_ECONOMICS => {
+                (0..15).map(|i| format!("Venture {i}\n{} 0 0 20 90 3 1 2 4 5 1 1 0\n{}\n1 8 1 0 0 0 1\na\nThe\nAt the\nOf the\nOn the\n", v % 5, 100 * v)).collect()
+            }
+            // 2 rows by 3 columns, every cell 10 * v
+            pack_families::ILLEGAL_PROFIT => format!("2 3\n{}", format!("{0} {0} {0}\n", 10 * v).repeat(2)),
+            // 138 numbers: attitude ranges 32 and bases 64, 100 + v civilians, the lower limit (at least 1) elsewhere
+            pack_families::CONSTANTS => constants::GLOBALS
+                .iter()
+                .map(|(n, _)| {
+                    let (lo, hi) = Constants::pack_limit(n);
+                    let x = if *n == "civilians" { 100 + v } else if n.ends_with("_range") { 32 } else if n.ends_with("_base") && hi == 255 { 64 } else { lo.max(1).min(hi) };
+                    format!("{x}\n")
+                })
+                .collect(),
+            // the engine's shape (117, 33, 1, 1, 1, 3, 14, 1 records), every record set-up cost 100 * v
+            pack_families::ECONOMICS => {
+                let counts = [117, 33, 1, 1, 1, 3, 14, 1];
+                let mut out = format!("171\n8\n");
+                for (g, n) in counts.iter().enumerate() {
+                    out += &format!("{n} {g}\n");
+                    for k in 0..*n {
+                        out += &format!("Trade {g} {k}\n3 100 70 130 0\n2 10 130 2 50 5\n0 0 0 0 1 0 1 5 20 3\n{}\n0 0 0 0 0 0 0\n0 0 0 0 0\n0 0\nA\nThe\nAt the\nOf the\nOn the\n", 100 * v);
+                    }
+                }
+                out
+            }
+            // 2 columns, every cell 7 * v; 1 column, every cell 50 * v
+            pack_families::RUNNING_COSTS => "2\n".to_string() + &format!("{0} {0}\n", 7 * v).repeat(16),
+            pack_families::EMPTY_LAND_COST => "1\n".to_string() + &format!("{}\n", 50 * v).repeat(16),
+            // 13 report lines (the name lines with one `%s`), 65 messages, 11 ranking entries, each with `v` in it
+            pack_families::LAST_WEEK_REPORT => (0..13).map(|i| if [5, 6, 7, 11].contains(&i) { format!("Report {v} line {i} %s\n") } else { format!("Report {v} line {i}\n") }).collect(),
+            pack_families::REPORT_MESSAGES => (0..65).map(|i| format!("Message {v} line {i}\n")).collect(),
+            pack_families::DEFAULT_HST => "11\n".to_string() + &(0..11).map(|i| format!("Ann\nBell\nBig Fox\n{} 100 50 9000 30 1 2 10 1 2 0 3\n", 1000 * v - i)).collect::<String>(),
+            // 13 rows of 51 animation numbers, the identity shifted by v
+            pack_families::ACTIONS => (0..13).map(|_| (0..51).map(|c| (c + v as usize).to_string()).collect::<Vec<_>>().join(" ") + "\n").collect(),
+            // one entry whose title carries `v`, a one-line description, a file; or no entries
+            pack_families::SCENARIO | pack_families::SCENARIO_MULTIPLAYER | pack_families::TUTORIAL => format!("1\nTitle {v}\n[Line {v}.]\nFile{v}.dat\n"),
+            // 3 entries, factor 10 * v + k; 5 reductions of v
+            pack_families::MARKET_SHARE => "3\n".to_string() + &(0..3).map(|k| format!("{} {}\n", k + 1, 10 * v + k)).collect::<String>(),
+            pack_families::LAND_VALUE_REDUCTIONS => format!("{v} {v} {v} {v} {v}\n"),
+            // 61 records, order time 100 * v, manpower v, max manpower v + 1
+            pack_families::CRIME => (0..61).map(|i| format!("{} {v} {}  1 2 3 4 5 6\nOrder {i}\n0\n", 100 * v, v + 1)).collect(),
             _ => "2\n".to_string() + &format!("{v} {v}\n").repeat(16),
         }
     }
@@ -372,6 +493,10 @@ mod tests {
             let name = id.replace('_', " ");
             std::fs::write(root.join(format!("Data/{name}.txt")), valid_text(id, 1)).unwrap();
         }
+        std::fs::create_dir_all(root.join("graphics")).unwrap();
+        for (id, install_name) in [(pack_families::ACTIONS, files::ACTIONS), (pack_families::SCENARIO, files::SCENARIO), (pack_families::SCENARIO_MULTIPLAYER, files::SCENARIO_MULTIPLAYER), (pack_families::TUTORIAL, files::TUTORIAL), (pack_families::ILLEGAL_ECONOMICS, files::ILLEGAL_ECONOMICS), (pack_families::ILLEGAL_PROFIT, files::ILLEGAL_PROFIT), (pack_families::CRIME, files::CRIME), (pack_families::MARKET_SHARE, files::MARKET_SHARE), (pack_families::LAND_VALUE_REDUCTIONS, files::LAND_VALUE_REDUCTIONS), (pack_families::CONSTANTS, files::CONSTANTS), (pack_families::ECONOMICS, files::ECONOMICS), (pack_families::RUNNING_COSTS, files::RUNNING_COSTS), (pack_families::EMPTY_LAND_COST, files::EMPTY_LAND_COST), (pack_families::LAST_WEEK_REPORT, files::LAST_WEEK_REPORT), (pack_families::REPORT_MESSAGES, files::REPORT_MESSAGES), (pack_families::DEFAULT_HST, files::DEFAULT_HST)] {
+            std::fs::write(root.join(install_name.replace('\\', "/")), valid_text(id, 1)).unwrap();
+        }
         let names = [
             (pack_families::HIT_TABLE, files::HIT_TABLE),
             (pack_families::DAMAGE_TABLE, files::DAMAGE_TABLE),
@@ -380,6 +505,22 @@ mod tests {
             (pack_families::CART, "Data\\CART.txt"),
             (pack_families::CHARACTER_GENERATION, "Data\\Character Generation.txt"),
             (pack_families::HOODS, "Data\\Hoods.txt"),
+            (pack_families::ILLEGAL_ECONOMICS, files::ILLEGAL_ECONOMICS),
+            (pack_families::ILLEGAL_PROFIT, files::ILLEGAL_PROFIT),
+            (pack_families::CRIME, files::CRIME),
+            (pack_families::MARKET_SHARE, files::MARKET_SHARE),
+            (pack_families::LAND_VALUE_REDUCTIONS, files::LAND_VALUE_REDUCTIONS),
+            (pack_families::CONSTANTS, files::CONSTANTS),
+            (pack_families::ECONOMICS, files::ECONOMICS),
+            (pack_families::RUNNING_COSTS, files::RUNNING_COSTS),
+            (pack_families::EMPTY_LAND_COST, files::EMPTY_LAND_COST),
+            (pack_families::LAST_WEEK_REPORT, files::LAST_WEEK_REPORT),
+            (pack_families::REPORT_MESSAGES, files::REPORT_MESSAGES),
+            (pack_families::DEFAULT_HST, files::DEFAULT_HST),
+            (pack_families::ACTIONS, files::ACTIONS),
+            (pack_families::SCENARIO, files::SCENARIO),
+            (pack_families::SCENARIO_MULTIPLAYER, files::SCENARIO_MULTIPLAYER),
+            (pack_families::TUTORIAL, files::TUTORIAL),
         ];
         assert_eq!(names.map(|n| n.0), *pack_families::ROUTED);
         for (id, install_name) in names {
@@ -422,16 +563,55 @@ mod tests {
             return;
         }
         let g = GameDir::new(&out).with_pack(&out, false);
+        let k = Constants::parse_pack(&g.pack_table("CONSTANTS").unwrap().unwrap()).unwrap();
+        assert_eq!((k.civilians, k.judges, k.attorneys), (1500, 4, 4));
         for id in pack_families::ROUTED {
             let bytes = g.pack_table(id).unwrap().unwrap_or_else(|| panic!("{id} not written"));
             validate_pack_family(id, &bytes).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
+        // the portrait tables, the location set and the marker scripts the generator writes
+        let heads = crate::heads::parse_pack(&g.pack_file(crate::heads::PACK_FILE).unwrap().expect("heads not written")).unwrap();
+        let (men, women): (usize, usize) = heads.parts.iter().fold((0, 0), |a, p| (a.0 + p.0.len(), a.1 + p.1.len()));
+        assert_eq!((heads.faces.len(), heads.parts.len(), men > 0 && women > 0), (62, 15, true));
+        let places = crate::locations::parse_pack_locations(&g.pack_file(crate::locations::PACK_LOCATIONS).unwrap().expect("locations not written")).unwrap();
+        assert_eq!((places.locations.len(), places.records.len(), places.table.len()), (551, 308, 14));
+        let markers = crate::locations::parse_pack_damage(&g.pack_file(crate::locations::PACK_DAMAGE).unwrap().expect("damage not written")).unwrap();
+        assert_eq!((markers.scripts.len(), markers.bank_frames.clone()), (2, vec![16]));
+        // the action table names animations the generated actor description has (written by the art generator, not here)
+        let actions = combat::Actions::parse_pack(&g.pack_table("ACTIONS").unwrap().unwrap()).unwrap();
+        assert_eq!(actions.rows[5][13], 13);
+        // the menu lists: one scenario of our own, no multiplayer scenarios, no tutorials
+        let menu = |id: &str| text::MenuEntry::parse_pack_all(&g.pack_table(id).unwrap().unwrap()).unwrap();
+        let (scen, multi, tut) = (menu("SCENARIO"), menu("SCENARIO_MULTIPLAYER"), menu("TUTORIAL"));
+        assert_eq!((scen.len(), scen[0].title.as_str(), scen[0].file.as_str(), multi.len(), tut.len()), (1, "Dockside Dues", "Harbour.dat", 0, 0));
+        let data = g.pack_file(&format!("Scenarios/{}", scen[0].file)).unwrap().unwrap();
+        let seed = crate::save::parse_template(&data).unwrap();
+        assert_eq!(seed.raw, crate::save::write_chunks::chunks(&seed));
+        assert!(crate::save::parse_template(&data[..data.len() - 1]).is_err());
         // the name pools and the hoods that name people by index
         let names = crate::names::parse_pack(&g.pack_file(crate::names::PACK_FILE).unwrap().expect("names not written")).unwrap();
         hoods::Hood::check_names(&hoods::Hood::parse_pack_all(&g.pack_table("HOODS").unwrap().unwrap()).unwrap(), &names).unwrap();
         let hit = combat::WeaponTable::parse_pack_hit(&g.pack_table("HIT_TABLE").unwrap().unwrap()).unwrap();
         let damage = combat::WeaponTable::parse_pack_damage(&g.pack_table("DAMAGE_TABLE").unwrap().unwrap()).unwrap();
         combat::WeaponTable::cross_check_pack(&hit, &damage).unwrap();
+        // the illegal business records index the income, running-cost and illegal profit tables (the generator's
+        // pack has 64 income columns and the rule assumes at least 8 running-cost columns)
+        let illegal = economics::IllegalBusiness::parse_pack_all(&g.pack_table("ILLEGAL_ECONOMICS").unwrap().unwrap()).unwrap();
+        let income = economics::LandValueTable::parse_pack_income(&g.pack_table("INCOME_GROUPS").unwrap().unwrap()).unwrap();
+        let profit = economics::IllegalProfit::parse_pack(&g.pack_table("ILLEGAL_PROFIT").unwrap().unwrap()).unwrap();
+        economics::IllegalBusiness::cross_check_pack(&illegal, income.columns, 8, profit.cols).unwrap();
+        assert!(illegal.len() <= crime::BusinessSuspicion::COLS);
+        // the economy block (step 8): a list of the engine's shape, consistent with the generated income, running-cost,
+        // suspicion and illegal tables
+        let eco = economics::Economics::parse_pack(&g.pack_table("ECONOMICS").unwrap().unwrap()).unwrap();
+        let running = economics::LandValueTable::parse_pack_cost(&g.pack_table("RUNNING_COSTS").unwrap().unwrap(), "running costs", None).unwrap();
+        let land = economics::LandValueTable::parse_pack_cost(&g.pack_table("EMPTY_LAND_COST").unwrap().unwrap(), "empty_land_cost", Some(1)).unwrap();
+        eco.cross_check_pack(income.columns, running.columns, crime::BusinessSuspicion::ROWS).unwrap();
+        economics::IllegalBusiness::cross_check_pack(&illegal, income.columns, running.columns, profit.cols).unwrap();
+        assert_eq!((eco.total, running.columns, land.columns, eco.groups.iter().map(|g| g.count).collect::<Vec<_>>()), (171, 8, 1, vec![117, 33, 1, 1, 1, 3, 14, 1]));
+        // the street lists are long enough for the largest supported city
+        let (vertical, horizontal) = crate::streets::parse_pack(&g.pack_file(crate::streets::PACK_FILE).unwrap().expect("streets not written")).unwrap();
+        assert!(vertical.len() >= 81 && horizontal.len() >= 65);
         let _ = std::fs::remove_dir_all(&out);
     }
 

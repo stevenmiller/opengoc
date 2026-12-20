@@ -1053,7 +1053,8 @@ impl App {
                     combo_add(c.ui_scale_combo, label);
                 }
             }
-            let ui_scale = if ui_scale_blocked { "1x" } else { crate::settings::ui_scale_label(&self.state.ui_scale) };
+            // a stored 2x that does not fit: the game uses Auto (BUGS.md GU32), so the combo shows it
+            let ui_scale = if ui_scale_blocked && self.state.ui_scale.trim() == "2" { "Auto" } else { crate::settings::ui_scale_label(&self.state.ui_scale) };
             if let Some(i) = crate::settings::UI_SCALES.iter().position(|(label, _)| *label == ui_scale) {
                 SendMessageW(c.ui_scale_combo, CB_SETCURSEL, i, 0);
             }
@@ -1269,7 +1270,7 @@ impl App {
                     }
                 }
             }
-            // The hi-res view's UI scale (1x / 2x): list-only, so a selection is always one of the offered factors.
+            // The hi-res view's UI scale (Auto / 1x / 2x): list-only, so a selection is always one of the offered factors.
             ID_UI_SCALE_COMBO if code == CBN_SELCHANGE => {
                 if UPDATING.with(Cell::get) {
                     return;
@@ -1701,6 +1702,15 @@ pub fn run(mods_mode: bool) -> Result<(), String> {
     unsafe { CoInitializeEx(null_mut(), 2) };
     let settings_path = crate::settings::default_path();
     let mut settings = LauncherSettings::load(&settings_path);
+    const GAME_KEY: &str = r"SOFTWARE\OpenGOC";
+    settings.sync_city_rules(
+        |key| platform::registry::read_dword(GAME_KEY, key),
+        |key, value| {
+            if !platform::registry::write_dwords(GAME_KEY, &[(key, value)]) {
+                eprintln!("Could not restore the new-game setting {key}");
+            }
+        },
+    );
     settings.game_exe = launch::initial_game_exe(&settings.game_exe);
     let bundle_dir = exe_dir();
     if mods_mode && launch::clean_path(&settings.game_program).is_empty() {
@@ -1901,6 +1911,7 @@ fn mods_self_test(png: Option<&Path>, response: &str, update: Option<&str>) -> R
         original_bugs: false,
         view_size: String::new(),
         ui_scale: String::new(),
+        ..LauncherSettings::default()
     };
     // A selected install executable and an OpenGOC program exist, so Play states are exercised without starting a game.
     let fake_game = root.join("bundle");

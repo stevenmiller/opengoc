@@ -20,7 +20,7 @@ fn file_launch_clock_menu() {
     let g = formats::GameDir::locate(&[]).expect("game installation");
     for launch in [
         Launch::Save(g.path("Tutorials/Tutorial1.dat")),
-        Launch::Scenario { title: "Scene1.dat".into(), leader: Default::default() },
+        Launch::Scenario { title: "Scene1.dat".into(), rules: Default::default(), leader: Default::default() },
         Launch::Tutorial { file: "Tutorial1.dat".into(), leader: Default::default() },
     ] {
         NOW.store(73, Ordering::SeqCst);
@@ -88,7 +88,7 @@ fn the_menu_is_shown_again_after_a_failed_start() {
 fn save_scenario_and_new_city_failures_all_return_to_the_headless_menu_driver() {
     let launches = [
         Launch::Save(std::path::PathBuf::from("broken-save")),
-        Launch::Scenario { title: "missing-scenario".into(), leader: crate::setup::Leader::default() },
+        Launch::Scenario { title: "missing-scenario".into(), rules: Default::default(), leader: crate::setup::Leader::default() },
         Launch::NewCity { setup: crate::setup::Setup::default(), leader: crate::setup::Leader::default() },
     ];
     let next = std::cell::Cell::new(0);

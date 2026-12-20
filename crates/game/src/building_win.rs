@@ -316,10 +316,6 @@ impl BuildingWin {
             text.push_str(t);
             cols.extend(std::iter::repeat(p.color).take(t.chars().count()));
         }
-        while text.ends_with(NL) {
-            text.pop();
-            cols.pop();
-        }
         // Run 50 f2: no further lines. 0x6B1840 (ported call by call in `sim::building_window::text`) has no text for
         // a pending sale / shut-down (`+0x200` / shut-down flags) or the office; the front end's old notes for them
         // are gone.
@@ -425,6 +421,11 @@ impl BuildingWin {
     /// background is the text surface `+0x110` (palette 0xFF, [`PANEL_INDEX`]). The client height follows the text
     /// fit 0x6B57C0 and the modes (run 72 e, see the height below).
     pub fn draw(&mut self, f: &mut Frame, art: &Art, s: &Session) {
+        self.draw_at(f, art, s, (0, 0));
+    }
+
+    /// Translate only the initial placement. Geometry, hit tests and drags then share UI-layer coordinates.
+    pub(crate) fn draw_at(&mut self, f: &mut Frame, art: &Art, s: &Session, origin: (i32, i32)) {
         self.hits.clear();
         self.masks.clear();
         self.tips.clear();
@@ -446,10 +447,12 @@ impl BuildingWin {
         // portrait is not counted); the confirm modes 2 / 3 / 5 set h = 0x94 (0x6B1840), entering the pay editor h =
         // 0xCC and leaving it 0x94 before the text fit runs again (0x6B3DE0 zone 0x19A). Without the organiser's art
         // the front end's pay text and its - / + / Done row (24 px) stand in for the editor.
-        // The text fit 0x6B57C0's height: the body's top (the strip plus `TEXT_Y`) plus one line per body line plus
-        // **one more line** of bottom padding - measured: the original's office window is 189 tall = 24 (strip) + 75 +
-        // 15 * (5 body lines + 1), and its tenement window 219 = 99 + 15 * (7 + 1).
-        let text_bottom = TEXT_Y + LINE * (body_lines.len() as i32 + 1);
+        // The special places (outside the city, municipal, alley) have no header: their text starts at the client's top.
+        // Measured on 75 windows of every kind in the original: 1 line 90, office 24 (strip) + 75 + 15 * 6 = 189, tenement
+        // 99 + 15 * 8 = 219, a store 99 + 15 * 12 = 279, alley 15.
+        let text_y = if self.view.as_ref().is_some_and(|v| v.special.is_some()) { 0 } else { TEXT_Y };
+        let lines = text_lines(art, &body, TEXT_W);
+        let text_bottom = text_y + LINE * lines;
         let h = sh
             + match self.mode {
                 Mode::ConfirmShutDown | Mode::ConfirmSell | Mode::ConfirmSack => CONFIRM_H,
@@ -465,7 +468,7 @@ impl BuildingWin {
             let d = crate::popups::Dims::from_sprites(&art.sprites);
             let p = crate::popups::place(crate::popups::Kind::Location, &opened_over, (f.w, f.h), d)
                 .unwrap_or(crate::popups::Place { x: FRAME_X, y: FRAME_Y, w: W, h: CLIENT_H });
-            crate::windrag::Geom::new(p.x, p.y, p.w, CLIENT_H, (f.w, f.h))
+            crate::windrag::Geom::new(origin.0 + p.x, origin.1 + p.y, p.w, CLIENT_H, (f.w, f.h))
         });
         if !self.resized {
             g.h = h;
@@ -482,7 +485,8 @@ impl BuildingWin {
         // below the title bar, so the close box is the same with it.
         let edge = art.sprites.get(7).map_or(4, |sp| i32::from(sp.h));
         self.close_box = (fx + crate::winframe::LEFT, fy + edge, 0x19, crate::winframe::TOP - edge);
-        f.fill(x, top, cw, h, art.rgb[PANEL_INDEX]);
+        let paper = if art.print_ui { 0xFB } else { PANEL_INDEX };
+        f.fill(x, top, cw, h, art.rgb[paper]);
         if art.sprites.len() > 0x12 {
             crate::winframe::draw(f, &art.rgb, &art.sprites, fx, fy, cw, h, 2);
         } else {
@@ -531,7 +535,9 @@ impl BuildingWin {
         // header's person flag, which the gang branch clears - so the gang's own tile drew no portrait at all.
         let person = is_place.then_some(ctrl).flatten();
         if let Some(id) = person {
-            if self.fan {
+            // The printed name begins 72 pixels in. Use the existing small
+            // bust rather than clipping an 80-pixel jacket under the type.
+            if self.fan || art.print_ui {
                 self.faces.draw_small(f, &art.rgb, &s.world, id, x, y);
             } else {
                 self.faces.draw(f, &art.rgb, &s.world, id, x, y);
@@ -582,11 +588,23 @@ impl BuildingWin {
                 }
                 let run: String = line[k..e].iter().collect();
                 art.ink.set(Some(art.rgb[usize::from(c)]));
-                pen = f.text(art, x + 4 + pen, y + TEXT_Y + LINE * i as i32, &run) - (x + 4);
+                pen = f.text(art, x + 4 + pen, y + text_y + LINE * i as i32, &run) - (x + 4);
                 k = e;
             }
         }
         art.ink.set(saved_ink);
+        // 0x6B51C0: the goods' pictures above the stock table, which ends the text
+        if let Some(v) = self.view.as_ref().filter(|v| v.special.is_none() && matches!(self.mode, Mode::Normal | Mode::Pay)) {
+            let (fl, names) = self.fields(s, v);
+            if let Some(goods) = fl.stock.filter(|_| bwin::text::build(&fl, s.player() as u8, &names).iter().any(|p| p.text.starts_with("\n\n\n"))) {
+                let top = y + text_y + LINE * (lines - bwin::text::STOCK_LINES);
+                for ((frame, dx, dy), _) in bwin::text::STOCK_PICTURES.into_iter().zip(goods).filter(|(_, g)| g.is_some()) {
+                    if let Some(sp) = art.bw.get(frame) {
+                        f.sprite(&art.rgb, sp, x + dx, top + dy);
+                    }
+                }
+            }
+        }
         if self.round_shown() || ghost {
             // Zones 0x198 (sack, mode 5), 0x199 (give the business to the gang, kind 0x29), 0x19A (pay, mode 4):
             // frames 3i + the button byte (0 up, 1 pressed in, 2 disabled). 0x6B0CF0 tests the sprite's shape
@@ -966,6 +984,13 @@ fn wrap(art: &Art, text: &str, width: i32) -> Vec<String> {
     out
 }
 
+/// The finished lines of the text as the cursor counts them (0x6A3360 after the text fit 0x6B57C0 has ended an open
+/// line): also the empty ones at the end.
+fn text_lines(art: &Art, text: &str, width: i32) -> i32 {
+    let v = crate::gfx::flow_lines(art, text, width);
+    (v.len() - usize::from(v.last().is_some_and(String::is_empty))).max(1) as i32
+}
+
 /// Whether a text piece is the control line of the building window (either wording of 0x6B4D60), by the install's text.
 fn is_control_line(t: &str) -> bool {
     let e = formats::tables::exe::ExeTexts::install();
@@ -1312,7 +1337,7 @@ mod tests {
         assert!(b.click(s, cx + 122 + 5, cy + 55));
         assert_eq!(b.mode, super::Mode::Normal);
         b.draw(&mut f, art, s);
-        let lines = super::wrap(art, &b.body(s), super::TEXT_W).len() as i32;
+        let lines = super::text_lines(art, &b.body(s), super::TEXT_W);
         assert_eq!(b.geom.unwrap().h, super::TEXT_Y + super::LINE * lines + sh, "text fit 0x6B57C0");
         eprintln!("client heights: pay {} text {} ({lines} lines)", super::PAY_H + sh, b.geom.unwrap().h);
         // GU19: put the hood's wage to 0 through the editor, then a new window's editor steps it to -1

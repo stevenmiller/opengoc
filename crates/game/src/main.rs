@@ -32,6 +32,7 @@ const BUILD_ID: &str = match option_env!("GX_BUILD_ID") {
 const DISPLAY_KEY: &str = "SOFTWARE\\OpenGOC";
 
 mod ambient;
+mod playtest;
 mod slab_alloc;
 
 /// Run 78 d: blocks made one after the other lie one after the other ([`slab_alloc`]).
@@ -45,6 +46,7 @@ mod clock;
 mod crt;
 mod cursor;
 mod edition;
+mod feedback;
 mod fixes;
 mod diagnostics;
 #[cfg(test)]
@@ -69,10 +71,13 @@ mod stress_tests;
 mod screen_audit_tests;
 #[cfg(test)]
 mod shell_tests;
+#[cfg(test)]
+mod editor_build_tests;
 #[cfg(all(test, feature = "mods"))]
 mod mods_shell_tests;
 mod gameover;
 mod help_win;
+mod order_skills;
 mod hires;
 mod uiscale;
 #[cfg(test)]
@@ -84,10 +89,12 @@ mod testdata;
 mod gang_colour;
 mod gfx;
 mod info;
+mod landmarks;
 mod legend;
 mod names;
 mod org_art;
 mod org_rec;
+mod placeholder_trace;
 mod mainmenu;
 mod msglog;
 mod msgbox;
@@ -110,6 +117,7 @@ mod save_out;
 mod session;
 mod session_city;
 mod session_launch;
+mod shopfront;
 mod street;
 #[cfg(test)]
 mod street_audit;
@@ -444,7 +452,7 @@ fn bench_frames(args: &[String], frame: &mut Frame, art: &Art, s: &mut Session, 
         // Measure and capture the *complete* modded frame, not just the game's render beneath
         // the HUD. A selected person adds both a live preview and snapshot/text work.
         #[cfg(feature = "mods")]
-        mods_glue::draw(frame, art, s, ui, (0, 0));
+        draw_mods(frame, art, s, ui, (0, 0));
         let fdraw = t.elapsed();
         draw += fdraw;
         // `--bench-cursor`: the mouse moves 4 pixels a frame over the shown area (the drawn cursor changes rows)
@@ -453,7 +461,7 @@ fn bench_frames(args: &[String], frame: &mut Frame, art: &Art, s: &mut Session, 
             let step = (i as i32 * 4) % (vw / 2).max(1);
             let (cx, cy) = (vx + vw / 4 + step, vy + vh / 3 + step / 3);
             let id = cursor_at(s, ui, art, w as i32, h as i32, cx, cy);
-            cursor::draw(frame, art, id, cx, cy);
+            draw_cursor(frame, art, id, (cx, cy));
         }
         // the window loop's own work between the draw and the presenter: the organiser view test and the frame copy
         let t = Instant::now();
@@ -663,17 +671,22 @@ fn render_live(f: &mut Frame, art: &Art, s: &mut Session, ui: &mut Ui, marks: &[
             st.prepare_people(s);
         }
     }
+    if let (Some(r), false, true) = (&ui.roof, ui.in_street, ui.organiser.is_none()) {
+        r.prepare_people(s);
+    }
     render(f, art, s, ui, marks);
 }
 
 fn render(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker]) {
     #[cfg(feature = "mods")]
     {
-        dock_hud_clock(ui, (f.w, f.h));
+        // the clock and the HUD are on the UI layer ([`uiscale`]): its size
+        dock_hud_clock(ui, uiscale::logical_size((f.w, f.h)));
         follow_hud_target(s, ui);
     }
     // Fan "Gang merger" (run 82 ah): the offer's dialog, drawn last (merger_ui.rs)
-    merger_ui::sync(&mut ui.merger, art, s, (f.w, f.h));
+    // placed on the UI layer, where it is drawn ([`uiscale`])
+    merger_ui::sync(&mut ui.merger, art, s, uiscale::logical_size((f.w, f.h)));
     if ui.organiser.is_some() {
         draw_layer(f, art, s, ui, marks, draw_organiser);
         return;
@@ -731,23 +744,23 @@ fn render(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker]) 
 }
 
 /// Draw one UI pass (`draw_organiser` / `draw_ui`) into the frame, through the UI layer when the hi-res UI scale is
-/// on ([`uiscale`]): the pass runs on a frame of `frame / k` and its pixels are blitted back `k` times bigger, so
-/// every control and the organiser keep their layout and get twice as large. At 1x the pass draws into the frame
-/// itself, exactly as before (no layer, no copy).
+/// on ([`uiscale`]): the pass runs on the logical frame (`frame / k`, or GU32's fractional 768-high frame) and its
+/// pixels are put back over the world scaled to the frame, so every control and the organiser keep their layout
+/// and get bigger. At 1x the pass draws into the frame itself, exactly as before (no layer, no copy).
 fn draw_layer(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker], pass: fn(&mut Frame, &Art, &Session, &mut Ui, &[Marker])) {
-    let k = uiscale::runtime_scale();
-    if k <= 1 {
-        pass(f, art, s, ui, marks);
-        return;
-    }
     // the layer is reused between frames (its allocation was most of the 2x frame cost; `--bench-frames`)
-    uiscale::with_ui_layer(
-        f.w / k,
-        f.h / k,
-        f,
-        |layer| pass(layer, art, s, ui, marks),
-        |f, layer| f.blit_scaled(layer, k, uiscale::smooth()),
-    );
+    uiscale::draw_scaled(f, |layer| pass(layer, art, s, ui, marks));
+}
+
+/// The software cursor (cursor.rs) at frame point (x, y): on the UI layer at the scaled size when the UI scale is
+/// on (it is part of the interface, BUGS.md GU32), else drawn into the frame at 1:1 as before.
+fn draw_cursor(f: &mut Frame, art: &Art, id: i32, (x, y): (i32, i32)) {
+    if uiscale::runtime().active() {
+        let (lx, ly) = uiscale::to_logical((x, y));
+        uiscale::draw_scaled(f, |layer| cursor::draw(layer, art, id, lx, ly));
+    } else {
+        cursor::draw(f, art, id, x, y);
+    }
 }
 
 /// The UI layer of a frame: the toolbar, every window, the clock, the tips and the mods' HUD, drawn into a frame
@@ -1070,6 +1083,11 @@ fn toolbar_act(s: &mut Session, ui: &mut Ui, kind: toolbar::Kind, zone: u32, art
 /// paused.
 fn cursor_at(s: &Session, ui: &mut Ui, art: &Art, w: i32, h: i32, mx: i32, my: i32) -> i32 {
     use cursor::{base, ARROW, MOVE, NOT};
+    // frame pixels in: the windows, the toolbar and the organiser are hit in UI-layer points ([`uiscale`]), the map
+    // views' clients in frame pixels
+    let (px, py) = (mx, my);
+    let (mx, my) = uiscale::to_logical((mx, my));
+    let (w, h) = uiscale::logical_size((w, h));
     let id = if captured(ui) {
         ui.cursor
     } else if let Some(q) = &ui.quit {
@@ -1117,7 +1135,7 @@ fn cursor_at(s: &Session, ui: &mut Ui, art: &Art, w: i32, h: i32, mx: i32, my: i
                             // the City Plan's pick mode: no cursor over its client (0x4EE570), the rectangle instead
                             0 if ui.plan_pick.is_some() => cursor::NONE,
                             // the Rooftop view's pick mode: none on its client (0x756FA0)
-                            0 if ui.roof.as_ref().is_some_and(|r| r.pick.is_some() && r.on_client(mx, my)) => cursor::NONE,
+                            0 if ui.roof.as_ref().is_some_and(|r| r.pick.is_some() && r.on_client(px, py)) => cursor::NONE,
                             0 => base(9),
                             z => base(z),
                         }
@@ -1154,6 +1172,9 @@ fn captured(ui: &Ui) -> bool {
 /// The tooltip of what is under the mouse at (mx, my) at time `ms` (0x42B4C0 / 0x42B600): the toolbar zone, the
 /// Tagged Characters buttons (0x68E860) or the street view's order buttons (0x70BC00).
 fn tips_at(s: &Session, ui: &mut Ui, art: &Art, w: i32, h: i32, mx: i32, my: i32, ms: u64) {
+    // frame pixels in; every list, window, strip and tooltip here is on the UI layer ([`uiscale`])
+    let (mx, my) = uiscale::to_logical((mx, my));
+    let (w, h) = uiscale::logical_size((w, h));
     let captured = captured(ui);
     let week_box = s.week_box.is_some();
     // the rows under the mouse: the clipboard's (state 1) and the Tagged list's (hover surface, tagged.rs; 0x4F2B80
@@ -1185,6 +1206,7 @@ fn tips_at(s: &Session, ui: &mut Ui, art: &Art, w: i32, h: i32, mx: i32, my: i32
     let org = if ui.quit.is_none() && !captured && wins_tip.is_none() { ui.organiser.as_ref().and_then(|o| o.org_tooltip(mx, my)) } else { None };
     let buildings = &ui.buildings;
     let Some(t) = &mut ui.tips else { return };
+    t.print_pointer = art.print_ui.then_some((mx, my));
     // the message log window in front of the view (0x69BC30; its zone `+0x94` is kept for the next frame)
     let on_log = !modal && ui.log.zone(art, mx, my).is_some();
     let zone = if modal || on_log { 0 } else { toolbar::hit(&l, 4, mx, my) };
@@ -1303,15 +1325,28 @@ fn initial_street_zoom(fallback: i32) -> i32 {
     fallback
 }
 
+/// A map view's client (street view, City Plan, Rooftop view) in frame pixels for a `frame` of that size: the toolbar
+/// layout of the UI layer's (logical) frame, its client scaled back to the frame ([`uiscale::Scale::rect_outer`]).
+/// The identity at 1x.
+fn map_client(art: &Art, kind: toolbar::Kind, frame: (i32, i32)) -> (i32, i32, i32, i32) {
+    let (lw, lh) = uiscale::logical_size(frame);
+    let client = toolbar::Layout::new(art, kind, lw, lh).client();
+    let sc = uiscale::runtime();
+    if sc.fractional && sc.frame != frame {
+        return client;
+    }
+    sc.rect_outer(client)
+}
+
 fn street_view(g: &GameDir, art: &Art, s: &Session, w: i32, h: i32) -> Option<street_ui::Street> {
     // the UI layout is the logical one; the street keeps its own tile scale, so its client is the physical frame's
-    // (k times the logical layout, [`uiscale`]) - the same rectangle the scaled UI layer's toolbar leaves
-    let k = uiscale::runtime_scale();
-    let (cx, cy, cw, ch) = toolbar::Layout::new(art, toolbar::Kind::Street, w / k, h / k).client();
-    let mut st = street_ui::Street::new(g, s, cw * k, ch * k).map_err(|e| eprintln!("no street view: {e}")).ok()?;
-    st.at = (cx * k, cy * k);
+    // (the logical client scaled to the frame, rounded outwards, [`uiscale`]) - the rectangle the scaled UI layer's
+    // toolbar and frame leave
+    let (cx, cy, cw, ch) = map_client(art, toolbar::Kind::Street, (w, h));
+    let mut st = street_ui::Street::new(g, s, cw, ch).map_err(|e| eprintln!("no street view: {e}")).ok()?;
+    st.at = (cx, cy);
     // run 79 e: the Fan street zoom; the enabled mod profile's last zoom takes precedence when saved.
-    st.set_zoom(initial_street_zoom(edition::street_zoom_now()), &art.rgb, (cw * k, ch * k), s);
+    st.set_zoom(initial_street_zoom(edition::street_zoom_now()), &art.rgb, (cw, ch), s);
     Some(st)
 }
 
@@ -1461,9 +1496,11 @@ fn mod_street_zoom(s: &Session, ui: &mut Ui, art: &Art, (w, h): (i32, i32), (fx,
     if !ui.in_street || ui.organiser.is_some() {
         return;
     }
-    let (_, _, cw, ch) = toolbar::Layout::new(art, toolbar::Kind::Street, w, h).client();
+    let _ = (w, h);
     let q = q.clamp(1, 12);
     let Some(st) = ui.street.as_mut() else { return };
+    // the street's own client (frame pixels; the toolbar layout of the UI layer scaled, [`map_client`])
+    let (cw, ch) = st.size;
     if std::env::var_os("OPEN_GOC_MODS_DEBUG").is_some() {
         eprintln!("mods: zoom request q={q} view_q={} ({}) at ({fx},{fy})", st.q(), edition::street_zoom_name(st.q()));
     }
@@ -1480,6 +1517,14 @@ fn mod_street_zoom(s: &Session, ui: &mut Ui, art: &Art, (w, h): (i32, i32), (fx,
     };
 }
 
+/// The mod layer's post-frame draw (mods_glue.rs) on the UI layer ([`uiscale`]): the mods' panels are part of the
+/// interface and scale with it; `mouse` is a frame pixel, handed to the mods as a UI-layer point.
+#[cfg(feature = "mods")]
+pub(crate) fn draw_mods(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, mouse: (i32, i32)) {
+    let mouse = uiscale::to_logical(mouse);
+    uiscale::draw_scaled(f, |layer| mods_glue::draw(layer, art, s, ui, mouse));
+}
+
 /// `--mod-keys VK[,VK…]` (headless `--png` runs): send virtual-key codes to the mod layer as key events
 /// (`0x10000` taken as the Ctrl bit, as the loop's key bits are) and run the requests they make through the
 /// ordinary command path. A test aid for the owner's headless frame checks; nothing happens without the
@@ -1489,7 +1534,7 @@ fn mod_keys(args: &[String], f: &mut Frame, marks: &mut Vec<Marker>, s: &mut Ses
     // the mods draw first, as the window loop draws them every frame: a mod that acts only in the street
     // view (`Mod::draw` sees the view) must know where it is before the keys arrive
     render(f, art, s, ui, marks);
-    mods_glue::draw(f, art, s, ui, mouse);
+    draw_mods(f, art, s, ui, mouse);
     let keys: Vec<u32> = arg(args, "--mod-keys")
         .unwrap_or("")
         .split(',')
@@ -1517,7 +1562,7 @@ fn mod_open_orders(ui: &mut Ui, (fx, fy): (i32, i32)) {
 fn place_street_orders(ui: &mut Ui, fx: i32, fy: i32) {
     if let Some(st) = &ui.street {
         let (ox, oy) = st.at;
-        let view = ui.orders.col.open_on_street(fx, fy, (ox, oy, ox + st.size.0, oy + st.size.1), uiscale::runtime_scale());
+        let view = ui.orders.col.open_on_street(fx, fy, (ox, oy, ox + st.size.0, oy + st.size.1), uiscale::runtime());
         ui.orders.col.avoid_clock((ui.clock.x, ui.clock.y, ui.clock.w, ui.clock.h), ui.clock.screen.0, view);
     }
 }
@@ -1530,8 +1575,10 @@ fn set_street_zoom_at(s: &Session, ui: &mut Ui, art: &Art, (w, h): (i32, i32), q
     if !platform::registry::write_dwords(DISPLAY_KEY, &[(edition::VALUE_STREET_ZOOM, pct(q)), (edition::VALUE_STREET_ZOOM_F9, pct(edition::street_zoom_f9()))]) {
         eprintln!("settings: could not write HKEY_CURRENT_USER\\{DISPLAY_KEY}");
     }
+    let _ = (w, h);
     if let Some(st) = &mut ui.street {
-        let (_, _, cw, ch) = toolbar::Layout::new(art, toolbar::Kind::Street, w, h).client();
+        // the street's own client (frame pixels, [`map_client`])
+        let (cw, ch) = st.size;
         let p = at.map_or((cw / 2, ch / 2), |(x, y)| (x - st.at.0, y - st.at.1));
         st.zoom_at(q, &art.rgb, (cw, ch), p, s);
     }
@@ -1614,6 +1661,51 @@ fn window_at(s: &Session, ui: &Ui, art: &Art, mx: i32, my: i32) -> Option<(Optio
     let i = front_building(ui, mx, my).filter(|_| s.week_box.is_none())?;
     let z = ui.buildings[i].zone(mx, my)?;
     Some((Some(Target::Building(i)), z, true, true))
+}
+
+/// The views' mouse part runs below speed 8 (game `+0x16D8` < 5), or while the game is paused (`+0x14E4`).
+fn view_takes_mouse(speed: u8, paused: bool) -> bool {
+    speed < 5 || paused
+}
+
+/// The street view is on its way to a place (the scrolling keys, Flip Screen).
+fn street_glides(ui: &Ui) -> bool {
+    ui.in_street && ui.organiser.is_none() && ui.street.as_ref().is_some_and(|st| st.auto.is_some())
+}
+
+/// The front view (street, Rooftop or City Plan) is the hovered window (`+0x0C`, the hit test of `UI_frame` 0x62D850)
+/// and takes the mouse: no other window, box or clock panel lies over it at frame point `p`.
+fn view_has_mouse(s: &Session, ui: &Ui, art: &Art, p: (i32, i32)) -> bool {
+    view_takes_mouse(s.world.game.city.g_16d8, ui.paused) && view_hovered(s, ui, art, p)
+}
+
+/// The right button scrolls the front view: a drag that runs, or one that starts on the view. The drag slots (0x7079B0,
+/// 0x753C80, 0x4EB4E0) do not ask the clock speed, only the view's presses do ([`view_takes_mouse`]).
+fn view_drag_held(s: &Session, ui: &Ui, art: &Art, held: bool, p: (i32, i32)) -> bool {
+    let dragging = if ui.in_street {
+        ui.street.as_ref().is_some_and(|st| st.rdrag.is_some())
+    } else if let Some(r) = &ui.roof {
+        r.drag.is_some()
+    } else {
+        ui.plan_drag.is_some()
+    };
+    held && (dragging || view_hovered(s, ui, art, p))
+}
+
+/// The front view is the window under frame point `p`, at any clock speed.
+fn view_hovered(s: &Session, ui: &Ui, art: &Art, p: (i32, i32)) -> bool {
+    let (x, y) = uiscale::to_logical(p);
+    ui.organiser.is_none()
+        && ui.quit.is_none()
+        && ui.merger.is_none()
+        && s.week_box.is_none()
+        && ui.clock.hit(s, x, y) == 0
+        && window_at(s, ui, art, x, y).is_none()
+}
+
+/// The street view at frame point `p` gives a Flee order its key set earlier.
+fn flee_waits(s: &Session, ui: &Ui, art: &Art, p: (i32, i32)) -> bool {
+    ui.in_street && ui.orders.col.mode == Some(street_orders::Mode::Flee) && view_has_mouse(s, ui, art, p)
 }
 
 /// A left press on a window's title bar (zone 0x192, `Window_drag_begin` 0x7360C0) or edge (zones 1..8 of a
@@ -1731,6 +1823,48 @@ fn chord_resets_speed(buttons: u8, speed: u8) -> bool {
 mod chord_tests {
     use super::*;
 
+    /// 0x709F70, 0x4ECB7C and 0x755683: the views leave their whole mouse part out at speed 8 and 10, unless paused.
+    #[test]
+    fn the_views_take_no_press_at_the_fastest_speeds() {
+        for (speed, paused, takes) in [(1, false, true), (4, false, true), (8, false, false), (10, false, false), (8, true, true)] {
+            assert_eq!(super::view_takes_mouse(speed, paused), takes, "speed {speed}, paused {paused}");
+        }
+    }
+
+    /// Only the views ask the speed: a building window still takes its press at speed 8 (its update has no speed test).
+    #[test]
+    fn a_building_window_takes_its_press_at_the_fastest_speeds() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let (Ok(art), Ok(mut s)) = (crate::gfx::Art::load(&g), Session::new_game(&g, "Scene2.dat")) else { return };
+        let mut ui = shell_tests::ui(&g, &art, &s, 1);
+        let Some((tx, ty)) = (0..200i16).flat_map(|y| (0..200i16).map(move |x| (x, y))).find(|&(x, y)| sim::buildings::building_at(&s.world, x, y).is_some()) else { return };
+        let Some(mut b) = building_win::BuildingWin::open(&mut s, tx, ty) else { return };
+        let mut f = Frame::new(800, 600);
+        b.draw(&mut f, &art, &s);
+        let Some((x, y)) = (0..600).flat_map(|y| (0..800).map(move |x| (x, y))).find(|&(x, y)| b.zone(x, y) == Some(9)) else { panic!("no client") };
+        ui.buildings.push(b);
+        s.world.game.city.g_16d8 = 8;
+        assert!(click(&mut s, &mut ui, &art, &[], x, y), "the window takes the press");
+    }
+
+    /// The right button scrolls the view at every clock speed, though its presses wait at speed 8 and 10 (measured in
+    /// the original on the City Plan, the Rooftop and the street view: the same scroll at speed 1 to 10).
+    #[test]
+    fn the_right_button_scrolls_the_view_at_every_speed() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let (Ok(art), Ok(mut s)) = (crate::gfx::Art::load(&g), Session::new_game(&g, "Scene2.dat")) else { return };
+        let mut ui = shell_tests::ui(&g, &art, &s, 1);
+        let p = (300, 300);
+        for speed in [1, 2, 4, 8, 10] {
+            s.world.game.city.g_16d8 = speed;
+            assert!(view_drag_held(&s, &ui, &art, true, p), "speed {speed}");
+            assert!(!view_drag_held(&s, &ui, &art, false, p), "speed {speed}, not held");
+            assert_eq!(view_has_mouse(&s, &ui, &art, p), speed < 5, "speed {speed}: a press");
+        }
+        ui.plan_drag = Some(p);
+        assert!(view_drag_held(&s, &ui, &art, true, (-5, -5)), "a running drag goes on outside");
+    }
+
     /// Run 82 l: the original's `UI_frame` resets the clock only for the left and the right button together, at
     /// speed 8 / 10 (the clock table {1, 2, 4, 8, 10}); one button alone (a click, a double click) leaves it.
     #[test]
@@ -1746,8 +1880,9 @@ fn close_box(s: &mut Session, ui: &mut Ui) {
     if s.week_box.is_some() {
         s.close_week_box();
         ui.message.clear();
-        // `UI_enter_organiser` 0x738AA0 closes the popups and the Tagged / message windows
+        // `UI_enter_organiser` 0x738AA0 closes the popups and the Tagged / message windows, and the help window
         ui.log.win = None;
+        ui.help_win = None;
         ui.layer_switch = Some(true);
         let mut o = organiser::Organiser::open();
         // 0x750750 from `Organiser_open` 0x5FD740: the "DIPLOMACY" box (stance changes towards the player)
@@ -1774,6 +1909,27 @@ fn o_key_toggles(organiser_open: bool, picking: bool, week_box: bool, week_proc:
         return false;
     }
     organiser_open || processing_due
+}
+
+/// The keys of the window loop's last key match that mean something while the organiser is open (virtual-key codes):
+/// Enter, Esc, Space, O, F9 and `/`. Its hot keys and edit boxes take theirs before.
+fn organiser_takes_key(vk: u32) -> bool {
+    matches!(vk, 0x0D | 0x1B | 0x20 | 0x4F | 0x78 | 0xBF)
+}
+
+#[cfg(test)]
+mod organiser_key_tests {
+    /// Pause, speed, Insert and the other keys of the city do nothing while the organiser is open.
+    #[test]
+    fn the_city_keys_wait_behind_the_organiser() {
+        // pause, skip, Insert, Home, arrows, speed, overlays
+        for vk in [0x50, 0x45, 0x2D, 0x24, 0x25, 0x28, 0xBC, 0xBE, 0xDB, 0xDD, 0x6B, 0x6D, 0x54, 0x46, 0x42, 0x48, 0x08] {
+            assert!(!super::organiser_takes_key(vk), "{vk:#x}");
+        }
+        for vk in [0x0D, 0x20, 0x4F, 0xBF] {
+            assert!(super::organiser_takes_key(vk), "{vk:#x}");
+        }
+    }
 }
 
 /// [`o_key_toggles`] for the window state.
@@ -1817,6 +1973,24 @@ mod o_key_tests {
         assert!(s.week_box.is_some() && !gate(&s), "the week-end box: its OK opens the organiser, not O");
         s.close_week_box();
         assert!(gate(&s), "between weeks again");
+    }
+
+    /// 0x738C50 and 0x738AA0: the help window goes with the layer it was opened over.
+    #[test]
+    fn the_help_window_closes_with_its_layer() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let (Ok(art), Ok(mut s)) = (crate::gfx::Art::load(&g), Session::new_game(&g, "Scene2.dat")) else { return };
+        let mut ui = shell_tests::ui(&g, &art, &s, 1);
+        ui.organiser = Some(organiser::Organiser::new());
+        ui.help_win = Some(help_win::HelpWin::new(help_win::text(&g, 1)));
+        org_result(&mut s, &mut ui, organiser::Click::HitTheStreets);
+        assert!(ui.organiser.is_none() && ui.help_win.is_none(), "the streets");
+        s.hit_the_streets();
+        s.skip_to_week_end();
+        while !s.tick() {}
+        ui.help_win = Some(help_win::HelpWin::new(help_win::text(&g, 1)));
+        close_box(&mut s, &mut ui);
+        assert!(ui.organiser.is_some() && ui.help_win.is_none(), "the organiser");
     }
 }
 
@@ -1910,6 +2084,8 @@ pub(crate) fn org_result(s: &mut Session, ui: &mut Ui, c: organiser::Click) {
             // the window loop shows the first two, `video::layer_switch`)
             ui.layer_switch = Some(false);
             ui.organiser = None;
+            // `UI_enter_city` 0x738C50 closes the windows opened over the organiser, the help window too
+            ui.help_win = None;
             // Organiser_close 0x5FDDB0 (0x602E80: hot spots, trouble counters and the report's entries cleared),
             // then the week-processing box (type 0x16, weekproc.rs): the human / AI turns of a loaded game or a new
             // week, one step a frame from the next frame on
@@ -2069,7 +2245,8 @@ pub(crate) fn org_settle(s: &mut Session, ui: &mut Ui) {
 fn click(s: &mut Session, ui: &mut Ui, art: &Art, marks: &[Marker], fx: i32, fy: i32) -> bool {
     // `fx, fy` come in as frame pixels (the mouse, the scripted clicks); the organser, the windows and the toolbar
     // are drawn on the UI layer ([`uiscale`]), so the UI part below works in its points and the map part at the
-    // bottom goes back to frame pixels.
+    // bottom uses the frame pixel itself (not the UI pixel's first frame pixel: exact at any UI scale).
+    let phys = (fx, fy);
     let (fx, fy) = uiscale::to_logical((fx, fy));
     // every left press goes through the double-click latch (0x765550)
     let double = ui.orders.dbl.press(street_balloons::now_ms());
@@ -2117,6 +2294,10 @@ fn click(s: &mut Session, ui: &mut Ui, art: &Art, marks: &[Marker], fx: i32, fy:
         org_result(s, ui, c);
         return true;
     }
+    // the gliding street view has the mouse captured (`DAT_007B3B7C`): no window gets the press
+    if ui.quit.is_none() && street_glides(ui) {
+        return false;
+    }
     // the quit box is modal (its title bar drags it, `Window_drag_begin` 0x7360C0); the clock panel comes before
     // the windows in the city layer (UI_frame 0x62D850)
     if ui.quit.is_some() {
@@ -2157,7 +2338,7 @@ fn click(s: &mut Session, ui: &mut Ui, art: &Art, marks: &[Marker], fx: i32, fy:
     if ui.picking.is_some() {
         // pick mode: the click on the City Plan is the target (a map click: frame pixels, even though this block
         // runs before the map views' boundary below)
-        let (px_, py_) = uiscale::to_physical((fx, fy));
+        let (px_, py_) = phys;
         if let Some((px, py)) = ui.view.to_plan(px_, py_) {
             let tile = (px * 480 / plan::BLOCK / 96, py * 480 / plan::BLOCK / 96);
             let person = ui.people.then(|| plan::pick(marks, px, py, 4)).flatten().filter(|&id| marks.iter().any(|m| m.id == id && m.kind == plan::MarkerKind::Person));
@@ -2198,10 +2379,17 @@ fn click(s: &mut Session, ui: &mut Ui, art: &Art, marks: &[Marker], fx: i32, fy:
     if !ui.lt_list_front && lt_list_press(ui, art, fx, fy) {
         return false;
     }
-    // the view's toolbar, close box and message buttons (toolbar.rs)
+    // at the two fastest speeds the views take no press unless the game is paused (0x709F70, 0x4ECB7C, 0x755683);
+    // only the three views ask the speed: the Tagged window, the person popups and the building windows below
+    // still take theirs
+    let view_takes = view_takes_mouse(s.world.game.city.g_16d8, ui.paused);
+    // the view's toolbar, close box and message buttons (toolbar.rs; the view's own mouse part)
     let (kind, l) = toolbar_layout(art, ui, ui.clock.screen.0, ui.clock.screen.1);
     let zone = toolbar::hit(&l, art.sprites.get(7).map_or(4, |sp| i32::from(sp.h)), fx, fy);
     if zone != 0 {
+        if !view_takes {
+            return false;
+        }
         ui.tb_pressed = Some(zone);
         toolbar_act(s, ui, kind, zone, art, (l.sw, l.sh));
         return false;
@@ -2250,16 +2438,19 @@ fn click(s: &mut Session, ui: &mut Ui, art: &Art, marks: &[Marker], fx: i32, fy:
             return true;
         }
     }
+    if !view_takes {
+        return false;
+    }
     // the map views: from here on the point is in frame pixels (the street's own tile scale, not the UI layer's);
     // every window and control above took UI-layer points
-    let (fx, fy) = uiscale::to_physical((fx, fy));
+    let (fx, fy) = phys;
     if let (Some(st), true) = (&mut ui.street, ui.in_street) {
         // the automatic scroll captures the mouse (no press reaches the map, 0x70A0BE)
         if st.auto.is_some() {
             return false;
         }
         // Flip Screen pending: the press picks the block to turn around (0x70A0CB), then goes on to the map click
-        if st.flip_pending && ui.orders.col.hit_frame(fx, fy, uiscale::runtime_scale()).is_none() {
+        if st.flip_pending && ui.orders.col.hit_frame(fx, fy, uiscale::runtime()).is_none() {
             let (cx, cy) = street_balloons::client(st, fx, fy);
             st.flip_click(cx, cy);
         }
@@ -2384,7 +2575,9 @@ fn street_click_done(s: &mut Session, ui: &mut Ui, art: &Art, r: street_balloons
 /// view is left or a window (a person popup the press opened) is now under the point.
 fn street_hold_frame(s: &mut Session, ui: &mut Ui, art: &Art, mouse: Option<(i32, i32)>) {
     let Some(p) = ui.street_hold else { return };
-    let covered = ui.persons.covers(art, p.0, p.1) || front_building(ui, p.0, p.1).is_some();
+    // the person popups and building windows are on the UI layer ([`uiscale`]); the held point is a frame pixel
+    let u = uiscale::to_logical(p);
+    let covered = ui.persons.covers(art, u.0, u.1) || front_building(ui, u.0, u.1).is_some();
     if !ui.left_held || mouse != Some(p) || !ui.in_street || covered {
         ui.street_hold = None;
         return;
@@ -2551,8 +2744,9 @@ fn plan_label_make(w: &sim::world::World, art: &Art, v: &plan::View, px: i32, py
     let t = w.game.city.blocks[(by * bw + bx) as usize].v_64;
     // other types: the original hands 0x6A31E0 a null text (an access violation); the city code does not make them
     let text = plan::block_label(t as i64)?;
-    let lw = Frame::text_width(art, text) + 6;
-    let lh = msgbox::line_height(&art.font) + 6;
+    let (pad, _) = street_balloons::label_style(art);
+    let lw = Frame::text_width(art, text) + 2 * pad;
+    let lh = street_balloons::font_h(art) + 2 * pad;
     let mut x = px - (lw >> 1);
     let mut y = py - lh - 5;
     if x - v.sx + lw > v.w {
@@ -2601,12 +2795,15 @@ fn open_view_at(s: &Session, ui: &mut Ui, art: &Art, p: plan::Pick, fx: i32, fy:
 /// The pick mode's rectangle for the mouse at (mx, my) (0x4EB9C0, every frame): only while the City Plan's zone
 /// there is its client 9 (no window, clock panel or strip above it).
 fn pick_hover(s: &Session, ui: &mut Ui, art: &Art, mx: i32, my: i32) {
+    // frame pixels in (the map views and their pick rectangles); the clock, windows and strip above them are hit in
+    // UI-layer points ([`uiscale`])
+    let (ux, uy) = uiscale::to_logical((mx, my));
     // the Rooftop view's pick (0x754E30): its zone 9 there (no window, clock panel or strip above it)
     if ui.roof.as_ref().is_some_and(|r| r.pick.is_some()) {
         let on = ui.organiser.is_none()
             && ui.roof.as_ref().is_some_and(|r| r.on_client(mx, my))
-            && ui.clock.hit(s, mx, my) == 0
-            && window_at(s, ui, art, mx, my).is_none();
+            && ui.clock.hit(s, ux, uy) == 0
+            && window_at(s, ui, art, ux, uy).is_none();
         if let Some(r) = &mut ui.roof {
             r.hover(on, mx, my);
         }
@@ -2616,11 +2813,11 @@ fn pick_hover(s: &Session, ui: &mut Ui, art: &Art, mx: i32, my: i32) {
     let on = !ui.in_street
         && ui.organiser.is_none()
         && ui.view.to_plan(mx, my).is_some()
-        && ui.clock.hit(s, mx, my) == 0
-        && window_at(s, ui, art, mx, my).is_none()
+        && ui.clock.hit(s, ux, uy) == 0
+        && window_at(s, ui, art, ux, uy).is_none()
         && {
             let (_, l) = toolbar_layout(art, ui, ui.clock.screen.0, ui.clock.screen.1);
-            toolbar::hit(&l, art.sprites.get(7).map_or(4, |sp| i32::from(sp.h)), mx, my) == 0
+            toolbar::hit(&l, art.sprites.get(7).map_or(4, |sp| i32::from(sp.h)), ux, uy) == 0
         };
     p.hover(on, mx, my);
     ui.plan_pick = Some(p);
@@ -2629,8 +2826,9 @@ fn pick_hover(s: &Session, ui: &mut Ui, art: &Art, mx: i32, my: i32) {
 /// Opens the Rooftop view full screen (`Window_open(1, 0, 0, w − 8, h − 0x19)`, ctor 0x7534F0) centred on map point
 /// (x, y) with slot 29's `mode` (1 / 2 flash the street view's rectangle); the City Plan / street view closes.
 fn open_rooftop(s: &Session, ui: &mut Ui, art: &Art, x: i32, y: i32, mode: u8) {
-    let l = toolbar::Layout::new(art, toolbar::Kind::Rooftop, ui.clock.screen.0, ui.clock.screen.1);
-    let mut r = rooftop::Roof::new(&s.world, l.client());
+    // its client in frame pixels: the UI layer's layout scaled to the frame ([`map_client`]; the identity at 1x)
+    let frame = uiscale::to_physical(ui.clock.screen);
+    let mut r = rooftop::Roof::new(&s.world, map_client(art, toolbar::Kind::Rooftop, frame));
     r.centre_on(x, y, mode, street_balloons::now_ms());
     ui.roof = Some(r);
     ui.plan_pick = None;
@@ -2766,6 +2964,30 @@ fn thread_cycles() -> u64 {
 }
 
 /// Runs up to `n` ticks, dismissing ordinary week-end boxes but stopping at a game ending.
+/// [`run_ticks`] that also appends [`playtest::rows`] to `path` at the start and after every weekly turn
+/// (`--week-stats`, `start` is the run's label from `--stats-label`).
+fn run_ticks_with_stats(s: &mut Session, n: u32, path: &str, start: &str) {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    f.write_all(playtest::HEADER.as_bytes()).unwrap();
+    f.write_all(playtest::rows(s, start, 0).as_bytes()).unwrap();
+    let mut week = 0;
+    for _ in 0..n {
+        if s.game_over.is_some() {
+            break;
+        }
+        if s.tick() {
+            week += 1;
+            f.write_all(playtest::rows(s, start, week).as_bytes()).unwrap();
+            s.close_week_box();
+            s.hit_the_streets();
+        }
+    }
+    if let Some(over) = s.game_over {
+        let _ = writeln!(f, "# game over after week {week}, ending {}", over.code);
+    }
+}
+
 fn run_ticks(s: &mut Session, n: u32) {
     for _ in 0..n {
         if s.game_over.is_some() {
@@ -2915,6 +3137,19 @@ mod early_output_tests {
 /// `independent`, anything else is mixed) and, for independent mode, `OPENGOC_ASSET_INSTALL_ALLOW` (a comma list of
 /// input ids still accepted from the install, or `*`). Independent mode refuses to start naming what is missing from
 /// the pack or still read from the install (formats::independent, docs/status/stage5-step2.md).
+fn game_directory(args: &[String], mode: Option<&str>, pack: Option<&std::ffi::OsStr>) -> formats::Result<GameDir> {
+    if !mode.is_some_and(|m| m.eq_ignore_ascii_case("independent")) {
+        return GameDir::locate(args);
+    }
+    // Only explicitly selected data folders can supply outstanding optional
+    // inputs. With no such folder, look in the pack, never a discovered install.
+    let root = args.windows(2).find(|w| w[0] == "--game-dir").map(|w| std::ffi::OsString::from(&w[1]))
+        .or_else(|| std::env::var_os("OPENGOC_GAME_DIR"))
+        .or_else(|| pack.map(std::ffi::OsStr::to_owned))
+        .unwrap_or_default();
+    Ok(GameDir::without_executable(root))
+}
+
 fn asset_source(g: GameDir, pack: Option<std::ffi::OsString>, mode: Option<&str>, allow: Option<&str>) -> Result<GameDir, String> {
     let independent = mode.is_some_and(|m| m.eq_ignore_ascii_case("independent"));
     let Some(root) = pack else {
@@ -2927,9 +3162,20 @@ fn asset_source(g: GameDir, pack: Option<std::ffi::OsString>, mode: Option<&str>
         // independent mode records every install path asked for; printed (and written to OPENGOC_READ_TRACE) at exit
         formats::read_trace::enable();
         g.check_independent().map_err(|e| e.to_string())?;
-        eprintln!("note: independent mode; still read from the install (allowed, not independent): {}", formats::independent::from_install(&g).join(", "));
+        let installed = formats::independent::from_install(&g);
+        if !installed.is_empty() {
+            eprintln!("note: independent mode; still read from the install (allowed, not independent): {}", installed.join(", "));
+        }
     }
     Ok(g)
+}
+
+/// Leaves the program with the read and placeholder traces written first (`process::exit` runs no destructors, so the
+/// exit guard in `main` would not print them).
+fn exit_traced(code: i32) -> ! {
+    formats::read_trace::finish();
+    placeholder_trace::finish();
+    std::process::exit(code)
 }
 
 fn direct_launch(args: &[String]) -> bool {
@@ -2941,15 +3187,50 @@ fn direct_start(g: &GameDir, args: &[String], clock: Option<fn() -> u32>) -> Res
     let arg = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].as_str());
     if let Some(seed) = arg("--new-city").and_then(|v| v.parse::<u32>().ok()) {
         let leader = setup::Leader { first: "Earl".into(), ..setup::Leader::default() };
-        return Session::new_city(g, &setup::Setup::default(), &leader, seed);
+        let setup = setup::Setup { rules: new_game_rules(args)?, ..Default::default() };
+        return Session::new_city(g, &setup, &leader, seed);
     }
     let mut s = match (arg("--new"), arg("--save")) {
         (Some(scenario), _) => Session::new_game(g, scenario),
         (_, Some(save)) => Session::load(g, save),
         _ => Session::load(g, "Week 25.011"),
     }?;
+    if arg("--new").is_some() {
+        s.world.city_rules = new_game_rules(args)?;
+    }
     s.finish_file_launch(clock);
     Ok(s)
+}
+
+/// The rules of a new game started from the command line: `--detectives 40|60|80`, `--ai-expansion
+/// slow|normal|fast`, `--witnesses rare|standard|common`; a rule not given is the Standard preset's, or the Classic
+/// preset's under original behaviour (`fixes::original_mode`, as the menu does).
+fn new_game_rules(args: &[String]) -> Result<sim::city_rules::CityRules, String> {
+    use sim::city_rules::{CityRules, Detectives, Expansion, Witnesses};
+    let arg = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].as_str());
+    let base = if fixes::original_mode() { CityRules::CLASSIC } else { CityRules::STANDARD };
+    let detectives = match arg("--detectives") {
+        None => base.detectives,
+        Some("40") => Detectives::Standard,
+        Some("60") => Detectives::More,
+        Some("80") => Detectives::Many,
+        _ => return Err("--detectives expects 40, 60 or 80".into()),
+    };
+    let expansion = match arg("--ai-expansion") {
+        None => base.expansion,
+        Some("normal") => Expansion::Normal,
+        Some("slow") => Expansion::Slow,
+        Some("fast") => Expansion::Fast,
+        _ => return Err("--ai-expansion expects slow, normal or fast".into()),
+    };
+    let witnesses = match arg("--witnesses") {
+        None => base.witnesses,
+        Some("rare") => Witnesses::Rare,
+        Some("standard") => Witnesses::Standard,
+        Some("common") => Witnesses::Common,
+        _ => return Err("--witnesses expects rare, standard or common".into()),
+    };
+    Ok(CityRules { detectives, expansion, witnesses })
 }
 
 fn main() {
@@ -2981,6 +3262,7 @@ fn main() {
     impl Drop for TraceAtExit {
         fn drop(&mut self) {
             formats::read_trace::finish();
+            placeholder_trace::finish();
         }
     }
     let _trace_at_exit = TraceAtExit;
@@ -2996,7 +3278,9 @@ fn main() {
         platform::win32::set_display_settings(edition::display_settings(e, platform::win32::display_settings(), &args, display_toml.as_deref()))
     };
     set_display(edition);
-    let g = match GameDir::locate(&args) {
+    let mode = std::env::var("OPENGOC_ASSET_MODE").ok();
+    let pack = std::env::var_os("OPENGOC_ASSET_PACK");
+    let g = match game_directory(&args, mode.as_deref(), pack.as_deref()) {
         Ok(game_dir) => game_dir,
         Err(error) => {
             let message = error.to_string();
@@ -3009,9 +3293,10 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let g = asset_source(g, std::env::var_os("OPENGOC_ASSET_PACK"), std::env::var("OPENGOC_ASSET_MODE").ok().as_deref(), std::env::var("OPENGOC_ASSET_INSTALL_ALLOW").ok().as_deref())
+    let g = asset_source(g, pack, mode.as_deref(), std::env::var("OPENGOC_ASSET_INSTALL_ALLOW").ok().as_deref())
         .unwrap_or_else(|e| fail(e));
     let art = Art::load(&g).unwrap_or_else(|e| fail(e));
+    org_art::prepare_layout(&g).unwrap_or_else(|e| fail(e));
     org_art::init(&g);
     // run 80 b: the organiser's record tables read on a thread of their own while the game loads
     std::thread::spawn(organiser::warm_up);
@@ -3057,7 +3342,7 @@ fn main() {
         },
         |a: &Attempt| {
             street_zoom = apply_edition(&args, edition, display_toml.as_deref(), headless);
-            mainmenu::start(&g, a.launch.clone(), seed, clock).map(|o| o.unwrap_or_else(|| std::process::exit(0)))
+            mainmenu::start(&g, a.launch.clone(), seed, clock).map(|o| o.unwrap_or_else(|| exit_traced(0)))
         },
         |e| show_start_error(&args, e),
     )
@@ -3070,8 +3355,8 @@ fn main() {
             menu_ui = (!direct).then_some(a.picked.ui).flatten();
             s
         }
-        Ok(None) => std::process::exit(0),
-        Err(_) => std::process::exit(1),
+        Ok(None) => exit_traced(0),
+        Err(_) => exit_traced(1),
     };
     // every game starts in the organiser (App_start_game opens window type 0xD): its opening runs News_build
     // run 82 ah: the answer to a gang-merger offer without the dialog (`--merger-answer yes|no`; merger_ui.rs)
@@ -3119,26 +3404,31 @@ fn main() {
         p
     });
     let (w, h) = hires::frame_size((w, h), view_size);
-    // The hi-res view's own UI scale (`--view-size ... --ui-scale 2`, off by default): the UI layer only - the frame
-    // stays the view size, the world keeps 1:1 tiles and the toolbar / windows / organiser are drawn on a frame of
-    // frame / k and blitted back k times as large (`uiscale`). Inert without `--view-size` and at 1x.
+    // The hi-res view's own UI scale (`--view-size ... --ui-scale auto|1|2`): the UI layer only - the frame stays the
+    // view size, the world keeps 1:1 tiles and the toolbar / windows / organiser / cursor are drawn on a smaller
+    // logical frame and scaled back over it (`uiscale`). BUGS.md GU32 (on by default): Auto, a fractional scale that
+    // makes the 1024x768-class UI fill the frame's height; `--keep-bug GU32` / `--original-bugs`: 1x unless 2x is
+    // asked for and fits, as before. Inert without `--view-size`.
     let ui_scale_hi = if view_size.is_some() {
         let toml = std::fs::read_to_string("opengoc.toml").ok();
-        let asked = uiscale::parse(&args, toml.as_deref()).unwrap_or(1);
-        let k = uiscale::Scale::new((w, h), asked);
-        if asked > k.k {
-            let requested = (w / asked, h / asked);
-            eprintln!("UI scale {asked}x needs a logical frame of at least {}x{}; {w}x{h} gives {}x{}, using {}x", uiscale::MIN_LOGICAL.0, uiscale::MIN_LOGICAL.1, requested.0, requested.1, k.k);
+        let asked = uiscale::parse(&args, toml.as_deref());
+        let sc = uiscale::Scale::choose((w, h), asked, fixes::global().has("GU32"));
+        if let Some(uiscale::Request::X(k)) = asked {
+            if k > sc.k {
+                let requested = (w / k, h / k);
+                let using = if sc.fractional { format!("Auto ({:.3}x, UI layer {}x{})", sc.factor(), sc.logical.0, sc.logical.1) } else { format!("{}x", sc.k) };
+                eprintln!("UI scale {k}x needs a logical frame of at least {}x{}; {w}x{h} gives {}x{}, using {using}", uiscale::MIN_LOGICAL.0, uiscale::MIN_LOGICAL.1, requested.0, requested.1);
+            }
         }
-        k
+        sc
     } else {
         uiscale::Scale::none((w, h))
     };
-    uiscale::set_scale(ui_scale_hi.k);
+    uiscale::set_runtime(ui_scale_hi);
     uiscale::set_smooth(platform::win32::display_settings().smooth);
     let (lw, lh) = ui_scale_hi.logical;
     if ui_scale_hi.active() {
-        eprintln!("UI scale {}x: frame {}x{}, UI layer {}x{}", ui_scale_hi.k, w, h, lw, lh);
+        eprintln!("UI scale {:.3}x{}: frame {}x{}, UI layer {}x{}", ui_scale_hi.factor(), if ui_scale_hi.fractional { " (Auto, GU32)" } else { "" }, w, h, lw, lh);
     }
     // run 72 a: the Fan edition's UI scale (edition.rs `UiScale`): the game draws a frame of the chosen size / k and
     // the window shows it k times as big. `--ui-scale` / `opengoc.toml` `ui_scale`, else 1x in a `--png` run (its
@@ -3161,8 +3451,7 @@ fn main() {
     portrait::set_small(w == 640);
     // the City Plan's client below its frame and toolbar (toolbar.rs)
     // the plan's client: the UI layout is the logical one; the world draws at 1:1, so its client is k times it
-    let (vx, vy, vw, vh) = toolbar::Layout::new(&art, toolbar::Kind::Plan, lw, lh).client();
-    let (vx, vy, vw, vh) = (vx * ui_scale_hi.k, vy * ui_scale_hi.k, vw * ui_scale_hi.k, vh * ui_scale_hi.k);
+    let (vx, vy, vw, vh) = map_client(&art, toolbar::Kind::Plan, (w, h));
     // `--building-buttons`: no effect since run 70 h (the original shows the building window's strip 7 on the
     // player's own tiles, building_win.rs); the flag is still accepted and only sets `SHOW_BUTTONS`, which nothing reads
     building_win::SHOW_BUTTONS.store(args.iter().any(|a| a == "--building-buttons"), std::sync::atomic::Ordering::Relaxed);
@@ -3269,7 +3558,7 @@ fn main() {
     msglog::init(&g);
     ui.log.load_flags(&s.world);
     if let Some(i) = arg(&args, "--log").and_then(|v| v.parse::<usize>().ok()) {
-        ui.log.open(&s, &art, i, (w, h));
+        ui.log.open(&s, &art, i, (lw, lh));
         ui.log.update(&mut s, &art);
     }
 
@@ -3283,7 +3572,21 @@ fn main() {
             s.close_week_box();
             s.hit_the_streets();
         }
-        run_ticks(&mut s, arg(&args, "--ticks").and_then(|v| v.parse().ok()).unwrap_or(0));
+        // the headless playtest: every gang under the AI (the front end's player gang plays no turns without input)
+        if args.iter().any(|a| a == "--all-ai") {
+            for i in 0..s.world.gang_bytes() {
+                s.world.values.per_player[i] = 1;
+            }
+        }
+        // the playtest's seeds: another start of the game's random generator (a new city has `--new-city SEED`)
+        if let Some(seed) = arg(&args, "--rng-seed").and_then(|v| v.parse::<u32>().ok()) {
+            s.world.rng = sim::rng::GameRng::new(seed);
+        }
+        let ticks = arg(&args, "--ticks").and_then(|v| v.parse().ok()).unwrap_or(0);
+        match arg(&args, "--week-stats") {
+            Some(path) => run_ticks_with_stats(&mut s, ticks, path, arg(&args, "--stats-label").unwrap_or("run")),
+            None => run_ticks(&mut s, ticks),
+        }
         save_out::write(&mut s, out).unwrap_or_else(|e| fail(e));
         return;
     }
@@ -3537,7 +3840,7 @@ fn main() {
             let id = mw.or(civ).or_else(|| p.parse::<u32>().ok().map(sim::world::ObjId)).or_else(|| s.world.gang(s.player()).child_list("t1f_a").first().copied());
             if let (Some(id), true) = (id, ui.street.is_some()) {
                 let others: Vec<popups::Place> = ui.buildings.iter().rev().map(|b| b.place()).collect();
-                let open = ui.persons.open(&art, &mut s, id, &others, (w, h));
+                let open = ui.persons.open(&art, &mut s, id, &others, (lw, lh));
                 let at = ui.persons.list.last().map(|p| (p.place.x, p.place.y, p.place.w, p.place.h));
                 println!("popup for #{}: {open}, frame / client {at:?}", id.0);
             }
@@ -3564,8 +3867,8 @@ fn main() {
                     // Draw it once into a scratch frame of the UI layer's size, so its place is the drawn one (the
                     // popup walk in `popups::place`) and the harness can see whether it is visible: the layer is
                     // the logical frame with the hi-res UI scale on ([`uiscale`]).
-                    let k = uiscale::runtime_scale();
-                    let mut probe = Frame::ui((w / k).max(1), (h / k).max(1));
+                    let (pw, ph) = uiscale::logical_size((w, h));
+                    let mut probe = Frame::ui(pw.max(1), ph.max(1));
                     b.draw(&mut probe, &art, &s);
                     let at = b.place();
                     // the drawn pixels inside the window's rectangle (a window that draws nothing is the harness's
@@ -3583,7 +3886,9 @@ fn main() {
                     }
                     println!("building for tile {tx},{ty}: frame / client {}, {}, {}x{}, title {:?}", at.x, at.y, at.w, at.h, b.title());
                     println!("  at 1x  {},{}  {}x{}  drawn {drawn} px of the UI layer {}x{}", at.x, at.y, at.w, at.h, probe.w, probe.h);
-                    println!("  drawn in the frame at {}x: {},{} {}x{}", k, at.x * k, at.y * k, (at.w + 8) * k, (at.h + 21 + 4) * k);
+                    let sc = uiscale::runtime();
+                    let (fx, fy, fw, fh) = sc.rect_outer((at.x, at.y, at.w + 8, at.h + 21 + 4));
+                    println!("  drawn in the frame at {}x: {fx},{fy} {fw}x{fh}", if sc.fractional { format!("{:.3}", sc.factor()) } else { sc.k.to_string() });
                     println!("  body {:?}", b.body_text(&s));
                     println!("  header {:?}", b.header_text(&s));
                     ui.buildings.push(b);
@@ -3742,7 +4047,7 @@ fn main() {
         #[cfg(feature = "mods")]
         {
             let mouse = arg(&args, "--cursor").or_else(|| arg(&args, "--hover")).and_then(pair).unwrap_or((0, 0));
-            mods_glue::draw(&mut frame, &art, &s, &mut ui, mouse);
+            draw_mods(&mut frame, &art, &s, &mut ui, mouse);
         }
         if args.iter().any(|a| a == "--bench-frames") {
             println!("bench first frame: draw {:.2} ms", t_first.elapsed().as_secs_f64() * 1e3);
@@ -3755,7 +4060,7 @@ fn main() {
         if let Some((x, y)) = arg(&args, "--cursor").or_else(|| arg(&args, "--hover")).and_then(pair) {
             let id = cursor_at(&s, &mut ui, &art, w, h, x, y);
             println!("cursor {id} at {x},{y}");
-            cursor::draw(&mut frame, &art, id, x, y);
+            draw_cursor(&mut frame, &art, id, (x, y));
         }
         // the window's view (run 79 a): the Fan organiser's 800x600 area alone
         let view = edition::organiser_view(edition, &frame.px, w, h, ui.organiser.as_ref().and_then(|o| o.view_rect()), edition::organiser_size_now());
@@ -3807,10 +4112,12 @@ fn main() {
             false
         }
     };
-    if edition == edition::Edition::Fan || wheel_for_mods {
+    // GU33 (an OpenGOC improvement, every edition): the wheel scrolls the organiser's clipboard and business type lists
+    if edition == edition::Edition::Fan || wheel_for_mods || fixes::global().has("GU33") {
         win.enable_wheel();
     }
     let mut wheel_acc = 0;
+    let mut org_wheel_acc = 0;
     // the game draws its own cursor (cursor.rs; `WM_SETCURSOR` shows no Windows cursor in game)
     win.set_system_cursor(false);
     // run 35 J / 36 G: the loading animation of `App_start_game` 0x72BA90: `Video\City<res>.smk` frames 1 and 2 at
@@ -3825,7 +4132,10 @@ fn main() {
     let mute_arg = args.iter().any(|a| a == "--mute");
     let mute = mute_arg || !prefs::get().advanced[0];
     let mut sound = if mute { None } else { audio::Audio::open(&g).map_err(|e| eprintln!("no sound: {e}")).ok() };
-    let mut anim_frame = Frame::new(w, h);
+    // BUGS.md GU32: with a scaled UI the loading pictures and videos are drawn at the UI layer's size (the display
+    // scales them to the window like any frame), so they fill its height instead of sitting small in the middle
+    let load_screen = if ui_scale_hi.active() && fixes::global().has("GU32") { (lw, lh) } else { (w, h) };
+    let mut anim_frame = Frame::new(load_screen.0, load_screen.1);
     let mut anim = if videos { video::Loading::open(&g, &mut anim_frame) } else { None };
     if let Some(l) = &mut anim {
         l.frame(&win, &mut anim_frame);
@@ -3900,7 +4210,13 @@ fn main() {
         // The input runs on the main thread: orders, organiser actions and loads draw from its C runtime generator
         // (crt.rs), the ticks below from the sim thread's (`World::crt`)
         crt::enter(&mut s.world);
-        for e in win.poll_events(!active) {
+        // Flee set by its key while another window had the mouse: given in the frame that starts with the mouse on the
+        // view again (0x70A096; the hit test of `UI_frame` comes before the windows' updates)
+        if win.cursor_frame_pos().is_some_and(|p| flee_waits(&s, &ui, &art, p)) {
+            street_orders::press_column(&mut ui.orders, &mut s, street_orders::ZONE_FLEE);
+        }
+        let mut events = win.poll_events(!active).into_iter();
+        while let Some(e) = events.next() {
             if let Event::Mouse(x, y, held) = e {
                 last_mouse = win.to_frame(x, y);
                 buttons_held = held & 3;
@@ -3913,6 +4229,21 @@ fn main() {
             }
             if let (Event::Char(_), true) = (&e, std::mem::take(&mut skip_char)) {
                 continue;
+            }
+            // Reserve Ctrl+F1 before popup and F1 handling, including repeats. Preserve the time
+            // remaining to the next tick; never synthesize a release (it can confirm an order).
+            if let Event::Key(k) = e {
+                if feedback::is_chord(k) {
+                    if let Some(inbox) = feedback::inbox().filter(|_| feedback::is_hotkey(k)) {
+                        let start = Instant::now();
+                        feedback::Screen::Game(&s, &ui).prompt(&win, &art, &g, inbox, &frame, last_mouse, events.by_ref().collect());
+                        next_tick += start.elapsed();
+                        buttons_held = 0;
+                        buttons_pressed = 0;
+                        ui.left_held = false;
+                    }
+                    continue;
+                }
             }
             // the week-processing box is modal (`MessageBox_open` 0x4A5800) and has no buttons: no presses or keys
             // reach the windows under it while it is up (a few frames)
@@ -3953,7 +4284,7 @@ fn main() {
                     // run 35 J: `App_restore` 0x72D4E0 steps the twenty frames of the loading animation while it
                     // restores the surfaces, sprites and sounds, then fades it out (`Palette_fade_out(5)`)
                     if videos {
-                        video::loading(&win, &g, &mut Frame::new(w, h), 20, Duration::ZERO);
+                        video::loading(&win, &g, &mut Frame::new(load_screen.0, load_screen.1), 20, Duration::ZERO);
                     }
                     if let Some(a) = &mut sound {
                         a.focus(true);
@@ -3973,11 +4304,16 @@ fn main() {
                     let a = ui.merger.as_ref().map_or(merger_ui::Answer::None, |m| m.key(k & 0xFFFF));
                     merger_ui::answer(&mut s, &mut ui.merger, a);
                 }
-                Event::Key(k) if ui.quit.is_some() => match ui.quit.as_ref().map(|q| q.key(k & 0xFFFF)) {
-                    Some(quitbox::Answer::Quit) => win.close(),
-                    Some(quitbox::Answer::Close) => ui.quit = None,
-                    _ => {}
-                },
+                // (the views and the clock panel behind it still read their keys: `UI_frame` 0x62D850 updates every window)
+                Event::Key(k) if ui.quit.as_ref().is_some_and(|q| !matches!(q.key(k & 0xFFFF), quitbox::Answer::None)) => {
+                    match ui.quit.as_ref().map(|q| q.key(k & 0xFFFF)) {
+                        Some(quitbox::Answer::Quit) => win.close(),
+                        _ => {
+                            ui.quit = None;
+                            esc(&mut s, &mut ui);
+                        }
+                    }
+                }
                 // the organiser's hot keys (`Org_hit_keys` 0x593080, organiser/hotkeys.rs): F1..F8 nav tabs, 1..8
                 // lieutenant tabs, C / H / V / W, Ctrl+L / Ctrl+S / Ctrl+Q (Fan edition also R / E / I / A / P, the order
                 // verbs, run 79 k); once per press, not while an edit box has
@@ -4050,6 +4386,10 @@ fn main() {
                         lg.key(&s.world, c, street_balloons::now_ms());
                     }
                 }
+                // With the organiser open the city's windows are not updated, so their keys do nothing (street view
+                // 0x709380, City Plan 0x4EC770, Rooftop view 0x754E30, clock panel 0x74E2C0: pause, speed, Insert ...).
+                // Left are Enter, `/`, Space, the port's own O, and the Fan edition's F9.
+                Event::Key(k) if ui.organiser.is_some() && !organiser_takes_key(k & 0xFFFF) => {}
                 Event::Key(k) => match k & 0xFFFF {
                     0x1B => esc(&mut s, &mut ui),
                     // F5..F8: `MessageLog_open` 0x482770; with Ctrl the main view goes to that list's newest message
@@ -4059,7 +4399,7 @@ fn main() {
                             centre_main(&s, &mut ui, x, y);
                         }
                     }
-                    0x74..=0x77 => ui.log.open(&s, &art, (k & 0xFFFF) as usize - 0x74, (w, h)),
+                    0x74..=0x77 => ui.log.open(&s, &art, (k & 0xFFFF) as usize - 0x74, (lw, lh)),
                     // run 79 e: F9 in the street view, Fan edition: the street zoom 1x <-> 2x (docs/fan_pixel_filter.md)
                     0x78 if edition == edition::Edition::Fan && ui.in_street && ui.organiser.is_none() && k & platform::KEY_REPEAT == 0 => {
                         toggle_street_zoom(&s, &mut ui, &art, (w, h));
@@ -4080,7 +4420,13 @@ fn main() {
                     // (view_keys.rs; run 73 j)
                     k2 if ui.in_street && ui.organiser.is_none() && view_keys::order_zone(k2).is_some() && !ui.legend.as_ref().is_some_and(|l| l.has_focus()) => {
                         let z = view_keys::order_zone(k2).unwrap_or(street_orders::ZONE_KILL);
-                        let a = street_orders::press_column(&mut ui.orders, &mut s, z);
+                        // the key only sets the mode; Flee is given (0x70A096) once the view has the mouse
+                        let a = if z == street_orders::ZONE_FLEE && !view_has_mouse(&s, &ui, &art, last_mouse) {
+                            ui.orders.press(&mut s.world, z);
+                            street_orders::Act::Button(z)
+                        } else {
+                            street_orders::press_column(&mut ui.orders, &mut s, z)
+                        };
                         #[cfg(feature = "mods")]
                         if mods_glue::hud_active() && (z == street_orders::ZONE_CANCEL || matches!(a, street_orders::Act::Order(_))) {
                             ui.sel = None;
@@ -4123,10 +4469,17 @@ fn main() {
                             street_balloons::lt_key(&mut ui.orders, &s, st, &art, (k & 0xFFFF) as usize - 0x31, street_balloons::now_ms());
                         }
                     }
-                    0x25..=0x28 if ui.in_street => {
+                    // the cursor keys and the numeric pad scroll it by a block (0x708190); pad 5 stops the glide
+                    0x65 if ui.in_street && ui.organiser.is_none() => {
                         if let Some(st) = &mut ui.street {
-                            let (dx, dy) = [(-96, 0), (0, -48), (96, 0), (0, 48)][(k & 0xFFFF) as usize - 0x25];
-                            st.scroll(dx, dy, &s);
+                            st.auto_stop();
+                        }
+                    }
+                    k2 if ui.in_street && view_keys::scroll_dir(k2).is_some() => {
+                        if view_has_mouse(&s, &ui, &art, last_mouse) {
+                            if let (Some(st), Some(d)) = (&mut ui.street, view_keys::scroll_dir(k2)) {
+                                st.key_scroll(d, street_balloons::now_ms());
+                            }
                         }
                     }
                     // F: Flip Screen (zone 0x6C)
@@ -4160,7 +4513,7 @@ fn main() {
                     0x53 => ui.overlay.toggle(plan::Overlay::Security),
                     0x56 => ui.overlay.toggle(plan::Overlay::Hostility),
                     0x43 => ui.overlay.toggle(plan::Overlay::Crime),
-                    0x4A => lt_area_toggle(&s, &mut ui, &art, (w, h)),
+                    0x4A => lt_area_toggle(&s, &mut ui, &art, (lw, lh)),
                     0x42 => ui.overlay.toggle(plan::Overlay::ControlledBusinesses),
                     0x59 => ui.overlay.toggle(plan::Overlay::BuildingTypes),
                     0x52 => ui.overlay.toggle(plan::Overlay::RecentEvents),
@@ -4171,8 +4524,9 @@ fn main() {
                     0x45 => s.skip_to_week_end(),
                     // the clock's speed steps (`ClockPanel` update 0x74E2C0, DirectInput key states: `]` or `.` faster,
                     // `[` or `,` slower; + / - are front-end additions)
-                    0x6B | 0xBB | 0xDD | 0xBE => ui.clock.step(&mut s, 1),
-                    0x6D | 0xBD | 0xDB | 0xBC => ui.clock.step(&mut s, -1),
+                    // (not while the street view glides: it holds the mouse capture and the clock panel is left out)
+                    0x6B | 0xBB | 0xDD | 0xBE if !street_glides(&ui) => ui.clock.step(&mut s, 1),
+                    0x6D | 0xBD | 0xDB | 0xBC if !street_glides(&ui) => ui.clock.step(&mut s, -1),
                     // Fan edition (owner play-test 2026-11-15 B4): Backspace = normal speed (clock.rs `normal`); not
                     // while an organiser edit box has the focus (the map legend's box took the key above)
                     0x08 if edition::running_fan() && !ui.organiser.as_ref().is_some_and(|o| o.edit_focus()) => ui.clock.normal(&mut s),
@@ -4180,7 +4534,8 @@ fn main() {
                 },
                 // the organiser's Rooftop window (right page 4 / the spread) scrolls with the right-button drag too
                 Event::Mouse(x, y, b) if ui.organiser.is_some() => {
-                    let (fx, fy) = win.to_frame(x, y);
+                    // the organiser is on the UI layer: its drags move by UI-layer points ([`uiscale`])
+                    let (fx, fy) = uiscale::to_logical(win.to_frame(x, y));
                     if let Some(o) = &mut ui.organiser {
                         o.right_drag(b & 2 != 0, fx, fy);
                         // its City Plan windows too (0x4EB4E0; run 58 c, owner play-test M1)
@@ -4190,8 +4545,9 @@ fn main() {
                 // the Rooftop view's right-button drag scrolls it (slot 19 0x753C80, rooftop.rs)
                 Event::Mouse(x, y, b) if ui.roof.is_some() && ui.organiser.is_none() && !ui.in_street => {
                     let (fx, fy) = win.to_frame(x, y);
+                    let held = view_drag_held(&s, &ui, &art, b & 2 != 0, (fx, fy));
                     if let Some(r) = &mut ui.roof {
-                        r.right_drag(b & 2 != 0, fx, fy);
+                        r.right_drag(held, fx, fy);
                     }
                 }
                 // run 58 c (owner play-test M3 / M1): the street view's (`StreetView_drag_move` 0x7079B0) and the City
@@ -4199,7 +4555,8 @@ fn main() {
                 // also while it picks an order target for the organiser
                 Event::Mouse(x, y, b) if ui.organiser.is_none() && ui.roof.is_none() => {
                     let (fx, fy) = win.to_frame(x, y);
-                    let held = b & 2 != 0;
+                    // a drag starts only where no other window lies over the view
+                    let held = !street_glides(&ui) && view_drag_held(&s, &ui, &art, b & 2 != 0, (fx, fy));
                     match &mut ui.street {
                         Some(st) if ui.in_street => st.right_drag(held, fx, fy, &s),
                         _ => {
@@ -4222,24 +4579,26 @@ fn main() {
                 // follow while the button is held and its release ends the drag -- none of it reaches the
                 // street under the panel (no selection, no order); a click without a move is the mod's request
                 #[cfg(feature = "mods")]
-                Event::Click(x, y, false) if mods_glue::pointer_click(win.to_frame(x, y)) => {}
+                Event::Click(x, y, false) if mods_glue::pointer_click(uiscale::to_logical(win.to_frame(x, y))) => {}
                 #[cfg(feature = "mods")]
-                Event::Move(x, y) if mods_glue::pointer_move(win.to_frame(x, y), buttons_held & 1 != 0) => {}
+                Event::Move(x, y) if mods_glue::pointer_move(uiscale::to_logical(win.to_frame(x, y)), buttons_held & 1 != 0) => {}
                 #[cfg(feature = "mods")]
-                Event::Release(x, y, _) if mods_glue::pointer_release(win.to_frame(x, y)) => {}
+                Event::Release(x, y, _) if mods_glue::pointer_release(uiscale::to_logical(win.to_frame(x, y))) => {}
                 // the middle button: the street-camera mod's drag (a press, its moves as Mouse events, the release)
                 #[cfg(feature = "mods")]
                 Event::Middle(x, y, held) if mods_glue::middle_button(win.to_frame(x, y), held) => {}
                 Event::Click(x, y, right) => {
                     let (fx, fy) = win.to_frame(x, y);
+                    // the organiser, the person windows and the toolbar take UI-layer points ([`uiscale`])
+                    let (ux, uy) = uiscale::to_logical((fx, fy));
                     // the organiser first: the street's person windows stay open under it (they are not drawn) and
                     // took the right clicks on the job card's Manpower button where one lay (owner report 2026-11-11 R4)
-                    if right && ui.organiser.as_mut().is_some_and(|o| o.right_click(fx, fy)) {
-                    } else if right && ui.organiser.is_none() && (ui.in_street || ui.roof.is_some()) && ui.persons.right_click(&art, &s, fx, fy) {
-                    } else if right && ui.organiser.is_none() && right_log_button(&s, &mut ui, &art, fx, fy) {
+                    if right && ui.organiser.as_mut().is_some_and(|o| o.right_click(ux, uy)) {
+                    } else if right && ui.organiser.is_none() && (ui.in_street || ui.roof.is_some()) && ui.persons.right_click(&art, &s, ux, uy) {
+                    } else if right && ui.organiser.is_none() && right_log_button(&s, &mut ui, &art, ux, uy) {
                     } else if right && {
                         #[cfg(feature = "mods")]
-                        { mods_glue::pointer_right((fx, fy)) }
+                        { mods_glue::pointer_right((ux, uy)) }
                         #[cfg(not(feature = "mods"))]
                         { false }
                     } {
@@ -4268,11 +4627,13 @@ fn main() {
                 Event::Move(x, y) if ui.area_drag.is_some() || ui.left_held => {
                     let (fx, fy) = win.to_frame(x, y);
                     let cap = captured(&ui);
+                    // the Tagged list and the clock panel are on the UI layer; the drag rectangles on the maps are not
+                    let (ux, uy) = uiscale::to_logical((fx, fy));
                     if let (Some(t), false) = (&mut ui.tagged, cap) {
-                        t.drag(&art, fx, fy);
+                        t.drag(&art, ux, uy);
                     }
                     drag_to(&s, &mut ui, fx, fy);
-                    ui.clock.drag_to(fx, fy);
+                    ui.clock.drag_to(ux, uy);
                     if ui.left_held && !cap && ui.organiser.is_none() && ui.roof.is_none() && !ui.in_street && ui.plan_pick.is_none() && ui.area_drag.is_none() && ui.plan_label.is_some() {
                         plan_label_at(&s, &mut ui, &art, fx, fy);
                     }
@@ -4288,6 +4649,20 @@ fn main() {
                 Event::Wheel(x, y, d) => {
                     let (fx, fy) = win.to_frame(x, y);
                     let over = wheel_on_street(&s, &ui, &art, w, h, fx, fy);
+                    // GU33: over the organiser's clipboard or business type panel the wheel scrolls its list (UI-layer
+                    // point)
+                    let (ux, uy) = uiscale::to_logical((fx, fy));
+                    let org_over = ui.organiser.as_ref().is_some_and(|o| o.biz_panel_shown() || o.clip_is_open());
+                    if org_over {
+                        org_wheel_acc += d;
+                        let n = org_wheel_acc / 120;
+                        org_wheel_acc -= n * 120;
+                        if n == 0 || ui.organiser.as_mut().is_some_and(|o| o.list_wheel(ux, uy, n)) {
+                            continue;
+                        }
+                    } else {
+                        org_wheel_acc = 0;
+                    }
                     if over && edition == edition::Edition::Fan {
                         wheel_acc += d;
                         let n = wheel_acc / 120;
@@ -4320,7 +4695,7 @@ fn main() {
             if mods_glue::wants_wheel() {
                 win.enable_wheel();
             }
-            dispatch_mod_requests(&mut s, &mut ui, &art, (lw, lh), uiscale::to_logical(last_mouse));
+            dispatch_mod_requests(&mut s, &mut ui, &art, (lw, lh), last_mouse);
         }
         view_keys::space_poll();
         // the Set up business panel's Down / PgDn / Up / PgUp (0x5420B0): the key table is read every frame while the
@@ -4345,7 +4720,9 @@ fn main() {
         if chord_resets_speed(buttons_held | std::mem::take(&mut buttons_pressed), s.world.game.city.g_16d8) {
             ui.clock.normal(&mut s);
         }
-        if let (true, Some(o), Some((mx, my))) = (ui.left_held, &mut ui.organiser, win.cursor_frame_pos()) {
+        if let (true, Some(o), Some(p)) = (ui.left_held, &mut ui.organiser, win.cursor_frame_pos()) {
+            // the organiser's held drags (sliders, the clipboard, its windows) in UI-layer points ([`uiscale`])
+            let (mx, my) = uiscale::to_logical(p);
             o.held(mx, my);
             o.wins_held(&art, mx, my);
         }
@@ -4391,8 +4768,8 @@ fn main() {
             tips_at(&s, &mut ui, &art, w, h, mx, my, ms);
             pick_hover(&s, &mut ui, &art, mx, my);
         }
-        // edge scrolling
-        if let Some((mx, my)) = win.cursor_frame_pos() {
+        // edge scrolling: the Fan edition's (the original's views have none)
+        if let Some((mx, my)) = win.cursor_frame_pos().filter(|_| edition == edition::Edition::Fan) {
             if (0..w).contains(&mx) && (0..h).contains(&my) {
                 const EDGE: i32 = 6;
                 const STEP: i32 = 12;
@@ -4541,7 +4918,7 @@ fn main() {
         if let Some(o) = s.game_over {
             // 0x72C570 (run 36 G2): the loading bitmap at once (no fade before it), then `Palette_fade_out(5)`
             if videos {
-                video::leave_game(&win, &g, &mut frame, &s.world, s.player(), false);
+                video::leave_game(&win, &g, &mut frame, &s.world, s.player(), false, load_screen);
             }
             if let Some(window) = shared_window.as_ref() {
                 menu_args = gameover::restart_args(&args, Some(o));
@@ -4572,7 +4949,7 @@ fn main() {
         // then state 11's loading bitmap and its fade (run 36 G2, video::leave_game)
         if let Some(o) = ui.leave.take() {
             if videos {
-                video::leave_game(&win, &g, &mut frame, &s.world, s.player(), true);
+                video::leave_game(&win, &g, &mut frame, &s.world, s.player(), true, load_screen);
             }
             if let Some(window) = shared_window.as_ref() {
                 menu_args = gameover::restart_args(&args, o);
@@ -4586,16 +4963,18 @@ fn main() {
         }
         // a layer switch (run 35 J): the last screen faded out, the loading bitmap shown, then the new layer
         if ui.layer_switch.take().is_some() && videos {
-            video::layer_switch(&win, &g, &mut frame, &s.world, s.player());
+            video::layer_switch(&win, &g, &mut frame, &s.world, s.player(), load_screen);
         }
         if let Some(p) = &mut perf {
             p.mark(1);
         }
+        // the UI layer follows the display's sampling as Shift+F11 changes it ([`uiscale::smooth`])
+        uiscale::set_smooth(platform::win32::display_settings().smooth);
         render_live(&mut frame, &art, &mut s, &mut ui, &marks);
         // the mod layer's post-frame draw hook (compiled out without the `mods` feature; a no-op when no
         // mod is enabled and the manager screen is closed)
         #[cfg(feature = "mods")]
-        mods_glue::draw(&mut frame, &art, &s, &mut ui, uiscale::to_logical(last_mouse));
+        draw_mods(&mut frame, &art, &s, &mut ui, last_mouse);
         // run 69 d: the street drawing steps the marker counts `+0x84` (0x5C8F80 writes them back)
         if let Some(st) = ui.street.as_mut().filter(|_| ui.in_street) {
             st.take_counters(&mut s.world);
@@ -4610,7 +4989,7 @@ fn main() {
             let (vx, vy, vw, vh) = org_view.unwrap_or((0, 0, w, h));
             let (cx, cy) = (mx.clamp(vx, vx + vw - 1), my.clamp(vy, vy + vh - 1));
             let id = cursor_at(&s, &mut ui, &art, w, h, cx, cy);
-            cursor::draw(&mut frame, &art, id, cx, cy);
+            draw_cursor(&mut frame, &art, id, (cx, cy));
         }
         if let Some(p) = &mut perf {
             p.mark(2);

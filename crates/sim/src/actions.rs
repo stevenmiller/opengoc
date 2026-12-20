@@ -1149,6 +1149,14 @@ fn fix_gw12() -> bool {
     FIX_GW12.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A pool or squad move updates the saved pointers as well as the owning list.
+/// 0x681460 and 0x67E3F0 clear both. 0x48DE90 sets the new lieutenant at +0xC0.
+fn place_hood(w: &mut World, g: ObjId, id: ObjId, leader: Option<ObjId>) {
+    clear_links(w, id, &["+0xBC"]);
+    crate::patrol::officer::set_link(w, id, "+0xC0", leader);
+    attach(w, id, leader.unwrap_or(g), "hoods_a");
+}
+
 /// Hire All (`Org_hire_all` 0x681980, the Recruit page's button `+0x9A4`): every candidate of gang `+0x27C` in list
 /// order but the accountant / lawyer ones (0x1A / 0x1B) leaves the list, `Gang_add_member` 0x6D8D10, his `+0xBC` /
 /// `+0xC0` links are zeroed and he joins the pool `+0x13C` (0x45C670). Returns how many joined. A 0x1F candidate (a
@@ -1161,7 +1169,6 @@ pub fn hire_all(w: &mut World, g: ObjId) -> usize {
     let mut n = 0;
     for c in cands {
         if hire(w, g, c, Hire::Pool).is_ok() {
-            clear_links(w, c, &["+0xBC", "+0xC0"]);
             n += 1;
         }
     }
@@ -1201,7 +1208,7 @@ pub fn hire(w: &mut World, g: ObjId, cand: ObjId, to: Hire) -> Result<ObjId, Act
                 unlist(w, g, cand);
                 detach(w, cand);
                 add_member(w, g, cand);
-                attach(w, cand, g, "hoods_a");
+                place_hood(w, g, cand, None);
                 Ok(cand)
             }
             Hire::Team(lt) => {
@@ -1210,7 +1217,7 @@ pub fn hire(w: &mut World, g: ObjId, cand: ObjId, to: Hire) -> Result<ObjId, Act
                 }
                 unlist(w, g, cand);
                 add_member(w, g, cand);
-                attach(w, cand, lt, "hoods_a");
+                place_hood(w, g, cand, Some(lt));
                 Ok(cand)
             }
             Hire::Lieutenant => {
@@ -1301,6 +1308,11 @@ pub fn make_lieutenant_copy(w: &mut World, from: ObjId) -> Option<ObjId> {
 
 fn new_lieutenant(w: &mut World, from: ObjId, from_lt: bool) -> Option<ObjId> {
     let mut hood = hood_part(&w.obj(from).data)?.clone();
+    // the copy makes its own order queue and current order (`OrderQueue_copy` 0x569660, `Person_copy` 0x4A4610), as
+    // [`convert_to_hood_with`]: one order serial each
+    let queued = w.obj(from).data.hood_base().map_or(0, |b| b.routes.len());
+    let current = w.obj(from).data.civilian().is_some_and(|c| c.base.route.is_some());
+    w.order_serial = w.order_serial.wrapping_add(queued as i16 + i16::from(current));
     hood.base.base.base.base.base.kind = 0x1F;
     if from_lt {
         hood.skills = [0; 10];
@@ -1415,7 +1427,7 @@ fn is_lieutenant(w: &World, g: ObjId, lt: ObjId) -> bool {
 pub fn send_to_pool(w: &mut World, g: ObjId, id: ObjId) -> Result<(), ActionError> {
     match squad_of(w, g, id) {
         Some(Some(_)) => {
-            attach(w, id, g, "hoods_a");
+            place_hood(w, g, id, None);
             Ok(())
         }
         _ => Err(ActionError::NotFound),
@@ -1432,7 +1444,7 @@ pub fn assign(w: &mut World, g: ObjId, id: ObjId, lt: ObjId) -> Result<(), Actio
     match squad_of(w, g, id) {
         Some(Some(cur)) if cur == lt => Ok(()),
         Some(_) => {
-            attach(w, id, lt, "hoods_a");
+            place_hood(w, g, id, Some(lt));
             Ok(())
         }
         None => Err(ActionError::NotFound),
@@ -1479,6 +1491,24 @@ pub fn demote(w: &mut World, g: ObjId, lt: ObjId) -> Result<ObjId, ActionError> 
     Ok(h)
 }
 
+/// The organiser's own end of 0x67D3D0 (0x67D540..0x67D5A8): the demoted man `h`'s id goes on the gang's list `+0x29C`
+/// unless it is there already; the next week start raises his hostility to his own gang and empties the list
+/// (`human_turn::seen_ids`). The computer gangs' demotions do not note it.
+pub fn note_demoted(w: &mut World, g: ObjId, h: ObjId) {
+    let Some(gid) = w.obj(h).data.game_id() else { return };
+    let ids = &mut gang_mut(w, g).ids;
+    if !ids.contains(&gid) {
+        ids.push(gid);
+    }
+}
+
+/// The end of the organiser's Promote (0x67DD98 from a squad, 0x67F4BF from the pool): the promoted man `l` is no longer
+/// on that list.
+pub fn forget_demoted(w: &mut World, g: ObjId, l: ObjId) {
+    let gid = w.obj(l).data.game_id();
+    gang_mut(w, g).ids.retain(|&x| Some(x) != gid);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Accountant and diplomacy settings
 
@@ -1515,6 +1545,99 @@ pub fn set_offer(w: &mut World, g: ObjId, target: u8, stance: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A copied person gets copies of his queued orders and of his current one (0x569660, 0x4A4610), and each copy
+    /// takes an order serial, also when the copy is a new lieutenant.
+    #[test]
+    fn a_new_lieutenant_takes_an_order_serial_for_each_order_he_had() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = w.list(GameList::Hoods).iter().chain(w.list(GameList::MixedA)).copied().find(|&id| w.obj(id).class == Class::Hood).expect("a hood");
+        let order = formats::save::objects::person::Route { head: crate::tick::people::new_order(&mut w.order_serial), steps: Vec::new() };
+        if let ObjData::Hood(p) = &mut w.obj_mut(id).data {
+            p.base.routes = vec![order.clone(), order.clone()];
+            p.base.base.base.route = Some(order);
+        }
+        let before = w.order_serial;
+        make_lieutenant(&mut w, id).unwrap();
+        assert_eq!(w.order_serial, before.wrapping_add(3));
+    }
+
+    /// 0x67D3D0 notes a demoted lieutenant on the gang's list `+0x29C`; the next week start raises his hostility to his own
+    /// gang. 0x67DC90 / 0x67F2F0 (Promote) take him off again.
+    #[test]
+    fn a_demoted_lieutenant_resents_it_unless_promoted_again() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let (Ok(tables), Ok(raw)) = (formats::tables::Tables::load(&dir), dir.read("Scenarios/Scene1.dat")) else { return };
+        let mut w = World::from_save(formats::save::parse(&raw).unwrap(), tables);
+        let g = w.gangs.iter().map(|x| x.boss).find(|&g| w.obj(g).child_list("t1f_a").len() >= 2).unwrap();
+        let lts = w.obj(g).child_list("t1f_a").to_vec();
+        let id = |w: &World, o: ObjId| w.obj(o).data.game_id().unwrap();
+        let ids = |w: &World| match &w.obj(g).data { ObjData::Gang(d) => d.ids.clone(), _ => unreachable!() };
+        let (a, b) = (id(&w, lts[0]), id(&w, lts[1]));
+        let first = demote(&mut w, g, lts[0]).unwrap();
+        let second = demote(&mut w, g, lts[1]).unwrap();
+        assert!(ids(&w).is_empty(), "a computer gang's demotion");
+        for h in [first, second, second] {
+            note_demoted(&mut w, g, h);
+        }
+        assert_eq!(ids(&w), [a, b]);
+        let again = promote(&mut w, g, first).unwrap();
+        forget_demoted(&mut w, g, again);
+        assert_eq!(ids(&w), [b], "promoted again");
+        let me = gang_mut(&mut w, g).gang_index;
+        let before = w.obj(second).data.actor().unwrap().hostility[usize::from(me)];
+        assert_eq!(crate::human_turn::seen_ids(&mut w, g), 1);
+        assert_eq!(w.obj(second).data.actor().unwrap().hostility[usize::from(me)], before.saturating_add(0x20));
+        assert!(ids(&w).is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires the installed Scene1 scenario"]
+    fn saving_a_team_move_uses_the_new_leader() {
+        use crate::patrol::officer::set_link;
+        use crate::world::Ref;
+
+        let dir = formats::GameDir::locate(&[]).expect("game installation");
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, tables);
+        let g = w.gangs.iter().map(|gang| gang.boss).find(|&g| w.obj(g).child_list("t1f_a").len() >= 2).unwrap();
+        let leaders = w.obj(g).child_list("t1f_a");
+        let (first, next) = (leaders[0], leaders[1]);
+        let template = w.list(GameList::Hoods).iter().chain(w.list(GameList::MixedA))
+            .find(|&&id| w.obj(id).class == Class::Hood).expect("hood template");
+        let id = w.add_object(Class::Hood, w.obj(*template).data.clone(), Some((g, "any")));
+        let check = |w: &World, leader: Option<ObjId>| {
+            assert_eq!(squad_of(w, g, id), Some(leader));
+            assert_eq!(w.obj(id).owner, Some((leader.unwrap_or(g), "hoods_a")));
+            assert_eq!(w.obj(id).link("+0x74").and_then(Ref::obj), Some(g));
+            assert_eq!(w.obj(id).link("+0xBC"), None);
+            assert_eq!(w.obj(id).link("+0xC0").and_then(Ref::obj), leader);
+        };
+
+        assert_eq!(hire(&mut w, g, id, Hire::Team(first)), Ok(id));
+        check(&w, Some(first));
+        assert_eq!(assign(&mut w, g, id, g), Err(ActionError::NotFound));
+        check(&w, Some(first));
+        set_link(&mut w, id, "+0xBC", Some(first));
+        send_to_pool(&mut w, g, id).unwrap();
+        check(&w, None);
+        assign(&mut w, g, id, next).unwrap();
+        check(&w, Some(next));
+        set_link(&mut w, id, "+0xBC", Some(next));
+        assign(&mut w, g, id, first).unwrap();
+        check(&w, Some(first));
+
+        let other = w.add_object(Class::Hood, w.obj(id).data.clone(), Some((g, "any")));
+        set_link(&mut w, other, "+0xBC", Some(first));
+        set_link(&mut w, other, "+0xC0", Some(first));
+        assert_eq!(hire(&mut w, g, other, Hire::Pool), Ok(other));
+        assert_eq!(squad_of(&w, g, other), Some(None));
+        assert_eq!(w.obj(other).link("+0xBC"), None);
+        assert_eq!(w.obj(other).link("+0xC0"), None);
+    }
 
     /// `HoodBase` "added to a gang" 0x6D8D10 (`add_member`): the person's `+0x74` = that gang (hoods.md, "join"). The
     /// save's reference writer reads this link (`refs.gangs[].t1a.base.f_74`), so a person hired during a played week

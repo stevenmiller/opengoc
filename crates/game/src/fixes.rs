@@ -24,13 +24,46 @@ use std::sync::OnceLock;
 pub const SWITCHES: &[&str] = &[
     "GA1", "GN1", "GL1", "G4", "G5", "G7", "GC1", "K7", "GS1", "GT1", "GB2", "GB3", "GO5", "GP4", "GP5", "GP6", "GU3",
     "GA2", "GA3", "GA4", "GA5", "GA6", "GA7", "GA10", "GA12", "GA15", "GA16", "GA17", "GA22",
-    "GA23", "GO3", "G8", "GE1", "GP1", "GP2", "GA14", "GA19", "GA21", "GX4", "GX5", "GL2", "GL3",
+    "GA23", "GO3", "G8", "GE1", "GE6", "GP1", "GP2", "GA14", "GA19", "GA21", "GX4", "GX5", "GL2", "GL3",
     "GW5", "OD1", "GU4", "GP7", "GA26", "GU5", "GL4", "GA27", "GM3", "GX7", "GZ1", "GU2", "GU9",
     "GU10", "GU12", "GY1", "GA9", "GX9", "GX10", "GX11", "GL5", "GX12", "NC1", "NC2", "GW10",
     "GU13", "GU14", "GX13", "GU15", "GU16", "GU18", "GU19", "GU20", "GL6", "GP8", "GW12", "GU22",
     "GU23", "GU24", "GU25", "GU27", "GU28", "GZ3", "GA11", "GA13", "GB4", "GB7", "GB8", "GW6",
-    "GM2", "GK1", "GX1", "GQ10", "GQ4", "GT2", "GL9", "GL10", "GL11",
+    "GM2", "GK1", "GX1", "GQ10", "GQ4", "GT2", "GL9", "GL10", "GL11", "GU30", "GU31",
+    "GU32", "GU33", "GU34", "GU35",
 ];
+
+/// BUGS.md GL9: no longer a bug-fix switch for players (the witness bar is the Game Rules page's Witnesses rule). It
+/// stays an id so that `--keep-bug GL9` still forces the original bar of 64 (the regression tools); it is on under
+/// `--original-bugs` too, where the game's rule decides (Classic = 64 for a new game).
+pub const GL9: &str = "GL9";
+
+/// Whether this run asked for the original behaviour (`--original-bugs`, `--keep-bugs`, or `original_bugs = true` /
+/// `keep_bugs = true` in `opengoc.toml`): the launcher's "Use original behavior". The menu starts a new game with the
+/// Classic rules then and shows the note on the Game Rules page.
+pub fn original_mode() -> bool {
+    *ORIGINAL_MODE.get().unwrap_or(&false)
+}
+
+static ORIGINAL_MODE: OnceLock<bool> = OnceLock::new();
+
+/// The witnesses a loaded save without the witness record gets (older builds, the 1998 game's own saves): the
+/// mode's new-game default, Standard, or the Classic (1998) Rare under original behaviour, so such a save played
+/// with original behaviour keeps the original witness bar as before the Game Rules page.
+pub fn missing_witnesses() -> sim::city_rules::Witnesses {
+    if original_mode() {
+        sim::city_rules::CityRules::CLASSIC.witnesses
+    } else {
+        sim::city_rules::CityRules::STANDARD.witnesses
+    }
+}
+
+/// [`original_mode`] read from these program arguments and `opengoc.toml`, for the front end, which runs before
+/// [`init`] (the switches are applied after the menu's pick).
+pub fn original_mode_for(args: &[String]) -> bool {
+    let toml = std::fs::read_to_string("opengoc.toml").ok();
+    original_bugs(args, toml.as_deref())
+}
 
 /// BUGS.md GL10: whose arrests the improvement covers when its switch is on.
 pub const GL10_SCOPE: sim::police_week::ArrestCase = sim::police_week::ArrestCase::Human;
@@ -50,6 +83,12 @@ impl FixSet {
     /// Original behavior: no implemented bug corrections are active.
     pub fn original() -> FixSet {
         FixSet::default()
+    }
+
+    /// The launcher's "Use original behavior" (`--original-bugs`): every bug fix off; only [`GL9`] stays on, so the
+    /// witness bar follows the game's Game Rules (a balance rule, not a bug fix).
+    pub fn original_behaviour() -> FixSet {
+        FixSet { ids: [GL9.to_string()].into() }
     }
 
     /// Every implemented correction.
@@ -88,7 +127,10 @@ impl FixSet {
     pub fn for_game(args: &[String], toml: Option<&str>) -> FixSet {
         let explicit_original = args.iter().any(|arg| arg == "--original-bugs");
         let mut fixes = if original_bugs(args, toml) {
-            FixSet::original()
+            // GL9 is a balance rule now (the Game Rules page's Witnesses), not a bug fix: original behaviour leaves
+            // the bar to the game's rule (a new game starts with the Classic preset, 64); only an explicit
+            // `--keep-bug GL9` below forces the original 64 whatever the rule says
+            FixSet::original_behaviour()
         } else {
             FixSet::all()
         };
@@ -116,6 +158,11 @@ impl FixSet {
 
     pub fn has(&self, id: &str) -> bool {
         self.ids.contains(id)
+    }
+
+    /// The switches that are on (the in-game feedback report's context).
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.ids.iter().map(String::as_str)
     }
 
     /// IDs that are listed but have no switch.
@@ -198,7 +245,9 @@ impl FixSet {
         o.people.fix_gy1 = self.has("GY1");
         o.people.fix_gq10 = self.has("GQ10");
         o.people.fix_gq4 = self.has("GQ4");
-        o.people.witness_min = self.has("GL9").then_some(sim::tick::crime_commit::GL9_WITNESS_MIN);
+        // GL9: on = the witness bar follows the game's Game Rules witnesses (`CityRules::witnesses`, Standard 16
+        // unless the player chose otherwise); off (`--keep-bug GL9`, `FixSet::original()`) = the original's 64
+        o.people.witness_by_rule = self.has(GL9);
         o
     }
 }
@@ -218,9 +267,19 @@ fn original_bugs(args: &[String], toml: Option<&str>) -> bool {
 
 static GLOBAL: OnceLock<FixSet> = OnceLock::new();
 
+/// Before a menu pick, `global()` would lock in the fallback and prevent `init`
+/// from applying the player's switches. Preview the launch settings without setting them.
+pub fn for_feedback() -> FixSet {
+    GLOBAL.get().cloned().unwrap_or_else(|| {
+        let toml = std::fs::read_to_string("opengoc.toml").ok();
+        FixSet::for_game(&std::env::args().collect::<Vec<_>>(), toml.as_deref())
+    })
+}
+
 /// Reads the switches once at start-up; edition selection does not change the bug-fix set.
 pub fn init(args: &[String], _edition: crate::edition::Edition) {
     let toml = std::fs::read_to_string("opengoc.toml").ok();
+    let _ = ORIGINAL_MODE.set(original_bugs(args, toml.as_deref()));
     let f = FixSet::for_game(args, toml.as_deref());
     for u in f.unknown() {
         eprintln!(
@@ -252,6 +311,7 @@ pub fn init(args: &[String], _edition: crate::edition::Edition) {
     sim::actions::set_fix_gw12(f.has("GW12"));
     // the save writer: the chunk-20 markers' people, which the original's own loader cannot read (GZ3)
     sim::world::set_fix_gz3(f.has("GZ3"));
+    sim::news::set_fix_ge6(f.has("GE6"));
     let _ = GLOBAL.set(f);
 }
 
@@ -283,13 +343,18 @@ mod tests {
         assert!(!FixSet::original().tick_options().people.fix_gq10);
         assert!(FixSet::parse(&a(&["--fix-bug", "GQ4"]), None).tick_options().people.fix_gq4);
         assert!(!FixSet::original().tick_options().people.fix_gq4);
-        // GL9 (witness threshold): on with every fix, the original's value (None = 64) under --original-bugs / --keep-bug
-        assert_eq!(FixSet::all().tick_options().people.witness_min, Some(sim::tick::crime_commit::GL9_WITNESS_MIN));
-        assert_eq!(FixSet::original().tick_options().people.witness_min, None);
+        // GL9 (witness bar): the game's Game Rules witnesses decide with every fix and under --original-bugs (saves
+        // keep their own rule); an explicit --keep-bug GL9 forces the original 64; no tool override by default
+        let by_rule = |f: &FixSet| f.tick_options().people.witness_by_rule;
+        assert!(by_rule(&FixSet::all()) && !by_rule(&FixSet::original()));
         let kept = FixSet::for_game(&a(&["x", "--keep-bug", "GL9"]), None);
-        assert_eq!(kept.tick_options().people.witness_min, None);
-        assert!(kept.has("GP1"));
-        assert_eq!(FixSet::for_game(&a(&["x", "--original-bugs"]), None).tick_options().people.witness_min, None);
+        assert!(!by_rule(&kept) && kept.has("GP1"));
+        let original = FixSet::for_game(&a(&["x", "--original-bugs"]), None);
+        assert!(by_rule(&original) && !original.has("GP1"));
+        assert_eq!(original.ids().collect::<Vec<_>>(), [GL9]);
+        assert!(by_rule(&FixSet::for_game(&[], Some("original_bugs = true"))));
+        assert!(!by_rule(&FixSet::for_game(&a(&["x", "--original-bugs", "--keep-bug", "GL9"]), None)));
+        assert!([FixSet::all(), FixSet::original(), kept, original].iter().all(|f| f.tick_options().people.witness_min.is_none()));
         // GL10 (an arrest of a hood named by an open case brings it to court): human gangs with every fix, off otherwise
         use sim::police_week::ArrestCase;
         assert_eq!(FixSet::all().week_options().arrest_case, GL10_SCOPE);
@@ -302,6 +367,39 @@ mod tests {
         assert!(!FixSet::original().week_options().bribe_detective);
         assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GL11"]), None).week_options().bribe_detective);
         assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).week_options().bribe_detective);
+        assert!(FixSet::for_game(&a(&["x"]), None).has("GU31"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU31"]), None).has("GU31"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU31"));
+        // GU30 (the Kill card names a rival hood's role): on with every fix, off otherwise
+        assert!(FixSet::all().has("GU30") && FixSet::for_game(&a(&["x"]), None).has("GU30"));
+        assert!(!FixSet::original().has("GU30"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU30"]), None).has("GU30"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU30"));
+        assert!(FixSet::for_game(&a(&["x", "--keep-bug", "GU30"]), None).has("GU15"));
+        // GU32 (the hi-res view's UI fills the frame: the fractional Auto UI scale): on by default, off otherwise
+        assert!(FixSet::all().has("GU32") && FixSet::for_game(&a(&["x"]), None).has("GU32"));
+        assert!(!FixSet::original().has("GU32"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU32"]), None).has("GU32"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU32"));
+        assert!(FixSet::for_game(&a(&["x", "--keep-bug", "GU32"]), None).has("GU31"));
+        // GU33 (the business type list pages by the rows on the page, scrolls with the wheel, shows a count)
+        assert!(FixSet::all().has("GU33") && FixSet::for_game(&a(&["x"]), None).has("GU33"));
+        assert!(!FixSet::original().has("GU33"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU33"]), None).has("GU33"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU33"));
+        assert!(FixSet::for_game(&a(&["x", "--keep-bug", "GU33"]), None).has("GU32"));
+        // GU34 (a held level arrow of the Adjust protection card stops at Zero / Very high)
+        assert!(FixSet::all().has("GU34") && FixSet::for_game(&a(&["x"]), None).has("GU34"));
+        assert!(!FixSet::original().has("GU34"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU34"]), None).has("GU34"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU34"));
+        assert!(FixSet::for_game(&a(&["x", "--keep-bug", "GU34"]), None).has("GU33"));
+        // GU35 (the clipboard's Won't Pay Protection list shows the last week's refusals)
+        assert!(FixSet::all().has("GU35") && FixSet::for_game(&a(&["x"]), None).has("GU35"));
+        assert!(!FixSet::original().has("GU35"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU35"]), None).has("GU35"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU35"));
+        assert!(FixSet::for_game(&a(&["x", "--keep-bug", "GU35"]), None).has("GU34"));
         assert!(f.unknown().is_empty());
         let g = FixSet::parse(
             &a(&["--fix-bug", "ga2,GA17,go3,g8,ge1,gp2"]),
@@ -417,7 +515,8 @@ mod tests {
 
             let original = FixSet::for_game(&a(&["game", "--original-bugs"]), None);
             assert!(
-                !original.has(id),
+                // GL9 is the Game Rules witness switch, on in every mode (the save's rule decides)
+                original.has(id) == (*id == GL9),
                 "{id} remains enabled in original-bugs mode"
             );
 
@@ -435,8 +534,8 @@ mod tests {
                 FixSet::for_game(&a(&["game", "--original-bugs", "--fix-bug", id]), None);
             assert_eq!(
                 selected.ids.len(),
-                1,
-                "--fix-bug {id} should select only that fix in original mode"
+                if *id == GL9 { 1 } else { 2 },
+                "--fix-bug {id} should select only that fix (and the GL9 rule switch) in original mode"
             );
             assert!(selected.has(id), "--fix-bug {id} did not enable that fix");
         }
@@ -445,7 +544,9 @@ mod tests {
     #[test]
     fn game_defaults_to_fixes_and_exposes_original_modes() {
         let all = FixSet::all();
-        let original = FixSet::original();
+        // original behaviour: no bug fix; GL9 stays on (the witness bar is the game's Game Rules choice)
+        let original = FixSet::original_behaviour();
+        assert_eq!(original.ids().collect::<Vec<_>>(), [GL9]);
         assert_eq!(FixSet::for_game(&a(&["game"]), None), all);
         assert_eq!(
             FixSet::for_game(&a(&["game", "--original-bugs"]), None),
@@ -473,7 +574,7 @@ mod tests {
 
         let explicit_fix =
             FixSet::for_game(&a(&["game", "--original-bugs", "--fix-bug", "GA1"]), None);
-        assert_eq!(explicit_fix.ids, ["GA1".to_string()].into_iter().collect());
+        assert_eq!(explicit_fix.ids, ["GA1".to_string(), GL9.to_string()].into_iter().collect());
         let all_explicit = FixSet::for_game(&a(&["game", "--original-bugs", "--fix-bugs"]), None);
         assert_eq!(all_explicit, all);
         assert_eq!(

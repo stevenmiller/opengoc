@@ -35,8 +35,8 @@ pub struct BizIntel {
 pub enum BizOrder {
     At { kind: u8, x: u16, y: u16, target: Option<u32> },
     Explore(Vec<(u8, u8)>),
-    /// Strategy 4: 55 bomb (25) / 57 torch (28) at a picked building, order flags `+0x10 |= 4` (the repeat flag
-    /// `plans::flag::REPEAT`, copied into the plan by `Lieutenant_add_plan`; run 34 U emulator golden).
+    /// Strategy 4: 55 bomb (25) / 57 torch (28) at a picked building, order flags `+0x10 |= 4` (the private flag
+    /// `plans::flag::PRIVATE`, copied into the plan by `Lieutenant_add_plan`; run 34 U emulator golden).
     Picked { kind: u8, x: u16, y: u16 },
 }
 

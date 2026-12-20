@@ -23,8 +23,19 @@ pub const INPUTS: &[&str] = &[
     "EXE_RULES", "HELP_TEXT", "TUTORIAL_SLIDES", "AUDIO_LOG", "HALL_OF_FAME", "UI_LAYOUT",
 ];
 
+pub const BOOK_FILE: &str = "world/book.bin";
+
 /// The non-table inputs this crate routes to a pack file that is required in independent mode: `(id, pack path)`.
-pub const ROUTED_FILES: &[(&str, &str)] = &[("NAMES", crate::names::PACK_FILE)];
+pub const ROUTED_FILES: &[(&str, &str)] = &[
+    ("EXE_RULES", crate::tables::exe::PACK_ENCOUNTERS),
+    ("UI_LAYOUT", BOOK_FILE),
+    ("EXE_TEXT", crate::tables::exe::PACK_WORDS),
+    ("NAMES", crate::names::PACK_FILE),
+    ("STREETS", crate::streets::PACK_FILE),
+    ("HEADS", crate::heads::PACK_FILE),
+    ("LOCATIONS", crate::locations::PACK_LOCATIONS),
+    ("DAMAGE_DAT", crate::locations::PACK_DAMAGE),
+];
 
 /// The pack file an input is read from when the pack supplies it, if this crate routes the input at all.
 pub fn pack_path(id: &str) -> Option<String> {
@@ -39,17 +50,35 @@ pub fn required_ids() -> Vec<&'static str> {
     crate::tables::pack_families::ROUTED.iter().copied().chain(ROUTED_FILES.iter().map(|(i, _)| *i)).collect()
 }
 
+/// The city template is the first scenario. Every single-player entry
+/// needs its own file, including when the install allowance is unrestricted.
+fn scenario_files(g: &GameDir) -> Result<Vec<String>> {
+    let bytes = g.pack_table(crate::tables::pack_families::SCENARIO)?.unwrap_or_default();
+    let entries = crate::tables::text::MenuEntry::parse_pack_all(&bytes)?;
+    if entries.is_empty() {
+        return Err(Error::Invalid("empty pack scenario list".into()));
+    }
+    Ok(entries.into_iter().map(|e| format!("Scenarios/{}", e.file)).collect())
+}
+
 /// Whether the selected pack supplies input `id` (and this crate reads it from there).
 pub fn supplied_by_pack(g: &GameDir, id: &str) -> bool {
     if let Some(path) = pack_path(id) {
         return g.pack_has(&path);
     }
+    if id == "SCENARIO_STATE" {
+        return scenario_files(g).is_ok_and(|paths| paths.iter().all(|p| g.pack_has(p)));
+    }
     id == "ACTORS" && (g.pack_has("actors.json") || g.pack_has("actors.toml"))
 }
 
-/// The inputs a start would still read from the install: every id of [`INPUTS`] the pack does not supply.
+/// Legacy allowance names remain valid, but independent readers never
+/// consult installed help, slides, volume curves or score records.
+const OPTIONAL: &[&str] = &["HELP_TEXT", "TUTORIAL_SLIDES", "AUDIO_LOG", "HALL_OF_FAME"];
+
+/// Required inputs a start would still read from the install.
 pub fn from_install(g: &GameDir) -> Vec<&'static str> {
-    INPUTS.iter().copied().filter(|id| !supplied_by_pack(g, id)).collect()
+    INPUTS.iter().copied().filter(|id| !OPTIONAL.contains(id) && !supplied_by_pack(g, id)).collect()
 }
 
 /// The check an independent-mode start runs before it reads anything. `Ok` outside independent mode.
@@ -76,6 +105,12 @@ pub fn check(g: &GameDir) -> Result<()> {
         .collect();
     if !missing.is_empty() {
         problems.push(format!("required from the pack but missing: {}", missing.join(", ")));
+    }
+    if g.pack_has("tables/SCENARIO.txt") {
+        match scenario_files(g) {
+            Ok(paths) => problems.extend(paths.into_iter().filter(|p| !g.pack_has(p)).map(|p| format!("missing SCENARIO_STATE ({p})"))),
+            Err(e) => problems.push(format!("tables/SCENARIO.txt: {e}")),
+        }
     }
     let unallowed: Vec<&str> = from_install(g)
         .into_iter()
@@ -137,6 +172,11 @@ mod tests {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, "").unwrap();
         }
+        std::fs::write(pack.join("tables/SCENARIO.txt"), "1\nTest quay\n[Check boat.]\nQuay.dat\n").unwrap();
+        assert!(base.clone().with_independent(vec!["*".into()]).check_independent().unwrap_err().to_string().contains("Scenarios/Quay.dat"));
+        let seed = pack.join("Scenarios/Quay.dat");
+        std::fs::create_dir_all(seed.parent().unwrap()).unwrap();
+        std::fs::write(seed, "").unwrap();
         let mut allow = install_only_ids();
         let mut ok = base.clone().with_independent(allow.clone());
         assert!(ok.check_independent().unwrap_err().to_string().contains("ACTORS"));
@@ -147,6 +187,8 @@ mod tests {
         // with the actor description in the pack, ACTORS no longer needs the allow list
         std::fs::write(pack.join("actors.json"), "{}").unwrap();
         assert!(base.clone().with_independent(install_only_ids()).check_independent().is_ok());
+        assert!(from_install(&strict).is_empty());
+        strict.check_independent().unwrap();
         // one routed family missing again: required, and the star does not excuse it
         std::fs::remove_file(pack.join(format!("tables/{}.txt", crate::tables::pack_families::ROUTED[0]))).unwrap();
         let e = base.clone().with_independent(vec!["*".into()]).check_independent().unwrap_err().to_string();

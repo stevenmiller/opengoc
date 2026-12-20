@@ -17,6 +17,7 @@ pub mod save;
 pub mod smk;
 pub mod sound;
 pub mod spr;
+pub mod streets;
 pub mod tables;
 pub mod tyl;
 pub mod street_masks;
@@ -100,6 +101,12 @@ fn missing_game_exe_message(path: Option<&Path>) -> String {
 impl GameDir {
     pub fn new(root: impl Into<PathBuf>) -> GameDir {
         Self::from_root(root.into())
+    }
+
+    /// For a standalone pack, the optional data directory is not evidence
+    /// of an installation. Do not enumerate it or probe an executable.
+    pub fn without_executable(root: impl Into<PathBuf>) -> GameDir {
+        GameDir { root: root.into(), executable: None, pack: None }
     }
 
     pub fn from_root(root: PathBuf) -> GameDir {
@@ -252,12 +259,32 @@ impl GameDir {
 
     /// An optional pack-supplied actor description; malformed or unreadable files are errors.
     pub fn pack_actor_description(&self) -> Result<Option<actor_desc::ActorDescription>> {
+        self.actor_description(false)
+    }
+
+    /// The generated turntables describe *drawing*, not the simulation's animation durations,
+    /// vehicle parts or turns. Use the install for those in mixed mode, or on explicit opt-in
+    /// with strict pictures. Independent mode and authored actor descriptions are unaffected.
+    pub fn simulation_actor_description(&self) -> Result<Option<actor_desc::ActorDescription>> {
+        self.actor_description(true)
+    }
+
+    fn actor_description(&self, simulation: bool) -> Result<Option<actor_desc::ActorDescription>> {
         let Some(pack) = &self.pack else { return Ok(None) };
         let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
         let json_path = source.resolve("actors.json");
         let path = if json_path.exists() { json_path } else { source.resolve("actors.toml") };
         match std::fs::read_to_string(&path) {
-            Ok(text) => actor_desc::ActorDescription::parse(&text).map(Some),
+            Ok(text) => {
+                if simulation && !pack.independent {
+                    let header: serde_json::Value = serde_json::from_str(&text)
+                        .map_err(|e| Error::Invalid(format!("actor description: {e}")))?;
+                    if actor_desc::ActorDescription::is_generated(&header) && (!pack.packonly || header["simulation"] == "install") {
+                        return Ok(None);
+                    }
+                }
+                actor_desc::ActorDescription::parse(&text).map(Some)
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(Error::Io(format!("{}: {e}", path.display()))),
         }
@@ -289,6 +316,16 @@ impl GameDir {
         Ok(())
     }
 
+    /// Optional resources such as help indexes: independent games may
+    /// omit them, but never borrow them from a nearby installation.
+    pub fn optional_resource(&self, rel: &str) -> Option<Vec<u8>> {
+        if self.is_independent() {
+            self.pack_file(rel).ok().flatten()
+        } else {
+            self.read(rel).ok()
+        }
+    }
+
     /// Any other file the selected pack supplies, by path under its root (for example `world/names.json`): the
     /// bytes, `Ok(None)` when no pack is selected or the pack lacks the file, an error for an unsafe path or any
     /// other read problem (never a quiet install fallback). The caller validates the content.
@@ -310,7 +347,12 @@ impl GameDir {
             if let Some(pack) = &self.pack {
                 let source = GameDir { root: pack.root.clone(), executable: None, pack: None };
                 let path = source.resolve(rel);
-                if pack.packonly || path.exists() { return Ok(path); }
+                if pack.packonly || path.exists() {
+                    if pack.packonly && !path.exists() {
+                        read_trace::record_pack_miss(rel);
+                    }
+                    return Ok(path);
+                }
             }
         }
         Ok(self.path(rel))
@@ -325,7 +367,12 @@ impl GameDir {
                 match std::fs::read(&path) {
                     Ok(bytes) => return Ok(bytes),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound && !pack.packonly => {},
-                    Err(e) => return Err(Error::Io(format!("{}: {e}", path.display()))),
+                    Err(e) => {
+                        if e.kind() == std::io::ErrorKind::NotFound {
+                            read_trace::record_pack_miss(rel);
+                        }
+                        return Err(Error::Io(format!("{}: {e}", path.display())));
+                    }
                 }
             }
         }

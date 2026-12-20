@@ -48,10 +48,6 @@ fn case(g: &Path, file: &str, orig_path: &str, at: (u32, u32), centre: (u32, u32
     let o = editor(g, &[file, "--new-hq", &arg, "--save-as", out.to_str().unwrap()]);
     if !o.status.success() {
         let err = String::from_utf8_lossy(&o.stderr).to_string();
-        if err.contains("chunk 5") {
-            eprintln!("skipped: the editor refuses to write this file (its chunk 5 cannot be written back): {err}");
-            return;
-        }
         panic!("{err}");
     }
     let text = String::from_utf8_lossy(&o.stdout);
@@ -83,6 +79,19 @@ fn case(g: &Path, file: &str, orig_path: &str, at: (u32, u32), centre: (u32, u32
     // what changed: economy (illegal type 10 count), map, gang 0's territory edges, the people, gang 0, references,
     // the retired owner
     assert_eq!(chunk_diff(&orig, &file_bytes), vec![1, 2, 3, 5, 6, 12, 15]);
+    // the informers of chunk 5 (saved layout) as the original's loader 0x630D80 holds them: the low word of `+0x90`
+    // kept, a level byte 0 read as 1 (the tutorials hold one; before the health check of 2026-12-20 the edit was
+    // refused on them because the World writes that informer with level 1)
+    let (t0, t1) = (&src.raw().objects.chunk5.t24, &c.raw().objects.chunk5.t24);
+    assert_eq!(t0.len(), t1.len());
+    for (a, b) in t0.iter().zip(t1) {
+        if a.f_9a.0.is_some() {
+            assert_eq!(b.f_90 & 0xFFFF, a.f_90 & 0xFFFF);
+            assert_eq!((b.f_90 >> 16) & 0xFF, ((a.f_90 >> 16) & 0xFF).max(1));
+        } else {
+            assert_eq!(a.f_90, b.f_90);
+        }
+    }
     // the written file opens in the editor (the game's loader); Move HQ back to the old HQ works on it
     let png = dir.join("map.png");
     let o = editor(g, &[out.to_str().unwrap(), "--hq", "--png", png.to_str().unwrap()]);

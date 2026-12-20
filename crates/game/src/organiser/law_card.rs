@@ -6,7 +6,7 @@
 //!   Police → 0x1A with the crime kind `+0x3924` = the first of the eleven whose state `+0x3928 + k` is not 2
 //!   (pressed, 1); Go Straight → 0x1E (Resume crime) when the gang's `+0x4E8` is set, else 0x1B; Run for Office →
 //!   0x1D (Withdraw from campaign) for a candidate gang (0x4BCCC0), else 0x1C. Then the placement on (0x5B1B60(1))
-//!   and the card (0x5B1D70): the job card overlay of the Lieutenants page (member `+0x13E4`), Repeat / Public 2,
+//!   and the card (0x5B1D70): the job card overlay of the Lieutenants page (member `+0x13E4`), Private / Repeat 2,
 //!   Priority / Wait off, manpower 1 (0x5B6900 mode 3), row 1 `"%s" %s` of the lawyer, row 2 the class name
 //!   (0x5AA9B0). Class 0x19: asks for a person (0x5B6FB0), Confirm 2, the clipboard as the picker (0x5BB0F0: the
 //!   template `+0x3265` of 0x5BC170 = People tabs 0 / 1 (officials, police) and Buildings tab 3 (Municipal), narrowed
@@ -495,10 +495,9 @@ impl Organiser {
             return false;
         }
         let (ax, ay) = anchor.unwrap_or((fx, fy));
-        let tile = |v: &crate::plan::View, x: i32, y: i32| v.to_plan(x, y).map(|(px, py)| (px * 5 / crate::plan::BLOCK, py * 5 / crate::plan::BLOCK));
         if let Some(v) = self.pick_view(spread) {
-            if let (Some(a), Some(b)) = (tile(&v, ax, ay).or(tile(&v, fx, fy)), tile(&v, fx, fy)) {
-                self.law_map_paint(s, a, b);
+            if let (Some(a), Some(b)) = (v.drag_anchor(ax, ay), v.drag_block(fx, fy)) {
+                self.law_map_paint(s, (a.0 * 5, a.1 * 5), (b.0 * 5, b.1 * 5));
             }
         }
         true
@@ -582,7 +581,7 @@ impl Organiser {
             Some(h) => h,
             None => {
                 let mut head = s.with_serial(|w, n| oi::lawyer_head(w, c.class, c.price, Some(&c.tiles), c.flags, n));
-                let r = oi::lawyer_give(&mut s.world, c.law, &mut head, c.target.filter(|_| c.class == 0x19));
+                let r = s.with_serial(|w, n| oi::lawyer_give(w, c.law, &mut head, c.target.filter(|_| c.class == 0x19), n));
                 if r.duplicate {
                     c.asked = Some(r.handle);
                     self.law.card = Some(c);
@@ -739,7 +738,7 @@ impl Organiser {
             let n = oi::lawyer_jobs(w, c.law).len();
             btn(self, f, r.edit, 0, AccBtn::CardEdit);
             btn(self, f, r.priority, u8::from(c.flags & flag::PRIORITY != 0), AccBtn::Card);
-            btn(self, f, r.public, 2, AccBtn::Card);
+            btn(self, f, r.repeat, 2, AccBtn::Card);
             btn(self, f, r.wait, u8::from(c.flags & flag::WAIT != 0), AccBtn::Card);
             btn(self, f, r.next, if i + 1 >= n { 2 } else { 0 }, AccBtn::CardView(1));
             btn(self, f, r.prev, if i == 0 { 2 } else { 0 }, AccBtn::CardView(-1));
@@ -751,7 +750,7 @@ impl Organiser {
             };
             btn(self, f, r.cancel, 0, AccBtn::CardCancel);
             btn(self, f, r.priority, u8::from(c.flags & flag::PRIORITY != 0), AccBtn::CardOption(flag::PRIORITY));
-            btn(self, f, r.public, 2, AccBtn::Card);
+            btn(self, f, r.repeat, 2, AccBtn::Card);
             btn(self, f, r.wait, u8::from(c.flags & flag::WAIT != 0), AccBtn::CardOption(flag::WAIT));
             btn(self, f, r.confirm, if ready { 0 } else { 2 }, AccBtn::CardConfirm);
         }
@@ -761,6 +760,7 @@ impl Organiser {
         }
         let rows = self.law_card_rows(w, &c);
         let prev = art.ink.get();
+        if self.skill_tips { crate::order_skills::Topic::Order(oi::lawyer_type(c.class)).label(f, r.rows[1], ox, oy); }
         for (i, (rec, t)) in r.rows.iter().zip(rows).enumerate() {
             art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
             let (x, y) = rec.at(f, ox, oy);
@@ -1166,12 +1166,12 @@ mod tests {
         let Some(law) = super::super::lawyer::lawyer(&s) else { return };
         let gi = s.player();
         let n = oi::lawyer_jobs(&s.world, law).len();
-        let mut h = oi::lawyer_head(&s.world, 0x1E, 0, None, flag::PRIORITY | flag::REPEAT, &mut s.tick.next_order_id);
+        let mut h = oi::lawyer_head(&s.world, 0x1E, 0, None, flag::PRIORITY | flag::PRIVATE, &mut s.tick.next_order_id);
         assert_eq!((h.f_10, h.f_11), (0x2A, 1));
         assert_eq!(sim::tick::people::order_flags(&h), flag::PRIORITY);
-        let r1 = oi::lawyer_give(&mut s.world, law, &mut h.clone(), None);
+        let r1 = oi::lawyer_give(&mut s.world, law, &mut h.clone(), None, &mut s.tick.next_order_id);
         assert!(!r1.duplicate || n > 0);
-        let r2 = oi::lawyer_give(&mut s.world, law, &mut h, None);
+        let r2 = oi::lawyer_give(&mut s.world, law, &mut h, None, &mut s.tick.next_order_id);
         assert!(r2.duplicate && r2.handle == r1.handle + 1);
         assert_eq!(sim::tick::people::order_flags(&h) & 0x20, 0x20);
         let total = oi::lawyer_check(&mut s.world, gi, law);
@@ -1183,7 +1183,7 @@ mod tests {
         // an unknown type is refused (−1)
         let mut h = oi::lawyer_head(&s.world, 0x18, 0, None, 0, &mut s.tick.next_order_id);
         h.f_10 = 0x24;
-        oi::lawyer_give(&mut s.world, law, &mut h, None);
+        oi::lawyer_give(&mut s.world, law, &mut h, None, &mut s.tick.next_order_id);
         assert_eq!(oi::lawyer_check(&mut s.world, gi, law), -1);
     }
     /// Run 82 m (Fan, docs/fan_orders_qol.md): the original takes one Bribe officials / Employ police job a week
@@ -1204,7 +1204,7 @@ mod tests {
                 sim::plans::gset(&mut tiles, 7, 7);
             }
             let mut h = oi::lawyer_head(&s.world, class, price, Some(&tiles), 0, &mut s.tick.next_order_id);
-            oi::lawyer_give(&mut s.world, law, &mut h, None)
+            oi::lawyer_give(&mut s.world, law, &mut h, None, &mut s.tick.next_order_id)
         };
         let week = s.world.tables.crimes.get(0x29).map_or(0, |c| c.order_time);
         assert_eq!(week, sim::plans::WEEK, "a bribe takes the whole week");

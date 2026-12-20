@@ -1196,6 +1196,12 @@ pub fn die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
     // the police (0x21, vtable 0x77FC20) / F.B.I. (0x22, 0x77F298) objects: a new chief takes over at once
     // (PoliceChief_die 0x578B40 / FbiHead_die 0x4F80D0, crate::chief_die, run 34 N)
     match w.obj(id).data {
+        ObjData::T20(_) => {
+            if let Err(reason) = with_tick_serial(w, r, |w| crate::election_week::mayor_die(w, id)) {
+                r.stubs.hit(reason);
+            }
+            return;
+        }
         ObjData::T21(_) => {
             with_tick_serial(w, r, |w| crate::chief_die::police_chief_die(w, id));
             return;
@@ -1216,6 +1222,11 @@ pub fn die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
     if class == 0x1E {
         boss_die(w, r, id);
         return;
+    }
+    // a street group's leader (0x23) and members (0x19): slot +0x30 is 0x702F70, which clears the link to the leader
+    // `+0x70` first, in any life state, and goes on with Person_die
+    if matches!(class, 0x19 | 0x23) {
+        crate::actions::clear_links(w, id, &["+0x70"]);
     }
     let Some(mut p) = r.load(w, id) else { return };
     if p.body.life != 0 && p.body.life != 4 {
@@ -1345,18 +1356,24 @@ pub fn person_die(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 /// The slide and fall of the die goal (kind 4), common to `Hood_tick` and `Civilian_behave`: frame += speed, the
 /// body moves by the animation's step × speed along the goal's (dx, dy); at the last frame: the first time (goal
 /// `+0xA` = 0, not burning) it lies down ([`engine::fall_facing`], action 0xD, frame 0, `+0xA` = 1) and false is
-/// returned; the second time (or burning) true: the person is killed now.
-fn die_slide(p: &mut Person, w: &mut World, r: &PeopleRun, speed: u8) -> bool {
+/// returned; the second time (or burning) true: the person is killed now. `hood`: `Hood_tick`'s own copy of the move,
+/// which checks the map's edge.
+fn die_slide(p: &mut Person, w: &mut World, r: &PeopleRun, speed: u8, hood: bool) -> bool {
     p.body.frame = p.body.frame.wrapping_add(speed);
     let step = i32::from(r.d.anims.step(p.body.anim, p.body.dir, p.body.frame)) * i32::from(speed);
     let g = p.goals.front().unwrap();
     let (gx, gy, fallen) = (i32::from(g.i8(8)), i32::from(g.i8(9)), g.b[0xA]);
     let np = goals::pos_add(p.body.pos, (gx * step) as i16, (gy * step) as i16);
     // the inlined tile change pair (Hood_tick 0x6F22D0 / Civilian_behave): a person off the map is listed again
-    if (np.x, np.y) != (p.body.pos.x, p.body.pos.y) {
+    if (np.x, np.y) == (p.body.pos.x, p.body.pos.y) {
+        p.body.pos = np;
+    } else if hood && !w.tile_exists(np.x, np.y) {
+        // 0x6F304C..0x6F30A1: past the map's edge he leaves his tile's list, but his position stays as it was
+        w.unlink_from_map(p.id);
+    } else {
         w.walk_onto_tile(p.id);
+        p.body.pos = np;
     }
-    p.body.pos = np;
     let n = r.d.anims.frames(p.body.anim, p.body.dir);
     if i32::from(p.body.frame) < i32::from(n) - 1 {
         return false;
@@ -1388,7 +1405,7 @@ pub fn hood_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     }
     p.body.counter = p.body.counter.wrapping_add(1);
     let burning = p.goals.front().is_some_and(|g| g.b[0xA] == 0) && p.body.body == 0xC;
-    if !die_slide(p, w, r, speed) {
+    if !die_slide(p, w, r, speed, true) {
         return;
     }
     // fallen: "DEAD!", 0x438480, 0x43AB60(him, 2) unless life state 4; burning body 0xC: 0x438480 only
@@ -1451,7 +1468,7 @@ fn killed(p: &mut Person, w: &mut World) {
 pub fn civilian_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     let speed = w.game.city.g_16d8.max(1);
     let burning = p.goals.front().is_some_and(|g| g.b[0xA] == 0) && p.body.body == 0xC;
-    if !die_slide(p, w, r, speed) {
+    if !die_slide(p, w, r, speed, false) {
         return;
     }
     // a hood type (0x1A..0x1F, 0x712D30): 0x438480 and "DEAD!"; fallen (not burning): 0x43AB60(him, 2) unless
@@ -2106,6 +2123,72 @@ mod tests {
     use super::*;
     use crate::rng::GameRng;
 
+    /// `Hood_tick` 0x6F304C..0x6F30A1: a dying gang member who slides past the map's edge leaves his tile's list, but
+    /// his position stays as it was.
+    #[test]
+    fn a_gang_member_dying_at_the_edge_stays_on_his_last_tile() {
+        use crate::tick::TickState;
+        use crate::world::Class;
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = (0..w.gangs.len()).find_map(|g| w.obj(w.gangs[g].boss).child_list("hoods_a").first().copied()).expect("a gang member");
+        assert_eq!(w.obj(id).class, Class::Hood);
+        let mut state = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+        let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        // an animation that moves him
+        let (anim, dir, frame) = (0..=255u8)
+            .flat_map(|a| (0..16u8).flat_map(move |d| (1..8u8).map(move |f| (a, d, f))))
+            .find(|&(a, d, f)| anims.frames(a, d) > f + 2 && anims.step(a, d, f) != 0)
+            .expect("an animation with steps");
+        for (x, off) in [(0, true), (8, false)] {
+            let mut p = r.load(&w, id).unwrap();
+            p.body.life = 1;
+            p.body.pos = Pos { x, y: 7, sx: 1, sy: 48 };
+            (p.body.anim, p.body.dir, p.body.frame) = (anim, dir, frame - 1);
+            let mut goal = Goal::new(4);
+            let back = if anims.step(anim, dir, frame) > 0 { -90i8 } else { 90 };
+            goal.b[8] = back as u8;
+            p.goals = [goal].into();
+            r.store(&mut w, &p);
+            w.place_on_map(id);
+            assert_eq!(w.tile_people.tile_of(id), Some((x, 7)));
+            let start = p.body.pos;
+            hood_die_tick(&mut p, &mut w, &mut r);
+            if off {
+                assert_eq!(p.body.pos, start, "past the edge he stays where he was");
+                assert!(w.tile_people.is_off_map(id));
+            } else {
+                assert!((0..8).contains(&p.body.pos.x), "inside the city he slides on");
+                assert!(!w.tile_people.is_off_map(id));
+            }
+        }
+    }
+
+    /// A member of a street group loses the link to his leader when he is hit (slot `+0x30`, 0x702F70), not at the end
+    /// of the week; the others keep theirs.
+    #[test]
+    fn a_dying_group_member_leaves_his_leader() {
+        use crate::tick::TickState;
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let leader = w.lists.t23[0];
+        let members = w.obj(leader).child_list("members").to_vec();
+        let led = |w: &World| members.iter().filter(|&&m| officer::link_obj(w, m, "+0x70") == Some(leader)).count();
+        assert_eq!(led(&w), members.len());
+        let mut state = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+        let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        die(&mut w, &mut r, members[2]);
+        assert_eq!(r.load(&w, members[2]).unwrap().body.life, 1);
+        assert_eq!(officer::link_obj(&w, members[2], "+0x70"), None);
+        assert_eq!(led(&w), members.len() - 1);
+    }
+
     /// The observed fallen and burning transitions retain bit 17 in the saved flags.
     #[test]
     fn civilian_death_keeps_the_flee_flag_in_the_retired_list() {
@@ -2249,6 +2332,57 @@ mod tests {
         }
     }
 
+    fn city_with_officials() -> Option<World> {
+        use crate::world::GameAssets;
+        let Ok(g) = formats::GameDir::locate(&[]) else {
+            eprintln!("skipped: official replacement needs a scenario and the data files");
+            return None;
+        };
+        let (Ok(scene), Ok(tables)) = (g.read("Scenarios/Scene1.dat"), formats::tables::Tables::load(&g)) else { return None };
+        let (Ok(loc), Ok(heads), Ok(people), Ok(names)) = (
+            g.read("Graphics/Map Graphics/locations.dat").map(|b| formats::locations::parse_locations(&b)),
+            g.read("Graphics/Interface/640/Heads.dat").map(|b| formats::heads::parse(&b)),
+            g.read("Graphics/PeopleSprites.dat").map(|b| formats::people::parse(&b)),
+            g.read("Data/Names/Names.dat").map(|b| formats::pack::unpack(&b).and_then(|u| formats::names::parse(&u))),
+        ) else {
+            return None;
+        };
+        let (Ok(loc), Ok(heads), Ok(people), Ok(names)) = (loc, heads, people, names) else { return None };
+        let assets = GameAssets::from_files(&loc, &heads, &people.look_groups, &names);
+        Some(World::from_save(formats::save::parse(&scene).unwrap(), tables).after_game_load().with_assets(assets))
+    }
+
+    #[test]
+    fn killing_mayor_starts_or_refreshes_the_race() {
+        use crate::tick::TickState;
+        for active in [false, true] {
+            let Some(mut w) = city_with_officials() else { return };
+            let old = w.lists.t20.unwrap();
+            if active {
+                crate::election_shares::start_world(&mut w).unwrap();
+                w.game.chunk23.g_2555 = 3;
+            }
+            let mut state = TickState::new(&w);
+            let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+            let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+            let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+            die(&mut w, &mut r, old);
+            assert_eq!(w.lists.t20, None);
+            assert_eq!(w.obj(old).data.life_state(), Some(3));
+            let race = crate::election_week::load(&w);
+            assert_eq!(race.week, if active { 3 } else { 1 });
+            assert!(!race.civ.contains(&Some(old)));
+            if !active {
+                assert_eq!(race.count, 2);
+                assert!(race.hold);
+                for _ in 0..6 {
+                    crate::election_week::week_world(&mut w);
+                }
+                assert!(w.lists.t20.is_some());
+            }
+        }
+    }
+
     /// A chief's replacement inside a tick (`PoliceChief_die` 0x578B40 / `FbiHead_die` 0x4F80D0 through [`die`]): the new
     /// chief's order takes one id from the tick's counter (global 0x79D59C), so the next order of the tick does not get
     /// it a second time (before the fix the counter was reset from the World's stale copy at the end of the tick: every
@@ -2258,22 +2392,7 @@ mod tests {
     fn chief_replacement_takes_its_order_id_from_the_tick_counter() {
         use crate::tick::TickState;
         use crate::world::{GameAssets, Ref};
-        let Ok(g) = formats::GameDir::locate(&[]) else {
-            eprintln!("skipped: the chief replacement needs a scenario and the data files");
-            return;
-        };
-        let (Ok(scene), Ok(tables)) = (g.read("Scenarios/Scene1.dat"), formats::tables::Tables::load(&g)) else { return };
-        let (Ok(loc), Ok(heads), Ok(people), Ok(names)) = (
-            g.read("Graphics/Map Graphics/locations.dat").map(|b| formats::locations::parse_locations(&b)),
-            g.read("Graphics/Interface/640/Heads.dat").map(|b| formats::heads::parse(&b)),
-            g.read("Graphics/PeopleSprites.dat").map(|b| formats::people::parse(&b)),
-            g.read("Data/Names/Names.dat").map(|b| formats::pack::unpack(&b).and_then(|u| formats::names::parse(&u))),
-        ) else {
-            return;
-        };
-        let (Ok(loc), Ok(heads), Ok(people), Ok(names)) = (loc, heads, people, names) else { return };
-        let assets = GameAssets::from_files(&loc, &heads, &people.look_groups, &names);
-        let mut w = World::from_save(formats::save::parse(&scene).unwrap(), tables).after_game_load().with_assets(assets);
+        let Some(mut w) = city_with_officials() else { return };
         for kind in [10u32, 11] {
             let old = if kind == 10 { w.lists.t21 } else { w.lists.t22 }.expect("the chief");
             let mut state = TickState::new(&w);

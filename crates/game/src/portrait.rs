@@ -74,8 +74,8 @@ thread_local! {
 // The C runtime generator: every builder (0x53D690 / 0x53DB80 / 0x53E090) reseeds it with `srand` and draws the
 // outfit and its parts from it (run 50 d5), and leaves it there for the main thread's later draws
 // (`crate::crt::set_main`: a scenario's informer levels in `App_start_game`, the organiser's orders, the ambient
-// scan), not for `Game_tick`'s (the sim thread's own generator, run 50 f5). The port builds portraits when they are
-// first drawn, not when the page is built.
+// scan), not for `Game_tick`'s (the sim thread's own generator, run 50 f5). Roster cards acquire a portrait on
+// refill. Other views can still request a portrait at draw time.
 
 fn small() -> bool {
     SMALL.with(|s| s.get())
@@ -96,6 +96,10 @@ pub fn init(g: &GameDir) {
     HEADS.get_or_init(|| load("Heads.dat"));
     HATLESS.get_or_init(|| load("Hatless Heads.dat"));
     SEPIA.get_or_init(|| {
+        // Independent newsprint already uses the pack palette's luminance.
+        if g.is_independent() {
+            return None;
+        }
         let exe = g.read_executable().ok()?;
         let b = crate::org_art::pe_slice(&exe, SEPIA_TABLE, 1024)?;
         let mut t = [0u8; 256];
@@ -211,7 +215,7 @@ impl Heads {
     }
 
     fn load_file(g: &GameDir, dir: &str, file: &str, size: i32) -> Result<Heads, String> {
-        let mut tables = heads::parse(&g.read(&format!("{dir}{file}")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let mut tables = heads::load(g, &format!("{dir}{file}")).map_err(|e| e.to_string())?;
         let mut files = HashMap::new();
         // Numeric banks let a pack address the table's IDs without copying its names. Load
         // them as one set: a missing part must not mix two different palettes or sculpts.
@@ -448,10 +452,31 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
     Some(Portrait { px, size, palette: h.palette.clone() })
 }
 
+/// 0x53F130 can find a replacement object by its saved person id (for example a new lieutenant).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PersonKey {
+    Saved(u32),
+    Local(ObjId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct CardKey(bool, PersonKey);
+
+impl CardKey {
+    fn new(small: bool, id: ObjId, game_id: Option<u32>) -> Self {
+        Self(small, game_id.map_or(PersonKey::Local(id), PersonKey::Saved))
+    }
+}
+
+struct Photo {
+    picture: Option<Portrait>,
+    users: usize,
+}
+
 /// Per-person cache (the original keeps the built portraits in lists, 0x53F130 / 0x53F4E0).
 #[derive(Default)]
 pub struct Cache {
-    map: HashMap<(bool, ObjId), Option<Portrait>>,
+    map: HashMap<CardKey, Photo>,
     /// The newspaper's photos of living people (0x53F4E0) and of the dead (rebuilt from the report).
     news_people: HashMap<(bool, ObjId), Option<Portrait>>,
     news: HashMap<(bool, u8, u32, u32), Option<Portrait>>,
@@ -466,14 +491,29 @@ fn blit(f: &mut Frame, rgb: &[u32; 256], p: &Portrait, x: i32, y: i32) {
 }
 
 impl Cache {
+    fn photo(&mut self, key: CardKey, make: impl FnOnce() -> Option<Portrait>) -> &mut Photo {
+        self.map.entry(key).or_insert_with(|| Photo { picture: make(), users: 0 })
+    }
+
+    pub(crate) fn acquire(&mut self, w: &World, id: ObjId) -> CardKey {
+        let key = CardKey::new(small(), id, w.obj(id).game_id);
+        self.photo(key, || build(w, id)).users += 1;
+        key
+    }
+
+    /// 0x53F620 checks the size on release. Above 24 entries it drops every unused photo.
+    pub(crate) fn release(&mut self, key: CardKey) {
+        let photo = self.map.get_mut(&key).expect("a card holds its portrait");
+        photo.users -= 1;
+        if self.map.len() > 24 {
+            self.map.retain(|_, p| p.users != 0);
+        }
+    }
+
     /// Draws the portrait of `id` with its top-left at (x, y) in the organiser palette `rgb`.
     pub fn draw(&mut self, f: &mut Frame, rgb: &[u32; 256], w: &World, id: ObjId, x: i32, y: i32) {
-        if w.is_removed(id) {
-            return;
-        }
-        let p = self.map.entry((small(), id)).or_insert_with(|| build(w, id));
-        if let Some(p) = p {
-            blit(f, rgb, p, x, y);
+        if !w.is_removed(id) {
+            self.draw_kept(f, rgb, w, id, x, y);
         }
     }
 
@@ -482,14 +522,15 @@ impl Cache {
         if w.is_removed(id) {
             return;
         }
-        let p = self.map.entry((true, id)).or_insert_with(|| {
+        let key = CardKey::new(true, id, w.obj(id).game_id);
+        let p = self.photo(key, || {
             let was = small();
             set_small(true);
             let p = build(w, id);
             set_small(was);
             p
         });
-        if let Some(p) = p {
+        if let Some(p) = &p.picture {
             blit(f, rgb, p, x, y);
         }
     }
@@ -497,8 +538,9 @@ impl Cache {
     /// [`Self::draw`] also for a person no longer in the world (dead, deserted): the report rolodex's person card
     /// builds its portrait from the person the report keeps (0x4ADD10 -> 0x53F130), the dead included.
     pub fn draw_kept(&mut self, f: &mut Frame, rgb: &[u32; 256], w: &World, id: ObjId, x: i32, y: i32) {
-        let p = self.map.entry((small(), id)).or_insert_with(|| build(w, id));
-        if let Some(p) = p {
+        let key = CardKey::new(small(), id, w.obj(id).game_id);
+        let p = self.photo(key, || build(w, id));
+        if let Some(p) = &p.picture {
             blit(f, rgb, p, x, y);
         }
     }
@@ -532,6 +574,29 @@ mod tests {
 
     fn small_lock() -> std::sync::MutexGuard<'static, ()> {
         SMALL_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn card_cache_collects_only_on_release_above_the_limit() {
+        let mut cache = Cache::default();
+        let key = |i| CardKey::new(false, ObjId(i), Some(i));
+        for i in 0..24 {
+            cache.photo(key(i), || None).users += 1;
+        }
+        cache.release(key(0));
+        cache.photo(key(0), || panic!("still cached"));
+        cache.photo(key(24), || None).users += 1;
+        let replacement = CardKey::new(false, ObjId(101), Some(1));
+        cache.photo(replacement, || panic!("same person")).users += 1;
+        assert_eq!(cache.map.len(), 25);
+        cache.release(key(1));
+        assert_eq!(cache.map.len(), 24);
+        assert!(!cache.map.contains_key(&key(0)));
+        assert_eq!(cache.map[&replacement].users, 1);
+        cache.release(replacement);
+        assert_eq!(cache.map[&replacement].users, 0);
+        assert_ne!(key(1), CardKey::new(true, ObjId(1), Some(1)));
+        assert_ne!(key(1), CardKey::new(false, ObjId(1), None));
     }
 
     #[test]

@@ -190,15 +190,20 @@ pub fn apply_leader(w: &mut World, slot: usize, d: &LeaderDetails) {
 /// comes from the rail column `chunk0.g_2dc`. An earlier version took the row from the first block of type `0x26` in
 /// that column: it agrees on 19 files, but Scene 8 has no `0x26` block at all and the original still places at row 18
 /// (that file's record y is 92).
-fn place_scenario_train(w: &mut World) {
+///
+/// Returns the tile the train stays listed on: the train's load 0x44FED0 writes the new column straight into the
+/// position (0x44FFEC..0x44FFFA, `+0x2DC` * 5 + 2), without the move that leaves one tile's list and joins the other's;
+/// `Train_place_at_row` 0x52B820 then sets only the row fields `+0x16C` / `+0x168` / `+0x164`.
+fn place_scenario_train(w: &mut World) -> Option<(i16, i16)> {
     if w.layout != Layout::Scenario || w.is_removed(w.lists.train) {
-        return;
+        return None;
     }
     let column = w.game.chunk0.g_2dc as usize;
     let row = i32::from(w.game.city.recs_23f0.get(35).map_or(0, |r| r.b) as i16) / 5;
-    let Some(draw_index) = crate::load_draws::scenario_train_place_draw_index(w) else { return };
+    let draw_index = crate::load_draws::scenario_train_place_draw_index(w)?;
     let seed = w.game.city.seed;
-    let ObjData::Train(train) = &mut w.obj_mut(w.lists.train).data else { return };
+    let ObjData::Train(train) = &mut w.obj_mut(w.lists.train).data else { return None };
+    let listed = (train.base.base.pos.x, train.base.base.pos.y);
     train.base.base.pos.x = (column as i16).wrapping_mul(5).wrapping_add(2);
     let mut rng = GameRng::after_load(seed);
     for _ in 0..draw_index {
@@ -215,6 +220,7 @@ fn place_scenario_train(w: &mut World) {
     train.f_16c = row as u32;
     train.f_168 = creep as u32;
     train.f_164 = stop as u32;
+    Some(listed)
 }
 
 /// The scenario start of `App_start_game` (mode 4, single player) on a World built from the scenario file:
@@ -224,7 +230,7 @@ fn place_scenario_train(w: &mut World) {
 pub fn start_scenario(w: &mut World, players: &[Option<LeaderDetails>], crt: &mut CrtRng) -> Vec<u8> {
     place_reporter_groups(w);
     place_gang_vehicles(w);
-    place_scenario_train(w);
+    let train_listed = place_scenario_train(w);
     cap_free_vehicles(w);
     let levels = draw_informer_levels(w, crt);
     // Game_load calls History_week 0x43B370 at 0x456AF5 once with +0x320 = 0. It seeds the current row from
@@ -242,6 +248,14 @@ pub fn start_scenario(w: &mut World, players: &[Option<LeaderDetails>], crt: &mu
     // ([`place_reporter_groups`]). Without this the placed cars stay on the file's tile until the first tick's sync
     // (rooftop view: the HQ cars drawn two tiles off, sideways to their kerb).
     w.sync_all_tiles();
+    // The train is the exception: it keeps the list entry of the tile it was loaded on until it first moves. That
+    // move then cuts the old tile's list behind it, which takes the tile's street objects out of the game.
+    let train = w.lists.train;
+    if let (Some(listed), Some(p)) = (train_listed, w.obj(train).data.entity().map(|e| (e.pos.x, e.pos.y))) {
+        if listed != p {
+            w.tile_people.join_off_pos(train, listed, p);
+        }
+    }
     levels
 }
 

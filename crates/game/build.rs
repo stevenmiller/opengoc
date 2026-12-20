@@ -39,7 +39,29 @@ const FIXTURES: &[&str] = &[
     "tests/team_name/golden.txt",
 ];
 
+// Local test builds may not supply the release builder's GX_BUILD_ID. Track HEAD and
+// its branch ref (including linked worktrees) so feedback names the actual build.
+fn feedback_commit() {
+    println!("cargo:rerun-if-env-changed=GX_BUILD_ID");
+    if std::env::var_os("GX_BUILD_ID").is_some() {
+        return;
+    }
+    let git = |args: &[&str]| {
+        let result = std::process::Command::new("git").args(args).output().ok()?;
+        result.status.success().then(|| String::from_utf8_lossy(&result.stdout).trim().to_owned())
+    };
+    if let Some(id) = git(&["rev-parse", "--short", "HEAD"]) {
+        println!("cargo:rustc-env=FEEDBACK_COMMIT={id}");
+        for name in [Some("HEAD".to_owned()), git(&["symbolic-ref", "-q", "HEAD"])].into_iter().flatten() {
+            if let Some(path) = git(&["rev-parse", "--git-path", &name]) {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+    }
+}
+
 fn main() {
+    feedback_commit();
     windows_icon::embed("opengoc.ico");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     for rel in FIXTURES {

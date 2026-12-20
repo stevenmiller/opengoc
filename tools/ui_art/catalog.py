@@ -10,7 +10,9 @@ plain tile, large ones a card or a sheet.
 
 from string import digits
 
-TAB_ICONS = {0: ('trio', 'ledger', 'scales', 'dove'), 2: ('gazette', 'chart', 'plan', 'dial')}
+import verbs
+
+TAB_ICONS = {0: ('trio', 'ledger', 'scales', 'dove'), 2: ('gazette', 'chart', 'plan', 'files')}
 
 GROUPS = {
     'toolbar': (),
@@ -25,6 +27,7 @@ GROUPS = {
 ALIGN_640 = {
     0: {i: i + 6 for i in range(111, 117)},
     1: {i: i + 1 for i in range(66, 85)},
+    9: {i: i - 1 for i in range(19, 23)},
 }
 
 
@@ -36,21 +39,27 @@ def _pair(start, kind, icon):
     return {start: (kind, icon, 'n'), start + 1: (kind, icon, 'p')}
 
 
+def _tender(start, part, count=11):
+    # Both amount rows are in digit order, followed by the currency sign.
+    return {start + i: ('tender', part, i) for i in range(count)}
+
+
 def _seq(start, kind, values, *extra):
     return {start + k: (kind, v, *extra) for k, v in enumerate(values)}
 
 
 def _tiles(start, icons, state='n'):
-    return {start + k: ('tile', ic, state) for k, ic in enumerate(icons) if ic}
+    return {start + k: ('tile', ic, state) for k, ic in enumerate(icons) if ic is not None}
 
 
 L = {}
 
 # File 0: the left page's buttons, tiles, side tabs and rails.
 L[0] = {
-    5: ('photo', True), **_trip(6, 'boot'), **_trip(9, 'sleep'), **_trip(12, 'trio'), **_trip(15, 'demote'),
-    **_trip(18, 'dollar'), 21: ('curl',), **_trip(22, 'cabinet'), **_trip(25, 'promote'), 28: ('scene', 'jail'),
-    29: ('scene', 'rope'), 30: ('rail',), **_pair(31, 'round', 'up'), **_pair(33, 'round', 'down'),
+    5: ('photo', True), **_trip(6, 'boot'), **_trip(9, 'pistol'), **_trip(12, 'trio'), **_trip(15, 'demote'),
+    8: ('tile', 'boot', 'b'), 11: ('tile', 'pistol', 'b'),
+    **_trip(18, 'dollar'), 21: ('clear',), **_trip(22, 'cabinet'), **_trip(25, 'promote'), 28: ('scene', 'jail'),
+    29: ('scene', 'rope'), 30: ('rail',), **_tender(31, 'knob', 4),
     **_pair(35, 'round', 'document'), 37: ('round', None, 'b'), **_pair(38, 'round', 'exclaim'), 40: ('round', None, 'b'),
     **_pair(41, 'tile', 'plan'), **_tiles(43, ['grave', 'walker', 'jail', 'trio']),
     **_tiles(53, ['dollar', 'crowd', 'fist', 'hat'], 'p'), 61: ('curl',), 62: ('curl',),
@@ -58,7 +67,7 @@ L[0] = {
     83: ('stack', ('dollar','crowd','fist','hat')),
     **{i: ('sidetab', True) for i in range(63, 71)}, **{i: ('sidetab', False) for i in range(71, 79)},
     **_pair(79, 'tile', 'document'), 84: ('card',), 86: ('tile', 'trio', 'p'), 87: ('tile', 'plan', 'p'),
-    91: ('scene', 'pistol'), **{i: ('panel',) for i in range(92, 96)}, 96: ('scene', 'grave'), 97: ('moneyroll',),
+    91: ('scene', 'pistol'), **{i: ('panel',) for i in range(92, 96)}, 96: ('scene', 'grave'), 97: ('tender', 'roll'),
     98: ('scene', 'trio'), **_pair(99, 'round', 'document'),
     101: ('round', 'check', 'n'), 102: ('round', 'check', 'p'), 103: ('round', None, 'b'),
     104: ('round', 'cross', 'n'), 105: ('round', 'cross', 'p'), 106: ('round', None, 'b'),
@@ -69,11 +78,11 @@ L[0] = {
 
 # File 1: the left page's cards, notes, digits and gauges.
 L[1] = {
-    1: ('photo', True), 2: ('paper', True, 'left'), 3: ('star', False), 4: ('star', True),
-    **_seq(5, 'digit', '0123456789$+-%', 'gold'), 19: ('paper', False, 'left'), 20: ('paper', False, 'right'),
-    21: ('paper', True, None), 22: ('bar',), 23: ('clip',), 24: ('scene', 'house'), 25: ('card',), 26: ('card',),
+    1: ('photo', False), 2: ('paper', True, None), 3: ('star', False), 4: ('star', True),
+    **_tender(5, 'offer'), **_seq(16, 'digit', '+-%', 'ink'), 19: ('paper', False, 'left'), 20: ('paper', False, 'right'),
+    21: ('paper', True, None), 22: ('bar',), 23: ('clear',), 24: ('scene', 'house'), 25: ('card',), 26: ('card',),
     27: ('panel',), 28: ('paper', True, 'right'), 29: ('card', True), **{30 + k: ('pie', k, 12) for k in range(13)},
-    **_seq(43, 'digit', digits, 'white'), 53: ('paper', True, None), 54: ('card', True), 55: ('selection',),
+    **_seq(43, 'digit', digits, 'white'), 53: ('paper', True, None), 54: ('card', False), 55: ('selection',),
     **{56 + k: ('pie', k + 1, 6, True) for k in range(6)}, 62: ('card', True), 63: ('card',), 64: ('card', True),
     65: ('card',), 66: ('photo', False), **{67 + k: ('pie', k, 12, True) for k in range(13)},
     **{80 + k: ('bar', k, 4) for k in range(5)}, 85: ('card', True),
@@ -87,9 +96,9 @@ L[2] = {
     **_pair(125, 'tile', 'ledger'),
 }
 
-SKILLS = ('fire','fist','car','dollar','walker','bomb','hat','pistol','knife','crowd','shop')
-L[2][66] = ('stack', SKILLS, True)
-L[2].update(_tiles(67, SKILLS, 'p'))
+# The sort keys follow skill_bars, not the order of the skill bytes.
+L[2][66] = ('skillrail',)
+L[2].update({67+i: ('skillcut', i) for i in range(11)})
 
 for bg in (107,114):
     jobs = ('ledger','scales','hat')
@@ -98,50 +107,61 @@ for bg in (107,114):
     L[2].update({i: ('tile',None,'b') for i in range(bg+4,bg+7)})
 
 # The order backgrounds carry the unpressed pictures; the pressed tile uses the same subject.
-for bg, first, names in [
-        (29, 30, ('hat','plan','document','crowd','walker')),
-        (42, 43, ('cuffs','bribe','rope','fist','jail')),
-        (53, 54, ('plan','crowd','shop','bomb','rope','car')),
-        (28, 93, ('shop','crowd','hat','bribe','dial','ship','document'))]:
+for bg, first, names in verbs.STACKS:
     L[2][bg] = ('stack', names, True)
     L[2].update(_tiles(first, names, 'p'))
+    L[2].update(_tiles(36 if bg == 29 else first+len(names), names, 'b'))
 
 L[3] = {1: ('photo', False), 2: ('clip',), 3: ('clip',), 4: ('card',)}
 
 # File 4: the map window's frame and its overlay buttons.
-TOOLS = ('zoom','zoom_in','home_pin')
-LAYERS = ('plan','hat','shop','dollar','badge','fist','house','pistol','gazette','clear_map')
+# ltmap::MapBtn::Tool and plan::Overlay::ITEMS, then the clear-all button.
+TOOLS = ('zoom','zoom_in','flag_roof')
+LAYERS = ('plan','hat','shop','dollar','badge','split_bolt','portico','pistol','gazette','clear_map')
 L[4] = {0: ('maprail', TOOLS), **_tiles(1, TOOLS, 'p'), 7: ('maprail', LAYERS),
         **_tiles(8, LAYERS, 'p'), 28: ('selection',)}
 
 # File 7 / 8: the job card, its order buttons, arrows, scraps and number badges; file 27 the money clip.
+# 0x4735E0, zone 189: privacy (tip 314) or weekly repeat (tip 320).
+# Retain the old punch names only for the palette samples and alpha stencils.
+CARD_STOCK = {'privacy': 'repeat', 'weekly': 'calendar'}
+CARD_KEYS = ('cross', 'priority', 'privacy', 'wait', 'check')
 L[7] = {
-    **_seq(0, 'round', ['fist', 'document', 'tommy', 'cross', 'fist'], 'n'),
-    **_seq(5, 'round', ['fist', 'document', 'tommy', 'cross', 'fist'], 'p'),
-    10: ('plate',), 11: ('round', None, 'b'), 12: ('plate',), 13: ('round', None, 'b'), 14: ('plate',),
+    **_seq(0, 'round', CARD_KEYS, 'n'), **_seq(5, 'round', CARD_KEYS, 'p'),
+    **_seq(10, 'round', CARD_KEYS, 'b'),
     **{i: ('plate',) for i in range(15, 45)}, 45: ('curl',), 46: ('paper', True, None),
     **_seq(47, 'arrow', ['up', 'down', 'up', 'down', 'up', 'down']), 53: ('plate',),
     **_pair(54, 'round', 'cross'), **_pair(56, 'round', 'document'), 58: ('round', None, 'b'),
     **_pair(59, 'round', 'check'), 61: ('round', None, 'b'), **_pair(62, 'round', 'cross'), 64: ('round', None, 'b'),
     **{i: ('scrap',) for i in range(65, 73)}, 73: ('tile', 'fedora', 'n'), **{i: ('scrap', True) for i in range(74, 82)},
-    82: ('tile', 'fedora', 'p'), **{i: ('scrap',) for i in range(83, 92)}, 92: ('card', True),
-    **_pair(93, 'round', 'exclaim'), 95: ('round', None, 'b'), 96: ('plate',),
+    82: ('tile', 'fedora', 'p'), **{i: ('scrap',) for i in range(83, 92)}, 92: ('pad', 'front'),
+    **_pair(93, 'round', 'weekly'), 95: ('round', 'weekly', 'b'), 96: ('plate',),
     **_seq(97, 'arrow', ['up', 'up', 'up', 'down', 'down', 'down']), **{103 + k: ('number', k + 1) for k in range(10)},
 }
 L[8] = {0: ('digit', '-', 'gold'), 1: ('digit', '+', 'gold'), 2: ('clip',), 3: ('paper', True, None),
         **{i: ('plate',) for i in range(4, 25)}, 25: ('paper', True, None)}
 L[27] = {
-    0: ('moneyroll',), 1: ('round', 'up', 'n'), 2: ('round', 'up', 'p'), 3: ('round', 'down', 'n'), 4: ('round', 'down', 'p'),
-    **_seq(5, 'digit', '0123456789$+-%', 'gold'), 19: ('bar',), 20: ('bar',), **_seq(21, 'digit', digits, 'ink'),
+    0: ('tender', 'roll'), **_tender(1, 'knob', 4), **_tender(5, 'offer'),
+    **_seq(16, 'digit', '+-%', 'gold'), 19: ('clear',), **_tender(20, 'balance'),
 }
 
 # The entry art belongs to the category / filter strips, not the rows of live names.
 L[5] = {154: ('board',)}
 L[6] = {0: ('digit', '+', 'gold'), 1: ('digit', '-', 'gold'), 2: ('digit', '%', 'gold'), 3: ('tile', 'scales', 'n'),
-        4: ('tile', 'cross', 'n'), 5: ('tile', 'cross', 'p'), 6: ('tile', 'cabinet', 'n'), 7: ('tile', 'fedora', 'n')}
+        4: ('tile', 'right', 'n'), 5: ('tile', 'left', 'n'), 6: ('tile', 'cabinet', 'n'), 7: ('tile', 'fedora', 'n')}
 L[26] = {**_seq(240, 'arrow', ['up','down','up','down']), 244: ('board',),
          245: ('round','cross','n'), 246: ('round','cross','p'), 254: ('clasp',)}
 L[29] = {}
+
+
+def sockets(w, h, seed, count):
+    """Shared normal button geometry for the painted and studio versions of each strip."""
+    switch = seed in (26247, 5195)
+    step = (43 if w == 50 else 36) if switch else h/8.25
+    n = round(step*.91)
+    x = (w-n)//2 if switch or w < 45 else 3
+    top = h-round((count+.13)*step) if switch else 3
+    return [(x, top+round(i*step), n) for i in range(count)]
 
 
 def _filters(file, start, names):
@@ -164,44 +184,82 @@ for start, count in [(2,8),(18,7),(41,5),(51,7),(65,2),(69,8),(85,4),(93,3),(99,
                      (109,8),(128,6),(141,3),(148,1),(156,5),(167,2),(172,7),(187,4)]:
     L[5].update(_tiles(start, ('shop',)*count if start in (18,69,109,128,172) else _faces[:count], 'p'))
 
+L[5].update(_seq(150, 'arrow', ('up', 'down', 'up', 'down')))
+L[5][195] = ('filters', ('crowd', 'shop', 'plan'))
+L[5].update(_tiles(196, ('crowd', 'shop', 'plan'), 'p'))
+L[5].update(_tiles(199, ('crowd', 'shop', 'plan'), 'b'))
+# Legacy narrow filters use detached layers: rail index, pressed run, number of buttons.
+NARROW = {195: 196}
+for rail, first, count in ((0,2,8), (1,18,7), (32,41,5), (33,51,7), (34,65,2), (35,69,8),
+                           (36,85,4), (37,93,3), (38,99,3), (39,105,2), (40,109,8), (127,128,6),
+                           (140,141,3), (147,148,1), (155,156,5), (166,167,2), (171,172,7), (186,187,4)):
+    NARROW[rail] = first
+    names = tuple(L[5][first+i][1] for i in range(count))
+    L[5][rail] = ('filters', names)
+    L[5].update(_tiles(first+count, names, 'b'))
+
 # The other pages.
 LEGAL = ('gazette','hat','cuffs','shop','scales','badge')
-L[9] = {0: ('stack', LEGAL), 1: ('rail',), **_tiles(2, LEGAL, 'p'),
-        14: ('tile', 'fist', 'p'), 15: ('tile', 'bust', 'n'), 16: ('tile', 'document', 'n'), 22: ('round', 'coin', 'n'),
+L[9] = {0: ('stack', LEGAL), 1: ('stack', verbs.LEGAL), **_tiles(2, LEGAL, 'p'),
+        **_tiles(14, verbs.LEGAL, 'p'), **_tiles(18, verbs.LEGAL, 'b'), 22: ('round', 'coin', 'n'),
         **_seq(23, 'arrow', ['down', 'down', 'up', 'up']), **_pair(27, 'round', 'document'), 29: ('round', None, 'b'),
         30: ('arrow', 'up')}
-L[10] = {0: ('card',), **{i: ('flagcloth', i) for i in range(1, 5)}, 5: ('bar',), **_seq(6, 'digit', '0123456789%', 'green'),
-         17: ('paper', True, None)}
-CASES = ('cuffs','bribe','rope','jail','fist','car','crowd','bomb','knife','pistol','shop')
-L[11] = {0: ('stack', CASES, True), **_tiles(1, CASES, 'p')}
-L[12] = {0: ('paper', True, None), **_seq(1, 'digit', '0123456789$', 'ink'), **_tiles(12, ['pistol', 'pistol', 'tommy', 'tommy'])}
+# 0x475570: separate page and perpetrator navigation, including disabled faces.
+for up, down in (((26, 27, 44), (24, 25, 43)), ((31, 32, 33), (34, 35, 36))):
+    for frames, direction in ((up, 'up'), (down, 'down')):
+        L[9].update({i: ('casekey', direction, state) for i, state in zip(frames, 'npb')})
+L[10] = {0: ('pad', 'file'), **{i: ('flagcloth', i) for i in range(1, 5)}, 5: ('bar',), **_seq(6, 'digit', '0123456789%', 'green'),
+         17: ('pad', 'case')}
+CASES = verbs.CRIMES
+L[11] = {0: ('stack', CASES, True), **_tiles(1, CASES, 'p'), **_tiles(12, CASES, 'b')}
+# Keep the original overlay records (12:0 and 27:19), but write directly on the note.
+L[12] = {0: ('clear',), **_tender(1, 'balance'),
+         **_tiles(12, ['left', 'right', 'left', 'right'])}
+# The separate card-chart socket at 14/15 shows the open ledger, not a rail chart.
 FINANCE = ('chart','document','bare','dollar','gazette')
-L[13] = {0: ('stack', FINANCE), 1: ('rail',), **_tiles(2, FINANCE, 'p'), 12: ('tile', 'gazette', 'p'),
-         14: ('tile', 'chart', 'n'), 15: ('tile', 'chart', 'p'), 17: ('curl',), **_pair(18, 'tile', 'document')}
-L[14] = {0: ('paper', True, None), 1: ('bar',), 2: ('paper', False, None, True), 3: ('scene', 'house'), 4: ('bar',), 5: ('ledger',)}
+L[13] = {0: ('stack', FINANCE), 1: ('stack', (36,)), **_tiles(2, FINANCE, 'p'),
+         12: ('tile', 36, 'p'), 13: ('tile', 36, 'b'),
+         14: ('tile', 'chart', 'n'), 15: ('tile', 'chart', 'p'), 16: ('tile', None, 'b'), 17: ('close',), **_pair(18, 'tile', 'document')}
+L[14] = {0: ('tax', False), 1: ('bar',), 2: ('tax', True), 3: ('scene', 'house'), 4: ('bar',), 5: ('ledger',)}
 L[15] = {0: ('round', 'coin', 'n'), 1: ('ledger',), 2: ('plate',), 3: ('plate',)}
+# ResRight.weapon_buy is not in sprite order. Both lists use row order.
+WEAPONS = ('twins', 'tommy', 'rifle', 'shotgun', 'revolver', 'dynamite')
 L[16] = {
-    0: ('rail',), **_seq(1, 'round', ['bust', 'car', 'pistol'], 'n'), **{i: ('round', None, 'b') for i in (4, 5, 6)},
-    **_seq(7, 'arrow', ['up'] * 3 + ['down'] * 3), **_seq(13, 'side', ['tommy', 'tommy', 'shotgun', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'shotgun']),
-    **_seq(22, 'side', ['pistol', 'pistol', 'pistol', 'dynamite', 'dynamite', 'dynamite', 'revolver', 'revolver', 'revolver']),
-    **_tiles(31, ['tommy', 'document', 'tommy', 'tommy']), **_seq(37, 'side', ['pistol', 'pistol', 'tommy', 'tommy', 'rifle', 'shotgun', 'rifle', 'rifle', 'revolver', 'revolver', 'dynamite', 'dynamite']),
-    **_seq(49, 'car', ['sedan', 'sedan', 'truck', 'truck', 'sedan_light', 'sedan_red']), **_pair(55, 'tile', 'car'),
-    **_seq(58, 'car', ['sedan', 'sedan', 'sedan', 'truck', 'truck', 'truck', 'sedan_red', 'sedan_red', 'sedan_light']),
-    **_pair(67, 'tile', 'car'), **_seq(70, 'car', ['sedan', 'sedan', 'truck', 'truck', 'sedan_light', 'sedan_red']),
+    0: ('rail',), **_seq(1, 'resource', ['bust_hat', 'car', 'pistol'], 'p'),
+    **_seq(4, 'resource', [None]*3, 'b'),
+    **_seq(7, 'arrow', ['up'] * 3 + ['down'] * 3),
+    **{start+i: ('side', name, state) for name, start in zip(WEAPONS, (22, 13, 19, 16, 28, 25))
+       for i, state in enumerate(('normal', 'pressed', 'disabled'))},
+    **_tiles(31, ['tommy', 'document', 'tommy', 'tommy']),
+    **{37+2*k+i: ('side', name, state) for k, name in enumerate(WEAPONS)
+       for i, state in enumerate(('inactive', 'lit'))},
+    # Holder and pool pictures alternate unlit/lit; the market uses button triples.
+    **{start + 2*m + i: ('car', model, state) for start in (49, 70)
+       for m, model in enumerate(('sedan', 'delivery', 'coupe')) for i, state in enumerate(('dim', 'lit'))},
+    **{58 + 3*m + i: ('car', model, state) for m, model in enumerate(('sedan', 'delivery', 'coupe'))
+       for i, state in enumerate(('lit', 'pressed', 'dim'))},
+    **_pair(55, 'tile', 'car'), 57: ('tile', 'car', 'b'),
+    **_pair(67, 'tile', 'car'), 69: ('tile', 'car', 'b'),
     **{i: ('tile', 'document', 'n') for i in range(76, 80)}, **_seq(80, 'arrow', ['up', 'up', 'down', 'down']), 84: ('outline',),
 }
-L[17] = {0: ('paper', False, None), **_seq(1, 'digit', digits, 'ink'), 11: ('round', 'coin', 'n'),
-         **{i: ('paper', False, None) for i in range(12, 16)}, **_seq(16, 'digit', digits, 'ink')}
+L[17] = {0: ('pad', 'stock'), **_seq(1, 'digit', digits, 'ink'), 11: ('round', 'coin', 'n'),
+         **{i: ('pad', 'stock') for i in range(12, 16)}, **_seq(16, 'digit', digits, 'ink')}
 L[18] = {**{3 * k + s: ('round', ic, 'npb'[s]) for k, ic in enumerate(['dollar', 'cuffs', 'pistol', 'bowl', 'document', 'badge', 'gazette']) for s in range(3)},
-         **_seq(21, 'arrow', ['up', 'up', 'up', 'down', 'down', 'down']), 27: ('streets', False), 28: ('streets', True)}
-L[19] = {**{i: ('plate',) for i in range(4)}, **{i: ('news',) for i in range(4,16)}}
+         **{21+i: ('arrow', 'up' if i < 3 else 'down', 'npb'[i%3]) for i in range(6)},
+         27: ('streets', False), 28: ('streets', True)}
+L[19] = {i: ('news',) for i in range(16)}
 L[20] = {**{3 * k + s: ('tile', ic if s < 2 else None, 'npb'[s]) for k, ic in enumerate(['shop', 'dollar', 'plan', 'crowd', 'bribe', 'hat', 'gazette', 'trend', 'chart', 'trend', 'compare']) for s in range(3)}}
+# No line graph before week two. Only the disabled face is a gap.
+L[20][23] = ('clear',)
+for k, subject in enumerate(('power', 'cash', 'map', 'crew', 'respect', 'crime', 'poster')):
+    L[20][3*k] = ('graph', subject, False)
+    L[20][3*k+1] = ('graph', subject, True)
 L[21] = {0: ('spread', True)}
 L[22] = {**{i: ('plate', str(i + 1)) for i in range(10)}, 10: ('plate', '+1'), 11: ('plate', '+2'),
          **_trip(12, 'left'), 15: ('card', True), **_seq(16, 'scene', ['deposit']*3 + ['withdraw']*3), 25: ('round', 'badge', 'n'),
          26: ('paper', True, None), 27: ('card', True), 28: ('tile', 'check', 'n'), 29: ('tile', 'cross', 'n'),
          30: ('tile', 'check', 'p'), 31: ('tile', 'cross', 'p'), 32: ('plate',), 33: ('rail',),
-         **_seq(34, 'scene', ['dial', 'dial', 'walker', 'walker', 'ship', 'ship', 'note', 'note', 'exit', 'exit']),
+         **_seq(34, 'scene', ['dial', 'dial', 'new_city', 'new_city', 'ship', 'ship', 'note', 'note', 'exit', 'exit']),
          44: ('tile', 'bomb', 'n'), 45: ('tile', 'note', 'n'), 46: ('card',), **_pair(47,'tile','down'), **_pair(49,'tile','left'), **_pair(51,'tile','right'),
          **_pair(53, 'tile', 'plan'), **_pair(55, 'tile', 'document'), **_seq(57, 'scene', ['disc', 'disc', 'disc']),
          60: ('tile', 'bomb', 'p'), 61: ('tile', 'note', 'p'), 62: ('tile', 'cross', 'n'), 63: ('tile', 'cross', 'p'),
@@ -209,11 +267,11 @@ L[22] = {**{i: ('plate', str(i + 1)) for i in range(10)}, 10: ('plate', '+1'), 1
 L[23] = {0: ('scene', 'vault')}
 L[24] = {0: ('rail',), **{i: ('sidetab', True) for i in range(1, 6)}, **{i: ('sidetab', False) for i in range(6, 11)},
          **{11 + k: ('marker', k) for k in range(4)}, 15: ('marker', None), 16: ('marker', None),
-         **_tiles(17, ['bribe', 'dove', 'cross', 'fist', 'bomb']), **{i: ('tile', 'crowd', 'n') for i in range(22, 31)},
+         **_tiles(17, ['bribe', 'dove', 'cross', 'fist', 'bomb']), **{22+i: ('offer-choice', i//2, i%2) for i in range(10)},
          32: ('stack', ('crowd',)), 33: ('tile', 'bust_hat', 'n'), **{i: ('rail',) for i in range(35, 39)},
          **{i: ('sidetab', (i - 39) % 6 < 3) for i in range(39, 64)}}
 L[25] = {0: ('card',), 1: ('scene', 'city'), 2: ('scene', 'trio'), 3: ('paper', True, None)}
-L[28] = {0: ('panel',)}
+L[28] = {0: ('pad', 'foot')}
 
 
 def by_shape(w, h):
@@ -228,5 +286,13 @@ def by_shape(w, h):
     return ('card',)
 
 
-def entry(file, index800, w, h):
+# The small order bank reuses some spare positions for a merchandise slip and its controls.
+SMALL_ORDER = {24: ('pad', 'stock'), **_seq(34, 'arrow', ('up', 'up', 'down', 'down')),
+               38: ('tile', 'shop', 'n'), **_pair(39, 'tile', 'dollar'), **_pair(41, 'tile', 'walker'),
+               **_pair(43, 'tile', 'shop')}
+
+
+def entry(file, index800, w, h, res='800'):
+    if file == 7 and 24 <= index800 <= 44 and res == '640':
+        return SMALL_ORDER.get(index800, ('merchandise', (index800-25)//3, (index800-25)%3))
     return L.get(file, {}).get(index800) or by_shape(w, h)

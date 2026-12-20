@@ -415,6 +415,8 @@ fn store(w: &mut World, tmpl: &ObjData, n: &NewHood) -> ObjId {
         hb.wage_paid = 0;
         hb.wage_demanded = 0;
         hb.f_9d = 0;
+        // the attack counters `+0xA8` too (0x460237): the rivals read them when they choose a target person
+        hb.f_a8 = 0;
         // run 35 M3: the new people of the emulated `Week_end` (three shipped saves) have `+0xA0`, the animation
         // `+0x59`, `+0x4C` and the sprite byte `+0x11` = 0 (the template's values were kept before)
         hb.bits_a0 = 0;
@@ -423,6 +425,8 @@ fn store(w: &mut World, tmpl: &ObjData, n: &NewHood) -> ObjId {
         civ.seen_by_gang = crate::gang_slots::GangBytes::ZERO;
         civ.f_60 = n.facing;
         civ.street_kind = 0x29;
+        // `Civilian_ctor` 0x5D1D20 sets the flag word `+0x64` anew; the template can be waiting at a kerb (bit 0)
+        civ.bits_64 = crate::tick::people::flags64_to_saved(0x80018);
         // `Person_init` 0x4A4380: a new route (`Order_ctor` 0x568670, one order serial; run 35 K, emulator serial
         // trace of `Week_end` on the second played week of sadasd.01: 16 new people, 16 serials)
         civ.base.route = Some(formats::save::objects::person::Route { head: crate::tick::people::new_order(&mut w.order_serial), steps: Vec::new() });
@@ -820,5 +824,43 @@ impl Kind8Anchors {
     /// The anchor of the kind-8 tile at (x, y) with sub-type `sub`.
     pub fn anchor(&self, w: &World, x: i32, y: i32, sub: u8) -> (i32, i32) {
         crate::path::kind8_anchor(&self.map, x, y, sub)
+    }
+}
+
+#[cfg(test)]
+mod new_hood_tests {
+    use super::*;
+
+    /// A new hood has not been attacked by any gang (0x460120 sets `+0xA8` to 0), whatever the template went through.
+    #[test]
+    fn a_new_hood_starts_without_attack_counts() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = w.list(crate::world::GameList::Hoods).iter().copied().find(|&id| matches!(w.obj(id).data, ObjData::Hood(_))).unwrap();
+        let mut tmpl = w.obj(id).data.clone();
+        hood_base_mut(&mut tmpl).unwrap().f_a8 = 0b0111;
+        let o = store(&mut w, &tmpl, &NewHood { person_type: 0x1D, id: 1, ..Default::default() });
+        assert_eq!(w.obj(o).data.hood_base().unwrap().f_a8, 0);
+    }
+
+    /// `Civilian_ctor` 0x5D1D20 sets a new person's flag word anew: nothing of the person whose data the port copies.
+    #[test]
+    fn a_new_hood_does_not_wait_at_the_templates_kerb() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = w.list(crate::world::GameList::Hoods).iter().copied().find(|&id| matches!(w.obj(id).data, ObjData::Hood(_))).expect("a free hood");
+        let mut tmpl = w.obj(id).data.clone();
+        let new = NewHood { person_type: 0x1D, id: 1, ..Default::default() };
+        let made = |w: &mut World, tmpl: &ObjData| {
+            let o = store(w, tmpl, &new);
+            w.obj(o).data.civilian().unwrap().bits_64
+        };
+        tmpl.civilian_mut().unwrap().bits_64 = crate::tick::people::flags64_to_saved(0);
+        let a = made(&mut w, &tmpl);
+        tmpl.civilian_mut().unwrap().bits_64 = crate::tick::people::flags64_to_saved(0xFFFF_FFFF);
+        assert_eq!(made(&mut w, &tmpl), a);
+        assert_eq!(a, crate::tick::people::flags64_to_saved(0x80018));
     }
 }

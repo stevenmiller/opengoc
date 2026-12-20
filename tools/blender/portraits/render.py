@@ -10,17 +10,21 @@ from functools import lru_cache
 from math import cos, exp, pi, sin, sqrt, tau
 from pathlib import Path
 
-import bpy
-from mathutils import Vector
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import layout
-import studio
-import wardrobe
+if __package__:
+    # The mixed studio also imports the vehicle rig, which has its own layout.
+    from . import layout, studio, wardrobe
+    from .classic import GOLD, HAIR, INK, shade, sitting
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from classic import GOLD, HAIR, INK, shade, sitting
+    import layout
+    import studio
+    import wardrobe
 
 
 @lru_cache(None)
 def paint(colour):
+    import bpy
     material = bpy.data.materials.new(colour)
     material.use_nodes = True
     shader = material.node_tree.nodes.get('Principled BSDF')
@@ -29,10 +33,6 @@ def paint(colour):
     shader.inputs['Roughness'].default_value = .58
     shader.inputs['Specular IOR Level'].default_value = .19
     return material
-
-
-def shade(colour, factor):
-    return bytes(min(255, round(c * factor)) for c in bytes.fromhex(colour)).hex()
 
 
 class Model:
@@ -70,6 +70,7 @@ class Model:
         self.loft(colour, rings, lambda a, b, c, t: (x + a, b, c), 16)
 
     def cord(self, colour, points, radius):
+        from mathutils import Vector
         rows = []
         for i, point in enumerate(points):
             delta = Vector(points[min(i + 1, len(points) - 1)]) - Vector(points[max(0, i - 1)])
@@ -85,6 +86,7 @@ class Model:
             self.vertices[i] = x, y, z
 
     def place(self, x):
+        import bpy
         mesh = bpy.data.meshes.new('Sitting')
         mesh.from_pydata(self.vertices, [], self.faces)
         for colour in self.materials:
@@ -97,11 +99,7 @@ class Model:
         return obj
 
 
-HAIR = ('291b19', '59372b', '341e19', 'ad7e4b', '673126', '21191b')
-INK = '201417'
-GOLD = 'dfad57'
-
-
+# The mixed book miniatures and study A still need the earlier sculpt.
 def sculpt(m, skin, woman, age, shape, broad):
     """One continuous surface, including the nose. Return the front depth
     so lids, lips and brows can follow the contours instead of floating.
@@ -280,7 +278,7 @@ def coiffure(m, k, woman, colour):
         m.cord(shade(colour, 1.09), wave, [.12, .55, .8, .9, .84, .83, .75, .63, .5, .28, .1])
 
 
-def sitting(m, number, take):
+def legacy_sitting(m, number, take):
     woman = layout.female(number)
     age = number % 5 == 2 or number % 11 == 5
     skin = layout.complexion(number)
@@ -293,6 +291,28 @@ def sitting(m, number, take):
     # The brow, temples and crown fitting must stay at the same height.
     m.vertices = [(x, y, z - .14*max(0, z-58)) for x, y, z in m.vertices]
     m.fit(woman)
+
+
+def jail_bars():
+    """A keyed foreground for the organiser cards. No backdrop or sitter."""
+    m = Model()
+    rods = (-31, -13, 13, 31)
+    for x in rods:
+        m.loft('383e45', [(-2, 2.3, 2.3, 0), (82, 2.3, 2.3, 0)],
+               lambda u, y, z, t: (x+u, y, z), 24)
+        for z in (7, 73):
+            m.loft('242832', [(z+h, r, r, 0) for h, r in ((-4, 2.4), (-3.5, 3), (3.5, 3), (4, 2.4))],
+                   lambda u, y, z, t: (x+u, y, z), 24)
+            m.bead('77766f', x, -5, z, 1.25, .8, 1.25)
+    for z in (7, 73):
+        # Broad rolled bands sit in front of the rods; the rivets catch the key light.
+        m.patch([[(x, y, z+h) for x in (-42, 42)] for y, h in
+                 ((-2, -2.8), (-4, -2.8), (-4.7, -2.3), (-4.7, 2.3), (-4, 2.8), (-2, 2.8))], '343942')
+    for colour in ('383e45', '343942', '242832', '77766f'):
+        shader = paint(colour).node_tree.nodes['Principled BSDF']
+        shader.inputs['Metallic'].default_value = .42
+        shader.inputs['Roughness'].default_value = .32
+    return m
 
 
 def main():
@@ -313,6 +333,8 @@ def main():
             for i, m in enumerate(models):
                 build(m, i)
             studio.shoot(scene, models, root / f'{name}.png')
+    if not only or 'jail' in only:
+        studio.shoot(scene, [jail_bars()], root / 'jail.png')
 
 
 if __name__ == '__main__':

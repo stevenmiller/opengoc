@@ -1256,6 +1256,64 @@ mod tests {
         assert!(case_gang_mark(&actor, 2));
     }
 
+    /// Discussion 15 (issue #98) item 1, on a saved game of the install (skipped without it): the accepted bribe of an
+    /// attorney (`reveal_case_people`) marks the case's witnesses and jurors in the same step, for the event the
+    /// police / FBI search finds first for that attorney, and a second bribe of the same attorney changes no mark.
+    /// A case with no witnesses reveals only its jurors, as the install's saves hold them: in every save, every
+    /// event in court is an F.B.I. one with 12 jurors and no witness (docs/status/discussion15-round3.md).
+    #[test]
+    #[ignore = "requires the game install and the Week 11.011 save"]
+    fn attorney_bribe_reveals_witnesses_and_jurors_together_and_a_repeat_changes_nothing() {
+        let g = formats::GameDir::locate(&[]).expect("selected game install");
+        let tables = formats::tables::Tables::load(&g).expect("game tables");
+        let save = formats::save::parse(&std::fs::read(g.path("Saved Games").join("Week 11.011")).expect("save")).expect("parse");
+        let mut w = World::from_save(save, tables).after_game_load();
+        let fbi = w.lists.t22.expect("the F.B.I.");
+        let (e, da) = w
+            .obj(fbi)
+            .child_list("events")
+            .iter()
+            .copied()
+            .find_map(|e| {
+                let da = crate::court_week::linked(&w, e, "+0x34").first().copied()?;
+                (crate::court_week::linked(&w, e, "+0x3C").len() == 12).then_some((e, da))
+            })
+            .expect("an F.B.I. event in court with an attorney and a jury");
+        assert_eq!(event_police_fbi(&w, "+0x34", da), Some(e), "the bribe finds this event for the attorney");
+        let jurors = crate::court_week::linked(&w, e, "+0x3C");
+        assert!(crate::court_week::linked(&w, e, "+0x1C").is_empty(), "an F.B.I. case has no witness");
+        // give the case two witnesses (civilians), as a police case that was solved would hold
+        let civs: Vec<ObjId> = (0..w.objects.len())
+            .map(|i| ObjId(i as u32))
+            .filter(|&id| !w.is_removed(id) && w.obj(id).class == crate::world::Class::Civilian)
+            .take(2)
+            .collect();
+        assert_eq!(civs.len(), 2);
+        for (i, &c) in civs.iter().enumerate() {
+            w.obj_mut(e).links.push(crate::world::Link { field: "+0x1C", at: [i as u32, 0, 0], target: Ref::To(c) });
+        }
+        let perp_gangs: Vec<u8> = crate::court_week::linked(&w, e, "+0x10")
+            .iter()
+            .map(|&id| w.obj(id).data.hood_base().map_or(0xF, |h| (h.flags & 0x1F) as u8))
+            .collect();
+        let Some(gang) = first_case_gang(&perp_gangs) else { panic!("the case names no gang: {perp_gangs:?}") };
+        let witness_mark = |w: &World, id: ObjId| ((crate::tick::order_chain::flags64(w, id) >> 13) & 7) as u8;
+        let juror_mark = |w: &World, id: ObjId| w.obj(id).data.actor().map_or(0, |a| a.bits_24.0[6] & 7);
+        let marks = |w: &World| (civs.iter().map(|&c| witness_mark(w, c)).collect::<Vec<_>>(), jurors.iter().map(|&j| juror_mark(w, j)).collect::<Vec<_>>());
+        for &c in &civs {
+            w.obj_mut(c).data.civilian_mut().unwrap().bits_64[6] = 0;
+        }
+        for &j in &jurors {
+            w.obj_mut(j).data.actor_mut().unwrap().bits_24.0[6] = 0;
+        }
+        assert_eq!(marks(&w), (vec![0, 0], vec![0; 12]), "nothing is revealed before the bribe");
+        reveal_case_people(&mut w, e, gang);
+        let first = marks(&w);
+        assert_eq!(first, (vec![gang + 1; 2], vec![gang + 1; 12]), "one accepted bribe reveals witnesses and jurors together");
+        reveal_case_people(&mut w, e, gang);
+        assert_eq!(marks(&w), first, "a second bribe of the same attorney changes no mark");
+    }
+
     #[test]
     fn attorney_case_attribution_chooses_lowest_present_gang_slot() {
         assert_eq!(first_case_gang(&[3, 2]), Some(2));

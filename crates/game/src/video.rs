@@ -298,10 +298,16 @@ pub fn loading_bitmap(width: i32, boss_in_prison: bool) -> String {
 /// bitmap drawn with its palette (0x62C4D0 / 0x62C960; the game palette 0x62CB30 is loaded after it) while the
 /// other layer is made. It stays on the screen until the next frame is drawn (the original's layer loads its sprite
 /// files meanwhile; the port's are loaded already).
-pub fn layer_switch(win: &Window, g: &formats::GameDir, f: &mut Frame, w: &sim::world::World, player: usize) {
+///
+/// `screen` is the size the loading picture is drawn at: the frame's own, or (BUGS.md GU32, a scaled UI) the UI
+/// layer's logical frame, which the display then scales to the window like any frame, so the picture fills the
+/// window's height instead of sitting at 1024x768 in the middle of a larger frame.
+pub fn layer_switch(win: &Window, g: &formats::GameDir, f: &mut Frame, w: &sim::world::World, player: usize, screen: (i32, i32)) {
     fade_out(win, f, 10);
-    if draw_loading_bitmap(g, f, w, player) {
-        win.present(f.px.clone(), f.w as u32, f.h as u32);
+    let mut small = (screen != (f.w, f.h)).then(|| Frame::new(screen.0.max(1), screen.1.max(1)));
+    let pic = small.as_mut().unwrap_or(f);
+    if draw_loading_bitmap(g, pic, w, player) {
+        win.present(pic.px.clone(), pic.w as u32, pic.h as u32);
     }
 }
 
@@ -312,14 +318,17 @@ pub fn layer_switch(win: &Window, g: &formats::GameDir, f: &mut Frame, w: &sim::
 /// exists, so `Prison<res>.bmp` if the boss is in prison) drawn by 0x62C4D0 / 0x62C960, `Palette_load_game`
 /// 0x62CB30 (game.pal equals the loading bitmaps' palettes but for the colour key 0), game state is dropped, then
 /// `Palette_fade_out(5)` (the display 0x7C0004 always exists) before the front end's 640x480 logical frame.
-pub fn leave_game(win: &Window, g: &formats::GameDir, f: &mut Frame, w: &sim::world::World, player: usize, fade_first: bool) {
+/// `screen`: as [`layer_switch`]'s.
+pub fn leave_game(win: &Window, g: &formats::GameDir, f: &mut Frame, w: &sim::world::World, player: usize, fade_first: bool, screen: (i32, i32)) {
     if fade_first {
         fade_out(win, f, 5);
     }
-    if draw_loading_bitmap(g, f, w, player) {
-        win.present(f.px.clone(), f.w as u32, f.h as u32);
+    let mut small = (screen != (f.w, f.h)).then(|| Frame::new(screen.0.max(1), screen.1.max(1)));
+    let pic = small.as_mut().unwrap_or(f);
+    if draw_loading_bitmap(g, pic, w, player) {
+        win.present(pic.px.clone(), pic.w as u32, pic.h as u32);
     }
-    fade_out(win, f, 5);
+    fade_out(win, pic, 5);
 }
 
 /// Draws the loading bitmap of 0x62F890 (top-left, in its own palette) into `f`; false when it cannot be read.

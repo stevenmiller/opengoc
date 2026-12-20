@@ -563,6 +563,7 @@ pub const PROTOTYPE_STATION: (i16, i16) = (96, 52);
 /// A loaded game.
 #[derive(Debug, Clone)]
 pub struct World {
+    pub city_rules: crate::city_rules::CityRules,
     /// Saved-game or scenario layout of the source file.
     pub layout: Layout,
     /// Every object, in the order the original loader constructs them (owners before the objects they own).
@@ -952,6 +953,7 @@ impl World {
             week_news: Vec::new(),
             gang_week_takings: [[0; 2]; crate::gang_slots::MAX_GANGS],
             gang_week_crimes: [0; crate::gang_slots::MAX_GANGS],
+            city_rules: Default::default(),
             gang_difficulty: Vec::new(),
             gang_intel_node: [[56; crate::gang_slots::MAX_GANGS]; crate::gang_slots::MAX_GANGS],
             block_trouble: Vec::new(),

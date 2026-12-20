@@ -126,8 +126,8 @@ pub fn game_args_with(game_exe: &Path, view_size: &str) -> Vec<String> {
     game_args_scaled(game_exe, view_size, "")
 }
 
-/// [`game_args_with`] plus the hi-res view's UI scale (`""` = 1x, the default; `"2"` = `--ui-scale 2`, only passed
-/// with a chosen view size because the game's scale is the hi-res view's option).
+/// [`game_args_with`] plus the hi-res view's UI scale (`""` = Auto, the default, no argument; `"1"` / `"2"` =
+/// `--ui-scale 1` / `2`, only passed with a chosen view size because the game's scale is the hi-res view's option).
 pub fn game_args_scaled(game_exe: &Path, view_size: &str, ui_scale: &str) -> Vec<String> {
     let install_dir = game_exe.parent().unwrap_or_else(|| Path::new("."));
     let mut v = vec![
@@ -140,9 +140,10 @@ pub fn game_args_scaled(game_exe: &Path, view_size: &str, ui_scale: &str) -> Vec
     if !size.is_empty() && crate::settings::valid_view_size(size) {
         v.push("--view-size".to_string());
         v.push(size.to_string());
-        if ui_scale.trim() == "2" {
+        let k = ui_scale.trim();
+        if k == "1" || k == "2" {
             v.push("--ui-scale".to_string());
-            v.push("2".to_string());
+            v.push(k.to_string());
         }
     }
     v
@@ -207,7 +208,8 @@ pub fn plan_with(
     plan_scaled(program, game_exe, mode, profile, profiles_dir, view_size, "")
 }
 
-/// [`plan_with`] plus the hi-res view's UI scale (`""` = 1x; `"2"` = `--ui-scale 2`, only with a view size).
+/// [`plan_with`] plus the hi-res view's UI scale (`""` = Auto; `"1"` / `"2"` = `--ui-scale 1` / `2`, only with a view
+/// size).
 pub fn plan_scaled(
     program: &Path,
     game_exe: &Path,
@@ -519,7 +521,7 @@ mod tests {
     fn the_ui_scale_choice_reaches_the_game_only_with_a_view_size() {
         let dir = Path::new(r"C:\Games\selected.exe");
         let base = || vec!["--game-exe".to_string(), r"C:\Games\selected.exe".to_string(), "--game-dir".to_string(), r"C:\Games".to_string()];
-        // 1x (the default) adds nothing
+        // Auto (the default) adds nothing
         assert_eq!(game_args_scaled(dir, "2560x1440", ""), {
             let mut v = base();
             v.extend(["--view-size".to_string(), "2560x1440".to_string()]);
@@ -529,6 +531,12 @@ mod tests {
         assert_eq!(game_args_scaled(dir, "2560x1440", "2"), {
             let mut v = base();
             v.extend(["--view-size".to_string(), "2560x1440".to_string(), "--ui-scale".to_string(), "2".to_string()]);
+            v
+        });
+        // 1x is passed as such (the game's default is Auto, GU32)
+        assert_eq!(game_args_scaled(dir, "2560x1440", "1"), {
+            let mut v = base();
+            v.extend(["--view-size".to_string(), "2560x1440".to_string(), "--ui-scale".to_string(), "1".to_string()]);
             v
         });
         // no view size: no UI scale either (the option is the hi-res view's)

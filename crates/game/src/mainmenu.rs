@@ -39,7 +39,7 @@ pub enum Launch {
     /// 4: a scenario of `Data\Scenario.txt` (its title; the launch `+0x2C` = "Scenarios\<file>", `+0x30` = its
     /// description) and the menu's leader record (`+0x9FC` -> launch `+0x34`, applied by `Launch_apply_leaders`
     /// 0x669190 after `Game_load` 0x450F80).
-    Scenario { title: String, leader: Leader },
+    Scenario { title: String, leader: Leader, rules: sim::city_rules::CityRules },
     /// 6: a tutorial of `Data\Tutorial.txt` (Tutorials page, Load Tutorial / a double click; or `--menu tutorial
     /// FILE`): the file (launch `+0x2C`, "Tutorials\<file>") and the menu's leader record (`+0x9FC` -> launch `+0x34`,
     /// applied by `Launch_apply_leaders` 0x669190 after the load).
@@ -73,6 +73,58 @@ pub enum Page {
     /// Fan edition (run 82 aa, docs/fan_eight_gangs.md): Gangs, the number of gangs (2..8) and the "Hold the city"
     /// win / "A rival holds the city" loss options (Game Options).
     FanGangs,
+    /// OpenGOC's Game Rules page (Game Options' Game Rules button, docs/player/game-rules.md): the balance rules of a
+    /// new game ([`sim::city_rules::CityRules`]) with the Classic / Standard / Easier / Harder presets.
+    GameRules,
+}
+
+/// A preset of the Game Rules page. A choice that matches none of them shows as Custom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RulesPreset {
+    Classic,
+    Standard,
+    Easier,
+    Harder,
+}
+
+impl RulesPreset {
+    pub const ALL: [RulesPreset; 4] = [RulesPreset::Classic, RulesPreset::Standard, RulesPreset::Easier, RulesPreset::Harder];
+
+    /// The rules the preset sets (docs/player/game-rules.md lists them and why).
+    pub fn rules(self) -> sim::city_rules::CityRules {
+        use sim::city_rules::CityRules;
+        match self {
+            Self::Classic => CityRules::CLASSIC,
+            Self::Standard => CityRules::STANDARD,
+            Self::Easier => CityRules::EASIER,
+            Self::Harder => CityRules::HARDER,
+        }
+    }
+
+    /// The preset these rules are; `None` = Custom.
+    pub fn of(r: sim::city_rules::CityRules) -> Option<RulesPreset> {
+        Self::ALL.into_iter().find(|p| p.rules() == r)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Standard => "Standard",
+            Self::Easier => "Easier",
+            Self::Harder => "Harder",
+        }
+    }
+}
+
+/// The help line under the presets for the preset shown (`None` = Custom).
+pub fn preset_help(p: Option<RulesPreset>) -> &'static str {
+    match p {
+        Some(RulesPreset::Classic) => "The 1998 game's values; bugs are still fixed unless you choose original behaviour in the launcher.",
+        Some(RulesPreset::Standard) => "OpenGOC's recommended values.",
+        Some(RulesPreset::Easier) => "Rivals grow slowly and witnesses against your hoods are rare.",
+        Some(RulesPreset::Harder) => "Rivals grow fast; more detectives and plenty of witnesses.",
+        None => "Custom: your own mix of the settings below.",
+    }
 }
 
 /// One tutorial of `Data\Tutorial.txt` (`Tutorials_load` 0x648500, list `+0x103C`): title, description, file.
@@ -96,6 +148,9 @@ pub struct Overview {
 /// Reads `Tutorials\Tutorial<n+1>.txt` (the encrypted `.xtx` of the install) as 0x64A0E0 does: a count, then that
 /// many (picture, narration) path pairs. `None` when the file is missing (0x701470 fails: the page stays as it was).
 pub fn overview_slides(g: &GameDir, n: u32) -> Option<Vec<(String, String)>> {
+    if g.is_independent() {
+        return None;
+    }
     let data = formats::xtx::load(g, &format!("Tutorials\\Tutorial{}.txt", n + 1)).ok()?;
     let mut r = formats::xtx::TextReader::new(&data);
     let count = r.int().ok()?;
@@ -186,7 +241,8 @@ pub fn save_description(path: &std::path::Path) -> String {
 /// before, only the install's folder was read, so the port's own saves (all 10 slots and the autosaves) were
 /// missing from the Load Game page.
 pub fn scan_saves(g: &GameDir) -> Vec<SaveEntry> {
-    scan_saves_in(&[crate::session::user_data_path("Saved Games"), g.path("Saved Games")])
+    let own = crate::session::user_data_path("Saved Games");
+    if g.is_independent() { scan_saves_in(&[own]) } else { scan_saves_in(&[own, g.path("Saved Games")]) }
 }
 
 /// [`scan_saves`] over the folders `dirs` in order (a slot takes the first folder that has a file for it; a folder
@@ -317,6 +373,17 @@ enum Act {
     Check(usize),
     AdvOk,
     AdvRestore,
+    /// Game Options' Game Rules button; on its page a preset, a rule's choice, OK and Restore Defaults (Cancel is
+    /// `Act::Cancel`).
+    GameRules,
+    Preset(RulesPreset),
+    /// Custom: shown (always disabled, as the chosen preset) when the rules match no preset.
+    Custom,
+    Detectives(sim::city_rules::Detectives),
+    Expansion(sim::city_rules::Expansion),
+    Witnesses(sim::city_rules::Witnesses),
+    RulesOk,
+    RulesRestore,
     VideoDone,
     /// Tutorials page: Load Tutorial (`+0x1B68`), Overview (`+0x1B74`); Overview page: Previous / Next (`+0x1BD0` /
     /// `+0x1BD8`; its Cancel `+0x1BD4` is `Act::Cancel`).
@@ -419,7 +486,7 @@ pub struct Menu {
     pub page: Page,
     /// The main page's version label (static at (10, 10), 0x80 x 0x2D; the exe's text), None on other pages.
     version: Option<&'static str>,
-    bg: Option<bmp::Bmp>,
+    backgrounds: std::collections::HashMap<String, bmp::Bmp>,
     /// The background's install-relative path (`--menu-rects`, tools/ui_measure.py).
     bg_path: String,
     rgb: [u32; 256],
@@ -510,6 +577,11 @@ pub struct Menu {
     /// program start, App_init 0x729EF0); VSync, MMX and mouse reversal are only kept.
     pub advanced: [bool; 5],
     advanced_saved: [bool; 5],
+    /// The Game Rules page's rules when it opened (its Cancel).
+    rules_saved: sim::city_rules::CityRules,
+    /// The launcher's "Use original behavior" (`fixes::original_mode`): a new game starts with the Classic rules and
+    /// the Game Rules page says the original bugs are on. Set by [`Menu::set_original_mode`].
+    pub original_bugs: bool,
     /// The Hall of Fame table and the entry shown in red (global 0x80CB94, the player's rank of the last game).
     pub hof: hof::Table,
     pub hof_rank: Option<usize>,
@@ -572,6 +644,50 @@ fn nearest_index(pal: &[u32; 256], c: u32) -> usize {
 
 const BIG: (usize, usize) = (0, 15);
 const MID: (usize, usize) = (9, 12);
+/// The Game Rules page: left edge of the names and help lines, first choice button, width of a help line.
+const RULES_X: i32 = 64;
+const RULES_COL: i32 = 184;
+const RULES_W: i32 = 514;
+
+/// The Game Rules page's backing panels (x, y, w, h): the presets with their help line, the settings, the bug-fix
+/// note. Drawn darkened over the background so the text reads on both art sets ([`shade_panel`]).
+pub const RULES_PANELS: [(i32, i32, i32, i32); 3] = [(54, 34, 532, 70), (54, 110, 532, 216), (54, 394, 532, 28)];
+
+/// The gold of the chosen Game Rules button's frame (the printed interface's selected-swatch rim).
+const RULES_CHOSEN: u32 = 0xF2CE83;
+
+/// A dark, see-through panel with bevelled corners: each pixel kept at about a quarter of its brightness over a
+/// warm black, a one-pixel bronze rim (the printed interface's swatch rim colour).
+fn shade_panel(f: &mut Frame, x: i32, y: i32, w: i32, h: i32) {
+    let (x0, y0, x1, y1) = (x.max(0), y.max(0), (x + w).min(f.w), (y + h).min(f.h));
+    let cut = |yy: i32| match (yy - y).min(y + h - 1 - yy) {
+        0 => 3,
+        1 => 2,
+        2 => 1,
+        _ => 0,
+    };
+    for yy in y0..y1 {
+        let c = cut(yy);
+        for xx in x0.max(x + c)..x1.min(x + w - c) {
+            let i = (yy * f.w + xx) as usize;
+            let p = f.px[i];
+            let mix = |sh: u32, base: u32| (((p >> sh) & 0xFF) * 26 / 100 + base) << sh;
+            let edge = yy == y || yy == y + h - 1 || xx == x + c || xx == x + w - 1 - c;
+            f.px[i] = if edge { 0x887760 } else { mix(16, 14) | mix(8, 12) | mix(0, 10) };
+        }
+    }
+}
+
+/// The help line of the Witnesses rule for the chosen value (police trials per game measured with `trials_check`,
+/// docs/status/trials-check.md "Game Rules: witnesses").
+pub fn witness_help(w: sim::city_rules::Witnesses) -> &'static str {
+    use sim::city_rules::Witnesses;
+    match w {
+        Witnesses::Rare => "Passers-by rarely count as witnesses: police cases almost never reach a trial (none in 3 test games).",
+        Witnesses::Standard => "A passer-by who clearly dislikes a gang can be a witness: 5 to 10 police trials per 32-week test game.",
+        Witnesses::Common => "Anyone who dislikes a gang more than he fears it is a witness: 6 to 25 police trials per 32-week test game.",
+    }
+}
 const SMALL: (usize, usize) = (1, 11);
 
 /// The gang colours of the Change Details buttons (0x63B5D0 `COLORREF`s 0x0000FF, 0x00FF00, 0xFF0000, 0x0196D7);
@@ -610,7 +726,7 @@ impl Menu {
         crate::portrait::init_menu(g);
         let mut m = Menu {
             page: Page::Main,
-            bg: None,
+            backgrounds: Default::default(),
             bg_path: String::new(),
             rgb: [0; 256],
             sprites,
@@ -667,6 +783,8 @@ impl Menu {
             leader_saved: Leader::default(),
             advanced: [true, true, true, true, false],
             advanced_saved: [true, true, true, true, false],
+            rules_saved: Default::default(),
+            original_bugs: false,
             hof: hof::Table::load(g),
             hof_rank: None,
             video: (String::new(), Page::Main),
@@ -764,6 +882,10 @@ impl Menu {
         self.open(Page::Video);
     }
 
+    // Optional illustrations for two notices which have no page bitmap in install mode.
+    const NETWORK_ART: &'static str = "Graphics/Menu/KitNetwork.bmp";
+    const CREDITS_ART: &'static str = "Graphics/Menu/KitCredits.bmp";
+
     fn background(&mut self, file: &str) {
         self.background_path(&format!("Graphics/Menu/{file}"));
     }
@@ -771,8 +893,12 @@ impl Menu {
     /// `FE_set_background` 0x6352F0: a 640x480 bitmap of the install and its palette.
     fn background_path(&mut self, path: &str) {
         self.bg_path = path.to_string();
-        self.bg = self.g.read_cat(formats::AssetCategory::UiArt, path).ok().and_then(|d| bmp::parse(&d).ok());
-        if let Some(b) = &self.bg {
+        if !self.backgrounds.contains_key(path) {
+            if let Some(b) = self.g.read_cat(formats::AssetCategory::UiArt, path).ok().and_then(|d| bmp::parse(&d).ok()) {
+                self.backgrounds.insert(path.to_string(), b);
+            }
+        }
+        if let Some(b) = self.backgrounds.get(path) {
             for (i, c) in b.palette.0.iter().enumerate().take(256) {
                 self.rgb[i] = (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
             }
@@ -888,7 +1014,8 @@ impl Menu {
                 }
                 // 0x63B5D0(0xFF): the four colour buttons
                 for (i, c) in GANG_COLOURS.into_iter().enumerate() {
-                    let c = if usize::from(self.leader.colour) == i { 0xC8C8C8 } else { c };
+                    let selected = usize::from(self.leader.colour) == i;
+                    let c = if selected && !self.g.pack_has("Graphics/Interface/print-ui") { 0xC8C8C8 } else { c };
                     self.buttons.push(Button { x: 0x100 + 0x20 * i as i32, y: 0x16D, w: 0x20, h: 0x20, text: "", face: 0, disabled_face: 0, enabled: true, act: Act::Colour(i as u8), look: Look::Swatch(c) });
                 }
                 self.leader_pics(0x1C, 0);
@@ -934,6 +1061,9 @@ impl Menu {
                 }
                 self.button(0x100, 0x164, 0x80, 0x18, formats::tables::ui_text::exe(0x7B48A0), MID, Act::RestoreDefaults);
                 self.button(0x100, 0x1B8, 0x80, 0x18, formats::tables::ui_text::exe(0x7B48B4), MID, Act::Advanced);
+                // OpenGOC's Game Rules page: above OK, a free place in every edition (the Fan edition's Rival Gangs and
+                // UI scale buttons share this row further right)
+                self.button(0x40, 0x18A, 0x80, 0x18, "Game Rules", MID, Act::GameRules);
                 self.button(0x40, 0x1B8, 0x80, 0x18, "OK", MID, Act::OptionsOk);
                 self.button(0x1C0, 0x1B8, 0x80, 0x18, "Cancel", MID, Act::Cancel);
                 for (y, bar) in [(0xF0, Bar::Money), (0x11A, Bar::Hoods), (0x144, Bar::Businesses)] {
@@ -984,6 +1114,7 @@ impl Menu {
             }
             Page::Rivals => self.open_rivals(),
             Page::FanGangs => self.open_fan_gangs(),
+            Page::GameRules => self.open_game_rules(),
             Page::Load => {
                 self.background("Load Game.bmp");
                 self.label(0x7C, 0x14, 0x188, formats::tables::ui_text::exe(0x7B4198));
@@ -1014,10 +1145,26 @@ impl Menu {
             }
             Page::Video => {
                 // the videos run full screen on black (0x6B80A0 player, state 12 / 0x649BB0)
-                self.bg = None;
                 self.bg_path.clear();
                 self.rgb = [0; 256];
                 let name = self.video.0.clone();
+                if self.g.pack_has(Self::CREDITS_ART) {
+                    self.background_path(Self::CREDITS_ART);
+                    if self.backgrounds.contains_key(&self.bg_path) {
+                        // Both notices use the film desk. Keep actual video playback
+                        // and the destination after the click independent of this still.
+                        if let Some(e) = crate::gameover::fan_ending(self.fan_ending) {
+                            self.label_ink(146, 173, 348, e.title, 0xF5CD82);
+                            self.label(146, 198, 348, &e.text[0]);
+                            self.label(146, 234, 348, &e.text[1]);
+                        } else {
+                            self.label_ink(146, 201, 348, &name, 0xF5CD82);
+                        }
+                        self.label(146, 258, 348, "Film unavailable.");
+                        self.label(146, 285, 348, "Click or press a key to continue.");
+                        return;
+                    }
+                }
                 if let Some(e) = crate::gameover::fan_ending(self.fan_ending) {
                     // Fan "Hold the city" (run 82 ac): the ending's title and text above the reused video's line
                     self.label(0, 0x90, 640, e.title);
@@ -1172,6 +1319,67 @@ impl Menu {
     fn fit_rivals(&mut self) {
         let n = self.gang_count().saturating_sub(1).max(1);
         self.rivals.resize(n, None);
+    }
+
+    /// OpenGOC's Game Rules page (docs/player/game-rules.md) on the Advanced Options background: the title; the
+    /// presets (the chosen one disabled, as the Opponents buttons; Custom shown only when no preset matches) and the
+    /// chosen preset's help line; per group a heading and per rule a row of choice buttons (the chosen one disabled,
+    /// the 1998 game's value marked "1998") with a help line; the read-only bug-fix note (set in the launcher); then
+    /// OK / Restore Defaults (= Standard) / Cancel where Advanced Options has them.
+    fn open_game_rules(&mut self) {
+        use sim::city_rules::{Detectives, Expansion, Witnesses};
+        self.background("Advanced Options.bmp");
+        self.label(0x7C, 0x14, 0x188, "Game Rules");
+        let r = self.setup.rules;
+        let preset = RulesPreset::of(r);
+        self.text_static(RULES_X, 44, 116, "Preset");
+        for (i, p) in RulesPreset::ALL.into_iter().enumerate() {
+            let act = Act::Preset(p);
+            self.button(RULES_COL + 80 * i as i32, 40, 76, 24, p.label(), MID, act);
+            self.enable(act, preset != Some(p));
+        }
+        if preset.is_none() {
+            self.button(RULES_COL + 320, 40, 76, 24, "Custom", MID, Act::Custom);
+            self.enable(Act::Custom, false);
+        }
+        self.text_static(RULES_X, 68, RULES_W, preset_help(preset));
+        // Police & courts
+        self.heading(116, "Police & courts");
+        self.rule_row(136, "Detectives", [(Act::Detectives(Detectives::Standard), "40 (1998)"), (Act::Detectives(Detectives::More), "60"), (Act::Detectives(Detectives::Many), "80")], Act::Detectives(r.detectives));
+        self.text_static(RULES_X, 163, RULES_W, "Detectives free to investigate minor crimes; more of them leave fewer police on patrol.");
+        self.rule_row(188, "Witnesses", [(Act::Witnesses(Witnesses::Rare), "Rare (1998)"), (Act::Witnesses(Witnesses::Standard), "Standard"), (Act::Witnesses(Witnesses::Common), "Common")], Act::Witnesses(r.witnesses));
+        self.text_static(RULES_X, 215, RULES_W, witness_help(r.witnesses));
+        // Rival gangs
+        self.heading(254, "Rival gangs");
+        self.rule_row(274, "AI expansion", [(Act::Expansion(Expansion::Slow), "Slow"), (Act::Expansion(Expansion::Normal), "Normal (1998)"), (Act::Expansion(Expansion::Fast), "Fast")], Act::Expansion(r.expansion));
+        self.text_static(RULES_X, 301, RULES_W, "How quickly rivals buy businesses and demand protection money.");
+        // the bug fixes are not a rule of this page: the launcher's "Use original behavior" sets them
+        let note = if self.original_bugs {
+            "Original bugs are on (Use original behavior is ticked in the launcher)."
+        } else {
+            "Original bugs are fixed. To play with them, tick Use original behavior in the launcher."
+        };
+        self.text_static(RULES_X, 400, RULES_W, note);
+        self.button(0x40, 0x1B8, 0x80, 0x18, "OK", MID, Act::RulesOk);
+        self.button(0x100, 0x1B8, 0x80, 0x18, formats::tables::ui_text::exe(0x7B48A0), MID, Act::RulesRestore);
+        self.button(0x1C0, 0x1B8, 0x80, 0x18, "Cancel", MID, Act::Cancel);
+        if matches!(self.btn_focus.and_then(|i| self.buttons.get(i)).map(|b| b.act), Some(Act::Preset(_) | Act::Custom | Act::Detectives(_) | Act::Witnesses(_) | Act::Expansion(_))) {
+            self.btn_focus = None;
+        }
+    }
+
+    /// A group heading of the Game Rules page (left-aligned, in the gold of the Fan ending titles).
+    fn heading(&mut self, y: i32, text: &str) {
+        self.labels.push(Label { x: RULES_X, y, w: RULES_W, text: text.to_string(), ink: 0xF5CD82, align: Align::Left });
+    }
+
+    /// One rule of the Game Rules page: its name, then three choice buttons (`chosen` disabled).
+    fn rule_row(&mut self, y: i32, name: &str, choices: [(Act, &'static str); 3], chosen: Act) {
+        self.text_static(RULES_X, y + 4, 116, name);
+        for (i, (act, label)) in choices.into_iter().enumerate() {
+            self.button(RULES_COL + 132 * i as i32, y, 128, 24, label, MID, act);
+            self.enable(act, act != chosen);
+        }
     }
 
     /// The Gangs page (Fan, run 82 aa), on the Game Options background: the title, a line of help in the summary
@@ -1736,6 +1944,9 @@ impl Menu {
     }
 
     fn act(&mut self, a: Act) -> Option<Launch> {
+        if self.bg_path == Self::NETWORK_ART {
+            self.background("Main Menu.bmp");
+        }
         self.note.clear();
         match a {
             Act::NewGame => self.open(Page::NewGame),
@@ -1746,6 +1957,9 @@ impl Menu {
                 return Some(Launch::Quit);
             }
             Act::Multiplayer => {
+                if self.g.pack_has(Self::NETWORK_ART) {
+                    self.background_path(Self::NETWORK_ART);
+                }
                 self.note = "Not in this version yet.".into();
             }
             // 0x63C0B2 page 1, button `+0x1A00`: FE_page_tutorials(0)
@@ -1765,6 +1979,7 @@ impl Menu {
                     self.overview = Overview { slides, idx: 0, playing: false };
                     self.open(Page::Overview);
                 }
+                None if self.g.is_independent() => self.note = "No introductory slides in this pack.".into(),
                 None => self.note = "Tutorials\\Tutorial1.txt not found.".into(),
             },
             // `+0x1BD0`: the slide before
@@ -1878,6 +2093,10 @@ impl Menu {
                     self.advanced = self.advanced_saved;
                     self.open(Page::Options);
                 }
+                Page::GameRules => {
+                    self.setup.rules = self.rules_saved;
+                    self.open(Page::Options);
+                }
                 Page::Rivals => {
                     self.rivals = self.rivals_page_saved.clone();
                     self.open(Page::Options);
@@ -1982,6 +2201,24 @@ impl Menu {
                 self.advanced_saved = self.advanced;
                 self.open(Page::Advanced);
             }
+            Act::GameRules => {
+                self.rules_saved = self.setup.rules;
+                self.open(Page::GameRules);
+            }
+            Act::Preset(p) => {
+                self.setup.rules = p.rules();
+                self.open(Page::GameRules);
+            }
+            Act::Custom => {}
+            Act::Witnesses(choice) => {
+                self.setup.rules.witnesses = choice;
+                self.open(Page::GameRules);
+            }
+            Act::RulesOk => self.open(Page::Options),
+            Act::RulesRestore => {
+                self.setup.rules = sim::city_rules::CityRules::STANDARD;
+                self.open(Page::GameRules);
+            }
             Act::OptionsOk => self.open(Page::NewGame),
             Act::Rivals => {
                 self.rivals_page_saved = self.rivals.clone();
@@ -2036,13 +2273,21 @@ impl Menu {
                 self.advanced[k] = !self.advanced[k];
                 self.open(Page::Advanced);
             }
+            Act::Detectives(choice) => {
+                self.setup.rules.detectives = choice;
+                self.open(Page::GameRules);
+            }
+            Act::Expansion(choice) => {
+                self.setup.rules.expansion = choice;
+                self.open(Page::GameRules);
+            }
             Act::AdvOk => self.open(Page::Options),
             Act::AdvRestore => {
                 self.advanced = [true, true, true, true, false];
                 self.open(Page::Advanced);
             }
             Act::LoadSave => return self.sel.and_then(|i| self.saves.get(i)).map(|e| Launch::Save(e.file.clone())),
-            Act::LoadScenario => return self.sel.and_then(|i| self.scenarios.get(i)).map(|s| Launch::Scenario { title: s.0.clone(), leader: self.leader.clone() }),
+            Act::LoadScenario => return self.sel.and_then(|i| self.scenarios.get(i)).map(|s| Launch::Scenario { title: s.0.clone(), leader: self.leader.clone(), rules: self.setup.rules }),
         }
         None
     }
@@ -2094,11 +2339,16 @@ impl Menu {
     pub fn render(&self, f: &mut Frame, art: &Art) {
         f.reset_clip();
         f.fill(0, 0, f.w, f.h, 0);
-        if let Some(b) = &self.bg {
+        if let Some(b) = self.backgrounds.get(&self.bg_path) {
             for y in 0..b.h.min(f.h as usize) {
                 for x in 0..b.w.min(f.w as usize) {
                     f.px[y * f.w as usize + x] = self.rgb[usize::from(b.pixels[y * b.w + x])];
                 }
+            }
+        }
+        if self.page == Page::GameRules {
+            for (x, y, w, h) in RULES_PANELS {
+                shade_panel(f, x, y, w, h);
             }
         }
         let prev = art.use_org_font.replace(true);
@@ -2120,10 +2370,23 @@ impl Menu {
             }
         }
         for l in &self.labels {
-            match l.align {
-                Align::Centre => Self::text_centred(f, l.x, l.y, l.w, &l.text, l.ink),
-                Align::Left => Self::text_left(f, l.x, l.y, l.w, &l.text, l.ink),
+            let ink = if art.print_ui && l.ink == 0xFF0000 && matches!(self.page, Page::HallOfFame | Page::TopGangsters) {
+                // These three adjacent name runs form the selected score plate.
+                f.fill(l.x, l.y, l.w, 15, 0x282420);
+                f.fill(l.x, l.y, 3, 15, 0xD5A656);
+                0xFFE6A1
+            } else {
+                l.ink
+            };
+            let draw = match l.align {
+                Align::Centre => Self::text_centred,
+                Align::Left => Self::text_left,
+            };
+            if self.page == Page::GameRules && l.align == Align::Left {
+                // The page's text crosses bright objects of the Advanced Options background in both art sets.
+                draw(f, l.x + 1, l.y + 1, l.w, &l.text, 0);
             }
+            draw(f, l.x, l.y, l.w, &l.text, ink);
         }
         // the version label (a text static 0x644CE0 at (10, 10), white, the overlay's bold face)
         if let Some(v) = self.version {
@@ -2135,6 +2398,11 @@ impl Menu {
         let pal = |c: u32| self.rgb[nearest_index(&self.rgb, c)];
         let (light, shade, dark) = (pal(0xE6E6E6), pal(0xDCDCDC), pal(0x0A0A0A));
         for (i, b) in self.buttons.iter().enumerate() {
+            f.reset_clip();
+            if self.page == Page::GameRules {
+                // the Game Rules page's preset buttons are narrower than the 128-wide face sprite: keep it inside
+                f.set_clip(b.x, b.y, b.x + b.w, b.y + b.h);
+            }
             let down = self.pressed == Some(i);
             let (l, t, r, bm) = (b.x, b.y, b.x + b.w - 1, b.y + b.h - 1);
             // 0x6466F0(l, t, r, b, colour): a one-pixel frame, both corners inclusive
@@ -2145,47 +2413,93 @@ impl Menu {
                 Look::Swatch(c) => (None, pal(c)),
                 _ => (Some(if b.enabled || down { b.face } else { b.disabled_face }), 0),
             };
+            let rules = self.page == Page::GameRules;
             let sprite = |f: &mut Frame, idx: usize, x: i32, y: i32| {
-                if let Some(s) = self.sprites.get(idx) {
+                let Some(s) = self.sprites.get(idx) else { return };
+                // A face is as wide as the widest button. On the Game Rules page (OpenGOC's own screen) a button
+                // the face overruns takes the face's left half and its right end, with the same margin on both
+                // sides, so all four corners are drawn alike (owner play-test 2026-12-20); the original's screens
+                // keep the one face clipped on the right.
+                let margin = x - b.x;
+                if rules && i32::from(s.w) + 2 * margin > b.w {
+                    let mid = b.x + b.w / 2;
+                    f.set_clip(b.x, b.y, mid, b.y + b.h);
+                    f.sprite(&self.rgb, s, x, y);
+                    f.set_clip(mid, b.y, b.x + b.w, b.y + b.h);
+                    f.sprite(&self.rgb, s, b.x + b.w - margin - i32::from(s.w), y);
+                    f.set_clip(b.x, b.y, b.x + b.w, b.y + b.h);
+                } else {
                     f.sprite(&self.rgb, s, x, y);
                 }
             };
-            outline(f, l, t, r, bm, dark);
-            if down {
-                // `ODS_SELECTED`: a second frame in the shade, the face one pixel further in
-                outline(f, l + 1, t + 1, r - 1, bm - 1, shade);
-                match face {
-                    Some(idx) => sprite(f, idx, l + 2, t + 2),
-                    None => f.fill(l + 2, t + 2, r - l - 3, bm - t - 3, fill),
+            if art.print_ui {
+                if let (Look::Swatch(colour), Act::Colour(index)) = (b.look, &b.act) {
+                    let selected = *index == self.leader.colour;
+                    let rim = if selected { 0xF2CE83 } else { 0x887760 };
+                    for (pad, ink) in [(1, rim), (2, 0x423D37), (6, if down { 0x262221 } else { 0xBDB19B }), (8, colour)] {
+                        printed_box(f, l + pad, t + pad, b.w - 2 * pad, b.h - 2 * pad, ink);
+                    }
+                    continue;
                 }
-            } else if !b.enabled && b.look == Look::Text {
-                // `ODS_DISABLED` with a disabled face `+0x44`: the pressed frames and that face
-                outline(f, l + 1, t + 1, r - 1, bm - 1, shade);
+                // The printed faces carry their own bevel. A square underlay would
+                // show through the cut corners, even with a transparent sprite.
                 if let Some(idx) = face {
-                    sprite(f, idx, l + 2, t + 2);
-                }
-            } else {
-                // normal (and disabled without a face `+0x44`): dark right / bottom two pixels wide, light top / left
-                // and shade inside them (right / bottom exclusive fills)
-                f.fill(r - 1, t + 1, 1, bm - t - 1, dark);
-                f.fill(l + 1, bm - 1, r - l - 1, 1, dark);
-                f.fill(l + 1, t + 1, r - l - 2, 1, light);
-                f.fill(l + 1, t + 2, 1, bm - t - 3, light);
-                f.fill(l + 2, bm - 2, r - l - 4, 1, shade);
-                f.fill(r - 2, t + 2, 1, bm - t - 3, shade);
-                if !b.enabled {
-                    // the face area in `+0x10` (a colour button) or else the shade `+0x20`, no sprite
-                    f.fill(l + 2, t + 2, r - l - 4, bm - t - 4, if face.is_none() { fill } else { shade });
-                } else {
-                    match face {
-                        Some(idx) => sprite(f, idx, l + 1, t + 1),
-                        None => f.fill(l + 2, t + 2, r - l - 4, bm - t - 4, fill),
+                    let inset = 1 + i32::from(down);
+                    if !b.enabled && b.look == Look::Sprite {
+                        printed_box(f, l + inset, t + inset, b.w - 3, b.h - 3, shade);
+                    } else {
+                        sprite(f, idx, l + inset, t + inset);
                     }
                 }
+                if self.btn_focus == Some(i) {
+                    for x in [l + 3, r - 4] {
+                        f.fill(x, t + b.h / 2 - 3, 2, 6, 0x915524);
+                    }
+                }
+            } else {
+                outline(f, l, t, r, bm, dark);
+                if down {
+                    // `ODS_SELECTED`: a second frame in the shade, the face one pixel further in
+                    outline(f, l + 1, t + 1, r - 1, bm - 1, shade);
+                    match face {
+                        Some(idx) => sprite(f, idx, l + 2, t + 2),
+                        None => f.fill(l + 2, t + 2, r - l - 3, bm - t - 3, fill),
+                    }
+                } else if !b.enabled && b.look == Look::Text {
+                    // `ODS_DISABLED` with a disabled face `+0x44`: the pressed frames and that face
+                    outline(f, l + 1, t + 1, r - 1, bm - 1, shade);
+                    if let Some(idx) = face {
+                        sprite(f, idx, l + 2, t + 2);
+                    }
+                } else {
+                    // normal (and disabled without a face `+0x44`): dark right / bottom two pixels wide, light top / left
+                    // and shade inside them (right / bottom exclusive fills)
+                    f.fill(r - 1, t + 1, 1, bm - t - 1, dark);
+                    f.fill(l + 1, bm - 1, r - l - 1, 1, dark);
+                    f.fill(l + 1, t + 1, r - l - 2, 1, light);
+                    f.fill(l + 1, t + 2, 1, bm - t - 3, light);
+                    f.fill(l + 2, bm - 2, r - l - 4, 1, shade);
+                    f.fill(r - 2, t + 2, 1, bm - t - 3, shade);
+                    if !b.enabled {
+                        // the face area in `+0x10` (a colour button) or else the shade `+0x20`, no sprite
+                        f.fill(l + 2, t + 2, r - l - 4, bm - t - 4, if face.is_none() { fill } else { shade });
+                    } else {
+                        match face {
+                            Some(idx) => sprite(f, idx, l + 1, t + 1),
+                            None => f.fill(l + 2, t + 2, r - l - 4, bm - t - 4, fill),
+                        }
+                    }
+                }
+                if self.btn_focus == Some(i) {
+                    // `ODS_FOCUS` (0x643891): 0x646810, the same frame, in the dark colour 5 pixels in
+                    outline(f, l + 5, t + 5, r - 5, bm - 5, dark);
+                }
             }
-            if self.btn_focus == Some(i) {
-                // `ODS_FOCUS` (0x643891): 0x646810, the same frame, in the dark colour 5 pixels in
-                outline(f, l + 5, t + 5, r - 5, bm - 5, dark);
+            if self.page == Page::GameRules && !b.enabled && matches!(b.act, Act::Preset(_) | Act::Custom | Act::Detectives(_) | Act::Witnesses(_) | Act::Expansion(_)) {
+                // the chosen choice: a two-pixel gold frame over the bevel and a brighter face, not only greyed out
+                f.fill(l + 3, t + 3, b.w - 6, b.h - 6, light);
+                f.rect(l + 1, t + 1, b.w - 2, b.h - 2, RULES_CHOSEN);
+                f.rect(l + 2, t + 2, b.w - 4, b.h - 4, RULES_CHOSEN);
             }
             if b.text.is_empty() {
                 continue;
@@ -2203,8 +2517,9 @@ impl Menu {
             gdi_text_w(f, small, true, tx, ty, b.text, 0x000000);
             f.reset_clip();
         }
+        f.reset_clip();
         for (i, e) in self.edits.iter().enumerate() {
-            self.render_edit(f, e, self.focus == Some(i));
+            self.render_edit(f, e, self.focus == Some(i), art.print_ui);
         }
         for sc in &self.scrolls {
             // track 0xC8C8C8, two arrow boxes and the thumb
@@ -2260,11 +2575,12 @@ impl Menu {
     /// the caret (`CreateCaret`(1 x line height), an inverted column) before the caret character. Windows blinks
     /// the caret (`GetCaretBlinkTime`, a user setting, 530 ms by default); decided (run 50 f5): the port shows it
     /// steadily, which keeps the headless screenshots and tests independent of the clock.
-    fn render_edit(&self, f: &mut Frame, e: &Edit, focused: bool) {
+    fn render_edit(&self, f: &mut Frame, e: &Edit, focused: bool, print_ui: bool) {
         let text = self.edit_text(e.field);
         let value = matches!(e.field, Field::Value(_));
-        f.fill(e.x, e.y, e.w, e.h, if value { 0xFFFFFF } else { 0 });
-        let (bk, ink) = if value { (0xFFFFFF, SYS_GRAYTEXT) } else { (0, 0xFFFFFF) };
+        let printed = print_ui && self.page == Page::ChangeDetails;
+        let (bk, ink) = if value { (0xFFFFFF, SYS_GRAYTEXT) } else { (if printed { 0x313B40 } else { 0 }, 0xFFFFFF) };
+        f.fill(e.x, e.y, e.w, e.h, bk);
         let left = e.x + edit_margin();
         let chars: Vec<char> = text.chars().collect();
         let (a, b) = if focused { self.edit_sel() } else { (0, 0) };
@@ -2366,6 +2682,26 @@ impl Menu {
     }
 }
 
+// Match the transparent corners on printed menu plates, including colour chips.
+fn printed_box(f: &mut Frame, x: i32, y: i32, w: i32, h: i32, ink: u32) {
+    for (row, cut) in [(0, 2), (1, 1), (h - 2, 1), (h - 1, 2)] {
+        f.fill(x + cut, y + row, w - 2 * cut, 1, ink);
+    }
+    f.fill(x, y + 2, w, h - 4, ink);
+}
+
+#[test]
+fn printed_face_leaves_the_desk_visible_in_every_corner() {
+    let mut f = Frame::new(32, 32);
+    printed_box(&mut f, 1, 1, 30, 30, 1);
+    for x in [1, 30] {
+        for y in [1, 30] {
+            assert_eq!(f.px[y * 32 + x], 0);
+        }
+    }
+    assert_eq!(f.px.iter().filter(|&&p| p == 1).count(), 30 * 30 - 12);
+}
+
 /// `GdiGetCharDimensions` of Arial 10 pt (the width of "a..zA..Z" / 26, rounded) halved: an edit's default left and
 /// right margins for a TrueType font (`EM_SETMARGINS(EC_USEFONTINFO)` on `WM_SETFONT`).
 fn edit_margin() -> i32 {
@@ -2427,6 +2763,18 @@ fn main_texts(g: &GameDir) -> Option<&'static MainTexts> {
     static T: std::sync::OnceLock<Option<MainTexts>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
         const VAS: [u32; 9] = [0x7B_416C, 0x7B_4174, 0x7B_4180, 0x7B_4198, 0x7B_41A4, 0x7B_41B8, 0x7B_41C4, 0x7B_41D4, 0x7B_41DC];
+        const ADVANCED: [u32; 5] = [0x7B_4DCC, 0x7B_4DE8, 0x7B_4E00, 0x7B_4E1C, 0x7B_4E34];
+        const GOALS: [u32; 3] = [0x7B_4BE8, 0x7B_4BA8, 0x7B_4B58];
+        if g.is_independent() {
+            let word = formats::tables::ui_text::exe;
+            let labels = VAS.map(word);
+            return Some(MainTexts {
+                version: labels[0],
+                items: labels[1..].try_into().ok()?,
+                advanced: Some(ADVANCED.map(word)),
+                goals: Some(GOALS.map(word)),
+            });
+        }
         let exe = g.read_executable().ok()?;
         let code = crate::org_art::pe_slice(&exe, 0x63_5480, 0x2E0)?;
         let mut out = Vec::new();
@@ -2447,12 +2795,12 @@ fn main_texts(g: &GameDir) -> Option<&'static MainTexts> {
             (!text.is_empty() && text.len() < 40).then_some(())?;
             out.push(&*Box::leak(text.into_boxed_str()));
         }
-        let advanced = [0x7B_4DCC, 0x7B_4DE8, 0x7B_4E00, 0x7B_4E1C, 0x7B_4E34]
+        let advanced = ADVANCED
             .map(|va| crate::org_art::pe_text_at(&exe, va, 64))
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .and_then(|v| v.try_into().ok());
-        let goals = [0x7B_4BE8, 0x7B_4BA8, 0x7B_4B58]
+        let goals = GOALS
             .map(|va| crate::org_art::pe_text_at(&exe, va, 128))
             .into_iter()
             .collect::<Option<Vec<_>>>()
@@ -2560,6 +2908,8 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
     menu.leader = crate::prefs::get().leader.apply(&menu.leader);
     menu.leader_saved = menu.leader.clone();
     menu.advanced_saved = menu.advanced;
+    // the remembered Game Rules are for the normal mode; under original behaviour a new game starts with Classic
+    menu.set_original_mode(menu.original_bugs);
     // run 71 b: the Fan edition's screen choice, in the port's own subkey (never the original's key; missing:
     // Desktop); written whenever it changes, as the original writes its `DEFAULT_SCREENRES`
     let fan_key = crate::DISPLAY_KEY;
@@ -2623,6 +2973,7 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
         m.start_menu();
         m
     });
+    let click_pcm = std::cell::OnceCell::new();
     let mut narration: Option<Narration> = None;
     // the window has the focus (the front end's `+0x18` clear)
     let mut active = true;
@@ -2668,7 +3019,8 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
             narration = None;
             menu.narration_done();
         }
-        for e in win.poll_events(false) {
+        let mut events = win.poll_events(false).into_iter();
+        while let Some(e) = events.next() {
             let r = match e {
                 Event::Click(x, y, false) => {
                     let (fx, fy) = win.to_frame(x, y);
@@ -2677,9 +3029,11 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
                     if menu.clicked {
                         open_out(&mut out);
                         if let Some(d) = out.as_ref().and_then(|d| d.as_ref()) {
-                            let pcm = menu.g.read_cat(formats::AssetCategory::Sound, "Sound/Click.raw").ok().map(|b| platform::audio::Pcm::from_le_bytes(&b, 22_050));
+                            let pcm = click_pcm.get_or_init(|| {
+                                menu.g.read_cat(formats::AssetCategory::Sound, "Sound/Click.raw").ok().map(|b| platform::audio::Pcm::from_le_bytes(&b, 22_050))
+                            });
                             if let Some(p) = pcm {
-                                d.mixer().play(&p, -1432, 0, false);
+                                d.mixer().play(p, -1432, 0, false);
                             }
                         }
                     }
@@ -2692,6 +3046,14 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
                 Event::Move(x, y) => {
                     let (fx, fy) = win.to_frame(x, y);
                     menu.motion(fx, fy);
+                    None
+                }
+                // Ctrl+F1 (test builds: `OPENGOC_FEEDBACK_DIR` set, feedback.rs): a report of this menu page
+                Event::Key(k) if crate::feedback::is_chord(k) => {
+                    if let Some(inbox) = crate::feedback::inbox().filter(|_| crate::feedback::is_hotkey(k)) {
+                        let last_mouse = win.cursor_frame_pos().unwrap_or_default();
+                        crate::feedback::Screen::Menu(&format!("{:?}", menu.page)).prompt(&win, art, &menu.g, inbox, &frame, last_mouse, events.by_ref().collect());
+                    }
                     None
                 }
                 Event::Key(k) => menu.key(k & 0xFFFF),
@@ -2720,9 +3082,13 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
         }
         // each Advanced Options toggle (and Cancel) writes the registry at once (0x641F90)
         // the Game Options / Short Game controls and the colour buttons write their `DEFAULT_*` value at once (0x63C090)
-        if (menu.setup, menu.leader.colour) != (crate::prefs::get().setup, crate::prefs::get().colour) {
+        // the Game Rules are remembered only in the normal mode (under original behaviour every new game starts with
+        // Classic, and the normal mode's choice is kept)
+        let kept = crate::prefs::get().setup.rules;
+        let setup = if menu.original_bugs { Setup { rules: kept, ..menu.setup } } else { menu.setup };
+        if (setup, menu.leader.colour) != (crate::prefs::get().setup, crate::prefs::get().colour) {
             crate::prefs::update(|p| {
-                p.setup = menu.setup;
+                p.setup = setup;
                 p.colour = menu.leader.colour;
             });
             crate::prefs::save();
@@ -2825,10 +3191,11 @@ pub fn launch(g: &GameDir, art: &Art, args: &[String], reuse: Option<&platform::
     let arg = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
     let num = |n: &str| arg(n).and_then(|v| v.parse::<u8>().ok());
     let menu = || {
-        let m = match (num("--game-over"), num("--menu-page")) {
+        let mut m = match (num("--game-over"), num("--menu-page")) {
             (None, None) => Menu::new(g),
             (c, p) => Menu::after_game(g, c.unwrap_or(0), p.unwrap_or(0), num("--hof-rank").map(usize::from)),
         };
+        m.set_original_mode(crate::fixes::original_mode_for(args));
         m
     };
     if let Some(out) = arg("--menu-png") {
@@ -2836,17 +3203,18 @@ pub fn launch(g: &GameDir, art: &Art, args: &[String], reuse: Option<&platform::
             Ok(l) => println!("menu -> {out}: launch {l:?}"),
             Err(e) => eprintln!("{e}"),
         }
-        std::process::exit(0);
+        crate::exit_traced(0);
     }
     // `--menu new|load NAME|scenario TITLE|tutorial FILE` (headless with --png, or windowed): the menu's launch without
     // its window, as Start Game (default set-up and leader), Load Game, a scenario of Load Game or Load Tutorial (the
     // default leader) hand it to `start`.
     if let Some(m) = arg("--menu") {
         let name = || args.windows(3).find(|w| w[0] == "--menu").map(|w| w[2].clone()).unwrap_or_default();
+        let rules = new_game_rules(crate::fixes::original_mode_for(args));
         let l = match m {
-            "new" => Launch::NewCity { setup: Setup::default(), leader: Leader::default() },
+            "new" => Launch::NewCity { setup: Setup { rules, ..Setup::default() }, leader: Leader::default() },
             "load" => Launch::Save(PathBuf::from(name())),
-            "scenario" => Launch::Scenario { title: name(), leader: Leader::default() },
+            "scenario" => Launch::Scenario { title: name(), leader: Leader::default(), rules },
             "tutorial" => Launch::Tutorial { file: name(), leader: Leader::default() },
             _ => Launch::Quit,
         };
@@ -2882,7 +3250,27 @@ pub struct Picked {
     pub ui: Option<crate::edition::UiScale>,
 }
 
+/// The Game Rules a new game starts with when the player has not chosen: Standard, or Classic under original
+/// behaviour (the launcher's "Use original behavior").
+pub fn new_game_rules(original_bugs: bool) -> sim::city_rules::CityRules {
+    if original_bugs {
+        sim::city_rules::CityRules::CLASSIC
+    } else {
+        sim::city_rules::CityRules::STANDARD
+    }
+}
+
 impl Menu {
+    /// The launcher's "Use original behavior" for this menu: a new game starts with the Classic rules (the player can
+    /// still change them) and the Game Rules page's note says the original bugs are on. Normal mode keeps the rules
+    /// as they are (the remembered ones).
+    pub fn set_original_mode(&mut self, original_bugs: bool) {
+        self.original_bugs = original_bugs;
+        if original_bugs {
+            self.setup.rules = new_game_rules(true);
+        }
+    }
+
     /// The menu's [`Picked`] for its launch.
     pub fn picked(&self) -> Picked {
         Picked { res: self.res_choice(), ui: self.ui_on() }
@@ -2899,8 +3287,17 @@ pub fn start(g: &GameDir, l: Launch, seed: Option<u32>, clock: Option<fn() -> u3
     let mut s = match l {
         Launch::Quit => return Ok(None),
         Launch::Save(p) => Session::load(g, &p.to_string_lossy())?,
-        Launch::Scenario { title, leader } => Session::new_game_with(g, &title, &leader)?,
-        Launch::Tutorial { file, leader } => Session::start_tutorial(g, &file, &leader)?,
+        Launch::Scenario { title, leader, rules } => {
+            let mut s = Session::new_game_with(g, &title, &leader)?;
+            s.world.city_rules = rules;
+            s
+        }
+        Launch::Tutorial { file, leader } => {
+            // a tutorial has no Game Rules page: Standard, or Classic under original behaviour, as a new game
+            let mut s = Session::start_tutorial(g, &file, &leader)?;
+            s.world.city_rules = new_game_rules(crate::fixes::original_mode());
+            s
+        }
         Launch::NewCity { setup, leader } => {
             let seed = seed.unwrap_or_else(clock.unwrap_or(platform::win32::tick_count));
             return Session::new_city_with_clock(g, &setup, &leader, seed, &[], sim::map_size::MapSize::ORIGINAL, sim::gang_slots::ORIGINAL_GANGS, clock).map(Some);
@@ -2921,6 +3318,12 @@ pub fn snapshot(mut menu: Menu, art: &Art, clicks: &str, out: &str) -> Result<Op
         menu.dump_rects();
     }
     std::fs::write(out, platform::png::encode(&f.px, 640, 480)).map_err(|e| format!("{out}: {e}"))?;
+    // `--feedback-note TEXT` (needs OPENGOC_FEEDBACK_DIR): the Ctrl+F1 report of this menu page (feedback.rs)
+    let note = std::env::args().skip_while(|a| a != "--feedback-note").nth(1);
+    if let (Some(note), Some(inbox)) = (note, crate::feedback::inbox()) {
+        let dir = crate::feedback::headless(&menu.g, inbox, None, &f, (0, 0), &format!("{:?}", menu.page), &note)?;
+        println!("feedback report: {}", dir.display());
+    }
     Ok(launch)
 }
 

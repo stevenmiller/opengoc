@@ -43,16 +43,6 @@ pub struct Session {
     pub last_report: Option<WeekReport>,
     /// Where the world came from.
     pub source: PathBuf,
-    /// A scenario start's territory edge planes (chunk 3) are the file's: the original's `App_start_game` never runs
-    /// `Plan_territory_edges` 0x5C3C80 for a fresh game (measured: 0 calls in an emulated scenario start, and no
-    /// `Organiser_open` 0x5FD8A0 either), so the first [`Session::open_organiser`] keeps them and the later ones
-    /// rebuild them as a running game's organiser does. Cleared by that first open.
-    pub file_planes: bool,
-    /// A scenario start's gangs keep the file's newspaper milestone bits `+0x4EC` through the first
-    /// [`Session::open_organiser`]: the emulated scenario start runs no `Organiser_open`, so its first save holds the
-    /// file's bits, while the organiser's `News_build` ORs the week's milestones in (`sim::news::headlines`). Set by a
-    /// scenario start only (a generated city's emulated start does open the organiser); cleared by that first open.
-    pub file_milestones: bool,
     /// The chunk list of that file as it was loaded (chunk order and flags; run 82 k: without the chunk data): the
     /// organiser's Save and the autosave write with it. Kept in memory, not read again from `source`: a Save into the
     /// slot the game was loaded from deletes that file first (run 35 A: the save then failed and the slot was lost).
@@ -80,6 +70,11 @@ pub struct Session {
     /// The launch block as the loaders left it (session_launch.rs): the organiser's Restart / New City and the
     /// Load panel's corrupt-save fallback start again from it.
     pub launch: crate::session_launch::LaunchBlock,
+    /// GU35: the businesses whose owners refused the player's Collect Protection order during the week that just
+    /// ended (the clipboard's builder lists 24 and 54 as they stood just before the week-end clean-up cleared the
+    /// marks). For display only: not saved, not read by the simulation; `None` when GU35 is off or no week has
+    /// ended since the game was loaded (the list is then empty, as in the original).
+    pub(crate) wont_pay: Option<[Vec<sim::order_issue::Target>; 2]>,
 }
 
 /// The save file for `--save <name>`: a path to a file, else a file of that name in `Saved Games`, `Scenarios`,
@@ -111,12 +106,62 @@ fn check_name_pool(g: &GameDir, used: &formats::save::names_used::NamesUsed) -> 
     formats::names::check_covers(&names, &pool).map_err(|e| format!("pack names ({}): {e}", formats::names::PACK_FILE))
 }
 
+/// A new game or a new city starts with the economy tables a selected pack supplies (stage 5 steps 5 and 8,
+/// docs/status/stage5-step5.md and stage5-step8.md). A loaded scenario or the new-city template carries the install's
+/// tables in its economy chunk, which the weekly rules read; the original re-reads the tables on every load, this port
+/// keeps the chunk. When the pack has a family, its table replaces the chunk's copy at the start (a loaded save keeps
+/// its own, which already holds the pack's table if it was made from one):
+///
+/// - `MARKET_SHARE`, `LAND_VALUE_REDUCTIONS`, `RUNNING_COSTS` and `EMPTY_LAND_COST` replace the chunk's tables;
+/// - `ECONOMICS` sets the numbers of every legal record ([`formats::tables::economics::Business::apply_numbers`]); its
+///   record count and group counts must be the chunk's, else the start is refused (a pack whose list has another shape
+///   needs a scenario of its own).
+///
+/// Without the pack's families nothing changes.
+pub(crate) fn apply_pack_economy(world: &mut World) -> Result<(), String> {
+    use formats::tables::pack_families as f;
+    let t = &world.tables;
+    let e = &mut world.game.economy;
+    if t.pack_families.contains(&f::MARKET_SHARE) {
+        e.market_share = t.market_share.factors.clone();
+    }
+    if t.pack_families.contains(&f::LAND_VALUE_REDUCTIONS) {
+        let r = t.land_value_reductions;
+        e.land_value_reductions = [r.fires, r.bombs, r.kills, r.kidnaps, r.robberies];
+    }
+    if t.pack_families.contains(&f::RUNNING_COSTS) {
+        e.running_costs = t.running_costs.rows.clone();
+    }
+    if t.pack_families.contains(&f::INCOME_GROUPS) {
+        e.income_groups = t.income_groups.rows.clone();
+    }
+    if t.pack_families.contains(&f::EMPTY_LAND_COST) {
+        e.empty_land_cost = t.empty_land_cost.rows.clone();
+    }
+    if t.pack_families.contains(&f::ECONOMICS) {
+        let table = &t.economics;
+        if table.businesses.len() != e.businesses.len() {
+            return Err(format!("pack table ECONOMICS has {} records but the scenario's economy has {}: a list of another length needs a scenario of its own", table.businesses.len(), e.businesses.len()));
+        }
+        for g in &table.groups {
+            let have = e.group_counts[g.slot()];
+            if have as i32 != g.count {
+                return Err(format!("pack table ECONOMICS group {} has {} records but the scenario's economy has {have}", g.id, g.count));
+            }
+        }
+        for (r, b) in e.businesses.iter_mut().zip(&table.businesses) {
+            b.apply_numbers(r);
+        }
+    }
+    Ok(())
+}
+
 /// Loads the data-file tables of `World::with_assets` (as crates/sim/tests/world_assets.rs does).
 pub(crate) fn load_assets(g: &GameDir) -> Result<(GameAssets, formats::people::PeopleSprites), String> {
     let read = |p: &str| g.read(p).map_err(|e| format!("{p}: {e}"));
-    let loc = formats::locations::parse_locations(&read("Graphics/Map Graphics/locations.dat")?).map_err(|e| e.to_string())?;
-    let heads = formats::heads::parse(&read("Graphics/Interface/640/Heads.dat")?).map_err(|e| e.to_string())?;
-    let description = g.pack_actor_description().map_err(|e| e.to_string())?;
+    let loc = formats::locations::load_locations(g).map_err(|e| e.to_string())?;
+    let heads = formats::heads::load(g, "Graphics/Interface/640/Heads.dat").map_err(|e| e.to_string())?;
+    let description = g.simulation_actor_description().map_err(|e| e.to_string())?;
     let people = match &description {
         Some(d) => d.people_sprites(Vec::new()),
         None => formats::people::parse(&read("Graphics/PeopleSprites.dat")?).map_err(|e| e.to_string())?,
@@ -125,7 +170,9 @@ pub(crate) fn load_assets(g: &GameDir) -> Result<(GameAssets, formats::people::P
     let (names, _) = formats::names::load(g).map_err(|e| e.to_string())?;
     let mut assets = GameAssets::from_files(&loc, &heads, &people.look_groups, &names).with_people_anims(&people);
     // the map markers' scripts (game +0x7E8 / +0x7F0; sim::map_markers): without the file the markers end at once
-    if let Ok(d) = read("Graphics/Damage.dat").and_then(|b| formats::locations::parse_damage(&b).map_err(|e| e.to_string())) {
+    if let Some(d) = formats::locations::load_pack_damage(g).map_err(|e| e.to_string())? {
+        assets = assets.with_pack_damage(&d);
+    } else if let Ok(d) = read("Graphics/Damage.dat").and_then(|b| formats::locations::parse_damage(&b).map_err(|e| e.to_string())) {
         assets = assets.with_damage(&d);
     }
     // the vehicle part counts (the cars made while playing, sim::police_car)
@@ -142,6 +189,27 @@ impl Session {
         let path = find_save(g, save).ok_or_else(|| format!("save {save:?} not found (Saved Games, Scenarios, Tutorials)"))?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let (parsed, fan) = formats::save::parse_fan(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::from_parsed(g, path, parsed, fan, None)
+    }
+
+    /// A seed has no playable map until build_city populates it. Never search
+    /// user saves or the install for a missing pack entry.
+    pub(crate) fn city_template(g: &GameDir, name: Option<&str>) -> Result<Session, String> {
+        if !g.is_independent() {
+            return Self::load(g, "Scene1.dat");
+        }
+        let tables = formats::tables::Tables::load(g).map_err(|e| format!("tables: {e}"))?;
+        let entry = tables.scenarios.iter().find(|e| name.is_none_or(|n| {
+            e.title.eq_ignore_ascii_case(n) || e.file.eq_ignore_ascii_case(n)
+                || format!("Scenarios/{}", e.file).eq_ignore_ascii_case(&n.replace('\\', "/"))
+        })).ok_or_else(|| format!("no matching pack scenario: {name:?}"))?;
+        let path = format!("Scenarios/{}", entry.file);
+        let data = g.pack_file(&path).map_err(|e| e.to_string())?.ok_or_else(|| format!("missing pack scenario: {path}"))?;
+        let parsed = formats::save::parse_template(&data).map_err(|e| format!("{path}: {e}"))?;
+        Self::from_parsed(g, path.into(), parsed, None, Some(tables))
+    }
+
+    fn from_parsed(g: &GameDir, path: PathBuf, parsed: formats::save::Save, fan: Option<Vec<u8>>, tables: Option<formats::tables::Tables>) -> Result<Session, String> {
         // run 82 b (Fan large city step 4): a Fan V2 save (a large city) is refused by the Legacy edition
         if legacy_refuses(crate::edition::running_fan(), fan.as_deref()) {
             return Err(format!("{}: {LEGACY_REFUSES_V2}", path.display()));
@@ -149,7 +217,10 @@ impl Session {
         // run 82 k (gate P9): only the chunk order and the container flags are kept (the writer serialises every
         // chunk from the World, `write_chunks::chunks`; a Huge city's chunk data is about 13 MB)
         let raw = parsed.raw.iter().map(|c| formats::chunks::Chunk { id: c.id, flags: c.flags, data: Vec::new() }).collect();
-        let tables = formats::tables::Tables::load(g).map_err(|e| format!("tables: {e}"))?;
+        let tables = match tables {
+            Some(t) => t,
+            None => formats::tables::Tables::load(g).map_err(|e| format!("tables: {e}"))?,
+        };
         if !tables.pack_families.is_empty() || tables.names_from_pack {
             // a mixed start: the pack's invented rules for these families, the install for the rest (not exact)
             let mut from = tables.pack_families.join(", ");
@@ -161,6 +232,9 @@ impl Session {
         let (assets, people) = load_assets(g)?;
         check_name_pool(g, &parsed.names_used)?;
         let mut world = World::from_save(parsed, tables).after_game_load().with_assets(assets);
+        // the Game Rules of the save; a save without them (older builds, the 1998 game's) gets the mode's default:
+        // Standard, or Classic under original behaviour (docs/player/game-rules.md "Saves")
+        world.city_rules = sim::city_rules::CityRules::read_or(fan.as_deref().unwrap_or(&[]), crate::fixes::missing_witnesses());
         if let Some(b) = &fan {
             sim::gang_difficulty::load_fan_records(&mut world, b);
             sim::gang_bits::load_fan_records(&mut world, b);
@@ -185,7 +259,7 @@ impl Session {
         let mut tick = TickState::new(&world).with_people_sprites(&people);
         // run 76 b: the arrest markers of a mid-week save (chunk 20; none in a week-end save)
         tick.markers = sim::tick::arrest_marker::Markers::from_saved(&world.game.chunk20);
-        if let Some(d) = g.pack_actor_description().map_err(|e| e.to_string())? {
+        if let Some(d) = g.simulation_actor_description().map_err(|e| e.to_string())? {
             tick = tick.with_actor_description(&d);
         } else {
             // The vehicle frame counts are optional (the tick falls back to its defaults without them).
@@ -198,7 +272,7 @@ impl Session {
         }
         let fixes = crate::fixes::global();
         tick.opts = fixes.tick_options();
-        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: path, file_planes: false, file_milestones: false, raw, game_over: None, hof_rank: None, clock: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch: Default::default() };
+        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: path, raw, game_over: None, hof_rank: None, clock: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch: Default::default(), wont_pay: None };
         s.launch = crate::session_launch::LaunchBlock::after_saved_load(&s, Default::default());
         Ok(s)
     }
@@ -310,6 +384,13 @@ impl Session {
         r
     }
 
+    /// GU35: keeps the clipboard's won't-pay lists (24, and 54 for the bribed) as they stand now, replacing
+    /// the last week's. Called just before the weekly turn, whose `World_cleanup_week` clears the refusal marks.
+    pub(crate) fn record_refusals(&mut self) {
+        let l = crate::organiser::clipboard::build_lists(&self.world, self.player());
+        self.wont_pay = Some([l[24].clone(), l[54].clone()]);
+    }
+
     /// The weekly turn (`Week_end` 0x65FA00 and the week-processing box), then the week-end box.
     pub fn end_week(&mut self) {
         if self.game_over.is_some() {
@@ -319,6 +400,13 @@ impl Session {
         // message box's open virtual 0x77E348) with the raw counter; Week_end adds 1 first (0x65FA35) and opens the
         // box later (Window_open, Week_end.c line 125), so it is the old counter + 1, as shown_week here.
         let ended = self.shown_week();
+        // The clock panel's 0x5C3BC0 puts the clock back to the last tick of the week before it calls `Week_end`.
+        self.tick.clock.hold_at_week_end();
+        self.world.game.city.g_16dc = self.tick.clock.time;
+        // GU35: the refusals of the week, taken before the week-end clean-up clears the marks (display only)
+        if crate::fixes::global().has("GU35") {
+            self.record_refusals();
+        }
         // run_week with the tick state's unsaved parts: the gangsters' message stacks +0x158 (fixed by
         // Week_fix_references 0x6635D0, freed by the weeklies) and the markers of list +0x2A8 (the retired leave
         // them, World_cleanup_week 0x663A00 deletes them and clears the people's +0x68): sim::tick::week_turn.
@@ -372,20 +460,10 @@ impl Session {
             return;
         }
         self.world.refresh_index();
-        let first_after_start = std::mem::take(&mut self.file_planes);
-        if !first_after_start {
-            sim::plan_overlay::territory_edges(&mut self.world);
-        }
-        // A scenario start's first opening keeps the gangs' milestone bits `+0x4EC` (the emulated start runs no
-        // `Organiser_open`, so its first save holds the file's; docs/newgame-compare.md 7c). Consumed like the planes.
-        let keep_milestones = std::mem::take(&mut self.file_milestones);
-        let milestones = keep_milestones.then(|| milestone_bits(&self.world));
+        sim::plan_overlay::territory_edges(&mut self.world);
         // main thread (the organiser's opening): the default headline's draw is that thread's (crate::crt)
         let fix_ge1 = self.opts.fix_ge1;
         self.paper = Some(crate::crt::on_main(&mut self.world, |w| sim::news::news_build(w, crate::names::all(), fix_ge1)));
-        if let (true, Some(bits)) = (keep_milestones, milestones) {
-            restore_milestone_bits(&mut self.world, &bits);
-        }
     }
 
     /// The streets button (`Organiser_close` 0x5FDDB0 -> the week-processing box `WeekProcess_update` 0x7669D0):
@@ -457,12 +535,161 @@ impl Session {
 mod tests {
     use super::*;
 
+    #[test]
+    fn procedural_traffic_is_art_but_manoeuvres_are_not() {
+        let root = std::env::temp_dir().join(format!("traffic-art-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("actors.json");
+        let dir = GameDir::new(&root);
+        let mixed = dir.clone().with_pack(&root, false);
+        let strict = dir.clone().with_pack(&root, true);
+        // both generated rules: the pictures always, the simulation's timing only in independent mode
+        for rule in ["procedural-v1", "procedural-v2"] {
+            std::fs::write(&file, format!(r#"{{"generated":"{rule}"}}"#)).unwrap();
+            assert!(mixed.pack_actor_description().unwrap().is_some());
+            assert!(mixed.simulation_actor_description().unwrap().is_none());
+            assert!(strict.simulation_actor_description().unwrap().is_some());
+            std::fs::write(&file, format!(r#"{{"generated":"{rule}","simulation":"install"}}"#)).unwrap();
+            assert!(strict.pack_actor_description().unwrap().is_some());
+            assert!(strict.simulation_actor_description().unwrap().is_none());
+            assert!(strict.clone().with_independent(Vec::new()).simulation_actor_description().unwrap().is_some());
+        }
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
     /// The player's lieutenants with an order running (`+0x54`, as the lieutenant keys test it) or a crew
     /// (`+0x1C0`) out with them.
     fn lieutenants_out(s: &Session) -> usize {
         let w = &s.world;
         let out = |lt| w.obj(lt).data.civilian().is_some_and(|c| c.base.route.is_some()) || !w.obj(lt).child_list("type1c").is_empty();
         w.gang(s.player()).child_list("t1f_a").iter().filter(|&&lt| out(lt)).count()
+    }
+
+    /// 0x5C3BC0: every week lasts exactly as long as the original's. The next one starts at the last tick of the
+    /// week, not one tick after it.
+    #[test]
+    fn the_next_week_starts_when_the_originals_does() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let mut s = Session::new_city(&g, &crate::setup::Setup::default(), &crate::setup::Leader::default(), 1).expect("new city");
+        for week in 0..3 {
+            assert!(s.hit_the_streets());
+            let start = s.tick.clock.week_start;
+            s.skip_to_week_end();
+            while !s.tick() {}
+            assert_eq!(s.tick.clock.time - start, WEEK_LENGTH - 60, "week {week}");
+            assert_eq!(s.world.game.city.g_16dc, s.tick.clock.time, "the saved clock");
+            s.close_week_box();
+            assert_eq!(s.world.game.city.g_944, start + WEEK_LENGTH - 60, "week {week}");
+        }
+    }
+
+    /// A scenario train's load (0x44FED0, 0x44FFEC..0x44FFFA) changes its column without moving it between the tiles'
+    /// lists (`Train_place_at_row` 0x52B820 sets only the row fields).
+    /// It stays listed where it was loaded until its first move, which then drops what is behind it in that list:
+    /// in this scenario a street object at the map's edge.
+    #[test]
+    fn a_scenario_trains_first_move_clears_the_tile_it_was_loaded_on() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let pos = |s: &Session| s.world.obj(s.world.lists.train).data.entity().map(|e| (e.pos.x, e.pos.y)).unwrap();
+        let listed = pos(&Session::load(&g, "Scene4.dat").expect("the file loads"));
+        let mut s = Session::new_game(&g, "Scene4.dat").expect("the scenario starts");
+        let placed = pos(&s);
+        assert_ne!(listed, placed, "the start moves the train");
+        let subs = |s: &Session| {
+            let c = &s.world.game.city;
+            let b = listed.1 as usize / 5 * c.blocks_w as usize + listed.0 as usize / 5;
+            c.blocks[b].tiles[listed.1 as usize % 5 * 5 + listed.0 as usize % 5].base.subs.len()
+        };
+        assert_eq!(subs(&s), 1);
+        assert!(s.hit_the_streets());
+        while pos(&s) == placed {
+            assert_eq!(subs(&s), 1, "nothing is lost before the train moves");
+            s.tick();
+        }
+        assert_eq!(subs(&s), 0, "the move cut the old tile's list");
+    }
+
+    /// The entry on the loaded tile must not keep the train out of the lists for good: after it has run off the map
+    /// and come back, it is listed again from its first tile change on.
+    #[test]
+    fn a_scenario_train_is_listed_again_after_its_first_lap() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let mut s = Session::new_game(&g, "Scene4.dat").expect("the scenario starts");
+        assert!(s.hit_the_streets());
+        let (mut left, mut entry, mut back) = (false, None, 0);
+        for _ in 0..20_000 {
+            s.tick();
+            let w = &s.world;
+            let e = w.obj(w.lists.train).data.entity().unwrap();
+            let p = (e.pos.x, e.pos.y);
+            if !w.tile_exists(p.0, p.1) {
+                left = true;
+            } else if left && *entry.get_or_insert(p) != p {
+                back += 1;
+                assert_eq!(w.tile_people.tile_of(w.lists.train), Some(p), "tick {back} after it came back");
+                if back == 20 {
+                    return;
+                }
+            }
+        }
+        panic!("the train did not come back (left: {left})");
+    }
+
+    /// `Vehicle_place_at` 0x614E10 gives a car or truck its model's own speed when the week starts. The port kept the
+    /// speed it had before, so some lieutenants drove off faster or slower than in the original.
+    #[test]
+    fn lieutenants_vehicles_start_the_week_at_their_models_speed() {
+        use sim::world::{ObjData, ObjId, World};
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let mut s = Session::new_game(&g, "Scene1.dat").expect("the scenario starts");
+        // every car and truck a lieutenant has, with its model (the trucks are the fourth template)
+        let vehicles = |w: &World| -> Vec<(ObjId, usize)> {
+            let of = |id: ObjId| w.obj(id).children.iter().flat_map(|c| c.ids.clone()).collect::<Vec<_>>();
+            w.gangs.iter().flat_map(|g| w.obj(g.boss).child_list("t1f_a").to_vec()).flat_map(of).filter_map(|v| match &w.obj(v).data {
+                ObjData::Car(c) => Some((v, usize::from(c.kind))),
+                ObjData::Truck(_) => Some((v, 3)),
+                _ => None,
+            }).collect()
+        };
+        let before = vehicles(&s.world);
+        for &(v, _) in &before {
+            let base = match &mut s.world.obj_mut(v).data {
+                ObjData::Car(c) => &mut c.base,
+                ObjData::Truck(t) => &mut t.base,
+                _ => unreachable!(),
+            };
+            (base.f_48[0], base.bits_158) = (9, 0);
+        }
+        assert!(s.hit_the_streets());
+        let after = vehicles(&s.world);
+        assert!(before.iter().any(|v| after.contains(v)), "the scenario's lieutenants have vehicles");
+        for &(v, model) in after.iter().filter(|v| before.contains(v)) {
+            let speed = s.world.obj(v).data.vehicle().expect("a vehicle").f_48[0];
+            assert_eq!(speed, s.world.values.vehicle_templates[model * 11 + 4], "model {model}");
+        }
+    }
+
+    /// `Players_assign_ai` 0x46AB20 makes the rivals' short names again when each week starts. One shipped scenario
+    /// still holds an earlier leader's name, which the port went on showing.
+    #[test]
+    fn rivals_go_by_their_current_leaders_name_once_the_week_starts() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let mut s = Session::new_game(&g, "Scene10.dat").expect("the scenario starts");
+        let text = |b: &[u8]| String::from_utf8_lossy(b.split(|&c| c == 0).next().unwrap_or(b)).into_owned();
+        let own = s.player();
+        // the player's own short name is not touched
+        sim::week::gang_data_mut(&mut s.world, own).f_2bc[0] = b'#';
+        assert!(s.hit_the_streets());
+        for i in 0..s.world.gangs.len() {
+            let d = sim::week::gang_data(&s.world, i);
+            let (first, last, short) = (text(&d.first_name), text(&d.second_name), text(&d.f_2bc));
+            if i == own {
+                assert!(short.starts_with('#'));
+            } else if !first.is_empty() {
+                assert_eq!(short, format!("{}. {last}", &first[..1]), "gang {i}");
+            }
+        }
     }
 
     /// Run 33 D play-test: a loaded game was saved at the streets button, before the week processing (the original
@@ -682,18 +909,6 @@ pub fn legacy_refuses(fan_edition: bool, fan_block: Option<&[u8]>) -> bool {
     !fan_edition && fan_block.and_then(formats::save::FanFormat::find).is_some_and(|f| f.is_wide())
 }
 
-/// The four gangs' newspaper milestone bits `+0x4EC` (`sim::news::headlines` ORs them in at `News_build`).
-fn milestone_bits(w: &sim::world::World) -> Vec<u32> {
-    (0..w.gangs.len()).map(|i| sim::week::gang_data(w, i).f_4ec).collect()
-}
-
-/// Puts back the bits [`milestone_bits`] read (a scenario start's first organiser opening keeps the file's).
-fn restore_milestone_bits(w: &mut sim::world::World, bits: &[u32]) {
-    for (i, &b) in bits.iter().enumerate().take(w.gangs.len()) {
-        sim::week::gang_data_mut(w, i).f_4ec = b;
-    }
-}
-
 #[cfg(test)]
 mod v2_refusal_tests {
     /// Run 82 b: the Legacy edition refuses a Fan V2 file (format record version 2), the Fan edition loads it; a file
@@ -710,5 +925,27 @@ mod v2_refusal_tests {
         let mut both = other.clone();
         both.extend_from_slice(&v2);
         assert!(super::legacy_refuses(false, Some(&both)));
+    }
+
+    /// A dock group made during the game (`Block_add_dock_group` 0x559080): its leader gets his id in his init, after he
+    /// was added, and is found by it. His followers are saved with it.
+    #[test]
+    fn a_new_dock_groups_leader_is_found_by_his_id() {
+        use crate::session::Session;
+        use formats::GameDir;
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let mut s = Session::new_game(&g, "Scene1.dat").expect("the scenario starts");
+        let w = &mut s.world;
+        let block = w.game.city.blocks.iter().position(|b| b.v_64 == 7).expect("a dock block");
+        w.lists.t23.truncate(3);
+        let (x, y) = (block % w.game.city.blocks_w as usize * 5 + 2, block / w.game.city.blocks_w as usize * 5 + 2);
+        assert!(sim::building_construct::dock_group(w, block, x as i16, y as i16));
+        let leader = *w.lists.t23.last().unwrap();
+        let id = w.obj(leader).data.game_id().expect("an id");
+        assert_eq!(w.lookup_live(id), Some(leader));
+        let save = w.to_save(Vec::new());
+        let members = &save.refs.t23.last().unwrap().members;
+        assert_eq!(members.len(), 8);
+        assert!(members.iter().all(|m| m.f_70 == Some(id)), "his followers are saved with him");
     }
 }

@@ -114,10 +114,13 @@ slots made by `order_run::start_week` without a person now trigger the compactio
   no head reference, 0x499070 / 0x430470), so `plans_b.head` is a model link that a save drops; a copy loaded from a
   save has no target, as in the original (run 50 c3 emulator case `ld`: after `Game_load` of an emulated mid-week
   save every `+0x258` copy's `+0x1C` / `+0x58` is 0, kinds 6 / 9 / 2 too).
-- Bit 0x200 (`plans::flag::PUBLIC`, the card's `+0x2DB7` record) is the repeat bit of the week start: run 50 c3
+- Bit 0x200 (`plans::flag::REPEAT`, the card's `+0x2DB7` record) is the repeat bit of the week start: run 50 c3
   decompile, `Order_from_card` 0x5B8DC0 sets it from `+0x2DB7` only, and `Org_jobcard_open` 0x5B1D70 enables
   `+0x2DB7` only on Collect protection / Guard business / Patrol (classes 4 / 8 / 9); bit 4 (`+0x2DB6`) only on
-  Smash up / Torch / Bomb. The other lieutenants' money in the check (`view`) is read from `+0x200` as
+  Smash up / Torch / Bomb. Bit 4 (`plans::flag::PRIVATE`) selects private action
+  inside the building rather than the public street action (`order_steps3::attack_step`,
+  0x4D3290 / 0x4D3AB0 / 0x4D2950). See the [card records](ui.md#job-card-overlay-run-25-piece-j).
+  The other lieutenants' money in the check (`view`) is read from `+0x200` as
   `Lieutenant_check_plans` 0x4917D0 does; the week start (0x48FF60, schedule 0x493230) has no money test. Type 5
   (0x4C9820) is dropped.
 - Test: `crates/sim/tests/plan_week_copies.rs` (cut only on the copy, `+0x200` keeps 3 men; save round trip of

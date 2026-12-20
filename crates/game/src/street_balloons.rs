@@ -160,8 +160,14 @@ pub struct Balloons {
 }
 
 /// Height of the window font (0x6A3260).
-fn font_h(art: &Art) -> i32 {
-    crate::msgbox::line_height(&art.font)
+pub(crate) fn font_h(art: &Art) -> i32 {
+    // The organiser draws the same labels with the book face, not TextFont.
+    crate::msgbox::line_height(if art.print_ui { art.glyphs() } else { &art.font })
+}
+
+/// Padding and ink shared by names on the street, roof and plan.
+pub(crate) fn label_style(art: &Art) -> (i32, u8) {
+    if art.print_ui { (5, 1) } else { (3, INK) }
 }
 
 /// A filled box with a border, as 0x738650 + 0x7386D0.
@@ -271,12 +277,14 @@ pub fn make(art: &Art, s: &Session, id: ObjId) -> Balloon {
     let (a, b) = (Frame::text_width(art, &l1), Frame::text_width(art, &l2));
     let fh = font_h(art);
     // the byte fields +8 / +9 hold the size
-    let w = (a.max(b) + 6) & 0xFF;
-    let h = (fh * 2 + 6) & 0xFF;
+    let (pad, ink) = label_style(art);
+    let w = (a.max(b) + 2 * pad) & 0xFF;
+    let h = (fh * 2 + 2 * pad) & 0xFF;
     let mut px = boxed(w, h, BORDER);
-    let (x1, x2) = if b < a { (3, (w - b - 6) / 2 + 3) } else { ((w - a - 6) / 2 + 3, 3) };
-    text_into(&mut px, w, h, art, x1, 3, &l1, INK);
-    text_into(&mut px, w, h, art, x2, fh + 3, &l2, INK);
+    let centre = |width| (w - width - 2 * pad) / 2 + pad;
+    let (x1, x2) = if b < a { (pad, centre(b)) } else { (centre(a), pad) };
+    text_into(&mut px, w, h, art, x1, pad, &l1, ink);
+    text_into(&mut px, w, h, art, x2, fh + pad, &l2, ink);
     Balloon { id, w, h, x: 0, y: 0, sx: 0, sy: 0, px }
 }
 
@@ -385,11 +393,12 @@ impl Balloons {
     /// 0x708EA0: the label of tile (x, y) clicked at client pixel (cx, cy).
     pub fn show_label(&mut self, art: &Art, s: &Session, st: &Street, tile: (i16, i16), cx: i32, cy: i32, now: u64) {
         let text = label_text(s, i32::from(tile.0), i32::from(tile.1));
-        let w = Frame::text_width(art, &text) + 6;
-        let h = font_h(art) + 6;
+        let (pad, ink) = label_style(art);
+        let w = Frame::text_width(art, &text) + 2 * pad;
+        let h = font_h(art) + 2 * pad;
         let map = st.view.map_at(cx - (w >> 1), cy - h - 5);
         let mut px = boxed(w, h, LABEL_BORDER);
-        text_into(&mut px, w, h, art, 3, 3, &text, INK);
+        text_into(&mut px, w, h, art, pad, pad, &text, ink);
         self.label = Some(Label { tile, map, w, h, rect: (0, 0, 0, 0), srect: (0, 0, 0, 0), px });
         self.until = now + LIFE_MS;
     }
@@ -604,7 +613,7 @@ fn drop_single(o: &mut Orders, w: &mut World) {
 /// restarts the balloon's / label's 4 s every frame. The front end repeats it with [`map_hold`].
 #[allow(clippy::too_many_arguments)]
 pub fn map_click(o: &mut Orders, s: &mut Session, st: &Street, art: &Art, fx: i32, fy: i32, ctrl: bool, double: bool, now: u64) -> Click {
-    if let Some(z) = o.col.hit_frame(fx, fy, crate::uiscale::runtime_scale()) {
+    if let Some(z) = o.col.hit_frame(fx, fy, crate::uiscale::runtime()) {
         return Click::Act(so::press_column(o, s, z));
     }
     let screen = (fx, fy);
@@ -690,7 +699,7 @@ pub fn map_click(o: &mut Orders, s: &mut Session, st: &Street, art: &Art, fx: i3
         }
         let r = o.toggle(w, p);
         let (ox, oy) = st.at;
-        o.col.open_on_street(screen.0, screen.1, (ox, oy, ox + st.size.0, oy + st.size.1), crate::uiscale::runtime_scale());
+        o.col.open_on_street(screen.0, screen.1, (ox, oy, ox + st.size.0, oy + st.size.1), crate::uiscale::runtime());
         o.col.refresh();
         o.swallow = true;
         act = r.map_or(Click::None, |b| Click::Act(Act::Select(p, b)));
@@ -719,7 +728,7 @@ pub fn map_click(o: &mut Orders, s: &mut Session, st: &Street, art: &Art, fx: i3
 /// column (its zones are not zone 9); else 0x708470 again with no double click.
 #[allow(clippy::too_many_arguments)]
 pub fn map_hold(o: &mut Orders, s: &mut Session, st: &Street, art: &Art, fx: i32, fy: i32, ctrl: bool, now: u64) -> Click {
-    if o.swallow || o.col.hit_frame(fx, fy, crate::uiscale::runtime_scale()).is_some() {
+    if o.swallow || o.col.hit_frame(fx, fy, crate::uiscale::runtime()).is_some() {
         return Click::None;
     }
     map_click(o, s, st, art, fx, fy, ctrl, false, now)

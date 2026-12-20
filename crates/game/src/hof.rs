@@ -112,28 +112,31 @@ pub struct Table {
 
 /// The install folder while recording is on (process-wide in the game).
 #[cfg(not(test))]
-static RECORD: OnceLock<PathBuf> = OnceLock::new();
+static RECORD: OnceLock<GameDir> = OnceLock::new();
 
 // In unit tests the switch is per thread (each test runs on its own thread), so a test that starts a game from the
 // front end does not turn recording on for the tests that run after it (`gameover::tests` expect it off).
 #[cfg(test)]
 thread_local! {
-    static RECORD: OnceLock<PathBuf> = const { OnceLock::new() };
+    static RECORD: OnceLock<GameDir> = const { OnceLock::new() };
 }
 
 /// `HallOfFame_add` writes the table only in games started from the front end (not in `--save` / `--png` /
 /// test runs, so they leave the player's table alone).
 pub fn enable_recording(g: &GameDir) {
+    // Keep independent defaults attached to their pack. Other modes
+    // historically reconstructed a plain directory for the weekly update.
+    let source = if g.is_independent() { g.clone() } else { GameDir::new(g.root.clone()) };
     #[cfg(not(test))]
-    let _ = RECORD.set(g.root.clone());
+    let _ = RECORD.set(source);
     #[cfg(test)]
     RECORD.with(|r| {
-        let _ = r.set(g.root.clone());
+        let _ = r.set(source);
     });
 }
 
-/// The install folder when recording is on.
-fn recording() -> Option<PathBuf> {
+/// The score source when recording is on.
+fn recording() -> Option<GameDir> {
     #[cfg(not(test))]
     return RECORD.get().cloned();
     #[cfg(test)]
@@ -162,7 +165,7 @@ impl Table {
         std::fs::read(own_path())
             .ok()
             .and_then(|d| Table::parse(&d))
-            .or_else(|| g.read(INSTALLED_TABLE).ok().and_then(|d| Table::parse(&d)))
+            .or_else(|| g.optional_resource(INSTALLED_TABLE).and_then(|d| Table::parse(&d)))
             .unwrap_or_else(|| Table::defaults(g))
     }
 
@@ -171,7 +174,9 @@ impl Table {
     /// `+0x48` = 0x1E, `+0x4C |= 0x8000`, `+0x50` = the index, `+0x60` = 0, `+0x64` = 1.
     pub fn defaults(g: &GameDir) -> Table {
         let mut entries = vec![Entry { raw: [0; ENTRY] }; COUNT];
-        if let Ok(data) = formats::xtx::load(g, "Data\\DefaultHST.txt") {
+        // the pack's `DEFAULT_HST` when it has one (required in independent mode), else the install's table
+        let table = formats::tables::family_text(g, formats::tables::pack_families::DEFAULT_HST, "Data\\DefaultHST.txt");
+        if let Ok((data, _)) = table {
             let mut r = formats::xtx::TextReader::new(&data);
             let n = r.int().unwrap_or(0).clamp(0, COUNT as i32) as usize;
             for (i, e) in entries.iter_mut().enumerate().take(n) {
@@ -330,10 +335,10 @@ fn table_for_update(
 /// keep the existing rank when no entry qualifies. The table is only read and written when recording is on.
 pub fn week_end(w: &mut World, ending: u8) -> Option<usize> {
     let me = usize::from(w.values.g_505);
-    let g = GameDir::new(recording()?);
+    let g = recording()?;
     // The install copy only stands in for the first game, when the game's own file does not exist yet; the original
     // opens one path and a failed open writes the defaults instead of an entry.
-    let installed = || g.read(INSTALLED_TABLE).map_err(|_| io::Error::from(io::ErrorKind::NotFound));
+    let installed = || g.optional_resource(INSTALLED_TABLE).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound));
     let table = table_for_update(std::fs::read(own_path()), installed).ok()?;
     let mut missing = table.is_none();
     let mut t = table.unwrap_or_else(|| Table::defaults(&g));

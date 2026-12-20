@@ -119,12 +119,12 @@ pub fn make_week_copies(w: &mut World, lt: ObjId) -> usize {
         }
     }
     t1f_mut(w, lt).plans_b = copies;
-    // the test is `+0xC & 0x200` (0x4906xx), the bit the port names [`flag::PUBLIC`]. Run 50 c3 (decompile): only
+    // The test is `+0xC & 0x200` (0x4906xx). Run 50 c3 (decompile): only
     // the card option `+0x2DB7` sets it (`Order_from_card` 0x5B8DC0: `+0x2DB7 == 1` -> head `+8` bit 0x200, the
     // plan's `+0xC`), and `Org_jobcard_open` 0x5B1D70 enables `+0x2DB7` only on the card classes 4, 8, 9 (Collect
     // protection, Guard business, Patrol; 2 = off elsewhere), so these orders are the ones that repeat each week
     // (`+0x2DB6`, bit 4, is enabled on Smash up / Torch / Bomb, classes 0x12 / 0x14 / 0x15)
-    let drop: Vec<i32> = given.iter().filter(|p| plan_flags(p) & 0x200 == 0).map(plan_id).collect();
+    let drop: Vec<i32> = given.iter().filter(|p| plan_flags(p) & flag::REPEAT == 0).map(plan_id).collect();
     for id in drop {
         remove_plan(w, lt, id);
     }
@@ -611,7 +611,7 @@ pub struct OrderCard {
     pub area: Option<BitGrid>,
     /// Manpower (card button, page `+0x2DBA` + 1).
     pub men: u8,
-    /// [`flag::PRIORITY`] / [`flag::WAIT`] / [`flag::REPEAT`] / [`flag::PUBLIC`].
+    /// [`flag::PRIORITY`] / [`flag::WAIT`] / [`flag::PRIVATE`] / [`flag::REPEAT`].
     pub flags: u16,
     /// The preferred person `+0x58`.
     pub person: Option<ObjId>,

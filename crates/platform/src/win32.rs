@@ -201,6 +201,7 @@ extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
     fn GetProcAddress(module: HINSTANCE, name: *const u8) -> *mut c_void;
     fn GetTickCount() -> u32;
+    fn GetLocalTime(t: *mut [u16; 8]);
     fn Sleep(ms: u32);
 }
 
@@ -1084,6 +1085,24 @@ impl Window {
         trace_window(&format!("transition={name}"), self.hwnd);
     }
 
+    /// Capture the last presented frame, including the view crop, scaling and letterbox.
+    pub fn screenshot_png(&self) -> Option<Vec<u8>> {
+        let mut rect = RECT::default();
+        // SAFETY: live window and writable client rectangle.
+        if !self.is_open() || unsafe { GetClientRect(self.hwnd, &mut rect) } == 0 {
+            return None;
+        }
+        let (w, h) = (rect.right as usize, rect.bottom as usize);
+        FRAME.with(|f| {
+            let f = f.borrow();
+            if w == 0 || h == 0 || f.bgra.is_empty() {
+                return None;
+            }
+            let px = crate::display::shown(&f.bgra, f.w as usize, f.h as usize, w, h, &display_settings(), f.cropped);
+            Some(crate::png::encode(&px, w, h))
+        })
+    }
+
     /// Client coordinates (of the mouse events) → frame coordinates (crate::display::to_frame).
     pub fn to_frame(&self, x: i32, y: i32) -> (i32, i32) {
         let mut client = RECT::default();
@@ -1220,6 +1239,15 @@ pub fn init_display(key: &'static str, args: &[String]) -> crate::display::Setti
 pub fn tick_count() -> u32 {
     // SAFETY: GetTickCount has no arguments or pointer results.
     unsafe { GetTickCount() }
+}
+
+/// The local date and time: (year, month, day, hour, minute, second). Used to name a feedback report's folder.
+pub fn local_time() -> (u32, u32, u32, u32, u32, u32) {
+    // SYSTEMTIME is eight u16: year, month, day of week, day, hour, minute, second, milliseconds.
+    let mut t = [0u16; 8];
+    // SAFETY: GetLocalTime fills the writable 16-byte SYSTEMTIME it is given.
+    unsafe { GetLocalTime(&mut t) };
+    (u32::from(t[0]), u32::from(t[1]), u32::from(t[3]), u32::from(t[4]), u32::from(t[5]), u32::from(t[6]))
 }
 
 /// Sleep for `ms` milliseconds (frame pacing).

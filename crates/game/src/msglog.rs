@@ -91,7 +91,7 @@ static BUTTONS: OnceLock<Vec<Sprite>> = OnceLock::new();
 
 /// Loads `Graphics\MessageButtons.spr` (0x69AB90 loads it per window; here once).
 pub fn init(g: &formats::GameDir) {
-    BUTTONS.get_or_init(|| g.read("Graphics/MessageButtons.spr").ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default());
+    BUTTONS.get_or_init(|| g.read_cat(formats::AssetCategory::UiArt, "Graphics/MessageButtons.spr").ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default());
 }
 
 fn buttons() -> &'static [Sprite] {
@@ -390,7 +390,8 @@ impl LogWin {
         // the counter surface (0x69C450)
         let (kx, kw, kh) = (cx + b.arrows_end, b.view - b.arrows_end, bh(0));
         f.set_clip(kx.max(cx), cy + b.y, (kx + kw).min(cx + cw), (cy + b.y + kh).min(cy + ch));
-        f.fill(kx, cy + b.y, kw, kh, art.rgb[COUNT_FILL]);
+        let well = if art.print_ui { 0xF5 } else { COUNT_FILL };
+        f.fill(kx, cy + b.y, kw, kh, art.rgb[well]);
         let t = self.counter();
         art.ink.set(Some(art.rgb[COUNT_INK]));
         f.text(art, kx + ((kw - Frame::text_width(art, &t)) >> 1), cy + b.y + ((bh(4) - lh) >> 1), &t);

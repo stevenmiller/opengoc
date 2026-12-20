@@ -91,7 +91,7 @@ static ARROWS: std::sync::OnceLock<Vec<Sprite>> = std::sync::OnceLock::new();
 /// Loads `graphics\TagButtons.spr` (0x68DD00 loads it per window; here once) and the list's `Graphics\Arrows.spr`
 /// (0x6FE510, shared by every list).
 pub fn init(g: &formats::GameDir) {
-    let load = |n: &str| g.read(n).ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
+    let load = |n: &str| g.read_cat(formats::AssetCategory::UiArt, n).ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
     let _ = BUTTONS.set(load("Graphics/TagButtons.spr"));
     let _ = ARROWS.set(load("Graphics/Arrows.spr"));
 }
@@ -104,6 +104,12 @@ pub(crate) fn arrows() -> &'static [Sprite] {
 pub(crate) fn bar_size() -> (i32, i32) {
     let a = arrows();
     (a.first().map_or(12, |s| i32::from(s.w)), a.get(1).map_or(12, |s| i32::from(s.h)))
+}
+
+/// The print kit has shorter arrows than the text row. Align the lower
+/// face with its own slot, not the start of the final row under the track.
+pub(crate) fn lower_arrow(print_ui: bool, height: i32, row: i32, arrow: i32) -> i32 {
+    height - if print_ui { arrow } else { row }
 }
 
 /// A part of the list's scroll bar (zones of 0x6FEAE0).
@@ -650,6 +656,9 @@ impl Tagged {
             let ink = if self.hover == Some(i) { HOVER_INK } else { INK };
             art.ink.set(Some(art.rgb[ink]));
             let y = ly + rh * i as i32;
+            if art.print_ui && ink == HOVER_INK {
+                f.fill(lx, y, self.text_w, rh, art.rgb[INK]);
+            }
             for (ch, x, _) in layout(art, t) {
                 if !matches!(ch, ' ' | '\t' | '\u{1}') {
                     f.text(art, lx + 2 + x, y, &ch.to_string());
@@ -667,7 +676,7 @@ impl Tagged {
             f.sprite(&art.rgb, sp, bx, ly);
         }
         if let Some(sp) = a.get(if pressed(Bar::Down) { 3 } else { 1 }) {
-            f.sprite(&art.rgb, sp, bx, ly + ch - rh);
+            f.sprite(&art.rgb, sp, bx, ly + lower_arrow(art.print_ui, ch, rh, ah));
         }
         let (pos, len, track) = self.thumb(art);
         f.fill(bx, ly + ah, bw, track, art.rgb[LIST_FILL]);
@@ -701,6 +710,15 @@ mod tests {
         let l = layout(&art, "\t\u{1}\u{1} ");
         assert_eq!(l.iter().map(|&(_, x, a)| (x, a)).collect::<Vec<_>>(), vec![(0, 15), (15, 1), (16, 16), (32, 4)]);
         assert_eq!(text_width(&art, &"\u{1}".repeat(10)), 160);
+    }
+
+    #[test]
+    fn compact_lower_arrow_clears_the_track() {
+        for row in [14, 17] {
+            let h = row * 6;
+            assert_eq!(lower_arrow(true, h, row, 10), h - 10);
+            assert_eq!(lower_arrow(false, h, row, 10), h - row);
+        }
     }
 
     /// Week 25.011 + 300 ticks: both lists of the player's gang, the window's size and buttons, mode switches, a row

@@ -8,12 +8,793 @@ use crate::gfx::{Art, Frame};
 use sim::order_issue as oi;
 use sim::resources as res;
 
+/// Discussion 15 (issue #98) item 3: reporters (types 0x23 and their people 0x19) at tick 0 of every starting
+/// scenario and of new random cities: life state, removal, the graveyard, a tile, the Kill list.
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn discussion15_reporter_tick0_audit() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let tables = formats::tables::Tables::load(&g).unwrap();
+    let mut starts: Vec<(String, Session)> = tables.scenarios.iter().map(|sc| (sc.file.clone(), Session::new_game(&g, &sc.file).unwrap())).collect();
+    for seed in 1..=8 {
+        let city = Session::new_city(&g, &crate::setup::Setup::default(), &crate::setup::Leader::default(), seed).unwrap();
+        starts.push((format!("new city seed {seed}"), city));
+    }
+    for (name, s) in &starts {
+        let w = &s.world;
+        let kill = super::targets::TargetLists::build(w, s.player()).lists[0x14].clone();
+        let (mut rep, mut odd, mut off_map) = (0, 0, 0);
+        for (i, o) in w.objects.iter().enumerate() {
+            if !matches!(o.class, Class::T19 | Class::T23) {
+                continue;
+            }
+            rep += 1;
+            let id = ObjId(i as u32);
+            let st = o.data.life_state();
+            let grave = w.lists.graveyard.contains(&id);
+            let tile = w.tile_people.tile_of(id);
+            off_map += usize::from(tile.is_none());
+            if st != Some(0) || w.is_removed(id) || grave {
+                odd += 1;
+                eprintln!("  {id:?} {:?} life={st:?} removed={} grave={grave} tile={tile:?} in_kill_list={}", o.class, w.is_removed(id), kill.contains(&id));
+            }
+        }
+        let kr = kill.iter().filter(|&&k| matches!(w.obj(k).class, Class::T19 | Class::T23)).count();
+        eprintln!("{name}: reporter-class objects {rep}, not alive/removed {odd}, off the tile lists {off_map}, reporters in the Kill list {kr}");
+        assert_eq!((rep, odd, off_map, kr), (36, 0, 0, 36), "{name}: every reporter and reporter's person is alive, on a tile, and a valid Kill target");
+    }
+}
+
+/// Discussion 15 (issue #98) item 3: a reporter (type 0x23) or a reporter's person (0x19) who dies the way the
+/// engine kills a civilian (`civilian_die_tick`: life state 2, off the tile's entity list, onto its body list) is
+/// no longer in the Kill list a new organiser visit builds (`Org_build_target_lists` 0x5AB500 reads the entity list).
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn discussion15_dead_reporter_is_not_a_kill_target() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    let me = s.player();
+    let before = super::targets::TargetLists::build(&s.world, me).lists[0x14].clone();
+    let of = |class: Class| before.iter().copied().find(|&p| s.world.obj(p).class == class).expect("a reporter-class target");
+    let (leader, person) = (of(Class::T23), of(Class::T19));
+    for victim in [leader, person] {
+        let e = s.world.obj(victim).data.entity().unwrap();
+        let (x, y) = (e.pos.x, e.pos.y);
+        s.world.obj_mut(victim).data.actor_mut().unwrap().bits_24b = 2;
+        s.world.lay_body(victim, x, y);
+    }
+    let after = super::targets::TargetLists::build(&s.world, me).lists[0x14].clone();
+    assert!(!after.contains(&leader) && !after.contains(&person), "a dead reporter is not offered");
+    assert_eq!(after.len(), before.len() - 2, "nobody else drops out");
+}
+
+/// Discussion 15 (issue #98) item 3: a Kill-person order on a reporter, from the player's lieutenant, one week of
+/// ticks, the reporters' life states and the player's message log printed. `D15_SCENES` picks scenarios (default
+/// Scene1.dat), `D15_NATURAL=1` skips the order (natural reporter deaths only).
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn discussion15_reporter_kill_order_log() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let scenes = std::env::var("D15_SCENES").unwrap_or_else(|_| "Scene1.dat".into());
+    for file in scenes.split(',') {
+        let mut s = Session::new_game(&g, file).unwrap();
+        let gang = player_gang(&s);
+        let me = s.player();
+        let lts: Vec<ObjId> = ["t1f_a", "t1f_b"].iter().flat_map(|l| s.world.obj(gang).child_list(l).iter().copied()).collect();
+        let reps: Vec<ObjId> = (0..s.world.objects.len())
+            .map(|i| ObjId(i as u32))
+            .filter(|&id| matches!(s.world.obj(id).class, Class::T19 | Class::T23) && !s.world.is_removed(id))
+            .collect();
+        eprintln!("{file}: player gang slot {me}, {} lieutenants, {} reporter-class objects", lts.len(), reps.len());
+        if std::env::var_os("D15_NATURAL").is_none() {
+            let cand = oi::candidates(&s.world, gang, 26, usize::MAX);
+            let tl = super::targets::TargetLists::build(&s.world, me);
+            for (k, &lt) in lts.iter().take(3).enumerate() {
+                let Some(&r) = tl.lists[0x14].iter().filter(|&&x| matches!(s.world.obj(x).class, Class::T23)).nth(k) else { continue };
+                eprintln!("  order {k}: lieutenant {lt:?} kills reporter {r:?} (in rivals-only fallback list: {})", cand.contains(&oi::Target::Person(r)));
+                let card = oi::card(26, Some(oi::Target::Person(r)), 0, 0, 2, 0);
+                sim::week::gang_data_mut(&mut s.world, me).cash = 10_000_000;
+                let mut given = None;
+                for k in 0..6 {
+                    for _ in 0..3 {
+                        let _ = res::buy_weapon(&mut s.world, gang, lt, k);
+                    }
+                    let mut serial = s.world.order_serial;
+                    let gv = oi::issue(&mut s.world, gang, lt, &card, &mut serial);
+                    s.world.order_serial = serial;
+                    let ok = matches!(gv, sim::plans::world::Given::Added { .. });
+                    given = Some((k, gv));
+                    if ok { break; }
+                }
+                eprintln!("  given (weapon kind, result): {given:?}");
+            }
+        }
+        s.hit_the_streets();
+        let mut last: std::collections::BTreeMap<u32, Option<u8>> = reps.iter().map(|r| (r.0, s.world.obj(*r).data.life_state())).collect();
+        let mut seen_msgs = 0usize;
+        for tick in 0..24_000u32 {
+            if s.tick() { eprintln!("  week ended at tick {tick}"); break; }
+            for &r in &reps {
+                let st = if s.world.is_removed(r) { Some(99) } else { s.world.obj(r).data.life_state() };
+                if last[&r.0] != st {
+                    let e = s.world.obj(r).data.entity();
+                    eprintln!("  tick {tick}: reporter {r:?} {:?} life {:?} -> {st:?} at {:?}", s.world.obj(r).class, last[&r.0], e.map(|e| (e.pos.x, e.pos.y)));
+                    last.insert(r.0, st);
+                }
+            }
+            let msgs: Vec<_> = s.world.message_log.logs[me].lists.iter().flatten().cloned().collect();
+            if msgs.len() != seen_msgs {
+                for m in msgs.iter().skip(seen_msgs.min(msgs.len())) {
+                    let who = m.who;
+                    eprintln!("  tick {tick}: log kind {} who {who:?} ({:?}) seen {:?}", m.kind, s.world.obj(who).class, m.seen);
+                }
+                seen_msgs = msgs.len();
+            }
+        }
+    }
+}
+
+/// BUGS.md GU30: the Kill card's picker names a rival hood's role. The player knows every rival lieutenant,
+/// gangster and hood of a new Scene1 game; the card (order 26) opens with the switch on and off.
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn kill_card_names_rival_roles() {
+    use sim::world::ObjData;
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    crate::rooftop::init(&g);
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    let me = s.player();
+    for i in 0..s.world.objects.len() {
+        let id = ObjId(i as u32);
+        if s.world.is_removed(id) {
+            continue;
+        }
+        let f = match &mut s.world.obj_mut(id).data {
+            ObjData::T1F(p) => &mut p.base.base.base.flags,
+            ObjData::T1C(p) => &mut p.base.base.flags,
+            ObjData::Hood(p) => &mut p.base.flags,
+            _ => continue,
+        };
+        if usize::try_from(*f & 0x1F).is_ok_and(|gang| gang != me && gang < 4) {
+            *f |= 1 << (8 + me);
+        }
+    }
+    let kill = super::targets::TargetLists::build(&s.world, me).lists[0x14].clone();
+    let class = |p: ObjId| s.world.obj(p).class;
+    let lieutenants: Vec<ObjId> = kill.iter().copied().filter(|&p| class(p) == Class::T1F).collect();
+    let gangsters: Vec<ObjId> = kill.iter().copied().filter(|&p| matches!(class(p), Class::T1C | Class::Hood)).collect();
+    eprintln!("GU30: kill list {} targets, {} lieutenants, {} gangsters / hoods", kill.len(), lieutenants.len(), gangsters.len());
+    assert!(!lieutenants.is_empty() && !gangsters.is_empty(), "the fixture must offer both roles");
+    let mut shown = Vec::new();
+    for on in [true, false] {
+        let mut o = Organiser::new();
+        o.kill_roles = on;
+        o.card_open(&s, 26, None);
+        let rows = o.clip.people_rows();
+        assert!(!rows.is_empty(), "the Kill card's picker has rows");
+        let mut labelled = 0;
+        for it in &rows {
+            let oi::Target::Person(p) = it.target else { continue };
+            // the game's own person descriptors (exe 0x79CB14 / 0x79CAE8 / 0x79CAF8)
+            let want = match class(p) {
+                Class::T1F if on => formats::tables::ui_text::exe(0x79CB14),
+                Class::T1C if on => formats::tables::ui_text::exe(0x79CAE8),
+                Class::Hood if on => formats::tables::ui_text::exe(0x79CAF8),
+                _ => "",
+            };
+            assert_eq!(it.note, want, "row {:?} of {:?}", it.text, class(p));
+            labelled += usize::from(!it.note.is_empty());
+        }
+        assert_eq!(labelled > 0, on, "labelled rows with the switch {on}");
+        shown.push(rows.iter().map(|it| (it.target, it.text.clone(), it.key.clone())).collect::<Vec<_>>());
+        if on {
+            let art = Art::load(&g).unwrap();
+            let it = rows.iter().find(|it| !it.note.is_empty()).unwrap();
+            assert!(it.shown(&art, 4000).ends_with(&format!(" - {}", it.note)));
+        }
+    }
+    assert_eq!(shown[0], shown[1], "the rows, their order and their search keys do not change");
+    // a dead rival gets no label
+    let mut w = s.world.clone();
+    let dead = lieutenants[0];
+    assert_eq!(super::clipboard::kill_role(&w, dead), Some(formats::tables::ui_text::exe(0x79CB14)));
+    w.obj_mut(dead).data.actor_mut().unwrap().bits_24b = 2;
+    assert_eq!(super::clipboard::kill_role(&w, dead), None);
+}
+
+/// Discussion 15 (issue #98), the corrected item 3: the player's hood, sent to kill a reporter, dies at the newspaper
+/// office. A Kill order (kind 26, `D15_MEN` men, default 3) from the player's first lieutenant on the reporter
+/// leader number `D15_K` (default 0; `D15_TARGET=person` takes one of his people instead); `D15_WEEKS` weeks (default 2).
+/// Printed: the tick each ordered member first stands within 3 tiles of the target, and for every member of the
+/// player's gang who dies: tick, place, tile kind, his order, goal, and everyone within 3 tiles (class, gang, life,
+/// action). The player's message log lines of the kinds 0 (under attack), 1 (dead) and 2 (fight).
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn discussion15_attacker_dies_log() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let scene = std::env::var("D15_SCENE").unwrap_or_else(|_| "Scene1.dat".into());
+    let k_env: Option<usize> = std::env::var("D15_K").ok().and_then(|v| v.parse().ok());
+    let men: u8 = std::env::var("D15_MEN").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let weeks: u32 = std::env::var("D15_WEEKS").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
+    let mut s = Session::new_game(&g, &scene).unwrap();
+    let me = s.player();
+    let gang = player_gang(&s);
+    let lt = s.world.obj(gang).child_list("t1f_a")[0];
+    let leaders: Vec<ObjId> = s.world.lists.t23.clone();
+    let lt_at = s.world.obj(lt).data.entity().map(|e| (i32::from(e.pos.x), i32::from(e.pos.y))).unwrap();
+    let dist = |w: &World, r: ObjId| w.obj(r).data.entity().map_or(i32::MAX, |e| (i32::from(e.pos.x) - lt_at.0).abs().max((i32::from(e.pos.y) - lt_at.1).abs()));
+    eprintln!("reporter leaders and their distance to the lieutenant at {lt_at:?}: {:?}", leaders.iter().map(|&r| (r, dist(&s.world, r))).collect::<Vec<_>>());
+    let leader = match k_env {
+        Some(k) => leaders[k.min(leaders.len() - 1)],
+        None => *leaders.iter().min_by_key(|&&r| dist(&s.world, r)).unwrap(),
+    };
+    let target = if std::env::var("D15_TARGET").as_deref() == Ok("person") { s.world.obj(leader).child_list("members")[0] } else { leader };
+    let tpos = |w: &World| w.obj(target).data.entity().map(|e| (i32::from(e.pos.x), i32::from(e.pos.y)));
+    eprintln!("{scene}: lieutenant {lt:?} kills {:?} {target:?} at {:?}, {men} men", s.world.obj(target).class, tpos(&s.world));
+    let block7 = tpos(&s.world).map(|(x, y)| s.world.game.city.blocks[(y / 5) as usize * s.world.game.city.blocks_w as usize + (x / 5) as usize].v_64);
+    eprintln!("  target block v_64 {block7:?}");
+    sim::week::gang_data_mut(&mut s.world, me).cash = 10_000_000;
+    let card = oi::card(26, Some(oi::Target::Person(target)), 0, 0, men, 0);
+    let mut given = None;
+    for wk in 0..6 {
+        for _ in 0..3 {
+            let _ = res::buy_weapon(&mut s.world, gang, lt, wk);
+        }
+        let mut serial = s.world.order_serial;
+        let gv = oi::issue(&mut s.world, gang, lt, &card, &mut serial);
+        s.world.order_serial = serial;
+        let ok = matches!(gv, sim::plans::world::Given::Added { .. });
+        given = Some((wk, gv));
+        if ok {
+            break;
+        }
+    }
+    eprintln!("  given (weapon kind, result): {given:?}");
+    let members = |w: &World| -> Vec<ObjId> {
+        (0..w.objects.len())
+            .map(|i| ObjId(i as u32))
+            .filter(|&id| !w.is_removed(id) && w.obj(id).class != Class::Gang && w.obj(id).data.hood_base().is_some_and(|h| (h.flags & 0x1F) as usize == me))
+            .collect()
+    };
+    let mut seen_msgs = 0usize;
+    for wk in 1..=weeks {
+        s.close_week_box();
+        if wk > 1 {
+            let mut serial = s.world.order_serial;
+            let gv = oi::issue(&mut s.world, gang, lt, &card, &mut serial);
+            s.world.order_serial = serial;
+            eprintln!("  week {wk}: order given again: {gv:?}");
+        }
+        s.hit_the_streets();
+        let mut life: std::collections::BTreeMap<u32, Option<u8>> = members(&s.world).iter().map(|m| (m.0, s.world.obj(*m).data.life_state())).collect();
+        let mut near: std::collections::BTreeSet<u32> = Default::default();
+        for tick in 0..24_000u32 {
+            if s.tick() {
+                eprintln!("  week {wk} ended at tick {tick}");
+                break;
+            }
+            let tp = tpos(&s.world);
+            if tick % 1000 == 0 {
+                let mut line = Vec::new();
+                for m in members(&s.world) {
+                    let Some(pp) = sim::tick::people::Person::load(&s.world, m) else { continue };
+                    let ok = pp.order.as_ref().map(|o| o.f_10);
+                    if matches!(ok, Some(0x1A | 0x18)) || m == lt {
+                        let d = tp.map(|t| (t.0 - i32::from(pp.body.pos.x)).abs().max((t.1 - i32::from(pp.body.pos.y)).abs()));
+                        line.push(format!("{m:?}:{:?} order {ok:?} goal {:?} at ({},{}) dist {d:?}", s.world.obj(m).class, pp.goals.front().map(|g| g.kind()), pp.body.pos.x, pp.body.pos.y));
+                    }
+                }
+                eprintln!("  week {wk} tick {tick}: target at {tp:?} {line:?}");
+            }
+            for m in members(&s.world) {
+                let st = s.world.obj(m).data.life_state();
+                let e = s.world.obj(m).data.entity().map(|e| (i32::from(e.pos.x), i32::from(e.pos.y)));
+                if let (Some(t), Some(p)) = (tp, e) {
+                    if (t.0 - p.0).abs().max((t.1 - p.1).abs()) <= 3 && near.insert(m.0) {
+                        eprintln!("  week {wk} tick {tick}: {m:?} {:?} within 3 tiles of the target at {p:?} (target {t:?})", s.world.obj(m).class);
+                    }
+                }
+                if life.get(&m.0) != Some(&st) {
+                    eprintln!("  week {wk} tick {tick}: {m:?} {:?} life {:?} -> {st:?} at {e:?}", s.world.obj(m).class, life.get(&m.0).copied().flatten());
+                    if let Some(p) = e {
+                        if let Some(pp) = sim::tick::people::Person::load(&s.world, m) {
+                            eprintln!("    order {:?} goal {:?} action {} tile_kind {:#x}", pp.order.as_ref().map(|o| o.f_10), pp.goals.front().map(|g| g.kind()), pp.body.action, pp.body.tile_kind);
+                        }
+                        for i in 0..s.world.objects.len() {
+                            let o = ObjId(i as u32);
+                            if o == m || s.world.is_removed(o) {
+                                continue;
+                            }
+                            let Some(oe) = s.world.obj(o).data.entity() else { continue };
+                            if (i32::from(oe.pos.x) - p.0).abs().max((i32::from(oe.pos.y) - p.1).abs()) > 3 || oe.kind < 0x0F {
+                                continue;
+                            }
+                            let gn = s.world.obj(o).data.hood_base().map(|h| h.flags & 0x1F);
+                            eprintln!("    near {o:?} {:?} gang {gn:?} life {:?} action {} at ({},{})", s.world.obj(o).class, s.world.obj(o).data.life_state(), s.world.obj(o).data.actor().map_or(0, |a| a.base.f_11), oe.pos.x, oe.pos.y);
+                        }
+                    }
+                    life.insert(m.0, st);
+                }
+            }
+            let msgs: Vec<_> = s.world.message_log.logs[me].lists.iter().flatten().cloned().collect();
+            if msgs.len() != seen_msgs {
+                for m in msgs.iter().skip(seen_msgs.min(msgs.len())).filter(|m| m.kind <= 2 || m.kind == 8) {
+                    eprintln!("  week {wk} tick {tick}: log kind {} who {:?} ({:?})", m.kind, m.who, s.world.obj(m.who).class);
+                }
+                seen_msgs = msgs.len();
+            }
+        }
+    }
+}
+
+/// Discussion 15 (issue #98) item 2: after each week of a scripted game with a passive player, the police's pending
+/// events (state 1) by crime type with and without a perpetrator, the events under investigation, and the detective
+/// count (list `+0x158`; the limit is 40). `D15_WEEKS` (default 6), `D15_SCENE` (default Scene1.dat).
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn discussion15_detective_census() {
+    use std::collections::BTreeMap;
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let weeks: u32 = std::env::var("D15_WEEKS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let scene = std::env::var("D15_SCENE").unwrap_or_else(|_| "Scene1.dat".into());
+    let mut s = Session::new_game(&g, &scene).unwrap();
+    for wk in 1..=weeks {
+        s.close_week_box();
+        s.hit_the_streets();
+        for _ in 0..24_000 {
+            if s.tick() {
+                break;
+            }
+        }
+        let w = &s.world;
+        let Some(police) = w.lists.t21 else { return };
+        let dets = w.obj(police).child_list("type12.2").len();
+        // type -> (events, pending with perpetrators, pending without, investigated)
+        let mut by: BTreeMap<u8, [u32; 4]> = BTreeMap::new();
+        for &e in w.obj(police).child_list("events") {
+            if w.is_removed(e) {
+                continue;
+            }
+            let ObjData::CrimeEvent(d) = &w.obj(e).data else { continue };
+            let row = by.entry(d.crime_type).or_default();
+            let state = d.bits_14a & 0x1F;
+            let perps = !sim::court_week::linked(w, e, "+0x10").is_empty();
+            let inv = !sim::court_week::linked(w, e, "+0x2C").is_empty();
+            row[0] += 1;
+            if state == 1 && perps && !inv {
+                row[1] += 1;
+            } else if state == 1 && !perps {
+                row[2] += 1;
+            }
+            if state == 2 {
+                row[3] += 1;
+            }
+        }
+        eprintln!("week {wk}: detectives {dets}/40; by crime type [events, pending with perpetrators and no detective, pending without perpetrators, being investigated]: {by:?}");
+    }
+}
+
+/// Discussion 15 (issue #98) item 1: the police and F.B.I. events of the install's saved games that have an
+/// attorney (`+0x34`, the DA a lawyer's bribe reaches): state, jurors, witnesses, and how many events share one DA.
+/// `D15_SAVES` = comma list (default: the install's saves).
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn discussion15_attorney_case_scan() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let names: Vec<String> = match std::env::var("D15_SAVES") {
+        Ok(v) => v.split(',').map(str::to_string).collect(),
+        Err(_) => ["Week 11.011", "Week 12.012", "bribebefore.04", "bribeafter.05", "raidbefore.02", "citybefore.01", "superrich.08", "trace18.06", "trace23.01"].map(str::to_string).to_vec(),
+    };
+    for name in names {
+        let Ok(s) = Session::load(&g, &name) else { eprintln!("{name}: not loadable"); continue };
+        let w = &s.world;
+        let mut by_da: std::collections::BTreeMap<u32, Vec<String>> = Default::default();
+        let (mut events, mut with_da, mut with_wit, mut with_jur) = (0, 0, 0, 0);
+        for (owner_name, owner) in [("police", w.lists.t21), ("fbi", w.lists.t22)] {
+            let Some(o) = owner else { continue };
+            for &e in w.obj(o).child_list("events") {
+                if w.is_removed(e) {
+                    continue;
+                }
+                let ObjData::CrimeEvent(d) = &w.obj(e).data else { continue };
+                events += 1;
+                let da = sim::court_week::linked(w, e, "+0x34");
+                let (wit, jur) = (sim::court_week::linked(w, e, "+0x1C").len(), sim::court_week::linked(w, e, "+0x3C").len());
+                with_wit += usize::from(wit > 0);
+                with_jur += usize::from(jur > 0);
+                if let Some(&da) = da.first() {
+                    with_da += 1;
+                    by_da.entry(da.0).or_default().push(format!("{owner_name} type {:#x} state {} witnesses {wit} jurors {jur}", d.crime_type, d.bits_14a & 0x1F));
+                }
+            }
+        }
+        eprintln!("{name}: {events} events, {with_wit} with witnesses, {with_jur} with a jury, {with_da} with an attorney; {} distinct attorneys", by_da.len());
+        for (da, v) in &by_da {
+            eprintln!("  attorney {da}: {} events: {v:?}", v.len());
+        }
+    }
+}
+
+/// Discussion 15 (issue #98), the player's save: `D15_SAVE` = path of the save. Loads it, begins the week as the window
+/// loop does and follows the first `D15_TICKS` ticks (default 3000): every change of life state of any gang person (tick,
+/// name, class, gang, place, order, goal, everyone within 4 tiles), the first sighting lines of every gang's log
+/// (kinds 0 under attack, 1 dead, 2 fight, 8 order failed), and the named person (`D15_WHO`, default Nowill) every
+/// `D15_EVERY` ticks (default 50).
+#[test]
+#[ignore = "requires copied installation and D15_SAVE; run with --ignored --nocapture"]
+fn discussion15_player_save_week_start() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let save = std::env::var("D15_SAVE").expect("D15_SAVE");
+    let who = std::env::var("D15_WHO").unwrap_or_else(|_| "Nowill".into());
+    let ticks: u32 = std::env::var("D15_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(3000);
+    let every: u32 = std::env::var("D15_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(50);
+    let mut s = Session::load(&g, &save).unwrap();
+    let me = s.player();
+    let name = |w: &World, id: ObjId| crate::names::person(w, id).unwrap_or_default();
+    let ids = |w: &World| -> Vec<ObjId> {
+        (0..w.objects.len()).map(|i| ObjId(i as u32)).filter(|&id| !w.is_removed(id) && w.obj(id).data.hood_base().is_some()).collect()
+    };
+    let gang_of = |w: &World, id: ObjId| w.obj(id).data.hood_base().map_or(0xFF, |h| (h.flags & 0x1F) as u8);
+    let target = ids(&s.world).into_iter().find(|&id| name(&s.world, id).contains(&who) && s.world.obj(id).data.life_state() == Some(0));
+    eprintln!("player gang slot {me}; week {:?}; looking for {who:?}: {target:?}", s.world.game.city.g_944);
+    for gi in 0..s.world.gang_bytes() {
+        let boss = s.world.gangs[gi].boss;
+        let cash = sim::week::gang_data_mut(&mut s.world, gi).cash as i32;
+        eprintln!("gang {gi}: boss {boss:?} {} cash {cash}", name(&s.world, boss));
+    }
+    if let Some(t) = target {
+        let h = s.world.obj(t).data.hood_base().unwrap();
+        eprintln!("  {t:?} {:?} gang {} flags {:#x} life {:?} at {:?}", s.world.obj(t).class, gang_of(&s.world, t), h.flags, s.world.obj(t).data.life_state(), s.world.obj(t).data.entity().map(|e| (e.pos.x, e.pos.y)));
+    }
+    let dump = |w: &World, title: &str| {
+        for m in ids(w).into_iter().filter(|&m| gang_of(w, m) as usize == me && w.obj(m).class != Class::Gang) {
+            let Some(pp) = sim::tick::people::Person::load(w, m) else { continue };
+            let tgt = sim::tick::people::Person::load(w, m).and_then(|_| sim::patrol::officer::link_obj(w, m, "route.+0x1C"));
+            eprintln!("  {title}: {m:?} {} ({:?}) life {:?} at ({},{}) order {:?} goal {:?} order target {:?} {}", name(w, m), w.obj(m).class, w.obj(m).data.life_state(), pp.body.pos.x, pp.body.pos.y, pp.order.as_ref().map(|o| o.f_10), pp.goals.front().map(|g| g.kind()), tgt, tgt.map(|t| format!("{} {:?}", name(w, t), w.obj(t).class)).unwrap_or_default());
+        }
+    };
+    dump(&s.world, "loaded");
+    s.close_week_box();
+    if std::env::var_os("D15_NOPROC").is_none() {
+        s.hit_the_streets();
+    }
+    dump(&s.world, "week begun");
+    if let Some(t) = target {
+        if let Some(pp) = sim::tick::people::Person::load(&s.world, t) {
+            eprintln!("  at the start: order {:?} goal {:?} action {} f_84 {:#x}", pp.order.as_ref().map(|o| o.f_10), pp.goals.front().map(|g| g.kind()), pp.body.action, pp.body.f_84);
+        }
+    }
+    let mut life: std::collections::BTreeMap<u32, Option<u8>> = ids(&s.world).iter().map(|m| (m.0, s.world.obj(*m).data.life_state())).collect();
+    let mut seen: Vec<usize> = vec![0; s.world.gang_bytes()];
+    for tick in 0..ticks {
+        if s.tick() {
+            eprintln!("week ended at tick {tick}");
+            break;
+        }
+        let w = &s.world;
+        if let Some(t) = target {
+            if tick % every == 0 || tick < 40 {
+                if let Some(pp) = sim::tick::people::Person::load(w, t) {
+                    eprintln!("tick {tick}: {who} life {:?} at ({},{}) order {:?} goal {:?} action {}", w.obj(t).data.life_state(), pp.body.pos.x, pp.body.pos.y, pp.order.as_ref().map(|o| o.f_10), pp.goals.front().map(|g| g.kind()), pp.body.action);
+                }
+            }
+        }
+        for m in ids(w) {
+            let st = w.obj(m).data.life_state();
+            if life.get(&m.0) == Some(&st) {
+                continue;
+            }
+            life.insert(m.0, st);
+            let Some(e) = w.obj(m).data.entity() else { continue };
+            let p = (i32::from(e.pos.x), i32::from(e.pos.y));
+            eprintln!("tick {tick}: {m:?} {} ({:?}, gang {}) life -> {st:?} at {p:?}", name(w, m), w.obj(m).class, gang_of(w, m));
+            if let Some(pp) = sim::tick::people::Person::load(w, m) {
+                eprintln!("    order {:?} goal {:?} action {}", pp.order.as_ref().map(|o| o.f_10), pp.goals.front().map(|g| g.kind()), pp.body.action);
+            }
+            for i in 0..w.objects.len() {
+                let o = ObjId(i as u32);
+                if o == m || w.is_removed(o) {
+                    continue;
+                }
+                let Some(oe) = w.obj(o).data.entity() else { continue };
+                if oe.kind < 0x0F || (i32::from(oe.pos.x) - p.0).abs().max((i32::from(oe.pos.y) - p.1).abs()) > 4 {
+                    continue;
+                }
+                let op = sim::tick::people::Person::load(w, o);
+                eprintln!("    near {o:?} {} ({:?}) gang {} life {:?} at ({},{}) order {:?} goal {:?} action {}", name(w, o), w.obj(o).class, gang_of(w, o), w.obj(o).data.life_state(), oe.pos.x, oe.pos.y, op.as_ref().and_then(|q| q.order.as_ref().map(|o| o.f_10)), op.as_ref().and_then(|q| q.goals.front().map(|g| g.kind())), op.as_ref().map_or(0, |q| q.body.action));
+            }
+        }
+        for gi in 0..w.gang_bytes() {
+            let msgs: Vec<_> = w.message_log.logs[gi].lists.iter().flatten().cloned().collect();
+            if msgs.len() != seen[gi] {
+                for m in msgs.iter().skip(seen[gi].min(msgs.len())).filter(|m| m.kind <= 2 || m.kind == 8) {
+                    eprintln!("tick {tick}: gang {gi} log kind {} who {:?} {} at ({},{})", m.kind, m.who, name(w, m.who), m.pos.x, m.pos.y);
+                }
+                seen[gi] = msgs.len();
+            }
+        }
+    }
+}
+
+/// Discussion 15 (issue #98), the player's save against the original's emulated run. `D15_SAVE` = the save, `D15_SEED` =
+/// the emulator's loader seed in hex, `D15_EMU` = a folder with the emulator's packed checkpoint saves `emu_t<N>`, `D15_AT` =
+/// the checkpoints (default 100,200,300,330,331,332). The port loads the save, takes the seed, begins the week (the
+/// processing the emulator ran as steps 6686c0, 4f4c60, 57a260 and the gang turns) and runs the ticks; at each checkpoint
+/// the actors (class, tile, sub-tile, life state, action) of both worlds are compared as multisets.
+#[test]
+#[ignore = "requires copied installation and D15_* variables; run with --ignored --nocapture"]
+fn discussion15_compare_emulator() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let save = std::env::var("D15_SAVE").expect("D15_SAVE");
+    let emu = std::env::var("D15_EMU").expect("D15_EMU");
+    let seed = u32::from_str_radix(std::env::var("D15_SEED").expect("D15_SEED").trim_start_matches("0x"), 16).unwrap();
+    let at: Vec<u32> = std::env::var("D15_AT").unwrap_or_else(|_| "100,200,300,330,331,332".into()).split(',').map(|v| v.parse().unwrap()).collect();
+    let mut s = Session::load(&g, &save).unwrap();
+    s.world.rng = sim::rng::GameRng::new(seed);
+    s.world.crt.holdrand = 0x1234_5678;
+    s.close_week_box();
+    s.hit_the_streets();
+    let key = |w: &World| -> std::collections::BTreeMap<(u8, i16, i16, u8, u8, u8, u8), u32> {
+        let mut m = std::collections::BTreeMap::new();
+        for i in 0..w.objects.len() {
+            let id = ObjId(i as u32);
+            if w.is_removed(id) {
+                continue;
+            }
+            let Some(a) = w.obj(id).data.actor() else { continue };
+            if a.base.kind < 0x0F {
+                continue;
+            }
+            *m.entry((a.base.kind, a.base.pos.x, a.base.pos.y, a.base.pos.f_4, a.base.pos.f_5, a.bits_24b, a.base.f_11)).or_default() += 1;
+        }
+        m
+    };
+    let seeds: Option<(u32, u32)> = std::env::var("D15_SEEDS").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())));
+    for tick in 1..=*at.last().unwrap() {
+        s.tick();
+        if seeds.is_some_and(|(a, b)| (a..=b).contains(&tick)) {
+            eprintln!("PORTSEED {tick} {:08x}", s.world.rng.seed as u32);
+        }
+        if let (Ok(out), Ok(list)) = (std::env::var("D15_OUT"), std::env::var("D15_WRITE")) {
+            if list.split(',').any(|v| v.parse() == Ok(tick)) {
+                crate::save_out::write(&mut s, &format!("{out}\\port_t{tick}")).unwrap();
+            }
+        }
+        if !at.contains(&tick) {
+            continue;
+        }
+        let other = Session::load(&g, &format!("{emu}\\emu_t{tick}")).unwrap();
+        let (a, b) = (key(&s.world), key(&other.world));
+        let (mut only_port, mut only_emu) = (Vec::new(), Vec::new());
+        for (k, n) in &a {
+            let m = b.get(k).copied().unwrap_or(0);
+            if *n > m {
+                only_port.push((*k, n - m));
+            }
+        }
+        for (k, n) in &b {
+            let m = a.get(k).copied().unwrap_or(0);
+            if *n > m {
+                only_emu.push((*k, n - m));
+            }
+        }
+        eprintln!("after {tick} ticks: {} actor keys in the port, {} in the emulator; only in the port {}, only in the emulator {}; seeds port {:08x}", a.values().sum::<u32>(), b.values().sum::<u32>(), only_port.iter().map(|x| x.1).sum::<u32>(), only_emu.iter().map(|x| x.1).sum::<u32>(), s.world.rng.seed as u32);
+        for (label, w) in [("port", &s.world), ("emulator", &other.world)] {
+            let lists: Vec<Vec<(u8, String)>> = w.message_log.logs[0].lists.iter().map(|l| l.iter().map(|m| (m.kind, crate::names::person(w, m.who).unwrap_or_default())).collect()).collect();
+            eprintln!("    gang 0 log, {label}: {lists:?}");
+        }
+        if std::env::var_os("D15_GROUP").is_some() {
+            for (label, w) in [("port", &s.world), ("emulator", &other.world)] {
+                for i in 0..w.objects.len() {
+                    let id = ObjId(i as u32);
+                    if w.is_removed(id) || !matches!(w.obj(id).class, Class::T19 | Class::T23) {
+                        continue;
+                    }
+                    let e = w.obj(id).data.entity().unwrap();
+                    eprintln!("    {label}: {id:?} {:?} at ({},{}) life {:?} tile list {:?}", w.obj(id).class, e.pos.x, e.pos.y, w.obj(id).data.life_state(), w.tile_people.tile_of(id));
+                }
+            }
+        }
+        for x in only_port.iter().take(6) {
+            eprintln!("    only port: (kind, x, y, sx, sy, life, action) {:?} x{}", x.0, x.1);
+        }
+        for x in only_emu.iter().take(6) {
+            eprintln!("    only emulator: {:?} x{}", x.0, x.1);
+        }
+    }
+}
+
+/// Discussion 15 (issue #98), items 1 and 2 on the player's save (`D15_SAVE`): the police and F.B.I. events with their
+/// state, people and investigator, the detective count, the player's lawyer and what the player's gang already knows of
+/// jurors and witnesses (the marks a DA bribe sets).
+#[test]
+#[ignore = "requires copied installation and D15_SAVE; run with --ignored --nocapture"]
+fn discussion15_player_save_cases() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let save = std::env::var("D15_SAVE").expect("D15_SAVE");
+    let s = Session::load(&g, &save).unwrap();
+    let w = &s.world;
+    let me = s.player();
+    let name = |id: ObjId| crate::names::person(w, id).unwrap_or_default();
+    let gang_of = |id: ObjId| w.obj(id).data.hood_base().map_or(0xFFu8, |h| (h.flags & 0x1F) as u8);
+    let dets = w.lists.t21.map_or(0, |p| w.obj(p).child_list("type12.2").len());
+    eprintln!("player gang {me}; detectives in service {dets} of 40");
+    for (owner_name, owner) in [("police", w.lists.t21), ("fbi", w.lists.t22)] {
+        let Some(o) = owner else { continue };
+        let evs: Vec<ObjId> = w.obj(o).child_list("events").iter().copied().filter(|&e| !w.is_removed(e)).collect();
+        let mut by_state = std::collections::BTreeMap::new();
+        for &e in &evs {
+            let ObjData::CrimeEvent(d) = &w.obj(e).data else { continue };
+            *by_state.entry(d.bits_14a & 0x1F).or_insert(0u32) += 1;
+        }
+        eprintln!("{owner_name}: {} events, by state {by_state:?}", evs.len());
+        for &e in &evs {
+            let ObjData::CrimeEvent(d) = &w.obj(e).data else { continue };
+            let perps = sim::court_week::linked(w, e, "+0x10");
+            let mine = perps.iter().any(|&p| gang_of(p) as usize == me);
+            let wit = sim::court_week::linked(w, e, "+0x1C");
+            let jur = sim::court_week::linked(w, e, "+0x3C");
+            let da = sim::court_week::linked(w, e, "+0x34");
+            let judge = sim::court_week::linked(w, e, "+0x30");
+            let inv = sim::court_week::linked(w, e, "+0x2C");
+            if mine || !jur.is_empty() || !da.is_empty() || !wit.is_empty() {
+                eprintln!(
+                    "  {owner_name} event {e:?} type {:#x} state {} weeks left {} evidence {} owner {}: perpetrators {:?} witnesses {} jurors {} DA {:?} judge {:?} investigator {:?}",
+                    d.crime_type, d.bits_14a & 0x1F, d.weeks_left, d.evidence, d.owner,
+                    perps.iter().map(|&p| format!("{} (gang {})", name(p), gang_of(p))).collect::<Vec<_>>(), wit.len(), jur.len(),
+                    da.iter().map(|&x| name(x)).collect::<Vec<_>>(), judge.iter().map(|&x| name(x)).collect::<Vec<_>>(), inv.iter().map(|&x| name(x)).collect::<Vec<_>>()
+                );
+            }
+        }
+        // the player's events: pending with perpetrators and no investigator
+        let pending_mine = evs.iter().filter(|&&e| {
+            let ObjData::CrimeEvent(d) = &w.obj(e).data else { return false };
+            d.bits_14a & 0x1F == 1 && sim::court_week::linked(w, e, "+0x2C").is_empty() && sim::court_week::linked(w, e, "+0x10").iter().any(|&p| gang_of(p) as usize == me)
+        }).count();
+        eprintln!("{owner_name}: pending events naming the player's hoods without an investigator: {pending_mine}");
+    }
+    let (mut jurors, mut witnesses) = (Vec::new(), Vec::new());
+    for i in 0..w.objects.len() {
+        let id = ObjId(i as u32);
+        if w.is_removed(id) {
+            continue;
+        }
+        if w.obj(id).data.actor().is_some_and(|a| a.bits_24.0.get(6).is_some_and(|&b| usize::from(b & 7) == me + 1)) {
+            jurors.push(name(id));
+        }
+        if (sim::tick::order_chain::flags64(w, id) >> 13) & 7 == me as u32 + 1 {
+            witnesses.push(name(id));
+        }
+    }
+    eprintln!("known to the player's gang: {} jurors {:?}, {} witnesses {:?}", jurors.len(), jurors, witnesses.len(), witnesses);
+    if let Some(law) = crate::organiser::lawyer::lawyer(&s) {
+        eprintln!("the player's lawyer {law:?} {}: payroll entries {}, jobs {}", name(law), res::bribes(w, law).len(), oi::lawyer_jobs(w, law).len());
+        for j in oi::lawyer_jobs(w, law) {
+            eprintln!("  lawyer job kind {:#x}", j.kind);
+        }
+    }
+}
+
+/// Discussion 15 (issue #98), who kills the lieutenant: the player's save (`D15_SAVE`), the week begun, the ticks
+/// `D15_FROM`..`D15_TO` (default 90..340) every `D15_STEP` (default 10): the lieutenant (`D15_WHO`, default Johnnie
+/// Nowill; the living one), his order, goal and the goal's target, the order's target (the reporter leader), and every
+/// police person within 7 tiles of him with order, goal and goal target; every change of life state of any person within 7 tiles.
+#[test]
+#[ignore = "requires copied installation and D15_SAVE; run with --ignored --nocapture"]
+fn discussion15_player_save_trace() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let save = std::env::var("D15_SAVE").expect("D15_SAVE");
+    let who = std::env::var("D15_WHO").unwrap_or_else(|_| "Johnnie Nowill".into());
+    let num = |k: &str, d: u32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (from, to, step) = (num("D15_FROM", 90), num("D15_TO", 340), num("D15_STEP", 10));
+    let mut s = Session::load(&g, &save).unwrap();
+    s.world.rng = sim::rng::GameRng::new(0x1f25_56a2);
+    s.world.crt.holdrand = 0x1234_5678;
+    let name = |w: &World, id: ObjId| format!("{} ({:?}, {:?})", crate::names::person(w, id).unwrap_or_default(), id, w.obj(id).class);
+    let lt = (0..s.world.objects.len()).map(|i| ObjId(i as u32)).find(|&id| !s.world.is_removed(id) && s.world.obj(id).data.life_state() == Some(0) && s.world.obj(id).data.hood_base().is_some() && crate::names::person(&s.world, id).unwrap_or_default() == who && s.world.obj(id).class == Class::T1F).expect("a living lieutenant of that name in the save");
+    s.close_week_box();
+    s.hit_the_streets();
+    let mut life: std::collections::BTreeMap<u32, Option<u8>> = (0..s.world.objects.len()).map(|i| (i as u32, s.world.obj(ObjId(i as u32)).data.life_state())).collect();
+    let goal = |w: &World, p: &sim::tick::people::Person| -> String {
+        p.goals.front().map_or("none".into(), |g| {
+            let t = sim::tick::people::obj_of(g.u32(8)).filter(|&t| t.0 < w.objects.len() as u32 && !w.is_removed(t));
+            format!("goal {} target {}", g.kind(), t.map_or("-".into(), |t| name(w, t)))
+        })
+    };
+    for tick in 0..=to {
+        s.tick();
+        let w = &s.world;
+        let at = w.obj(lt).data.entity().map(|e| (i32::from(e.pos.x), i32::from(e.pos.y)));
+        let near = |id: ObjId| {
+            let (Some(a), Some(e)) = (at, w.obj(id).data.entity()) else { return false };
+            (i32::from(e.pos.x) - a.0).abs().max((i32::from(e.pos.y) - a.1).abs()) <= 7
+        };
+        // life changes of people nearby
+        for i in 0..w.objects.len() {
+            let id = ObjId(i as u32);
+            if w.is_removed(id) || w.obj(id).data.entity().is_none_or(|e| e.kind < 0x0F) {
+                continue;
+            }
+            let st = w.obj(id).data.life_state();
+            if life.get(&id.0) != Some(&st) {
+                if near(id) || id == lt {
+                    eprintln!("tick {}: {} life {:?} -> {st:?} at {:?}", tick + 1, name(w, id), life.get(&id.0).copied().flatten(), w.obj(id).data.entity().map(|e| (e.pos.x, e.pos.y)));
+                }
+                life.insert(id.0, st);
+            }
+        }
+        if tick + 1 < from || (tick + 1 - from) % step != 0 {
+            continue;
+        }
+        let Some(p) = sim::tick::people::Person::load(w, lt) else { continue };
+        let tgt = sim::patrol::officer::link_obj(w, lt, "route.+0x1C");
+        eprintln!("tick {}: lieutenant {:?} life {:?} at {at:?} order {:?} order target {} {} action {}", tick + 1, lt, w.obj(lt).data.life_state(), p.order.as_ref().map(|o| o.f_10), tgt.map_or("-".into(), |t| name(w, t)), goal(w, &p), p.body.action);
+        if let Some(t) = tgt {
+            eprintln!("    target life {:?} at {:?}", w.obj(t).data.life_state(), w.obj(t).data.entity().map(|e| (e.pos.x, e.pos.y)));
+        }
+        for i in 0..w.objects.len() {
+            let id = ObjId(i as u32);
+            if w.is_removed(id) || id == lt || !near(id) || !matches!(w.obj(id).class, Class::T11 | Class::T12 | Class::T13 | Class::T14) {
+                continue;
+            }
+            let Some(q) = sim::tick::people::Person::load(w, id) else { continue };
+            eprintln!("    police {} at ({},{}) life {:?} order {:?} {} action {}", name(w, id), q.body.pos.x, q.body.pos.y, w.obj(id).data.life_state(), q.order.as_ref().map(|o| o.f_10), goal(w, &q), q.body.action);
+        }
+    }
+}
+
 fn press(o: &mut Organiser, s: &mut Session, f: &mut Frame, art: &Art, b: Btn) -> bool {
     o.draw(f, art, s);
     let Some(&(x, y, w, h, _)) = o.buttons.iter().rev().find(|r| r.4 == b) else { return false };
     o.click(s, x + w / 2, y + h / 2);
     o.release(s, x + w / 2, y + h / 2);
     true
+}
+
+/// Vehicles on the Accountant and the Lawyer page opens the gang's vehicles with the way to the market, as the
+/// mode group's Vehicles does (0x5312D0). The page came up without any panel there.
+#[test]
+fn vehicles_on_a_staff_page_shows_the_panel() {
+    let Ok(g) = formats::GameDir::locate(&[]) else { return };
+    if !g.has_executable() {
+        return;
+    }
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut seen = [false; 2];
+    for n in 1..=10 {
+        let Ok(mut s) = Session::new_game(&g, &format!("Scene{n}.dat")) else { continue };
+        for (k, page) in [Page::Accountant, Page::Lawyer].into_iter().enumerate() {
+            let list = ["t1a", "t1b"][k];
+            let Some(man) = s.world.obj(super::player_gang(&s)).child_list(list).first().copied() else { continue };
+            let button = [Btn::Acc(super::accountant::AccBtn::Vehicles), Btn::Law(super::lawyer::LawBtn::Vehicles)][k];
+            let mut o = Organiser::new();
+            let mut f = Frame::new(800, 600);
+            o.page = page;
+            assert!(press(&mut o, &mut s, &mut f, &art, button), "Scene{n} {page:?}");
+            assert_eq!((o.page, o.holder), (Page::Resources, Some(man)));
+            assert!(press(&mut o, &mut s, &mut f, &art, Btn::Market(true)), "Scene{n} {page:?}: no way to the market");
+            assert!(press(&mut o, &mut s, &mut f, &art, Btn::Res(Res::Pick(0))));
+            assert_eq!(o.buy, Some(0));
+            seen[k] = true;
+        }
+    }
+    assert_eq!(seen, [true; 2], "a scenario with both men");
 }
 
 /// All 23 book verbs, not merely the 19 legacy fallback CARD_KINDS. Confirm is clicked at its rendered
@@ -271,7 +1052,7 @@ fn staff_input_audit() {
         let mut expected = s.world.clone();
         let mut serial = expected.order_serial;
         let mut head = oi::lawyer_head(&expected, class, c.price, Some(&c.tiles), c.flags, &mut serial);
-        let given = oi::lawyer_give(&mut expected, law, &mut head, c.target.filter(|_| class == 0x19));
+        let given = oi::lawyer_give(&mut expected, law, &mut head, c.target.filter(|_| class == 0x19), &mut serial);
         let code = oi::lawyer_check_player(&mut expected, player, law);
         if code < 0 { oi::lawyer_job_remove(&mut expected, law, given.handle); }
         assert!(press(&mut o, &mut s, &mut f, &art, Btn::Acc(AccBtn::CardConfirm)));
@@ -457,6 +1238,42 @@ fn cancel_bribe_via_ui(s: &mut Session, art: &Art) -> bool {
     true
 }
 
+/// The first three tabs of the book on the Resources page: the one of the holder's kind does nothing, the others open
+/// their pages (0x5E98F0 zones 0x2BC..0x2BE). They chose another holder instead, so the page could not be left there.
+#[test]
+fn the_tabs_lead_from_the_resources_page_to_their_pages() {
+    let Ok(g) = formats::GameDir::locate(&[]) else { return };
+    if !g.has_executable() {
+        return;
+    }
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let pages = [Page::Lieutenants, Page::Accountant, Page::Lawyer];
+    let mut seen = [false; 3];
+    for n in 1..=10 {
+        let Ok(mut s) = Session::new_game(&g, &format!("Scene{n}.dat")) else { continue };
+        let men = ["t1f_a", "t1a", "t1b"].map(|l| s.world.obj(super::player_gang(&s)).child_list(l).first().copied());
+        for (kind, man) in men.into_iter().enumerate() {
+            let Some(man) = man else { continue };
+            for k in 0..3 {
+                let mut o = Organiser::new();
+                let mut f = Frame::new(800, 600);
+                (o.page, o.holder) = (Page::Resources, Some(man));
+                o.draw(&mut f, &art, &s);
+                let &(x, y, w, h, _) = o.buttons.iter().find(|b| b.4 == Btn::Nav(k as u8)).unwrap();
+                o.click(&mut s, x + w / 2, y + h / 2);
+                o.release(&mut s, x + w / 2, y + h / 2);
+                let want = if k == kind { (Page::Resources, Some(man)) } else { (pages[k], Some(man)) };
+                assert_eq!((o.page, o.holder), want, "Scene{n}: holder kind {kind}, tab {k}");
+            }
+            seen[kind] = true;
+        }
+    }
+    assert_eq!(seen, [true; 3], "a scenario with each kind of man");
+}
+
 /// Black market buys through the drawn controls: mode 1 vehicles / 2 weapons, `n` times item 0 for the holder.
 fn market_buy(o: &mut Organiser, s: &mut Session, f: &mut Frame, art: &Art, mode: u8, n: usize) {
     o.page = Page::Lieutenants;
@@ -499,7 +1316,8 @@ fn personnel_input_audit() {
             assert!(o.box_open());
             answer_yes(&mut o, &mut s, &mut f, &art);
         } else {
-            actions::demote(&mut expected, gang, lt).unwrap();
+            let hood = actions::demote(&mut expected, gang, lt).unwrap();
+            actions::note_demoted(&mut expected, gang, hood);
             assert!(press(&mut o, &mut s, &mut f, &art, Btn::LtDemote));
         }
         assert_eq!(format!("{:?}", s.world.obj(gang).children), format!("{:?}", expected.obj(gang).children));
@@ -542,6 +1360,67 @@ fn personnel_input_audit() {
     if o.box_open() { answer_yes(&mut o, &mut s, &mut f, &art); }
     assert_eq!(format!("{:?}", s.world.obj(gang).children), format!("{:?}", expected.obj(gang).children));
     eprintln!("UI_ACTION promote hood: input/API match");
+}
+
+fn two_offers(g: &formats::GameDir, file: &str) -> (Session, Vec<ObjId>) {
+    let mut s = Session::new_game(g, file).unwrap();
+    let gang = player_gang(&s);
+    assert!(s.world.obj(gang).child_list("any").is_empty());
+    let offers: Vec<_> = s.world.lists.mixed_a.iter().copied()
+        .filter(|&id| s.world.obj(id).class == Class::Hood).take(2).collect();
+    assert_eq!(offers.len(), 2);
+    for &id in &offers {
+        s.world.lists.mixed_a.retain(|&other| other != id);
+        actions::attach(&mut s.world, id, gang, "any");
+    }
+    (s, offers)
+}
+
+/// 0x602230 also runs after an individual hire. Only the final candidate closes the page.
+#[test]
+#[ignore = "requires installed scenario data"]
+fn individual_hire_leaves_empty_recruit_page() {
+    let g = formats::test_game_dir().expect("select installed game");
+    let tables = formats::tables::Tables::load(&g).unwrap();
+    for destination in 0..3 {
+        let (mut s, offers) = two_offers(&g, &tables.scenarios[1].file);
+        let gang = player_gang(&s);
+        let lt = s.world.obj(gang).child_list("t1f_a")[0];
+        let mut o = Organiser::new();
+        o.page = Page::Recruit;
+        o.act_on(&mut s, Act::Hire(Hire::Pool), offers[0]);
+        assert_eq!(o.page, Page::Recruit);
+        assert_eq!(s.world.obj(gang).child_list("any"), &[offers[1]]);
+        let to = match destination {
+            0 => Hire::Pool,
+            1 => Hire::Team(lt),
+            _ => Hire::Lieutenant,
+        };
+        o.act_on(&mut s, Act::Hire(to), offers[1]);
+        assert!(s.world.obj(gang).child_list("any").is_empty());
+        assert_eq!(o.page, Page::Lieutenants, "{to:?}");
+    }
+}
+
+/// #77, 0x681980. The last group leaves the candidate page on release.
+#[test]
+#[ignore = "requires installed scenario data"]
+fn hire_all_leaves_empty_recruit_page() {
+    let g = formats::test_game_dir().expect("select installed game");
+    let tables = formats::tables::Tables::load(&g).unwrap();
+    let (mut s, offers) = two_offers(&g, &tables.scenarios[1].file);
+    let gang = player_gang(&s);
+    let mut o = Organiser::new();
+    o.page = Page::Recruit;
+    o.small = false;
+    o.buttons.push((100, 100, 40, 20, Btn::Act(Act::HireAll)));
+    o.click(&mut s, 110, 110);
+    assert_eq!(o.page, Page::Recruit);
+    assert_eq!(s.world.obj(gang).child_list("any").len(), 2);
+    o.release(&mut s, 110, 110);
+    assert!(s.world.obj(gang).child_list("any").is_empty());
+    assert!(offers.iter().all(|id| s.world.obj(gang).child_list("hoods_a").contains(id)));
+    assert_eq!(o.page, Page::Lieutenants);
 }
 
 #[test]
@@ -752,4 +1631,306 @@ fn resource_and_diplomacy_input_audit() {
         assert_eq!(res::stock(&s.world, gang, 0), res::stock(&expected, gang, 0));
         eprintln!("UI_ACTION weapons={weapons}: stock take back / give to holder input/API match");
     }
+}
+
+
+/// #83. The pool and gang lists share the same four portrait targets.
+#[test]
+#[ignore = "requires installed scenario and interface data"]
+fn member_card_selects_only_the_portrait() {
+    let g = formats::test_game_dir().expect("select installed game");
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let tables = formats::tables::Tables::load(&g).unwrap();
+    let s = Session::new_game(&g, &tables.scenarios[1].file).unwrap();
+    let leader = s.world.obj(player_gang(&s)).child_list("t1f_a")[0];
+    let members = squad_rows(&s.world, leader);
+    assert!(members.len() >= 4);
+    let mut f = Frame::new(800, 600);
+    for own in [false, true] {
+        let mut o = Organiser::new();
+        o.page = if own { Page::Lieutenants } else { Page::Gangs };
+        assert!(o.hood_list_rec(&mut f, &art, &s, members.clone(), own));
+        let page = crate::org_rec::hoodlist_page().unwrap();
+        for (card, &member) in page.cards.iter().zip(&members) {
+            let (x, y) = card.portrait.at(&f, o.ox, o.oy);
+            let n = crate::portrait::SIZE;
+            let target = Some(Btn::Person(member));
+            assert_eq!(o.hit(x, y), target);
+            assert_eq!(o.hit(x + n - 1, y + n - 1), target);
+            assert_ne!(o.hit(x + n, y + n / 2), target);
+            assert_ne!(o.hit(x + n + n / 2, y + n / 2), target);
+        }
+    }
+}
+
+/// Discussion 15 round 6: one line of witness and "won't pay" counts of a world (`me` = the player's gang slot).
+/// Police (p) / F.B.I. (f) events: live, with a witness, witness links; events in court (state 5) with witnesses;
+/// court cases (chunk 16) whose event has a witness; civilians with the witness flag (`+0x64` 0x10000, 0x723AC0);
+/// civilians the player's gang can see as witnesses (`+0x64` bits 13..15 = slot + 1, 0x5DDC60, set by a DA bribe
+/// 0x5DDCD0); building anchors with the refused-protection flag (tile vt `+0x88` bit 3), all and the player's.
+fn d15w_census(w: &World, me: usize) -> String {
+    let mut out = String::new();
+    let (mut court, mut court_wit) = (0, 0);
+    for (tag, owner) in [("p", w.lists.t21), ("f", w.lists.t22)] {
+        let (mut n, mut with, mut links) = (0, 0, 0);
+        if let Some(o) = owner {
+            for &e in w.obj(o).child_list("events") {
+                if w.is_removed(e) {
+                    continue;
+                }
+                let ObjData::CrimeEvent(d) = &w.obj(e).data else { continue };
+                let k = sim::court_week::linked(w, e, "+0x1C").len();
+                n += 1;
+                with += usize::from(k > 0);
+                links += k;
+                if d.bits_14a & 0x1F == 5 {
+                    court += 1;
+                    court_wit += usize::from(k > 0);
+                }
+            }
+        }
+        out += &format!(" {tag}:ev={n} wit_ev={with} wit={links}");
+    }
+    let cases = w.game.chunk16.len();
+    let case_wit = w
+        .game
+        .chunk16
+        .iter()
+        .filter_map(|c| sim::court_week::find_event(w, c.b[2] != 0, c.v4))
+        .filter(|&e| !sim::court_week::linked(w, e, "+0x1C").is_empty())
+        .count();
+    let (mut flagged, mut shown) = (0, 0);
+    for i in 0..w.objects.len() {
+        let id = ObjId(i as u32);
+        if w.is_removed(id) {
+            continue;
+        }
+        let f = sim::tick::order_chain::flags64(w, id);
+        flagged += usize::from(f & sim::tick::order_chain::WITNESS != 0);
+        shown += usize::from((f >> 13) & 7 == me as u32 + 1);
+    }
+    let links = w.tile_links.link_map();
+    let boss = w.gangs.get(me).map(|g| g.boss);
+    let bw = w.game.city.blocks_w as usize;
+    let (mut wp_all, mut wp_me) = (0, 0);
+    for (bi, b) in w.game.city.blocks.iter().enumerate() {
+        for (k, t) in b.tiles.iter().enumerate() {
+            if !(1..=9).contains(&t.kind) || ((t.kind == 3 || t.kind == 9) && t.a != -1) {
+                continue;
+            }
+            let (x, y) = ((bi % bw) * 5 + k % 5, (bi / bw) * 5 + k / 5);
+            if sim::buildings::flags_at(w, x as i16, y as i16).unwrap_or(0) & 8 == 0 {
+                continue;
+            }
+            wp_all += 1;
+            if links.get(&(bi as u32, k as u8)).and_then(|l| l.1.obj()) == boss {
+                wp_me += 1;
+            }
+        }
+    }
+    out += &format!(" court_ev={court} court_wit_ev={court_wit} cases={cases} case_wit={case_wit} civ_witness_flag={flagged} shown_to_player={shown} wontpay_all={wp_all} wontpay_player={wp_me}");
+    out
+}
+
+/// Discussion 15 round 6, saves: [`d15w_census`] of each save in `D15_SAVES` (comma list of paths or names).
+#[test]
+#[ignore = "requires copied installation and D15_SAVES; run with --ignored --nocapture"]
+fn discussion15_witness_census_saves() {
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    for name in std::env::var("D15_SAVES").expect("D15_SAVES").split(',') {
+        match Session::load(&g, name) {
+            Ok(s) => eprintln!("D15WSAVE {name}: week {}{}", s.world.week(), d15w_census(&s.world, s.player())),
+            Err(e) => eprintln!("D15WSAVE {name}: not loadable: {e}"),
+        }
+    }
+}
+
+/// Discussion 15 round 6, weeks: loads `D15_SAVE` and runs `D15_WEEKS` (default 6) weeks as the native oracle does
+/// (24,000 ticks, `Week_end`, the week processing and the gang turns; no processing before the first tick block unless
+/// `D15_PROC` is set, the load seed `D15_SEED` (hex) when given, CRT 0x12345678). `D15_BUGS` = original (every switch off) or fixed (the
+/// game's default switches). Per week: witness links added during the ticks (per event, after the stealth thinning),
+/// split by the perpetrators' gang (`+0x1C` events' room byte = the player's slot or not) and by police / F.B.I.;
+/// new events; the census at `D15_CP` ticks of week 1 (comma list), before `Week_end` and after the turn; the most
+/// refused-protection anchors seen at any 1,000th tick.
+#[test]
+#[ignore = "requires copied installation and D15_SAVE; run with --ignored --nocapture"]
+fn discussion15_witness_weeks() {
+    use std::collections::BTreeMap;
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let save = std::env::var("D15_SAVE").expect("D15_SAVE");
+    let weeks: u32 = std::env::var("D15_WEEKS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let original = std::env::var("D15_BUGS").is_ok_and(|v| v == "original");
+    let cps: Vec<u32> = std::env::var("D15_CP").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+    let mut s = Session::load(&g, &save).unwrap();
+    let fixes = if original { crate::fixes::FixSet::original() } else { crate::fixes::FixSet::all() };
+    s.opts = fixes.week_options();
+    s.tick.opts = fixes.tick_options();
+    eprintln!("D15W load seed {:08x}", s.world.rng.seed as u32);
+    if let Ok(v) = std::env::var("D15_SEED") {
+        s.world.rng = sim::rng::GameRng::new(u32::from_str_radix(v.trim_start_matches("0x"), 16).unwrap());
+    }
+    s.world.crt.holdrand = 0x1234_5678;
+    // D15_PROC=1: the week processing first, as a player's start-of-week button after loading
+    if std::env::var_os("D15_PROC").is_some() {
+        s.hit_the_streets();
+    } else {
+        s.processing_due = false;
+    }
+    let me = s.player();
+    let label = if original { "original" } else { "fixed" };
+    eprintln!("D15W {label} start week {}{}", s.world.week(), d15w_census(&s.world, me));
+    let mut last: BTreeMap<ObjId, usize> = BTreeMap::new();
+    for wk in 1..=weeks {
+        // (police, player's gang) -> witness links added
+        let mut added: BTreeMap<(bool, bool), usize> = BTreeMap::new();
+        let mut by_type: BTreeMap<u8, usize> = BTreeMap::new();
+        let mut new_events = [0usize; 2];
+        let mut wp_max = (0usize, 0usize);
+        for t in 1..=24_000u32 {
+            let tick = &mut s.tick;
+            crate::crt::on_sim(&mut s.world, |w| sim::tick::run_tick(w, tick));
+            let w = &s.world;
+            for (police, owner) in [(true, w.lists.t21), (false, w.lists.t22)] {
+                let Some(o) = owner else { continue };
+                for &e in w.obj(o).child_list("events") {
+                    if w.is_removed(e) {
+                        continue;
+                    }
+                    let ObjData::CrimeEvent(d) = &w.obj(e).data else { continue };
+                    let k = sim::court_week::linked(w, e, "+0x1C").len();
+                    let prev = match last.get(&e) {
+                        Some(&p) => p,
+                        None => {
+                            new_events[usize::from(!police)] += 1;
+                            0
+                        }
+                    };
+                    if k > prev {
+                        *added.entry((police, usize::from(d.room & 0x1F) == me)).or_default() += k - prev;
+                        *by_type.entry(d.crime_type).or_default() += k - prev;
+                    }
+                    last.insert(e, k);
+                }
+            }
+            if wk == 1 && cps.contains(&t) {
+                eprintln!("D15W {label} week {wk} tick {t}{}", d15w_census(w, me));
+            }
+            if t % 1000 == 0 {
+                let c = d15w_census(w, me);
+                let num = |k: &str| c.split(k).nth(1).and_then(|r| r.split(' ').next()).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+                wp_max = (wp_max.0.max(num(" wontpay_all=")), wp_max.1.max(num(" wontpay_player=")));
+            }
+        }
+        eprintln!("D15W {label} week {wk} before Week_end{}", d15w_census(&s.world, me));
+        s.end_week();
+        // the re-arm of the week-end box without the organiser (as the native oracle)
+        s.week_box = None;
+        s.tick.clock.week_start = s.tick.clock.time;
+        s.tick.clock.end_of_week = false;
+        s.world.game.city.g_944 = s.tick.clock.time;
+        s.hit_the_streets();
+        let a = |p: bool, m: bool| added.get(&(p, m)).copied().unwrap_or(0);
+        eprintln!(
+            "D15W {label} week {wk} after turn{} | added police: player {} others {}; fbi: player {} others {}; new events police {} fbi {}; by crime type {by_type:?}; wontpay max during week all {} player {}",
+            d15w_census(&s.world, me), a(true, true), a(true, false), a(false, true), a(false, false), new_events[0], new_events[1], wp_max.0, wp_max.1
+        );
+    }
+}
+
+/// Discussion 15 round 6 item 2: the Business Owners clipboard's won't-pay list (builder list 24, 0x502C40)
+/// holds the controller of a business the player's gang owns whose tile flag word (vt `+0x88`) has bit 3, the mark
+/// the Collect Protection act sets on a refusal (0x4CD730, `tick::order_business`). `World_cleanup_week` 0x663A00
+/// (Week_end step 25) masks every building's flag word with 0x1C0 before the organiser opens, so in the planning
+/// screen the list is empty, in the original as in the port. Staged on the install's week-11 save: the mark is put
+/// on one of the player's protected businesses, the list shows its owner, the week-end clean-up empties it again.
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn wont_pay_list_is_cleared_by_the_week_end_cleanup() {
+    use formats::save::city::TileBody;
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let mut s = Session::load(&g, "Week 11.011").unwrap();
+    let me = s.player();
+    let boss = s.world.gangs[me].boss;
+    let links = s.world.tile_links.link_map();
+    let mut found = None;
+    for (bi, b) in s.world.game.city.blocks.iter().enumerate() {
+        for (k, t) in b.tiles.iter().enumerate() {
+            if t.kind == 3 && t.a == -1 && links.get(&(bi as u32, k as u8)).is_some_and(|l| l.1.obj() == Some(boss) && l.0.obj().is_some()) {
+                found = found.or(Some((bi, k, links[&(bi as u32, k as u8)].0.obj().unwrap())));
+            }
+        }
+    }
+    let (bi, k, owner) = found.expect("a business protected by the player's gang");
+    let wont_pay = |w: &World| -> Vec<ObjId> {
+        super::clipboard::build_lists(w, me)[24].iter().filter_map(|t| match t { sim::order_issue::Target::Person(p) => Some(*p), _ => None }).collect()
+    };
+    assert!(wont_pay(&s.world).is_empty(), "the loaded save (made in the planning screen) has no refusal marks");
+    fn flags(s: &mut Session, bi: usize, k: usize) -> Option<&mut u16> {
+        match &mut s.world.game.city.blocks[bi].tiles[k].body {
+            TileBody::Kind3 { building, .. } => Some(&mut building.bits_38_b),
+            _ => None,
+        }
+    }
+    *flags(&mut s, bi, k).unwrap() |= 8;
+    assert_eq!(wont_pay(&s.world), vec![owner], "a refusal mark lists the business owner");
+    sim::week_people::world_cleanup_week(&mut s.world);
+    assert_eq!(*flags(&mut s, bi, k).unwrap() & 8, 0);
+    assert!(wont_pay(&s.world).is_empty(), "the week-end clean-up clears the mark before the organiser opens");
+}
+
+/// GU35: with the fix on, the clipboard's won't-pay list shows the refusals of the week that just
+/// ended (kept just before the week-end clean-up), and the next week end replaces them; with it off the list stays
+/// empty, as in the original. The marks themselves are cleared by the clean-up exactly as before.
+#[test]
+#[ignore = "requires copied installation; run with --ignored --nocapture"]
+fn gu35_wont_pay_list_shows_last_weeks_refusals() {
+    use formats::save::city::TileBody;
+    let g = formats::test_game_dir().expect("copied installation");
+    crate::names::init(&g);
+    let mut s = Session::load(&g, "Week 11.011").unwrap();
+    let me = s.player();
+    let boss = s.world.gangs[me].boss;
+    let links = s.world.tile_links.link_map();
+    let mut found = None;
+    for (bi, b) in s.world.game.city.blocks.iter().enumerate() {
+        for (k, t) in b.tiles.iter().enumerate() {
+            if t.kind == 3 && t.a == -1 && links.get(&(bi as u32, k as u8)).is_some_and(|l| l.1.obj() == Some(boss) && l.0.obj().is_some()) {
+                found = found.or(Some((bi, k, links[&(bi as u32, k as u8)].0.obj().unwrap())));
+            }
+        }
+    }
+    let (bi, k, owner) = found.expect("a business protected by the player's gang");
+    let shown = |s: &Session| -> Vec<ObjId> {
+        super::clipboard::build_raw(s)[24].iter().filter_map(|t| match t { sim::order_issue::Target::Person(p) => Some(*p), _ => None }).collect()
+    };
+    let mark = |s: &mut Session, on: bool| match &mut s.world.game.city.blocks[bi].tiles[k].body {
+        TileBody::Kind3 { building, .. } => {
+            if on {
+                building.bits_38_b |= 8;
+            } else {
+                building.bits_38_b &= !8;
+            }
+        }
+        _ => panic!("kind 3 tile"),
+    };
+    // a refusal during the week, then the week end: GU35 off keeps nothing
+    mark(&mut s, true);
+    assert!(s.wont_pay.is_none());
+    sim::week_people::world_cleanup_week(&mut s.world);
+    assert!(shown(&s).is_empty(), "GU35 off: empty, as in the original");
+    // GU35 on: the snapshot taken before the clean-up
+    mark(&mut s, true);
+    s.record_refusals();
+    sim::week_people::world_cleanup_week(&mut s.world);
+    assert_eq!(shown(&s), vec![owner], "GU35 on: last week's refusal is listed after the clean-up");
+    // the simulation's own list is still empty, and the next week end (no refusals) replaces the list
+    assert!(super::clipboard::build_lists(&s.world, me)[24].is_empty());
+    s.record_refusals();
+    assert!(shown(&s).is_empty(), "the next week end replaces last week's refusals");
 }

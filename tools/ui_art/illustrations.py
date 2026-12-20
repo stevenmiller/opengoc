@@ -2,6 +2,7 @@
 """Original small-format illustrations. Draw at three times final size, then print as opaque ink."""
 from PIL import Image, ImageDraw
 
+import enamel
 import kit
 from tabletop import Brush, finish, wrap
 
@@ -36,11 +37,17 @@ def portrait(p, model, hat=True):
         p.poly(hair,(-6,8),(-4,5),(0,5),(4,8),(-2,7))
     p.poly(hair,(-10,-2),(-11,-9),(-6,-14),(4,-15),(11,-9),(9,2),(6,-6),(-4,-9),(-9,-6))
     if model % 5 == 0:
-        p.line(INK, 1, (-10,0), (6,0))
-        for x in (-6,1):
-            p.oval(INK,x,1,3.5)
-            p.oval('#a8c6c8',x,1,2.6)
-            p.oval(INK,x,1,1)
+        # Fine oval wire frames. Keep the eyes underneath the clear glass.
+        p.line(INK, .85, (-10,0), (-9,0))
+        p.line(INK, .85, (-3,0), (-2,-.6), (-1,0))
+        p.line(INK, .85, (5,0), (9,-1))
+        for x in (-6, 2):
+            p.oval(INK, x,.8, 3.5,2.75)
+            p.oval(skin, x,.8, 2.9,2.1)
+            p.line(INK, 1, (x-1.7,.4), (x-.6,0), (x+1.5,.4))
+            p.oval(INK, x-.5,.9, .7,.85)
+            p.oval('#d6faff38', x,.8, 2.65,1.9)
+            p.line('#fffde0', .8, (x+.9,-.55), (x+1.9,.3))
     if hat:
         p.poly(jacket,(-12,-6),(-8,-15),(7,-17),(12,-7))
         p.line('#b99878',1,(-10,-11),(-8,-15),(3,-16))
@@ -139,6 +146,8 @@ def panel(w, h, seed, pressed=False):
 
 
 def tab(w, h, name, seed, pressed):
+    if enamel.ART or name in ('files', 'plan'):
+        return enamel.illustration(name, w, h, pressed)
     im = panel(w,h,seed,pressed)
     k = h/49
     p = Brush(im, w/2, h/2, scale=k)
@@ -146,15 +155,16 @@ def tab(w, h, name, seed, pressed):
         for i, x in enumerate((-22,22,0)):
             portrait(Brush(im,w/2+x*k,h*.54,scale=k*(1.32 if not x else 1.06)),i+1)
     elif name in ('ledger','scales'):
-        portrait(Brush(im,19*k,h*.54,scale=1.2*k),10 if name == 'ledger' else 7,False)
+        if name == 'ledger':
+            portrait(Brush(im, 20*k, h*.52, scale=1.42*k), 15, False)
+        else:
+            portrait(Brush(im, 19*k, h*.54, scale=1.2*k), 7, False)
         p.line('#282526',1,(-4,-20),(36,-20),(36,21))
     elif name == 'dove':
-        p.poly('#71acbd',(-39,-21),(29,-21),(-13,22),(-39,22))
-        p.poly('#c87349',(39,-21),(39,22),(-13,22))
-        for x,y in [(-29,-3),(-19,-11),(-28,9)]:
-            p.oval('#e7d9b688',x,y,11,4)
-        for x in (21,29,37):
-            p.box('#854126',x,9-x%7,4,18)
+        for x, who in ((8, 1), (76, 2)):
+            portrait(Brush(im, x*k, h*.55, scale=k*1.1), who)
+        ground = finish(im, seed).convert('RGBA').resize((418, 240))
+        return enamel.illustration(name, w, h, pressed, ground)
     elif name == 'chart':
         for y in range(-16,21,6):
             p.line('#51473a',.7,(-36,y),(36,y))
@@ -163,40 +173,23 @@ def tab(w, h, name, seed, pressed):
             p.box('#dc4925',x,top,6,21-top)
             p.line('#ffd993',1,(x,20),(x,top),(x+8,top))
         p.line(INK,2,(-36,-4),(-18,-16),(-6,-4),(15,-18),(32,-11))
-    elif name in ('plan','gazette'):
+    elif name == 'gazette':
         for j in (0,1):
             q = Brush(im,w*(.32+.36*j),h*.55,(-26,14)[j],k)
             q.box(BONE,-21,-20,42,45)
-            if name == 'plan':
-                for x in range(-19,16,10):
-                    for y in range(-18,20,10):
-                        q.box('#514b40',x,y,8,8)
-                        q.rim('#a8976e',x+1,y+1,5,5)
-                q.line(RED,2,(-21,16),(18,-13))
-            else:
-                q.box(INK,-19,-18,38,6)
-                for y in range(-9,21,3):
-                    for x in (-18,-5,8):
-                        q.box('#504636',x,y,10,1)
-                q.box('#73685d',-5,-9,22,12)
-    elif name == 'dial':
-        for gap,c in enumerate([INK,'#c1ac80','#57534d','#262222','#443832']):
-            p.box(c,-33+gap,-20+gap,66-gap*2,40-gap*2)
-        p.box('#a29168',-28,-14,3,28)
-        p.box('#110f10',-19,-14,43,5)
-        p.line('#ccad77',1,(-19,-9),(24,-9))
-        slip = Brush(im,w*.30,h*.81,32,k)
-        slip.box(BONE,-10,-11,22,27)
-        for y in range(-8,14,4):
-            slip.box('#6a5843',-8,y,17,1)
+            q.box(INK,-19,-18,38,6)
+            for y in range(-9,21,3):
+                for x in (-18,-5,8):
+                    q.box('#504636',x,y,10,1)
+            q.box('#73685d',-5,-9,22,12)
     image = finish(im,seed)
-    if name in ('ledger','scales','dove','dial'):
-        size = int(h*(.94 if name == 'dove' else .86))
+    if name in ('ledger','scales'):
+        size = int(h*.86)
         glyph = kit.Pic(size,size)
-        kit.pictogram(glyph,name,0,0,size,(39,26,22) if name != 'dial' else kit.BRASS_LIGHT,
+        kit.pictogram(glyph,name,0,0,size,(39,26,22),
                       (158,17,20) if name != 'scales' else kit.BRASS_LIGHT,kit.IVORY)
         mark = glyph.image(threshold=.5)
-        x = w-size-4 if name in ('ledger','scales') else (w-size)//2 + round(9*k if name == 'dial' else 0)
+        x = w-size-4
         image.paste(mark,(x,(h-size)//2),mark)
     draw = ImageDraw.Draw(image,'RGBA')
     if not pressed:

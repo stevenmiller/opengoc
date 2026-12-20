@@ -47,14 +47,19 @@ impl Session {
     }
 
     pub(crate) fn new_city_with_clock(g: &GameDir, setup: &Setup, leader: &Leader, seed: u32, gang_difficulty: &[u8], size: sim::map_size::MapSize, gangs: usize, clock: Option<fn() -> u32>) -> Result<Session, String> {
-        Self::build_city(g, setup, leader, seed, gang_difficulty, size, gangs, clock, None)
+        Self::build_city(g, setup, leader, seed, gang_difficulty, size, gangs, clock, None, None)
     }
 
-    pub(crate) fn build_city(g: &GameDir, setup: &Setup, leader: &Leader, seed: u32, gang_difficulty: &[u8], size: sim::map_size::MapSize, gangs: usize, clock: Option<fn() -> u32>, replacing: Option<&Session>) -> Result<Session, String> {
+    pub(crate) fn build_city(g: &GameDir, setup: &Setup, leader: &Leader, seed: u32, gang_difficulty: &[u8], size: sim::map_size::MapSize, gangs: usize, clock: Option<fn() -> u32>, replacing: Option<&Session>, template: Option<Session>) -> Result<Session, String> {
         // run 82 k (gate P9): only the base's world, source and chunk list are used; its tick state goes at once
-        let Session { world: mut base_world, source: base_source, raw: base_raw, .. } = Session::load(g, "Scene1.dat")?;
+        let Session { world: mut base_world, source: base_source, raw: base_raw, .. } = match template {
+            Some(s) => s,
+            None => Session::city_template(g, None)?,
+        };
+        // the pack's economy numbers go into the template before the generator reads it (stage 5 step 8)
+        crate::session::apply_pack_economy(&mut base_world)?;
         // the vehicle sprite table's direction counts: the street furniture's directions (run 32 I)
-        let description = g.pack_actor_description().map_err(|e| e.to_string())?;
+        let description = g.simulation_actor_description().map_err(|e| e.to_string())?;
         if let Some(d) = &description {
             base_world.assets = base_world.assets.take().map(|a| a.with_vehicle_description(&d.vehicles));
         } else {
@@ -65,13 +70,26 @@ impl Session {
         }
         // the street name pools (`Data\Street.ver` / `.hor`, one name per line): the original's own pick (`0x6548A0`
         // through `0x654AD0`) on a city of the original size, and the Fan large city's extra streets ([`extend`])
+        // (the pack's `world/streets.json` when it has one, required in independent mode; else the install's lists)
         let pool = |f: &str| g.read(f).map(|b| sim::new_city::streets::parse_pool(&b)).unwrap_or_default();
-        let pools = (pool("Data/Street.ver"), pool("Data/Street.hor"));
+        let pools = match formats::streets::load_pack(g).map_err(|e| e.to_string())? {
+            Some(p) => {
+                eprintln!("note: street name lists from the asset pack, not the install (non-exact, mixed)");
+                p
+            }
+            None => (pool("Data/Street.ver"), pool("Data/Street.hor")),
+        };
         // `Game_new_city` step 3 loads the illegal-business records too (`illegal economics.txt`, reader 0x4FB0E0):
         // the original starts them from the table (with `+0x6C` zeroed), the port kept the template Scene1's, whose
         // `+0x6C` holds a racket column (measured: `game.economy.illegal[10].u_6c` 512 against the original's 256, the
         // first divergence of every generated city)
-        if let Ok(b) = formats::tables::load(g, "Data\\illegal economics.txt") {
+        // (the pack's `ILLEGAL_ECONOMICS` family when it has one, in independent mode required: the same text the tables took)
+        let illegal_text = match formats::tables::family_text(g, formats::tables::pack_families::ILLEGAL_ECONOMICS, "Data\\illegal economics.txt") {
+            Ok((b, _)) => Some(b),
+            Err(e) if g.pack_has("tables/ILLEGAL_ECONOMICS.txt") || g.is_independent() => return Err(format!("tables: {e}")),
+            Err(_) => None,
+        };
+        if let Some(b) = illegal_text {
             if let Ok(list) = formats::tables::economics::IllegalBusiness::parse_all(&b) {
                 if list.len() == base_world.game.economy.illegal.len() {
                     for (r, t) in base_world.game.economy.illegal.iter_mut().zip(&list) {
@@ -93,11 +111,16 @@ impl Session {
             size,
             street_pool: if size.is_large() { pools.clone() } else { Default::default() },
             gangs,
+            first_serial: replacing.map_or(0, |old| old.world.order_serial),
+            first_id: replacing.map_or(0, |old| old.world.game.city.g_16f4),
+            entered: replacing.map(|old| old.world.names_used.tail.clone()).unwrap_or_default(),
             ..NewGameSettings::single_player(0, 0)
         }
         .with_launch(setup.to_g25a8());
         let nc = build_with_clock(base_world, seed, &settings, clock).map_err(|e| format!("new city: {e:?}"))?;
         let mut world = nc.world;
+        world.city_rules = setup.rules;
+        crate::session::apply_pack_economy(&mut world)?;
         // `Game_new_city` step 3: `Cart_load` 0x464A80 on `Data\Cart.txt` (the template's records are cleared by the
         // map, `new_city::template::set_city`); without the file the city keeps none, as before
         // (the pack's `CART` family when it has one: the same file the tables took, in independent mode required)
@@ -136,6 +159,12 @@ impl Session {
         world.game.city.g_16dc = time;
         world.game.city.g_944 = week_start;
         let mut tick = TickState::new(&world);
+        if let Some(old) = replacing {
+            // the tick byte `+0x504`, the slow half's turn `+0x86F8` and the 256-tick counter and random number
+            // (0x90286C, 0x902710) are set by the game's constructor only: they run on
+            let c = &old.tick.clock;
+            (tick.clock.tick, tick.clock.slow_phase, tick.clock.tick_counter, tick.clock.tick_random) = (c.tick, c.slow_phase, c.tick_counter, c.tick_random);
+        }
         if let Some(d) = &description {
             tick = tick.with_actor_description(d);
         } else {
@@ -155,17 +184,33 @@ impl Session {
         // the organiser's Restart (0x7047D0) seeds from again
         world.game.city.g_86d4 = seed;
         let launch = crate::session_launch::LaunchBlock { file: None, text: None, g25a8: setup.to_g25a8(), leader: leader.clone() };
-        // a generated city's territory edge planes are the ones `Game_new_city` 0x654C50 allocated, all zero
-        // (`new_city::template::set_city`): the start runs neither `Plan_territory_edges` 0x5C3C80 nor
-        // `Organiser_open` 0x5FD8A0 before its first save (the emulator's generated-city save has them zero), so the
-        // first organiser open keeps them, as a scenario start keeps its file's (`Session::file_planes`)
-        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, file_planes: true, file_milestones: false, raw: base_raw, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch })
+        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, raw: base_raw, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch, wont_pay: None })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Game_new_city` 0x654C50 runs `Gang_week_update` 0x6CFB30 for each gang, and that sets how the gang attacks
+    /// each rival (0x6DF4C0). The port left the constructor's value, so the computer gangs planned another first week
+    /// than the original's in every generated city. The value is not saved: a reloaded city has the constructor's.
+    #[test]
+    fn a_generated_city_starts_with_each_rivals_attack_choice() {
+        let Ok(g) = GameDir::locate(&[]) else {
+            eprintln!("skipped: a generated city needs the installed city assets");
+            return;
+        };
+        for setup in [Setup::default(), Setup { opponents: 2, economy: 2, money: 10_000, hoods: 10, businesses: 10, ..Setup::default() }] {
+            let w = Session::new_city(&g, &setup, &Leader::default(), 17).expect("new city").world;
+            for i in 0..w.gangs.len() {
+                for rival in 0..w.gangs.len() {
+                    let want = if rival == i { 56 } else { 55 };
+                    assert_eq!(w.gang_intel_node[i][rival], want, "gang {i} on gang {rival}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn initial_power_uses_the_restored_starting_cash() {
@@ -197,12 +242,35 @@ mod tests {
         s.world.game.city.g_944 = 4100;
         s.tick.clock.time = 4200;
         s.tick.clock.week_start = 4100;
+        (s.tick.clock.tick, s.tick.clock.slow_phase, s.tick.clock.tick_counter, s.tick.clock.tick_random) = (77, true, 260, 9);
         let fresh = s.new_city_in_place(&g, 41).unwrap();
         let city = &fresh.world.game.city;
         assert_eq!((city.g_16dc, city.g_944), (4200, 4100));
         assert_eq!((fresh.tick.clock.time, fresh.tick.clock.week_start), (4200, 4100));
+        let c = &fresh.tick.clock;
+        assert_eq!((c.tick, c.slow_phase, c.tick_counter, c.tick_random), (77, true, 260, 9));
         assert_eq!(sim::week::gang_data(&fresh.world, 0).f_824, 97);
         assert_eq!(city.g_86d4, s.world.game.city.g_86d4);
+    }
+
+    /// New City goes on with the running order counter 0x79D59C, the object counter `+0x16F4` and the hoods that have
+    /// entered (measured in the original before and after the button).
+    #[test]
+    #[ignore = "requires OPENGOC_GAME_DIR and OPENGOC_GAME_EXE"]
+    fn new_city_in_place_goes_on_with_the_counters() {
+        let g = GameDir::locate(&[]).expect("game installation");
+        let mut s = Session::new_city_with_clock(&g, &Setup::default(), &Leader::default(), 1, &[], sim::map_size::MapSize::ORIGINAL, 4, Some(|| 97)).unwrap();
+        let ids = |w: &sim::world::World| std::iter::once(&w.lists.train).chain(&w.lists.actors).chain(&w.lists.residents).map(|&id| w.obj(id).game_id).collect::<Vec<_>>();
+        (s.world.order_serial, s.world.game.city.g_16f4) = (0, 0);
+        s.world.names_used.tail.fill(0);
+        let fresh = s.new_city_in_place(&g, 41).unwrap().world;
+        let free = fresh.names_used.tail.iter().position(|&b| b == 0).unwrap();
+        (s.world.order_serial, s.world.game.city.g_16f4) = (9932, 5003);
+        let next = s.new_city_in_place(&g, 41).unwrap().world;
+        assert_eq!((next.order_serial, next.game.city.g_16f4), (fresh.order_serial + 9932, fresh.game.city.g_16f4 + 5003));
+        assert_eq!(ids(&next), ids(&fresh).iter().map(|i| i.map(|i| i + 5003)).collect::<Vec<_>>());
+        s.world.names_used.tail[free] = 1;
+        assert_eq!(s.new_city_in_place(&g, 41).unwrap().world.names_used.tail[free], 1);
     }
 
     #[test]

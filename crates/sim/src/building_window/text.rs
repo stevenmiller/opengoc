@@ -125,6 +125,8 @@ pub struct Fields {
     /// 0x55F530 per kind: plain getters of `+0x60` / `+0x70` / `+0x6C` / `+0x4C`; weeks virtual +0xC0 0x526890 = `+0x35`;
     /// run 50 d decompile, filled by `building_window::fields`).
     pub construction: Option<(i32, u8)>,
+    /// The stock table 0x6B51C0 (liquor, stolen goods, counterfeit), [`crate::goods_ledger::window_stock`].
+    pub stock: Option<[Option<crate::goods_ledger::Stock>; 3]>,
     /// 0x6B4F20's owner and protection money (kinds 3 / 5 / 9 with a hood owner).
     pub pay: Option<Pay>,
 }
@@ -183,9 +185,9 @@ fn protection(f: &Fields, player: u8, gang_names: &[String], out: &mut Vec<Piece
     let (Some(pay), Some(p)) = (f.pay.as_ref(), f.person.as_ref()) else { return };
     if pay.gang == player {
         if pay.arrears == 0 {
-            put(out, exe().fmt(News::WinPayYou, &[&p.name, &pay.fee.to_string()]).trim_matches('\n'), 0);
+            put(out, exe().fmt(News::WinPayYou, &[&p.name, &pay.fee.to_string()]), 0);
         } else {
-            put(out, exe().fmt(News::WinPayArrears, &[&p.name, &pay.fee.to_string(), &pay.arrears.to_string()]).trim_matches('\n'), COLOR_ARREARS);
+            put(out, exe().fmt(News::WinPayArrears, &[&p.name, &pay.fee.to_string(), &pay.arrears.to_string()]), COLOR_ARREARS);
         }
         return;
     }
@@ -193,7 +195,26 @@ fn protection(f: &Fields, player: u8, gang_names: &[String], out: &mut Vec<Piece
         return;
     }
     let Some(name) = gang_names.get(usize::from(pay.gang)).filter(|n| pay.gang < 4 && !n.is_empty()) else { return };
-    put(out, exe().fmt(News::WinPayOther, &[&p.name, name, &pay.fee.to_string()]).trim_matches('\n'), pay.colour);
+    put(out, exe().fmt(News::WinPayOther, &[&p.name, name, &pay.fee.to_string()]), pay.colour);
+}
+
+/// The stock table's lines: three empty ones under the goods' pictures ([`STOCK_PICTURES`]), then crates, space and value.
+pub const STOCK_LINES: i32 = 7;
+/// `BuildingWindow.spr` frames of liquor, stolen goods and counterfeit with their places from the table's first line.
+pub const STOCK_PICTURES: [(usize, i32, i32); 3] = [(0xC, 0x28, 5), (0xE, 0x5A, 10), (0xD, 0x8C, 10)];
+
+/// 0x6B51C0: the goods' pictures (the front end draws them) and three lines with a column for each; a good the place
+/// does not deal in leaves its column empty.
+fn stock(f: &Fields, out: &mut Vec<Piece>) {
+    let Some(s) = &f.stock else { return };
+    let row = |id: News, v: &dyn Fn(&crate::goods_ledger::Stock) -> String| {
+        let c = [0, 1, 2].map(|g| s[g].as_ref().map_or(String::new(), v));
+        exe().fmt(id, &[&c[0], &c[1], &c[2]])
+    };
+    put(out, "\n\n\n", 0);
+    put(out, row(News::WinCrates, &|g| g.crates.to_string()), 0);
+    put(out, row(News::WinSpace, &|g| g.space.to_string()), 0);
+    put(out, row(News::WinGoodsValue, &|g| money(g.value)), 0);
 }
 
 /// 0x6B4F20's colour of the line with arrears.
@@ -278,7 +299,7 @@ fn charity(f: &Fields, out: &mut Vec<Piece>, player: u8, names: &[String]) {
 }
 
 /// The info text (window mode other than the confirmations 2 / 3 / 5). `player` = game `+0x505`, `gang_names` =
-/// the four gang names. The trailing calls 0x6B51C0 / 0x6B57C0 (portrait / buttons) are not text; 0x6B4F20 is the
+/// the four gang names. The trailing call 0x6B51C0 is the stock table ([`stock`]), 0x6B57C0 the window's height; 0x6B4F20 is the
 /// protection line ([`protection`], run 66 d: it was taken for a button call before).
 pub fn build(f: &Fields, player: u8, gang_names: &[String]) -> Vec<Piece> {
     let mut out = Vec::new();
@@ -346,10 +367,12 @@ pub fn build(f: &Fields, player: u8, gang_names: &[String]) -> Vec<Piece> {
                 security(f, o);
                 status_market(f, o);
                 protection(f, player, gang_names, o);
+                stock(f, o);
             } else if k == 6 {
                 control(f, player, gang_names, o);
                 profit(f, o);
                 put(o, exe().news(News::WinWarehouseBoss), 0);
+                stock(f, o);
             } else if k == 7 {
                 charity(f, o, player, gang_names);
             }
@@ -375,6 +398,7 @@ pub fn build(f: &Fields, player: u8, gang_names: &[String]) -> Vec<Piece> {
                 }
                 status_market(f, o);
                 construction(f, o);
+                stock(f, o);
             } else if k24 {
                 if f.sub == 10 {
                     put(o, exe().fmt(News::WinFloat, &[&money(f.float)]), 0);
@@ -395,10 +419,12 @@ pub fn build(f: &Fields, player: u8, gang_names: &[String]) -> Vec<Piece> {
                     }
                 }
                 construction(f, o);
+                stock(f, o);
             } else if k == 6 {
                 control(f, player, gang_names, o);
                 profit(f, o);
                 construction(f, o);
+                stock(f, o);
             } else if k == 7 {
                 charity(f, o, player, gang_names);
                 construction(f, o);
@@ -491,12 +517,12 @@ mod tests {
             let f = Fields { pay: Some(pay), ..base.clone() };
             build(&f, 0, &names).last().map(|p| (p.text.clone(), p.color)).unwrap()
         };
-        assert_eq!(line(Pay { gang: 0, colour: 1, fee: 40, arrears: 0 }), ("Smith is paying you $40 a week.".into(), 0));
+        assert_eq!(line(Pay { gang: 0, colour: 1, fee: 40, arrears: 0 }), ("\nSmith is paying you $40 a week.\n".into(), 0));
         assert_eq!(
             line(Pay { gang: 0, colour: 1, fee: 40, arrears: 80 }),
-            ("Smith is paying you $40 a week and owes you $80.".into(), 0xB0)
+            ("\nSmith is paying you $40 a week and owes you $80.\n".into(), 0xB0)
         );
-        assert_eq!(line(Pay { gang: 1, colour: 8, fee: 25, arrears: 5 }), ("Smith is paying Rivals $25 a week.".into(), 8));
+        assert_eq!(line(Pay { gang: 1, colour: 8, fee: 25, arrears: 5 }), ("\nSmith is paying Rivals $25 a week.\n".into(), 8));
         // a gang without a name, a keeper who is the owner gang's own hood, no owner: no line
         let none = |f: Fields| !plain(&build(&f, 0, &names)).contains("is paying");
         assert!(none(Fields { pay: Some(Pay { gang: 2, colour: 0, fee: 9, arrears: 0 }), ..base.clone() }));
@@ -505,5 +531,24 @@ mod tests {
         assert!(none(base.clone()));
         // the appears-empty stop comes first
         assert!(none(Fields { empty: true, pay: Some(Pay { gang: 0, colour: 0, fee: 9, arrears: 0 }), ..base }));
+    }
+
+    /// 0x6B51C0: the table comes last, seven lines high, with an empty column for a good the place does not deal in; a
+    /// place that only appears to be something does not show it.
+    #[test]
+    fn stock_table() {
+        use crate::goods_ledger::Stock;
+        let goods = Some([Some(Stock { crates: 2, space: 8, value: 150 }), None, Some(Stock { crates: 0, space: 10, value: 0 })]);
+        let f = Fields { kind: 3, active: true, known: true, has_market: true, stock: goods, ..Default::default() };
+        let t = build(&f, 0, &[]);
+        let table: String = t[t.len() - 4..].iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(table.matches('\n').count() as i32, STOCK_LINES - 1);
+        let rows: Vec<Vec<&str>> = table.split('\n').skip(4).map(|r| r.split("\u{1}\u{1}\u{1}").skip(1).collect()).collect();
+        assert_eq!(rows, [["2", "", "0"], ["8", "", "10"], ["$150", "", "$0"]]);
+        let without = build(&Fields { stock: None, ..f.clone() }, 0, &[]);
+        assert_eq!(without.len() + 4, t.len());
+        let outside = |g: &Fields| build(g, 0, &[]).len();
+        let unknown = Fields { active: false, known: false, ..f };
+        assert_eq!(outside(&unknown), outside(&Fields { stock: None, ..unknown.clone() }));
     }
 }

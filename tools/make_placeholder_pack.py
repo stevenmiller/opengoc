@@ -158,18 +158,23 @@ def art_bank():
     return art + b"".join(tile(i) for i in range(art_count))
 
 
-def main():
+def raw_paths():
+    audio = (ROOT / "crates/game/src/audio.rs").read_text(encoding="utf-8")
+    raw = re.findall(r'raw\("(Sound/[^"\n]+\.raw)"\)', audio)
+    construction = re.findall(r'"([^"\n]+)"', section(audio, "pub const CONSTRUCTION_FILES:", "];"))
+    return raw, construction
+
+
+def main(*, voice_placeholders=True, licence="CC0-1.0"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=pathlib.Path)
     args = parser.parse_args()
-    audio = (ROOT / "crates/game/src/audio.rs").read_text(encoding="utf-8")
     phrases = (ROOT / "crates/sim/src/tick/sounds.rs").read_text(encoding="utf-8")
     gfx = (ROOT / "crates/game/src/gfx.rs").read_text(encoding="utf-8")
     street = (ROOT / "crates/game/src/street.rs").read_text(encoding="utf-8")
     org = (ROOT / "crates/game/src/org_art.rs").read_text(encoding="utf-8")
     menu = (ROOT / "crates/game/src/mainmenu.rs").read_text(encoding="utf-8")
-    raw = re.findall(r'raw\("(Sound/[^"\n]+\.raw)"\)', audio)
-    construction = re.findall(r'"([^"\n]+)"', section(audio, "pub const CONSTRUCTION_FILES:", "];"))
+    raw, construction = raw_paths()
     names = re.findall(r'"([^"\n]+)"', section(phrases, "pub fn phrase_name", "];"))
     if not raw or not construction or not names:
         raise SystemExit("loader source did not contain the expected sound names")
@@ -178,7 +183,9 @@ def main():
     # Remove older generated overrides so rebuilding a pack cannot retain fake simulation rules.
     (root / "actors.json").unlink(missing_ok=True)
     (root / "actors.toml").unlink(missing_ok=True)
-    (root / "manifest.toml").write_text('version = 1\nid = "opengoc-placeholder"\nlicence = "CC0-1.0"\nprovenance = "Generated from scratch by tools/make_placeholder_pack.py; no external sources"\ncategories = ["sound", "fonts", "graphics", "map-tiles", "music"]\n', encoding="utf-8")
+    provenance = ("Generated from scratch by tools/make_placeholder_pack.py; no external sources"
+                  if voice_placeholders else "Generated placeholder assets; see sound_provenance for audio credits")
+    (root / "manifest.toml").write_text(f'version = 1\nid = "opengoc-placeholder"\nlicence = "{licence}"\nprovenance = "{provenance}"\ncategories = ["sound", "fonts", "graphics", "map-tiles", "music"]\n', encoding="utf-8")
     # Deliberately omit actor descriptions: they override simulation metadata. Preserve the
     # install's actor rules while using the pack's replacement sprite pixels.
     raw_cues = raw + [f"Sound/{name}.raw" for name in construction]
@@ -190,11 +197,21 @@ def main():
     for cue_id, rel in enumerate(wavs, start=len(raw_cues)):
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
+        if not voice_placeholders and rel.startswith("Samples/"):
+            # A previous default build may have left a tone here.
+            if path.is_file():
+                with wave.open(str(path), "rb") as old:
+                    generated = old.readframes(old.getnframes()) == cue_samples(cue_id)
+                if generated:
+                    path.unlink()
+            continue
         with wave.open(str(path), "wb") as output:
             output.setnchannels(1)
             output.setsampwidth(2)
             output.setframerate(22050)
             output.writeframes(cue_samples(cue_id))
+    if not voice_placeholders:
+        wavs = ["Sound/Test.wav"]
     music = root / "Music"
     music.mkdir(parents=True, exist_ok=True)
     # MPEG-1 Layer III frames with zero side information and zero spectral data.

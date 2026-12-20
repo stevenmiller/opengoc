@@ -283,6 +283,7 @@ pub fn fields(w: &World, v: &View, player: usize) -> text::Fields {
     if v.special.is_some() {
         return f;
     }
+    f.stock = crate::goods_ledger::window_stock(w, (v.vbi, v.vk));
     let t = &w.game.city.blocks[v.vbi].tiles[v.vk];
     let b = match &t.body {
         TileBody::Kind1 { building }

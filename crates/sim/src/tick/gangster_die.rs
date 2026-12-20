@@ -477,7 +477,7 @@ pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHe
                 // flag bit 2 (`+0x1709`)
                 let mut object = report_object(o);
                 if let Some(c) = w.tables.crimes.get(usize::from(object.b_c)) {
-                    object.b_e = if people::order_flags(o) & 4 == 0 { c.risk_public } else { c.risk_private };
+                    object.b_e = if people::order_flags(o) & crate::plans::flag::PRIVATE == 0 { c.risk_public } else { c.risk_private };
                 }
                 // run 51 m: `Order_copy` 0x567220 copies the target `+0x1C` too (saved as the entry's reference;
                 // emulator sds52: three lieutenants' squad gangsters' type-0x1A orders kept theirs)

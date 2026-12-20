@@ -53,9 +53,14 @@ fn copy_street_pixels(frame: &mut Frame, canvas: &Canvas, rgb: &[u32; 256], x: i
 }
 use sim::world::ObjId;
 
+/// The time between two steps of the scrolling keys (0x708190: 0x190).
+const KEY_SCROLL_MS: u64 = 400;
+
 /// The automatic scroll of the street view (0x707EB0): target scroll, step shift, turn the view at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoScroll {
+    /// Started by a press (Flip Screen): the first step comes in the next frame.
+    pub wait: bool,
     pub to: (i32, i32),
     pub shift: u32,
     pub flip: bool,
@@ -80,6 +85,8 @@ pub struct Street {
     /// The automatic scroll of 0x707EB0 (window `+0x144`): target `+0x120/+0x124`, step shift `+0x128`, flip at the
     /// end `+0x140`.
     pub auto: Option<AutoScroll>,
+    /// No key scrolls the view until after this time (`DAT_007BE3C4`).
+    pub key_due: u64,
     /// The client's top-left on the screen (`+0xA8/+0xAC`; set by the front end, (4, 45) below the frame's title
     /// bar and icon strip): view pixel = screen point − `at`.
     pub at: (i32, i32),
@@ -175,6 +182,7 @@ impl Street {
             pct: cut_pct(w),
             flip_pending: false,
             auto: None,
+            key_due: 0,
             at: (0, 0),
             rdrag: None,
             size: (w, h),
@@ -235,7 +243,31 @@ impl Street {
         let (tx, ty) = (x / 0x60, y / 0x60);
         let (cx, cy) = ((tx - tx % 5) * 0x60 + 0xF0, (ty - ty % 5) * 0x60 + 0xF0);
         let (sx, sy) = StreetView::scroll_for(cx, cy, self.view.w, self.view.h, self.view.flip);
-        self.auto = Some(AutoScroll { to: (sx & !3, sy), shift: 2, flip: true });
+        self.auto = Some(AutoScroll { to: (sx & !3, sy), shift: 2, flip: true, wait: true });
+    }
+
+    /// A cursor or numeric-pad key while the view has the mouse (0x708190): the view glides (0x707EB0, shift 1) until the
+    /// block next to the one in its middle, (`dx`, `dy`) blocks away on the map, is centred. Flipped, the directions are
+    /// reversed. One step in 400 ms (`DAT_007BE3C4`), also while the key is held. Returns whether it started.
+    pub fn key_scroll(&mut self, (dx, dy): (i32, i32), now: u64) -> bool {
+        if now <= self.key_due {
+            return false;
+        }
+        self.key_due = now + KEY_SCROLL_MS;
+        let k = if self.view.flip { -1 } else { 1 };
+        // 0x707FF0: the block at the window's middle. The window is 24 pixels higher than the client; the routine takes
+        // the frame's 4 and 21 pixels off the point and adds 0x10 to its height.
+        let (mx, my) = (self.view.w / 2 - 4, (self.view.h + 24) / 2 - 21);
+        let (px, py) = if self.view.flip { (self.view.sx - mx, self.view.sy - my) } else { (self.view.sx + mx, self.view.sy + my) };
+        let (a, b) = (px / 2, py + 0x10);
+        let block = |v: i32, d: i32| {
+            let t = v / 32 / 3;
+            let t = t - t % 5 + 2 + 5 * d * k;
+            (t - t % 5) * 0x60 + 0xF0
+        };
+        let (sx, sy) = StreetView::scroll_for(block(a - b, dx), block(a + b, dy), self.view.w, self.view.h, self.view.flip);
+        self.auto = Some(AutoScroll { to: (sx & !3, sy), shift: 1, flip: false, wait: false });
+        true
     }
 
     /// One step of the automatic scroll (0x707EB0, every frame while `+0x144`): x moves by |dx| >> shift + 1 (at
@@ -243,8 +275,12 @@ impl Street {
     /// `+0x140`, the view turns around its centre (0x738070: scroll ± (client w, client h + 0xC0)) and `+0x13C`
     /// toggles. Returns whether it still runs. The key that aborts it (`DAT_008FCC5C`, read only at 0x707EB1) is
     /// key table 0x8FCC10 + 0x4C = scan code 0x4C (numpad 5), only without an edit focus (`DAT_007B3B80` = 0): it
-    /// clears `+0x144` / `+0x140` (no turn) and 0x7B3B7C. Not handled here (front-end gap).
+    /// clears `+0x144` / `+0x140` (no turn) and 0x7B3B7C ([`Street::auto_stop`]).
     pub fn auto_step(&mut self) -> bool {
+        if let Some(a) = self.auto.as_mut().filter(|a| a.wait) {
+            a.wait = false;
+            return true;
+        }
         let Some(a) = self.auto else { return false };
         let v = &mut self.view;
         let (tx, ty) = a.to;
@@ -274,6 +310,15 @@ impl Street {
             v.flip = !v.flip;
         }
         false
+    }
+
+    /// Numeric pad 5 while the view glides: it takes one more step and stays there, without a pending turn (0x707EB0).
+    pub fn auto_stop(&mut self) {
+        if let Some(a) = &mut self.auto {
+            a.flip = false;
+            self.auto_step();
+            self.auto = None;
+        }
     }
 
     /// Flip Screen (zone 0x6C, window `+0x13C`): turn the view by 180° around its centre.
@@ -772,6 +817,31 @@ mod tests {
         let block = |v: i32| (v / 0x60 - (v / 0x60) % 5) * 0x60 + 0xF0;
         let (cx, cy) = st.view.centre();
         assert!((cx - block(x)).abs() <= 4 && (cy - block(y)).abs() <= 4, "centre {cx},{cy} block {},{}", block(x), block(y));
+    }
+
+    /// The glide of the cursor and numeric-pad keys: the next block centred, half of the way left at each step, one key in
+    /// 400 ms; numeric pad 5 stops it.
+    #[test]
+    fn a_key_glides_to_the_next_block() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Ok(s) = Session::new_game(&g, "Scene2.dat") else { return };
+        let mut st = Street::new(&g, &s, 792, 551).unwrap();
+        st.centre_on_tile(&s, 100, 80);
+        let from = (st.view.sx, st.view.sy);
+        assert!(st.key_scroll((1, 0), 1000), "the first key");
+        let to = st.auto.unwrap().to;
+        assert!(!st.key_scroll((0, 1), 1400), "too soon");
+        assert!(st.auto_step());
+        assert!((to.0 - st.view.sx).abs() < (to.0 - from.0).abs() && st.view.sx != to.0, "on the way");
+        while st.auto_step() {}
+        assert_eq!((st.view.sx, st.view.sy), to);
+        // tile (100, 80) is the first of its block, so its eastern neighbour's middle is at tiles 105..109
+        let (cx, cy) = st.view.centre();
+        assert!((cx - (105 * 96 + 240)).abs() <= 4 && (cy - (80 * 96 + 240)).abs() <= 4, "{cx},{cy}");
+        assert!(st.key_scroll((0, -1), 1401));
+        st.auto_step();
+        st.auto_stop();
+        assert!(st.auto.is_none() && !st.view.flip);
     }
 
     /// Run 58 c (owner play-test M3): the right-button drag scrolls the street view by the mouse's move (0x7079B0),

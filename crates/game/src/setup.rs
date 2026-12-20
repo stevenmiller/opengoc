@@ -14,6 +14,7 @@ use formats::tables::ui_text::{fill as filled, joined as fill};
 /// The set-up block `+0xA50` (the registry defaults of 0x63AC90 when `DEFAULT_GAMETYPE` is missing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Setup {
+    pub rules: sim::city_rules::CityRules,
     /// `+0xA50`: 0 normal game, short game 1 Territory / 2 Wealth / 3 Power (game `+0x25A8` objective).
     pub objective: u8,
     /// `+0xA54`: short game Territory target, blocks (100..=500).
@@ -39,7 +40,7 @@ pub struct Setup {
 impl Default for Setup {
     /// 0x63AC90 when the registry has no set-up yet: 0, 20, 100 000, 100, 640, 1, 1, 6000, 6, 1.
     fn default() -> Self {
-        Setup { objective: 0, territory: 100, wealth: 100_000, power: 20, res: 640, economy: 1, opponents: 1, money: 6000, hoods: 6, businesses: 1 }
+        Setup { rules: Default::default(), objective: 0, territory: 100, wealth: 100_000, power: 20, res: 640, economy: 1, opponents: 1, money: 6000, hoods: 6, businesses: 1 }
     }
 }
 
@@ -79,6 +80,7 @@ impl Setup {
         self.res = 640;
         self.economy = 1;
         self.opponents = 3;
+        self.rules = Default::default();
         self.money = 6000;
         self.hoods = 6;
         self.businesses = 1;

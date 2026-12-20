@@ -114,6 +114,10 @@ pub(super) struct LtMap {
     pub right: u8,
     /// The Rooftop View window `+0x4578` (right page 4 or the spread), None while closed.
     pub roof: Option<Roof>,
+    /// Page record used for the last layout, before the opening alignment.
+    roof_layout: Option<(i32, i32, i32, i32)>,
+    /// The page record the City Plan window was opened at or moved to ([`Organiser::plan_window`]).
+    plan_record: Option<(i32, i32, i32, i32)>,
     /// The City Maps page shows the Rooftop spread (left page 4) instead of the City Plan spread (left page 2).
     pub spread: bool,
     /// The City Plan window's pick for the Rooftop View (its flag 0x2000000), on right page 2 and the City Plan
@@ -189,6 +193,12 @@ pub(super) fn item_overlay(i: u8) -> Overlay {
     Overlay::ITEMS.get(usize::from(i)).copied().unwrap_or(Overlay::None)
 }
 
+/// Window_moved (0x736B90) aligns a new map window (Rooftop View and City Plan), including a newly opened spread.
+/// Moving an existing window between pages uses the record without this rounding.
+fn opening_rect((x, y, w, h): (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    (x & !3, y, w & !3, h)
+}
+
 /// The HQ's centre in map units (gang `+0x2D0` · 0x60 + 0x30), or the map's middle without one.
 pub(super) fn hq_point(s: &Session) -> (i32, i32) {
     let p = &sim::week::gang_data(&s.world, s.player()).pos_2d0;
@@ -224,6 +234,34 @@ impl Organiser {
         (ux * plan::BLOCK / 480, uy * plan::BLOCK / 480)
     }
 
+    /// The City Plan window of this frame on the right page or on the spread, at the page's record `rect`. It is one
+    /// window: a new one is aligned ([`opening_rect`]) and opens on the map point, and turning between the right page
+    /// and the spread moves it to the other record as it is, with its scroll kept. Measured in the original on the
+    /// three screen sizes. (The 640 spread keeps its record: its points are the 800 set's, `pages::small_view`.)
+    pub(super) fn plan_window(&mut self, s: &Session, spread: bool, rect: (i32, i32, i32, i32)) -> plan::View {
+        let aligned = if spread && self.small { rect } else { opening_rect(rect) };
+        let (own, other) = if spread { (self.map.view, self.acc.view) } else { (self.acc.view, self.map.view) };
+        let at = |(x, y, w, h): (i32, i32, i32, i32), sx, sy| plan::View { x, y, w, h, sx, sy };
+        let v = match (own, other) {
+            // the same record as when it was opened or moved here
+            (Some(v), _) if self.ltmap.plan_record == Some(rect) => v,
+            (Some(v), _) | (None, Some(v)) => {
+                let mut v = at(rect, v.sx, v.sy);
+                v.clamp(&s.world);
+                v
+            }
+            (None, None) => {
+                let centre = self.map_point_px(s);
+                let mut v = at(aligned, 0, 0);
+                v.centre(centre.0, centre.1, &s.world);
+                v
+            }
+        };
+        self.ltmap.plan_record = Some(rect);
+        *(if spread { &mut self.map.view } else { &mut self.acc.view }) = Some(v);
+        v
+    }
+
     /// A City Plan window was drawn: its centre is the map point.
     pub(super) fn plan_drawn(&mut self, v: &plan::View, which: usize) {
         let c = |p: i32| p * 480 / plan::BLOCK;
@@ -237,6 +275,7 @@ impl Organiser {
         let d = std::mem::take(&mut self.ltmap.drawn);
         if !d[DRAWN_ROOF] {
             self.ltmap.roof = None;
+            self.ltmap.roof_layout = None;
             self.ltmap.drag = None;
             self.ltmap.label_at = None;
         }
@@ -408,8 +447,12 @@ impl Organiser {
     /// The Lieutenants page's nav tab (700): pages (3, 2), the City Plan on the right page, from every page
     /// (0x5EB600, 0x5E84B0, 0x5E8D70, 0x5ECBA0, 0x5EB900, 0x5EBCF0, 0x5E98F0, the City Plan spread 0x5E52D0) except
     /// the Rooftop spread (0x5E5920: (3, 4)). Run 78 i, emulator (EmuOrg.java, Week 25.011): the tab from the
-    /// Newspaper gives `+0x118` = 2 (was (3, 4) here, a misread of 0x5E84B0).
+    /// Newspaper gives `+0x118` = 2 (was (3, 4) here, a misread of 0x5E84B0). So the Pool (right page 5) does not come
+    /// back with the page: the City Plan is there again and the Pool button is up.
     pub(super) fn lt_enter(&mut self, from: Page) {
+        if !matches!(from, Page::Lieutenants | Page::Recruit) {
+            self.pool_on = false;
+        }
         match from {
             Page::Maps => self.set_lt_right(if self.ltmap.spread { 4 } else { 2 }),
             Page::Lieutenants | Page::Recruit => {}
@@ -476,19 +519,22 @@ impl Organiser {
         let centre = self.map_point(s);
         let w = &s.world;
         let label_at = self.ltmap.label_at.take();
+        let previous = self.ltmap.roof_layout.replace(rect);
+        let resize = self.ltmap.roof.is_some() && previous != Some(rect);
         let v = self.ltmap.roof.get_or_insert_with(|| {
-            let mut v = Roof::new(w, rect);
+            let mut v = Roof::new(w, opening_rect(rect));
             v.centre_on(centre.0, centre.1, 3, now);
             v
         });
         // set_pages moves / resizes the window between the right page and the spread (slots 32 / 31, then slot 9's
         // margins and the clamp of slot 16)
-        if (v.x, v.y, v.w, v.h) != rect {
+        if resize {
             (v.x, v.y, v.w, v.h) = rect;
             v.margin = (crate::rooftop::margin(rect.2), crate::rooftop::margin(rect.3));
             v.pick_size = crate::rooftop::street_size(rect.2, rect.3);
             v.clamp();
         }
+        let rect = (v.x, v.y, v.w, v.h);
         v.tick(now);
         // the window's update: a single press on a place of its client shows the place's name label for 4 s
         // (0x754420 → 0x754570)
@@ -848,32 +894,32 @@ impl Organiser {
         }
         // the plan closes after this frame; the Rooftop window opens centred on the point (slot 29, mode 4)
         let rect = self.roof_rect(self.small, spread).or(v.map(|v| (v.x, v.y, v.w, v.h))).unwrap_or((0, 0, 1, 1));
-        let mut r = Roof::new(&s.world, rect);
+        self.ltmap.roof_layout = Some(rect);
+        let mut r = Roof::new(&s.world, opening_rect(rect));
         r.centre_on(ux, uy, 4, crate::street_balloons::now_ms());
         self.ltmap.roof = Some(r);
         self.ltmap.centre = Some((ux, uy));
     }
 
     /// The job card on a City Plan window (right page 2 `acc.view`, the spread `map.view`): a press in select modes
-    /// 1 / 5 (0x4ED9B0: the block's building, or message 0x16 → [`Self::plan_zoom`]) or the release of the drag in
+    /// 1 / 5 / 6 (0x4ED9B0: the block's building, or message 0x16 → [`Self::plan_zoom`]) or the release of the drag in
     /// modes 3 / 4 / 7 (0x4ED4F0 over the blocks between `anchor`, the press, and (fx, fy)). Frame pixels. Returns
     /// whether the card took the click (no centring then).
     pub(super) fn card_plan_click(&mut self, s: &mut Session, fx: i32, fy: i32, anchor: Option<(i32, i32)>, spread: bool) -> bool {
         let mode = self.card_mode();
-        if !(mode.drags() || mode.picks()) {
+        if !(mode.drags() || mode.picks() || matches!(mode, super::cardsel::Mode::Business(_))) {
             return false;
         }
         let Some(v) = self.pick_view(spread) else { return false };
-        let block = |x: i32, y: i32| v.to_plan(x, y).map(|(px, py)| (px.div_euclid(plan::BLOCK), py.div_euclid(plan::BLOCK)));
         if mode.drags() {
-            let b1 = block(fx, fy);
-            let b0 = anchor.and_then(|(x, y)| block(x, y)).or(b1);
-            if let (Some(a), Some(b)) = (b0, b1) {
+            let (ax, ay) = anchor.unwrap_or((fx, fy));
+            if let (Some(a), Some(b)) = (v.drag_anchor(ax, ay), v.drag_block(fx, fy)) {
                 self.card_plan_release(s, a, b);
             }
             return true;
         }
-        if let Some((bx, by)) = block(fx, fy) {
+        // 0x4ED9F1: the row is taken three pixels lower than the mouse, as in a drag
+        if let Some((bx, by)) = v.drag_block(fx, fy) {
             if let super::cardsel::PlanPress::Zoom(ux, uy) = self.card_plan_press(s, bx, by) {
                 self.plan_zoom(s, ux, uy, spread);
             }
@@ -906,9 +952,42 @@ impl Organiser {
         let (ax, ay) = frame(ax, ay);
         let (fx, fy) = frame(x, y);
         let (fx, fy) = (fx.clamp(v.x, v.x + v.w - 1), fy.clamp(v.y, v.y + v.h - 1));
-        let block = |x: i32, y: i32| v.to_plan(x, y).map(|(px, py)| (px.div_euclid(plan::BLOCK), py.div_euclid(plan::BLOCK)));
-        let (Some(a), Some(b)) = (block(ax, ay), block(fx, fy)) else { return 0 };
+        let (Some(a), Some(b)) = (v.drag_anchor(ax, ay), v.drag_block(fx, fy)) else { return 0 };
         crate::overlays::paint_area(&mut s.world, lt, a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
+    }
+
+    /// The held button on a City Plan window while no rectangle has started ([`plan::View::drag_anchor`]): the drag
+    /// starts at the first point where one can.
+    pub(super) fn plan_anchor_held(&mut self, x: i32, y: i32) {
+        let small = self.small;
+        let frame = move |x: i32, y: i32| if small { ((x * 4).div_euclid(5), (y * 4).div_euclid(5)) } else { (x, y) };
+        let at = if small { Frame::unmap(x, y) } else { (x, y) };
+        for spread in [false, true] {
+            let Some(v) = self.pick_view(spread) else { continue };
+            let starts = |(ax, ay): (i32, i32)| {
+                let (fx, fy) = frame(ax, ay);
+                v.drag_anchor(fx, fy).is_some()
+            };
+            if v.to_plan(x, y).is_none() {
+                continue;
+            }
+            // The map takes part as soon as the mouse is over it, also when the press was on something else (the
+            // order buttons lie over the map's left side): the window's update 0x4EC770 only asks for a held button.
+            let map = if spread { Btn::Pg(super::PgBtn::MapClick) } else { Btn::Acc(super::accountant::AccBtn::MapClick) };
+            let selects = self.card_mode().drags() || self.law_police_map();
+            if self.law.drag.is_none() && selects && self.ltmap.pick.is_none() && self.hit(x, y) == Some(map) && starts(at) {
+                self.law.drag = Some(at);
+                self.armed = Some(map);
+            }
+            if self.law.drag.is_some_and(|d| !starts(d)) {
+                self.law.drag = Some(at);
+            }
+            if let Some((sp, ax, ay)) = self.ltmap.plan_area {
+                if sp == spread && !starts((ax, ay)) {
+                    self.ltmap.plan_area = Some((sp, at.0, at.1));
+                }
+            }
+        }
     }
 
     /// The pick's rectangle on the City Plan (the draw 0x4EE5B0: palette 0xBC, one pixel, clipped to the client;
@@ -930,11 +1009,8 @@ impl Organiser {
         let anchor = self.law.drag.filter(|_| self.card_mode().drags() || police).or(area);
         if let (Some((ax, ay)), Some((mx, my))) = (anchor, self.ltmap.mouse) {
             let (ax, ay) = if self.small { ((ax * 4).div_euclid(5), (ay * 4).div_euclid(5)) } else { (ax, ay) };
-            let block_x = |x: i32| (x - v.x + v.sx).div_euclid(plan::BLOCK);
-            let block_y = |y: i32| (y - v.y + v.sy).div_euclid(plan::BLOCK);
-            if v.to_plan(ax, ay).is_some() {
-                let (mx, my) = (mx.clamp(v.x, v.x + v.w - 1), my.clamp(v.y, v.y + v.h - 1));
-                let (b0x, b0y, b1x, b1y) = (block_x(ax), block_y(ay), block_x(mx), block_y(my));
+            let (mx, my) = (mx.clamp(v.x, v.x + v.w - 1), my.clamp(v.y, v.y + v.h - 1));
+            if let (Some((b0x, b0y)), Some((b1x, b1y))) = (v.drag_anchor(ax, ay), v.drag_block(mx, my)) {
                 let (x0, y0) = (v.x + b0x.min(b1x) * plan::BLOCK - v.sx, v.y + b0y.min(b1y) * plan::BLOCK - v.sy);
                 let (bw, bh) = (((b0x - b1x).abs() + 1) * plan::BLOCK, ((b0y - b1y).abs() + 1) * plan::BLOCK);
                 f.set_clip(v.x, v.y, v.x + v.w, v.y + v.h);
@@ -1112,8 +1188,188 @@ mod tests {
         let _ = std::fs::write(std::env::temp_dir().join(format!("ltmap_{name}.png")), platform::png::encode(&f.px, 800, 600));
     }
 
+    #[test]
+    fn opening_alignment_uses_frame_pixels() {
+        assert_eq!(opening_rect((39, 19, 107, 75)), (36, 19, 104, 75));
+        assert_eq!(opening_rect((40, 21, 108, 73)), (40, 21, 108, 73));
+    }
+
+    /// The Lieutenants tab from another page is pages (3, 2): the City Plan, also when the Pool was shown before.
+    #[test]
+    fn the_pool_does_not_come_back_with_the_page() {
+        for from in [Page::Graphs, Page::Accountant, Page::Maps] {
+            let mut o = Organiser::new();
+            o.pool_on = true;
+            o.lt_enter(from);
+            assert!(!o.pool_on && o.ltmap.right == 2, "{from:?}");
+        }
+        let mut o = Organiser::new();
+        o.pool_on = true;
+        o.lt_enter(Page::Lieutenants);
+        assert!(o.pool_on, "the page's own tab changes nothing");
+    }
+
+    /// The City Plan is one window: a new one is aligned, and turning to the spread and back moves it with its scroll.
+    #[test]
+    fn the_city_plan_keeps_its_place_between_the_page_and_the_spread() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = Session::new_game(&g, "Scene2.dat").unwrap();
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        o.set_right(2);
+        o.draw(&mut f, &art, &s);
+        let v = o.acc.view.unwrap();
+        assert_eq!((v.x % 4, v.w % 4), (0, 0), "a new window is aligned");
+        // scrolled somewhere the two sizes both allow
+        let at = (101, 203);
+        let view = o.acc.view.as_mut().unwrap();
+        (view.sx, view.sy) = at;
+        o.draw(&mut f, &art, &s);
+        press(&mut o, &mut s, Btn::Acc(super::super::accountant::AccBtn::MapExpand));
+        o.draw(&mut f, &art, &s);
+        assert_eq!(o.page, Page::Maps);
+        let w = o.map.view.expect("the spread's City Plan");
+        assert_eq!((w.sx, w.sy), at, "the spread shows the same place");
+        assert_eq!((w.x, w.y, w.w, w.h), (56, 51, 689, 523), "a moved window is not aligned");
+        press(&mut o, &mut s, Btn::Pg(super::super::PgBtn::ClosePage));
+        o.draw(&mut f, &art, &s);
+        let back = o.acc.view.expect("the City Plan on the right page");
+        assert_eq!((back.sx, back.sy), at, "and so does the page after it");
+        assert_ne!((back.x, back.w), (v.x, v.w), "the page's own record, not aligned again");
+    }
+
+    /// The drag on the City Plan (0x4ED310): the row is taken three pixels lower than the mouse, and no rectangle
+    /// starts on a block whose left edge is scrolled out; the held button starts it at the first point it can.
+    #[test]
+    fn a_city_plan_drag_takes_the_blocks_the_original_takes() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = Session::new_game(&g, "Scene2.dat").unwrap();
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        // an Extort card, from its verb
+        use super::super::reports::RepBtn;
+        for b in [Btn::Rep(RepBtn::Orders), Btn::Rep(RepBtn::Cat(2)), Btn::Rep(RepBtn::Verb(2))] {
+            press(&mut o, &mut s, b);
+            o.draw(&mut f, &art, &s);
+        }
+        o.set_right(2);
+        o.draw(&mut f, &art, &s);
+        assert!(o.card_mode().drags());
+        let view = o.acc.view.as_mut().unwrap();
+        // the first column is cut in half
+        (view.sx, view.sy) = (4 * plan::BLOCK + 16, 4 * plan::BLOCK);
+        o.draw(&mut f, &art, &s);
+        let v = o.acc.view.unwrap();
+        let mut blocks = |from: (i32, i32), to: (i32, i32)| {
+            let c = o.ord.sel.as_mut().unwrap();
+            c.layer1.data.iter_mut().for_each(|b| *b = 0xFF);
+            c.sel.data.iter_mut().for_each(|b| *b = 0);
+            let at = |(x, y): (i32, i32)| (v.x + x - v.sx, v.y + y - v.sy);
+            let (a, b) = (at(from), at(to));
+            o.hover(a.0, a.1);
+            o.click(&mut s, a.0, a.1);
+            o.held(a.0, a.1);
+            o.hover(b.0, b.1);
+            o.held(b.0, b.1);
+            o.release(&mut s, b.0, b.1);
+            let mut out: Vec<_> = o.ord.sel.as_ref().unwrap().sel_cells().iter().map(|&(x, y)| (x / 5, y / 5)).collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        let px = |x: i32, y: i32| (x * plan::BLOCK + 20, y * plan::BLOCK);
+        let (x, y) = px(8, 8);
+        assert_eq!(blocks((x, y + 10), (x, y + 10)), [(8, 8)]);
+        assert_eq!(blocks((x, y + 29), (x, y + 29)), [(8, 9)], "three pixels above the next row");
+        assert_eq!(blocks((x, y + 28), (x, y + 28)), [(8, 8)]);
+        let (cut, _) = px(4, 8);
+        assert_eq!(blocks((cut, y + 10), (x, y + 10)), [(8, 8)], "the cut column does not start it");
+    }
+
+    /// The strip the order verbs lie on covers the City Plan: a press beside a verb is not one on the map.
+    #[test]
+    fn the_order_verbs_strip_covers_the_map() {
+        use super::super::reports::RepBtn;
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = Session::new_game(&g, "Scene2.dat").unwrap();
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        o.set_right(2);
+        for b in [Btn::Rep(RepBtn::Orders), Btn::Rep(RepBtn::Cat(1))] {
+            press(&mut o, &mut s, b);
+            o.draw(&mut f, &art, &s);
+        }
+        let map = Btn::Acc(super::super::accountant::AccBtn::MapClick);
+        let verbs: Vec<_> = o.buttons.iter().filter(|b| matches!(b.4, Btn::Rep(RepBtn::Verb(_)))).copied().collect();
+        assert!(verbs.len() > 1);
+        let (top, bottom) = (verbs.iter().map(|b| b.1).min().unwrap(), verbs.iter().map(|b| b.1 + b.3).max().unwrap());
+        let (first, last) = (verbs.iter().map(|b| b.0).min().unwrap() - 12, verbs.iter().map(|b| b.0 + b.2).max().unwrap());
+        let through: Vec<_> = (top..bottom).flat_map(|y| (first..last).map(move |x| (x, y))).filter(|&(x, y)| o.hit(x, y) == Some(map)).take(3).collect();
+        assert!(through.is_empty(), "the map is hit at {through:?}");
+        assert_eq!(o.hit(last + 60, (top + bottom) / 2), Some(map), "beside the strip it is the map");
+    }
+
+    /// #85. Opening, drawing again, expanding and returning are different operations.
+    #[test]
+    #[ignore = "requires installed map and scenario data"]
+    fn new_roof_aligns_once_before_picking() {
+        let g = formats::test_game_dir().expect("select installed game");
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        let art = Art::load(&g).unwrap();
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let mut s = Session::new_game(&g, &tables.scenarios[1].file).unwrap();
+        let mut o = Organiser::new();
+        let mut f = Frame::new(800, 600);
+        let [x, y, w, h] = recs().unwrap().right.0;
+        let rect = |o: &Organiser| {
+            let v = o.ltmap.roof.as_ref().unwrap();
+            (v.x, v.y, v.w, v.h)
+        };
+        for _ in 0..2 {
+            o.draw(&mut f, &art, &s);
+            assert_eq!(rect(&o), (x & !3, y, w & !3, h));
+        }
+        let v = o.ltmap.roof.as_ref().unwrap();
+        let (hx, hy) = hq_point(&s);
+        let col = hx / 96;
+        let left = (x & !3) + (w & !3) / 2 - crate::rooftop::CELL / 2;
+        assert_eq!(v.select_tile_at(left - 1, y + h / 2).0, col - 1);
+        assert_eq!(v.select_tile_at(left, y + h / 2), (col, hy / 96));
+        press(&mut o, &mut s, Btn::LtMap(MapBtn::Expand));
+        o.draw(&mut f, &art, &s);
+        let [sx, sy, sw, sh] = recs().unwrap().spread.0;
+        assert_eq!(rect(&o), (sx, sy, sw, sh));
+        press(&mut o, &mut s, Btn::LtMap(MapBtn::Expand));
+        o.draw(&mut f, &art, &s);
+        assert_eq!(rect(&o), (x, y, w, h));
+    }
+
     /// Run 34 G (the play-test's "Lieutenants right page: front-end details text"): the Lieutenants page's right
-    /// page is the Rooftop View window at (410, 51) 335×523 on the HQ with the map page's tools, no front-end
+    /// page is the aligned Rooftop View window on the HQ with the map page's tools, no front-end
     /// details or action buttons. City Plan → right page 2 (the City Plan, the Rooftop window closed); Space → back
     /// on the plan's centre; the overlays toggle; Centre on Headquarters acts on the release (mode 1 frame); a
     /// press on the client shows the place's label; the button `+0x28` opens the spread (56, 51) 689×523 and
@@ -1130,7 +1386,7 @@ mod tests {
         o.draw(&mut f, &art, &s);
         png(&f, "right4");
         let v = o.ltmap.roof.as_ref().expect("the Rooftop window");
-        assert_eq!((v.x, v.y, v.w, v.h), (410, 51, 335, 523));
+        assert_eq!((v.x, v.y, v.w, v.h), opening_rect((410, 51, 335, 523)));
         assert_eq!(v.margin, (10, 15));
         // centred on the HQ (slot 29 mode 3 on DAT_007C4724; within the clamp)
         let (hx, hy) = hq_point(&s);
@@ -1385,14 +1641,14 @@ mod tests {
         assert_eq!(o.right_page(), 4);
         o.draw(&mut f, &art, &s);
         let v = o.ltmap.roof.as_ref().expect("the Rooftop window on the accountant's right page 4");
-        assert_eq!((v.x, v.y, v.w, v.h), (410, 51, 335, 523));
+        assert_eq!((v.x, v.y, v.w, v.h), opening_rect((410, 51, 335, 523)));
         assert!(o.acc.view.is_none());
         // a row: its person's tile is marked and the window centres on its corner
         let list: Vec<sim::order_issue::Target> = o.clip.list().iter().map(|it| it.target).collect();
         if let Some(&t) = list.first() {
             o.clip_mark(&s, t, &list);
             if let Some(&(tx, ty)) = o.acc.marks.first() {
-                let mut want = Roof::new(&s.world, (410, 51, 335, 523));
+                let mut want = Roof::new(&s.world, opening_rect((410, 51, 335, 523)));
                 want.centre_on(tx * 0x60, ty * 0x60, 3, 0);
                 assert_eq!(o.ltmap.roof.as_ref().unwrap().centre(), want.centre());
                 assert!(o.map_layers(&s.world).l2.contains(&(tx, ty)));
@@ -1468,6 +1724,27 @@ mod tests {
         press(&mut o, &mut s, Btn::LtMap(MapBtn::Tool(0)));
         o.draw(&mut f, &art, &s);
         assert_eq!(o.help_at(&art, &s, 600, 520), 500);
+    }
+
+    #[test]
+    fn building_opens_on_the_book_and_keeps_its_hit_box() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+        for (w, h, x, y) in [(800, 600, 4, 47), (1024, 768, 4, 47), (1920, 1080, 564, 287)] {
+            let mut o = Organiser::new();
+            o.page = Page::Gangs;
+            o.building_open(&mut s, 0, 0);
+            let mut f = Frame::new(w, h);
+            for _ in 0..2 {
+                o.draw(&mut f, &art, &s);
+                let p = o.wins.building.as_ref().unwrap().place();
+                assert_eq!((p.x, p.y, p.w), (x, y, crate::building_win::W));
+            }
+            assert!(o.wins_press(&art, &mut s, x + 12, y + 10));
+            assert!(o.wins.building.is_none());
+        }
     }
 
     /// Run 73 l: a single press on the shown label opens the labelled place's building window over the organiser
@@ -1621,7 +1898,7 @@ mod tests {
         assert!(o.plan_pick_press(&s, 450, 250, false));
         assert_eq!(o.lt_right(), 4);
         let r = o.ltmap.roof.as_ref().unwrap();
-        assert_eq!((r.x, r.y, r.w, r.h), (325, 40, 273, 419));
+        assert_eq!((r.x, r.y, r.w, r.h), opening_rect((325, 40, 273, 419)));
         let (cx, cy) = r.centre();
         assert!((cx - want.0).abs() <= 24 && (cy - want.1).abs() <= 24, "{cx},{cy} vs {want:?}");
     }

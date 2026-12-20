@@ -244,6 +244,23 @@ impl RaceWorld for WorldRace<'_> {
     }
 }
 
+/// Mayor's civilian slot +0x30 (0x4C3280). Retire him before testing the
+/// candidates. An existing race gets new shares without advancing the week.
+pub(crate) fn mayor_die(w: &mut World, id: ObjId) -> Result<(), &'static str> {
+    w.lists.t20 = None;
+    crate::actions::retire(w, id);
+    if w.game.chunk23.g_2555 == 0 {
+        crate::election_shares::start_world(w)?;
+    } else {
+        let mut r = load(w);
+        let mut world = WorldRace { w };
+        refresh(&mut r, &mut world);
+        shares(&mut r, &mut world);
+        store(w, &r);
+    }
+    Ok(())
+}
+
 /// The share function of a race with count ≥ 2 on the World. Count 2: `Two_candidate_shares` 0x4BC1D0 into shares
 /// 0 / 1 (an empty civilian slot 1 — the original reads through null — leaves them as they are); count > 2:
 /// [`crate::election_shares::shares_world`] (`Gang_election_shares` 0x4BC3F0; left as they are when a civilian

@@ -39,7 +39,7 @@ impl Organiser {
         let Some(staff) = s.world.obj(g).child_list(if law { "t1b" } else { "t1a" }).first().copied() else { return };
         let Some((mut head, target)) = s.with_serial(|w, n| retry_head(w, k, n)) else { return };
         if !law {
-            let r = sim::tick::accountant_orders::give_order(&mut s.world, staff, &mut head, target);
+            let r = s.with_serial(|w, n| sim::tick::accountant_orders::give_order(w, staff, &mut head, target, n));
             if !r.queued {
                 self.acc.badge = 0;
                 self.msg = "The accountant cannot do that.".into();
@@ -51,7 +51,7 @@ impl Organiser {
             }
             self.retry_staff_yes(s, k, law, staff, 0);
         } else {
-            let r = oi::lawyer_give(&mut s.world, staff, &mut head, target);
+            let r = s.with_serial(|w, n| oi::lawyer_give(w, staff, &mut head, target, n));
             if r.duplicate {
                 self.open_box(Ask::AgainStaff { k, law, staff, handle: r.handle }, super::audit_card::again_text(), super::confirm::W_BEGIN, 4, None);
                 return;

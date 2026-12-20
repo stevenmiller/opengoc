@@ -101,13 +101,26 @@ fn rotate_backup(path: &std::path::Path, generations: u8, install: Option<&std::
 /// The save file of the live world (`--save-out`, the organiser's Save, the autosave): the chunks and any supported
 /// optional records following them.
 pub fn file_bytes(s: &mut Session) -> Result<Vec<u8>, String> {
-    let save = s.world.game_save_with(s.raw.clone(), Some(&mut s.tick));
+    file_bytes_of(&mut s.world, s.raw.clone(), &mut s.tick)
+}
+
+/// [`file_bytes`] of a copy of the session's world and tick state: the same bytes the organiser's Save would write at
+/// this moment, while the live session is not touched at all (the saver repairs and normalises the world it is
+/// given: `Week_fix_references`, lane counters, retired slots). The in-game feedback report (feedback.rs) saves this
+/// way, so taking a report cannot change the game being played.
+pub fn file_bytes_copy(s: &Session) -> Result<Vec<u8>, String> {
+    let (mut world, mut tick) = (s.world.clone(), s.tick.clone());
+    file_bytes_of(&mut world, s.raw.clone(), &mut tick)
+}
+
+fn file_bytes_of(world: &mut sim::world::World, raw: Vec<formats::chunks::Chunk>, tick: &mut sim::tick::TickState) -> Result<Vec<u8>, String> {
+    let save = world.game_save_with(raw, Some(tick));
     // Fan difficulty per gang (docs/fan_gang_difficulty.md "Save"): its record last (none while every gang follows
     // the game)
-    let fan = sim::gang_difficulty::fan_records(&s.world);
+    let fan = sim::gang_difficulty::fan_records(world);
     // Fan up to 8 gangs (run 82 z, docs/fan_eight_gangs.md): the packed per-gang bits of gangs 4..7 (none in a game
     // of up to four gangs)
-    let fan = match (fan, sim::gang_bits::fan_records(&s.world)) {
+    let fan = match (fan, sim::gang_bits::fan_records(world)) {
         (Some(mut a), Some(b)) => {
             a.extend_from_slice(&b);
             Some(a)
@@ -115,7 +128,7 @@ pub fn file_bytes(s: &mut Session) -> Result<Vec<u8>, String> {
         (a, b) => a.or(b),
     };
     // Fan "Hold the city" (run 82 z, `sim::hold_city`): the options and runs (none with both options off)
-    let fan = match (fan, sim::hold_city::fan_records(&s.world)) {
+    let fan = match (fan, sim::hold_city::fan_records(world)) {
         (Some(mut a), Some(b)) => {
             a.extend_from_slice(&b);
             Some(a)
@@ -123,7 +136,7 @@ pub fn file_bytes(s: &mut Session) -> Result<Vec<u8>, String> {
         (a, b) => a.or(b),
     };
     // Fan up to 8 gangs (run 82 am): the message log filters of colour slots 4..7 (none while all are off)
-    let fan = match (fan, sim::message_log::fan_records(&s.world)) {
+    let fan = match (fan, sim::message_log::fan_records(world)) {
         (Some(mut a), Some(b)) => {
             a.extend_from_slice(&b);
             Some(a)
@@ -131,13 +144,15 @@ pub fn file_bytes(s: &mut Session) -> Result<Vec<u8>, String> {
         (a, b) => a.or(b),
     };
     // Fan "Gang merger" (run 82 ah, `sim::gang_merger`): the option and a waiting offer (none with the option off)
-    let fan = match (fan, sim::gang_merger::fan_records(&s.world)) {
+    let mut fan = match (fan, sim::gang_merger::fan_records(world)) {
         (Some(mut a), Some(b)) => {
             a.extend_from_slice(&b);
             Some(a)
         }
         (a, b) => a.or(b),
     };
+    // under original behaviour a save without the witness record loads as Classic, so a Standard game writes it
+    world.city_rules.append_with(&mut fan, crate::fixes::original_mode());
     // a Fan large city: the Fan V2 layout with its format record (run 82 b, docs/fan_large_city_step4.md); every
     // original-size city as before. Run 82 k (gate P9): each stage freed once the next one is built
     formats::save::write::save_file_owned(save, fan.as_deref()).map_err(|e| format!("write: {e}"))
@@ -188,6 +203,89 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Game Rules witnesses (BUGS.md GL9) of a saved game: a save keeps its own rule, a save without one (older
+    /// builds, the 1998 game's own saves) loads with the mode's default (Standard here, in normal mode; Classic under
+    /// original behaviour, `fixes::missing_witnesses`, `CityRules::read_or` tested in sim), and the bar in force follows the rule with the fixes on
+    /// and under `--original-bugs`, while an explicit `--keep-bug GL9` forces the original 64.
+    #[test]
+    fn witness_rule_round_trip_and_gl9() {
+        use sim::city_rules::{CityRules, Witnesses};
+        use sim::tick::crime_commit::{witness_min, WITNESS_MIN};
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let fixes = |a: &[&str]| crate::fixes::FixSet::for_game(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), None).tick_options().people;
+        let dir = tmp_dir("witness_rule");
+        for (wit, bar) in [(Witnesses::Rare, 64), (Witnesses::Standard, 16), (Witnesses::Common, 0)] {
+            let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+            s.world.city_rules = CityRules { witnesses: wit, ..CityRules::STANDARD };
+            let path = dir.join("rules.01");
+            std::fs::write(&path, super::file_bytes(&mut s).unwrap()).unwrap();
+            let back = Session::load(&g, &path.to_string_lossy()).unwrap();
+            assert_eq!(back.world.city_rules.witnesses, wit);
+            assert_eq!(witness_min(&back.world, &fixes(&["x"])), bar);
+            assert_eq!(witness_min(&back.world, &fixes(&["x", "--original-bugs"])), bar, "a save keeps its rule under original behaviour");
+            assert_eq!(witness_min(&back.world, &fixes(&["x", "--keep-bug", "GL9"])), WITNESS_MIN);
+            assert_eq!(witness_min(&back.world, &fixes(&["x", "--original-bugs", "--keep-bug", "GL9"])), WITNESS_MIN);
+            // the regression tools' options (no fix set): the original bar whatever the save says
+            assert_eq!(witness_min(&back.world, &Default::default()), WITNESS_MIN);
+        }
+        // a save with no rules record: Standard
+        let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+        s.world.city_rules = CityRules::STANDARD;
+        let bytes = super::file_bytes(&mut s).unwrap();
+        assert!(formats::chunks::load_packed_fan(&bytes).unwrap().1.is_none());
+        let path = dir.join("plain.01");
+        std::fs::write(&path, bytes).unwrap();
+        let back = Session::load(&g, &path.to_string_lossy()).unwrap();
+        assert_eq!(back.world.city_rules, CityRules::STANDARD);
+        assert_eq!(witness_min(&back.world, &fixes(&["x"])), sim::tick::crime_commit::GL9_WITNESS_MIN);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Synthetic backlog: the same 82 low-priority events on an otherwise
+    /// unplayed scenario. Check the actual police and event lists after load.
+    #[test]
+    fn city_rules_and_detectives_round_trip() {
+        use formats::save::objects::person::CrimeEvent;
+        use sim::world::{Class, Link, ObjData, Ref};
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        for (d, e, wit, expected) in [(0, 0, 0, 40), (1, 1, 1, 60), (2, 2, 2, 80), (0, 0, 1, 40)] {
+            let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+            let w = &mut s.world;
+            let rules = sim::city_rules::CityRules::from_all_codes(d, e, wit);
+            w.city_rules = rules;
+            let police = w.lists.t21.unwrap();
+            let suspect = w.gangs[0].boss;
+            for _ in 0..82 {
+                let event = CrimeEvent {
+                    pos: w.obj(suspect).data.entity().unwrap().pos.clone(),
+                    crime_type: 18, event_id: w.event_counter, bits_14a: sim::crime_events::state::PENDING,
+                    bits_14b: 2, bits_14c: 0, evidence: 0, weeks_left: 3, owner: 0, f_07: 0, room: 0,
+                };
+                w.event_counter += 1;
+                let id = w.add_object(Class::CrimeEvent, ObjData::CrimeEvent(Box::new(event)), Some((police, "events")));
+                w.obj_mut(id).links.push(Link { field: "+0x10", at: [0; 3], target: Ref::To(suspect) });
+            }
+            sim::police_week::assign_detectives(w).unwrap();
+            assert_eq!(w.obj(police).child_list("type12.2").len(), expected);
+            let bytes = super::file_bytes(&mut s).unwrap();
+            if (d, wit) == (0, 0) {
+                assert!(formats::chunks::load_packed_fan(&bytes).unwrap().1.is_none());
+            }
+            let dir = tmp_dir("city_rules");
+            let path = dir.join("city.01");
+            std::fs::write(&path, bytes).unwrap();
+            let back = Session::load(&g, &path.to_string_lossy()).unwrap();
+            let w = &back.world;
+            assert_eq!(w.city_rules, rules);
+            let p = w.obj(w.lists.t21.unwrap());
+            assert_eq!(p.child_list("type12.2").len(), expected);
+            let assigned = p.child_list("events").iter().filter(|&&id| w.obj(id).link("+0x2C").and_then(Ref::obj).is_some()).count();
+            assert_eq!(assigned, expected);
+            std::fs::remove_file(path).unwrap();
+            std::fs::remove_dir(dir).unwrap();
+        }
     }
 
     fn tmp_dir(tag: &str) -> PathBuf {

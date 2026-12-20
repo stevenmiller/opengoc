@@ -133,7 +133,8 @@ pub fn draw_title(f: &mut Frame, art: &crate::gfx::Art, fx: i32, fy: i32, cw: i3
     let lh = crate::msgbox::line_height(&art.font);
     let saved = f.clip;
     f.set_clip(l.max(0), fy, r, fy + TOP);
-    let ink = art.ink.replace(Some(art.rgb[colour & 0xFF]));
+    let title = if art.print_ui { 0x4C } else { colour & 0xFF };
+    let ink = art.ink.replace(Some(art.rgb[title]));
     f.text(art, tx, ((TOP - lh) >> 1) + 2 + fy, text);
     art.ink.set(ink);
     f.clip = saved;

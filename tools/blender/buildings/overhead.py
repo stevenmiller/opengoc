@@ -28,11 +28,17 @@ ROOFS, BORDERS, PLAN, LOWBORDERS = layout.ROOFS, layout.BORDERS, layout.PLAN, la
 G = -19                     # top of the road surface in model units
 # Overall brightness. The rooftop and plan views show the whole map at once at 20 and 32 pixels, so they
 # are exposed brighter than the street modules (which keep the studio exposure) and the road paint is lifted.
+# The final rooftop levels are applied in overhead_convert.read after shrinking, so cached renders get them too.
 EXPOSURE = 0.19             # absolute exposure in stops, independent of the street studio
 ROAD_LIGHT = 1.85           # road paint brightness relative to the street module paint
-# Further per-paint brightness for this view only (multiplies the street module colour): roofs read brighter
-# and lawns a little darker than the street palette gives, so road, pavement, roof and lawn keep their order.
-PAINT_LIGHT = {'slate': 2.2, 'zinc': 1.25, 'grass': 0.60, 'moss': 0.60, 'leaf': 0.60}
+# Compensate for the warm key on the large roof planes, not on the streets.
+# Tile is grey here, clay is the occasional russet accent. Lead keeps a blue cast.
+ROOF_PAINT = {
+    'slate': (0.29, 0.31, 0.32), 'zinc': (0.39, 0.42, 0.44),
+    'tile': (0.32, 0.34, 0.35), 'lead': (0.22, 0.26, 0.30),
+    'clay': (0.43, 0.25, 0.19), 'concrete': (0.49, 0.49, 0.46),
+}
+PAINT_LIGHT = {'grass': 0.60, 'moss': 0.60, 'leaf': 0.60}
 WATER_LIGHT = 1.80           # canal and basin water
 PLAN_PAVING = 0.6           # the paving of a plan block is dimmer than a rooftop pavement: blocks are mostly roofs and gaps
 
@@ -40,8 +46,8 @@ PLAN_PAVING = 0.6           # the paving of a plan block is dimmer than a roofto
 # The distant plan needs stronger separation between shaded and sunlit blocks,
 # not the same exposure lift on every piece (especially the glazed works).
 def exposure(name):
-    if name.startswith('plan-'):
-        n = int(name[5:])
+    if name.startswith(('plan-', 'court-')):
+        n = int(name.split('-')[1])
         if n in (1, 2, 3):
             return EXPOSURE - 0.85
         if n in (8, 10, 11, 12, 13, 14):
@@ -49,10 +55,10 @@ def exposure(name):
         if n in (15, 16, 17, 18):
             return EXPOSURE + 0.05
     elif name.startswith('roof-'):
-        n = int(name[5:])
+        n = int(name.rsplit('-', 1)[1])
         if n in layout.WATER:
             return EXPOSURE - 0.66
-        if n in layout.REPEATS or n >= ROOFS:
+        if n in layout.REPEATS or ROOFS <= n < layout.GRASS_START:
             # Keep both sunlit tin and darker tar on a run of identical lots.
             return EXPOSURE + (-0.64, 0.23, -0.36, 0.06)[n % 4]
     return EXPOSURE
@@ -180,11 +186,9 @@ def elevated(m, seed=5):
         m.box('sand', x + (0 if x == 22 else 3), -16, G + 5, 1, 128, 1.2)
 
 
-def lawn(m, seed=15, base='grass'):
-    m.box(base, -16, -16, -24, 128, 128, 8)
-    rng = Random(seed)
-    for i in range(120):
-        m.box('moss' if i % 3 else 'leaf', rng.uniform(-8, 100), rng.uniform(-8, 100), -16, 2.6, 1.4, 0.55)
+def lawn(m, seed, edges=''):
+    m.lawn = (seed + 100*m.variant, edges, [])
+    m.box('turf', -16, -16, -24, 128, 128, 8)
 
 
 def wall(m, x0, y0, x1, y1, lift=0.0):
@@ -216,8 +220,8 @@ GRASS_NUBS = {33: 'tl', 34: 'tr', 35: 'br', 36: 'bl'}
 
 
 def grass_piece(m, n):
-    lawn(m, 15 + n)
     edges = GRASS_EDGES.get(n, '')
+    lawn(m, 15 + n, edges)
     edge_run(m, 'buff', edges)
     edge_run(m, 'sand', edges, 0.8, -11, 1.5)
     if n in GRASS_NUBS:
@@ -365,26 +369,27 @@ def gable(m, ink='tile', along='x', seed=1, flash=True):
         rise = ridge * (i + 4) / 48
         for half in (0, 1):
             y = i if half == 0 else 92 - i
-            paint = ink if half == 0 else ('lead' if ink == 'slate' else 'shade_' + ink)
+            paint = ink if half == 0 else 'shade_' + ink
             if along == 'x':
                 m.box(paint, 0, y, 3, 96, 4, rise - 0.5 + 0.8, 0)
             else:
                 m.box(paint, y, 0, 3, 4, 96, rise - 0.5 + 0.8, 0)
     # battens on the slopes, ridge cap and flashed end walls
+    cap, batten = ('clay', 'rust') if ink == 'clay' else ('zinc', 'lead')
     if along == 'x':
-        m.box('clay', 0, 45, 3 + ridge, 96, 6, 1.6)
+        m.box(cap, 0, 45, 3 + ridge, 96, 6, 1.6)
         for y in range(2, 46, 5):
             h = 3 + ridge * (y + 4) / 48
-            m.box('rust', 0, y, h, 96, 0.7, 0.5)
-            m.box('rust', 0, 94 - y - 0.7, h, 96, 0.7, 0.5)
+            m.box(batten, 0, y, h, 96, 0.7, 0.5)
+            m.box(batten, 0, 94 - y - 0.7, h, 96, 0.7, 0.5)
         for x in (0, 93):
             m.box('sand', x, 0, 0, 3, 96, 3 + ridge + 2)
     else:
-        m.box('clay', 45, 0, 3 + ridge, 6, 96, 1.6)
+        m.box(cap, 45, 0, 3 + ridge, 6, 96, 1.6)
         for x in range(2, 46, 5):
             h = 3 + ridge * (x + 4) / 48
-            m.box('rust', x, 0, h, 0.7, 96, 0.5)
-            m.box('rust', 94 - x - 0.7, 0, h, 0.7, 96, 0.5)
+            m.box(batten, x, 0, h, 0.7, 96, 0.5)
+            m.box(batten, 94 - x - 0.7, 0, h, 0.7, 96, 0.5)
         for y in (0, 93):
             m.box('sand', 0, y, 0, 96, 3, 3 + ridge + 2)
     if flash:
@@ -395,7 +400,7 @@ def hall_roof(m):
     flat_deck(m, 'slate')
     for i in range(10):
         d = 4.5 * i
-        m.box('sand' if i % 2 else 'wheat', d, d, 3 + i * 3, 96 - 2 * d, 96 - 2 * d, 3.2)
+        m.box('stone' if i % 2 else 'concrete', d, d, 3 + i * 3, 96 - 2 * d, 96 - 2 * d, 3.2)
     m.box('cream', 40, 40, 34, 16, 16, 3)
     m.box('enamel', 45, 45, 37, 6, 6, 6)
 
@@ -411,10 +416,10 @@ def lantern_roof(m):
 
 
 def shed_roof(m, seed=1):
-    # A lean-to of planks sloping one way, with a gutter and a tarred fillet.
-    flat_deck(m, 'oak')
+    # A lean-to of overlapping sheets, with a gutter and a tarred fillet.
+    flat_deck(m, 'lead')
     for i in range(0, 96, 6):
-        m.box('oak' if i % 12 else 'ochre', 0, i, 3, 96, 5.5, 3 + i / 24)
+        m.box('slate' if i % 12 else 'lead', 0, i, 3, 96, 5.5, 3 + i / 24)
         m.box('mortar', 0, i + 5.2, 3, 96, 0.5, 3.4 + i / 24)
     m.box('zinc', 0, 90, 8, 96, 6, 2)
     stack(m, 70, 62, 12, 10, 12, 1)
@@ -467,7 +472,7 @@ RECIPES = {
     'monitor': lambda m, s: flat_roof(m, s, ((14, 20, 61, 16), (14, 51, 61, 16)), deck='lead'),
     'tar': lambda m, s: flat_roof(m, s, deck='zinc'),
     'tar1': lambda m, s: flat_roof(m, s, ((26, 40, 44, 22),), deck='zinc'),
-    'tar_stack': lambda m, s: flat_roof(m, s, ((12, 18, 22, 26),), chimney=(58, 54, 16, 14, 22, 2), deck='sand'),
+    'tar_stack': lambda m, s: flat_roof(m, s, ((12, 18, 22, 26),), chimney=(58, 54, 16, 14, 22, 2), deck='concrete'),
     'chimney': lambda m, s: flat_roof(m, s, ((14, 14, 20, 20),), chimney=(48, 40, 24, 24, 20, 3), deck='lead'),
     'tar_blank': lambda m, s: flat_roof(m, s, (), chimney=(34, 30, 20, 18, 16, 2), deck='zinc'),
     'gable_x': lambda m, s: gable(m, 'tile', 'x', s),
@@ -492,7 +497,7 @@ BUILDING_ROOFS = {
     62: ('slate_x', 5, 0), 63: ('shed', 6, 0), 64: ('elevated', 2, 0), 65: ('elevated', 3, 0),
     66: ('gable_x', 7, 1), 67: ('yard', 8, 0), 68: ('tar_blank', 9, 0), 69: ('lantern', 10, 0),
     70: ('tar1', 11, 2), 71: ('chimney', 12, 0), 72: ('chimney', 13, 1), 73: ('mansard', 14, 0),
-    74: ('clay_x', 15, 0), 75: ('tar_stack', 16, 0), 76: ('dock', 17, 0), 77: ('spire', 18, 0),
+    74: ('gable_x', 15, 0), 75: ('tar_stack', 16, 0), 76: ('dock', 17, 0), 77: ('spire', 18, 0),
     78: ('tower', 19, 0), 79: ('gable_x', 20, 0), 80: ('tar', 21, 1), 81: ('tar1', 22, 3),
     82: ('chimney', 23, 2), 83: ('chimney', 24, 3), 84: ('mansard', 25, 1), 85: ('tar_stack', 26, 2),
     86: ('gable_y', 27, 0), 87: ('tar_blank', 28, 1), 88: ('elevated', 4, 0),
@@ -502,11 +507,17 @@ BUILDING_ROOFS = {
 # Different silhouettes on adjoining lots, including long runs of one roof id.
 # Keep the two axes of a pitch distinct; alternate roof furniture on the flats.
 def alternate(m, n, variant):
+    if n in layout.LAWNS:
+        m.variant = variant + 1
+        ground_piece(m, n)
+        return
     recipe, seed, turns = BUILDING_ROOFS[n]
     if recipe in ('hall', 'tower'):
         choices = ('tar1', 'slate_x', 'tar_stack')
-    elif recipe.startswith(('gable', 'slate', 'clay', 'shed')):
-        choices = ('slate_y', 'mansard', 'gable_x')
+    elif recipe.startswith(('gable', 'slate', 'shed')):
+        # Only the fourth look of a slate pitch can be warm. roof_variant
+        # selects that slot on one checkerboard parity, never on adjoining lots.
+        choices = ('slate_y', 'mansard', 'clay_x' if recipe.startswith('slate') else 'gable_x')
     elif recipe == 'lantern':
         choices = ('monitor', 'tar', 'tank')
     else:
@@ -598,7 +609,8 @@ def roof_slab(m, x, y, w, d, ink, top, rim=True):
     m.box(ink, x, y, top, w, d, 1.2)
     if rim:
         for k, (bx, by, bw, bd) in enumerate(((x, y, w, 2), (x, y + d - 2, w, 2), (x, y, 2, d), (x + w - 2, y, 2, d))):
-            m.box('sand', bx, by, top, bw, bd, 2.2 + 0.05 * k)
+            # At plan scale a two-unit coping colours much of the roof.
+            m.box('concrete', bx, by, top, bw, bd, 2.2 + 0.05 * k)
 
 
 def gable_strips(m, ink, x, y, w, d, top, axis, rise=5, steps=6):
@@ -615,10 +627,11 @@ def gable_strips(m, ink, x, y, w, d, top, axis, rise=5, steps=6):
                 span = w / 2 / n
                 xx = x + k * span if half == 0 else x + w - (k + 1) * span
                 m.box(ink, xx, y, top, span + 0.1, d, 0.6 + rise * f)
+    cap = 'clay' if ink == 'clay' else 'zinc'
     if axis == 'x':
-        m.box('clay', x, y + d / 2 - 1, top + rise, w, 2, 1.2)
+        m.box(cap, x, y + d / 2 - 1, top + rise, w, 2, 1.2)
     else:
-        m.box('clay', x + w / 2 - 1, y, top + rise, 2, d, 1.2)
+        m.box(cap, x + w / 2 - 1, y, top + rise, 2, d, 1.2)
 
 
 def sawtooth(m, x, y, w, d, top, axis='y', bays=5):
@@ -646,8 +659,15 @@ def building(m, x, y, w, d, style, rng):
         m.box('sky', sx + 0.8, sy + 0.8, top + 2.8, sw - 1.6, sd - 1.6, 0.8)
         if rng.random() < 0.65:
             m.box('clay', x + w * 0.66, y + d * 0.62, top + 1.2, 5, 5, 5)
+    elif style == 'stone':
+        roof_slab(m, x, y, w, d, rng.choice(('concrete', 'zinc', 'slate')), top)
+        m.box('iron', x+w*.2, y+d*.31, top+1.2, w*.5, d*.26, 1.5)
+        m.box('zinc', x+w*.24, y+d*.34, top+2.7, w*.42, d*.2, .7)
     elif style == 'pitch':
-        gable_strips(m, rng.choice(('tile', 'clay', 'lead', 'tile')), x, y, w, d, top, rng.choice('xy'))
+        # Only one corner of a court is eligible. Keep the same four-way
+        # draw so the seeded shapes, alleys and skylights do not move.
+        accent = 'clay' if (x, y) == (8, 8) else 'slate'
+        gable_strips(m, rng.choice(('tile', accent, 'lead', 'zinc')), x, y, w, d, top, rng.choice('xy'))
     elif style == 'lantern':
         roof_slab(m, x, y, w, d, 'iron', top, False)
         for i in range(max(2, int(w // 6))):
@@ -674,7 +694,7 @@ def city_block(m, seed, tone):
 
 
 def lot(m, edges, seed=3, inset=3):
-    lawn(m, seed)
+    lawn(m, seed, edges)
     for k, e in enumerate(edges):
         x0, y0, x1, y1 = {'t': (0, 96 - inset - 3, 96, 96 - inset), 'b': (0, inset, 96, inset + 3),
                           'l': (inset, 0, inset + 3, 96), 'r': (96 - inset - 3, 0, 96 - inset, 96)}[e]
@@ -697,43 +717,51 @@ def trees(m, seed, count=7, region=(16, 80)):
     for _ in range(count):
         x, y = rng.uniform(*region), rng.uniform(*region)
         r = rng.uniform(7, 10)
+        m.lawn[2].append((x + 3, y - 3, r))
         crown(m, 'moss', x + 3, y - 3, r, -15.5, 0.3, rng)
         crown(m, 'leaf', x, y, r, -14, 2.2, rng)
 
 
-def canal(m, region, seed):
-    """Water between kerbs on a road. `region` is (u0, v0, u1, v1, chamfer corner or None)."""
-    asphalt(m, seed)
-    u0, v0, u1, v1, cut = region
-    c = 20
+def canal(m, n):
+    if n == 37:
+        rails(m, (1,), n)
+    else:
+        asphalt(m, n)
+        if n == 40:
+            elevated_band(m)
 
-    def span(v):
-        if not (v0 <= v <= v1):
-            return None
-        a, b = u0, u1
-        if cut == 'tr' and v > v1 - c:
-            b = u1 - (v - (v1 - c))
-        if cut == 'br' and v < v0 + c:
-            b = u1 - ((v0 + c) - v)
-        if cut == 'bl' and v < v0 + c:
-            a = u0 + ((v0 + c) - v)
-        if cut == 'tl' and v > v1 - c:
-            a = u0 + (v - (v1 - c))
-        return (a, b)
-    strips(m, 'chalk', G, 2.2, span)
+    unit = 96 / PLAN_SIZE
+    for wet, ink, height in ((False, 'cream', 2.2), (True, 'water', 2.4)):
+        for y, left, right in layout.canal_rows(n, wet):
+            m.box(ink, left*unit, y*unit, G, (right-left)*unit, unit, height)
+    if n in layout.BRIDGES:
+        parapets(m, layout.BRIDGES[n]*unit)
+        return
 
-    def inner(v):
-        s = span(v)
-        if not s or not (v0 + 3 < v < v1 - 3):
-            return None
-        return (s[0] + (3 if s[0] > 0 else -4), s[1] - (3 if s[1] < 96 else -4))
-    strips(m, 'water', G, 2.4, inner)
-    rng = Random(seed)
-    for _ in range(40):
+    # Keep the horizontal ripples off both banks, including those that
+    # straddle two rows of a bevel. Stagger overlapping tops to avoid black flecks.
+    rows = {y: (left*unit, right*unit) for y, left, right in layout.canal_rows(n, True)}
+
+    def fits(x, y):
+        left, right = rows.get(int(y / unit), (0, 0))
+        return left < x and x+8 < right
+
+    rng = Random(n)
+    for i in range(40):
         x, y = rng.uniform(10, 80), rng.uniform(10, 80)
-        s = inner(y)
-        if s and s[0] < x and x + 8 < s[1]:
-            m.box('ripple', x, y, G + 2.4, 8, 0.9, 0.1)
+        if fits(x, y) and fits(x, y+.9):
+            m.box('ripple', x, y, G+2.4, 8, .9, .1+i*.005)
+
+
+def parapets(m, edge):
+    # Keep the lit outer rail and dark inner edge one plan pixel each.
+    for turn in (0, 2):
+        m.turns = turn
+        m.box('iron', edge, 9, G, 6, 78, 3)
+        m.box('cream', edge, 9, G+3, 3, 78, 1)
+        for v in (9, 81):
+            m.box('cream', edge, v, G+4, 6, 6, 1)
+    m.turns = 0
 
 
 PLAQUE = {4: 'clock', 6: 'bolt', 7: 'paper', 9: 'anchor', 42: 'flag', 43: 'cross', 44: 'badge', 45: 'tools',
@@ -897,20 +925,9 @@ def rails_with(m, n, left=None, right=None):
             building(m, x0 + 4, 52, 28, 38, seen.choice(('tar', 'lantern')), seen)
         elif side == 'one':
             building(m, x0 + 6, 28, 22, 40, 'tar', seen)
-        elif side == 'water':
-            m.box('water', x0 + 4, 8, G, 28, 80, 2.4)
-            m.box('chalk', x0 + 3, 8, G, 1.5, 80, 3)
-            m.box('chalk', x0 + 3, 8, G, 30, 1.5, 3)
-            m.box('chalk', x0 + 3, 86.5, G, 30, 1.5, 3)
         elif side == 'dark':
             m.box('iron', x0, 0, G, 36, 96, 3)
-    # viaduct down the middle
-    m.box('lead', 36, -16, G, 24, 128, 3.2)
-    m.box('tar', 38, -16, G + 3.2, 20, 128, 0.6)
-    for v in range(-4, 100, 8):
-        m.box('oak', 37, v, G + 3.8, 22, 3.4, 1.2)
-    for x in (41, 53):
-        m.box('zinc', x, -16, G + 5, 2.6, 128, 1.2)
+    elevated_band(m)
 
 
 def plan_piece(m, n):
@@ -922,7 +939,7 @@ def plan_piece(m, n):
         for y in (5, 35, 65):
             building(m, 6, y, 24, 24, 'lantern', Random(y))
             building(m, 66, y, 24, 24, 'tar', Random(y + 1))
-    elif n in (1, 2, 3, 15, 16, 17, 18):
+    elif n in layout.COURTS:
         tones = {1: ('tar', 'tar', 'lantern', 'pitch'), 2: ('pitch', 'pitch', 'tar', 'flat'),
                  3: ('tar', 'pitch', 'flat', 'tar'), 15: ('flat', 'tar', 'flat', 'pitch'),
                  16: ('flat', 'pitch', 'tar', 'flat'), 17: ('pitch', 'flat', 'flat', 'tar'),
@@ -948,18 +965,8 @@ def plan_piece(m, n):
         trees(m, n, 6, (10, 82))
     elif 10 <= n <= 14:
         warehouses(m, n)
-    elif n == 19:
-        canal(m, (8, -4, 88, 100, None), n)
-    elif n == 20:
-        canal(m, (-4, 10, 100, 86, None), n)
-    elif n == 21:
-        canal(m, (-4, -4, 88, 86, 'tr'), n)
-    elif n == 22:
-        canal(m, (-4, 10, 88, 100, 'br'), n)
-    elif n == 23:
-        canal(m, (8, 10, 100, 100, 'bl'), n)
-    elif n == 24:
-        canal(m, (8, -4, 100, 86, 'tl'), n)
+    elif 19 <= n <= 24 or n in layout.BRIDGES:
+        canal(m, n)
     elif n in (25, 26, 27, 28, 29, 30, 31, 32, 33):
         lot(m, {25: 'l', 26: '', 27: 'tr', 28: 'tl', 29: 'b', 30: 'br', 31: 'bl', 32: 'r', 33: 't'}[n], n, 3)
     elif n == 34:
@@ -968,17 +975,10 @@ def plan_piece(m, n):
         rails(m, (1,), 35)
     elif n == 36:
         rails(m, (0, 1), 36)
-    elif n == 37:
-        rails(m, (1,), 37)
-        for x in (4, 82):
-            m.box('chalk', x, 26, G, 10, 44, 3)
-            m.box('water', x + 1.5, 28, G + 3, 7, 40, 0.5)
     elif n == 38:
         rails_with(m, n, 'one', 'dark')
     elif n == 39:
         rails_with(m, n, 'masses', 'masses')
-    elif n == 40:
-        rails_with(m, n, 'water', 'water')
     elif n == 41:
         rails(m, (0,), 41)
         elevated_band(m)
@@ -1028,12 +1028,13 @@ def build_scene():
 
 def paints_for():
     paints = {name: studio.paint(name, tuple(c * PAINT_LIGHT.get(name, 1) for c in color), roughness=0.65)
-              for name, color in street.COLOURS.items() if name not in ('tile', 'clay', 'lead', 'asphalt')}
-    # Sun-bleached clay instead of the saturated street brick. The shaded
-    # half of a pitch must still be visible after reduction to twenty pixels.
-    for name, colour in {'tile': (0.47, 0.26, 0.17), 'clay': (0.52, 0.29, 0.19), 'lead': (0.20, 0.26, 0.33)}.items():
-        paints[name] = studio.paint(name + '_sun', colour, roughness=0.7)
-        paints['shade_' + name] = studio.paint('shade_' + name, tuple(c * 0.47 for c in colour), roughness=0.7)
+              for name, color in street.COLOURS.items() if name not in ROOF_PAINT and name != 'asphalt'}
+    weather.ROOF = weather.ROOF | {'concrete'}
+    for name, colour in ROOF_PAINT.items():
+        paints[name] = studio.paint(name, colour, roughness=0.7)
+        if name in ('slate', 'tile', 'clay', 'lead'):
+            shade = 'shade_' + name
+            paints[shade] = studio.paint(shade, tuple(c * 0.47 for c in colour), roughness=0.7)
     # The road is lighter than in the street view: a whole map of it must still read at 20 pixels.
     paints['asphalt'] = studio.paint('asphalt', tuple(c * ROAD_LIGHT for c in street.COLOURS['asphalt']), roughness=0.65)
     weather.GROUND = weather.GROUND | {'plan_paver', 'plan_chalk'}     # worn like the rooftop paving
@@ -1052,11 +1053,17 @@ def jobs():
         yield f'roof-{n:02d}', (lambda m, n=n: roof_piece(m, n)), ROOF_SIZE, n
     for roof, numbers in layout.VARIANTS.items():
         for v, n in enumerate(numbers):
-            yield f'roof-{n:02d}', (lambda m, roof=roof, v=v: alternate(m, roof, v)), ROOF_SIZE, n
+            name = Path(layout.roof_name(n)).stem
+            yield name, (lambda m, roof=roof, v=v: alternate(m, roof, v)), ROOF_SIZE, n
     for n in range(BORDERS):
         yield f'border-{n}', (lambda m, n=n: frame(m, FACING[n])), ROOF_SIZE, 100 + n
     for n in range(PLAN):
         yield f'plan-{n:02d}', (lambda m, n=n: plan_piece(m, n)), PLAN_SIZE, 200 + n
+    for n in layout.COURTS:
+        for v, styles in enumerate((('stone', 'tar', 'pitch'), ('pitch', 'stone', 'stone'),
+                                    ('tar', 'stone', 'flat')), 1):
+            seed = n * 3 + v + 400
+            yield f'court-{n:02d}-{v}', (lambda m, s=seed, t=styles: city_block(m, s, t)), PLAN_SIZE, seed
     for n in range(LOWBORDERS):
         yield f'lowborder-{n}', (lambda m, n=n: frame(m, FACING[n])), PLAN_SIZE, 300 + n
 
@@ -1065,6 +1072,23 @@ def main(output, selected):
     output.mkdir(parents=True, exist_ok=True)
     scene = build_scene()
     paints = paints_for()
+    from buildings import landmarks
+    for group, key in layout.LANDMARKS:
+        name = layout.landmark_name(group, key)
+        if selected and not any(name.startswith(s) for s in selected):
+            continue
+        obj = landmarks.build(group, key).finish(name, paints)
+        scene.camera.location = (0, 0, 30)
+        scene.camera.data.ortho_scale = 288 * XY
+        scene.render.resolution_x = scene.render.resolution_y = 3 * ROOF_SIZE * SAMPLES
+        scene.view_settings.exposure = EXPOSURE - .34
+        path = output / f'{name}.png'
+        scene.render.filepath = str(path)
+        bpy.ops.render.render(write_still=True)
+        street.remove_stamps(path)
+        mesh = obj.data
+        bpy.data.objects.remove(obj, do_unlink=True)
+        bpy.data.meshes.remove(mesh)
     for name, build, pixels, number in jobs():
         if selected and not any(name.startswith(s) for s in selected):
             continue
@@ -1084,11 +1108,14 @@ def main(output, selected):
         mesh = obj.data
         bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.meshes.remove(mesh)
+    if not selected or any('traffic-'.startswith(s) for s in selected):
+        from vehicles import map_traffic
+        map_traffic.render(scene, output)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='PNG output folder')
-    parser.add_argument('names', nargs='*', help='optional name prefixes: roof-, border-, plan-, lowborder-')
+    parser.add_argument('names', nargs='*', help='optional name prefixes: roof-, border-, plan-, lowborder-, landmark-, traffic-')
     args = parser.parse_intermixed_args(sys.argv[sys.argv.index('--') + 1:])
     main(args.output.resolve(), args.names)

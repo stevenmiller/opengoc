@@ -240,6 +240,9 @@ fn u16_at(exe: &[u8], va: u32) -> Option<u16> {
 
 /// The C string at the pointer `va + 0x14` of a label record (0x629FC0).
 fn label(exe: &[u8], va: u32) -> Option<String> {
+    if let Some(s) = formats::tables::ui_text::independent_word(va) {
+        return Some(s.into());
+    }
     let p = pe_slice(exe, va + 0x14, 4)?;
     let ptr = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
     let b = pe_slice(exe, ptr, 40)?;
@@ -659,12 +662,7 @@ impl Organiser {
             AccBtn::Biz(b) => self.bsheet_btn(s, b),
             AccBtn::Vehicles => {
                 if let Some(a) = accountant(s) {
-                    self.holder = Some(a);
-                    self.res_back = Some((Page::Accountant, false));
-                    self.page = Page::Resources;
-                    self.res_mode = 1;
-                    self.scroll = 0;
-                    self.msg.clear();
+                    self.staff_vehicles(a, Page::Accountant);
                 }
             }
             // the lawyer's job card uses the same records (law_card.rs)
@@ -882,6 +880,10 @@ impl Organiser {
                 _ => if v < 0 { 2 } else { 0 },
             }
         };
+        // The compact finance records at 0x474F80 were set for the proportional
+        // window face (also the installed 640 book font). The pack's fixed-width
+        // card letters run into the amounts. Keep the record positions unchanged.
+        let compact = art.use_compact_font.replace(false);
         // label / value pairs in the draw order of 0x474F80
         let order: [(usize, Option<usize>); 19] = [
             (0, None), (1, Some(0)), (2, Some(1)), (3, Some(2)), (4, Some(3)), (4, Some(4)), (5, Some(5)), (6, Some(6)), (7, Some(7)),
@@ -903,6 +905,7 @@ impl Organiser {
         text(f, art, oa, r.fin_risk, if sh.fbi < 0 { 2 } else { 0 }, ox, oy, sh.risk);
         org_rec::draw_spr(f, oa, r.fin_head, 0, ox, oy);
         text(f, art, oa, r.fin_week, 0, ox, oy, &sh.week);
+        art.use_compact_font.set(compact);
         match sh.wage_mode {
             Some(0) => {
                 org_rec::draw_spr(f, oa, r.fin_wage[0], 0, ox, oy);
@@ -920,7 +923,7 @@ impl Organiser {
         let (ox, oy) = (self.ox, self.oy);
         let w = &s.world;
         // the view rectangle: the 800 record at the origin, or the 640 one in frame pixels
-        let (rx, ry, rw, rh) = if f.small {
+        let (mut rx, mut ry, mut rw, mut rh) = if f.small {
             let q = r.map_rect.1;
             (q[0], q[1], q[2], q[3])
         } else {
@@ -929,14 +932,8 @@ impl Organiser {
         };
         // the window opens on the organiser's map point (the HQ at first, then the centre of the last map window;
         // set_pages' slot 29 on `DAT_007C4724`, ltmap.rs)
-        let centre = self.map_point_px(s);
-        let v = self.acc.view.get_or_insert_with(|| {
-            let mut v = plan::View { x: rx, y: ry, w: rw, h: rh, sx: 0, sy: 0 };
-            v.centre(centre.0, centre.1, w);
-            v
-        });
-        (v.x, v.y, v.w, v.h) = (rx, ry, rw, rh);
-        let v = *v;
+        let v = self.plan_window(s, false, (rx, ry, rw, rh));
+        (rx, ry, rw, rh) = (v.x, v.y, v.w, v.h);
         let small = f.small;
         f.small = false;
         // the clipboard row's marks (layer 2, `+0x2D7C`), the viewing card's target, the lawyer page's crime / legal

@@ -13,6 +13,7 @@ PROPS = {
     'hydrant': ((63, 89), (6, 3)),
     'bin': ((64, 90), (10, 5)),
 }
+CROWNS = ('tree-round-v1', 'tree-round-v2', 'tree-round-v3', 'tree-round-v4')
 CARS = ('sedan', 'pickup', 'police', 'coupe', 'delivery')
 # Additional bodies. The tram repeats its four views to fill a full turntable.
 STYLES = ('taxi', 'crates', 'van', 'tram')
@@ -21,10 +22,16 @@ STYLES = ('taxi', 'crates', 'van', 'tram')
 REPAINTS = {'sedan': 5, 'coupe': 3, 'pickup': 3, 'crates': 3, 'delivery': 3, 'van': 3}
 BODIES = (*CARS, *STYLES, *(f'{m}{k}' for m, n in REPAINTS.items() for k in range(1, n + 1)))
 MODELS = (*CARS, *PROPS, *BODIES[len(CARS):])
+# Legacy kits include two pavement trees in the car atlas. The current kit
+# renders every tree separately through the taller furniture gate.
+CURRENT_MODELS = tuple(name for name in MODELS if not name.startswith('tree-'))
 DIRECTIONS = 16
 WIDTH, HEIGHT = 128, 96
 SCALE = 19  # pixels per metre across the view
 GROUND = 64  # projected chassis origin, measured from top of frame
+# Class 8: the rail pairs cross the anchor at lifts 34 and 36 in
+# opposite views. Use the midpoint for all four reversible headings.
+TRAM_GROUND = HEIGHT - 35
 PITCH = radians(30)
 
 

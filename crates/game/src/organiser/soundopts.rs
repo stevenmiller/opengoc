@@ -7,9 +7,9 @@
 //!   (131, 104 + pos) #44 (sound effects) and `+0x1A2` (164, 99 + pos) #45 (CD music), zones 0x85 / 0x86 from the
 //!   knob sprite's box (0x62A670), positions `+0x4250` / `+0x4254` in 0..travel (`+0x12E` = 243; 640: 215);
 //!   Mute SFX `+0xF4` (zone 0x7D, `+0x4260`), Mute CD `+0x102` (0x7E, `+0x4261`), Test SFX's `+0x110` (0x8B,
-//!   `+0x4286`). A press on a knob starts its drag (`+0x4264`); while the button is held and the mouse is on that
-//!   knob, `pos = mouse y − y0 − record y − 10` (clamped) and 0x7049D0 sets both volumes `+0x4258` / `+0x425C`
-//!   (prefs.rs `slider_volume`) on the mixer. Opening the panel places the knobs from the volumes (0x704990).
+//!   `+0x4286`). A press on a knob starts its drag (`+0x4264`); while the button is held, `pos = mouse y − y0 −
+//!   record y − 10` (clamped) wherever the mouse is, and 0x7049D0 sets both volumes `+0x4258` / `+0x425C` (prefs.rs
+//!   `slider_volume`) on the mixer. Opening the panel places the knobs from the volumes (0x704990).
 //! - CD player panel (open `+0x4265`, button `+0xA0` zone 0x7F): panel `+0x1A8` (152, 172) #46; Random / Continuous
 //!   / Repeat Play `+0xAE` / `+0xBC` / `+0xCA` (zones 0x80..0x82, one of three; state 2 = off while both ambient
 //!   switches are on), Ambient in City `+0xD8` (0x83) and in Gang Organizer `+0xE6` (0x84); the four track rows
@@ -215,10 +215,16 @@ impl Organiser {
         }
     }
 
-    /// The held mouse on the dragged knob moves it (0x5EC440, zones 0x85 / 0x86) and sets the volumes (0x7049D0).
-    pub(super) fn snd_held(&mut self, x: i32, y: i32) {
+    /// The held mouse moves the dragged knob (0x5EC440, zones 0x85 / 0x86) and sets the volumes (0x7049D0).
+    ///
+    /// The knob follows the mouse's height wherever the mouse is, not only over the knob: while the left button is
+    /// held, `Organiser_update` 0x5E4500 keeps the zone `+0x94` at the one pressed (`+0xD4`, the hit test's result
+    /// is stored only with the button up), so 0x5EC440 sees zone 0x85 / 0x86 for the whole drag. The port asked for
+    /// the knob under the mouse until the owner's play test (feedback 2026-12-18): the mouse is only 4 pixels below
+    /// the music knob's top, so a quick upward move lost it.
+    pub(super) fn snd_held(&mut self, _x: i32, y: i32) {
         let Some(k) = self.opts.snd.drag else { return };
-        if self.opts.panel != OptPanel::Volume || self.hit(x, y) != Some(Btn::Pg(PgBtn::Knob(k))) {
+        if self.opts.panel != OptPanel::Volume {
             return;
         }
         let Some(r) = recs() else { return };
@@ -343,7 +349,9 @@ mod tests {
         org_art::init(&g);
         crate::portrait::init(&g);
         crate::names::init(&g);
-        Some((Art::load(&g).ok()?, crate::testdata::session(&g, "Week 25.011")?))
+        // the Options page does not depend on the game: any kept save will do
+        let save = ["Week 25.011", "Week 11.011"].into_iter().find(|n| crate::testdata::has(&g, n)).unwrap_or("Week 25.011");
+        Some((Art::load(&g).ok()?, crate::testdata::session(&g, save)?))
     }
 
     fn at(o: &Organiser, b: PgBtn) -> Option<(i32, i32)> {
@@ -359,7 +367,7 @@ mod tests {
     }
 
     /// The panels through the organiser at 800 and 640: a knob drag sets the volume of 0x7049D0 for the set's travel
-    /// (and the other one from its knob), a mouse off the knob stops it, the mutes toggle, a track row asks for
+    /// (and the other one from its knob), a mouse off the knob still moves it, the mutes toggle, a track row asks for
     /// `CD_next_track(1)` and the player is set so that it plays that track. The only test that changes the
     /// process-wide settings (prefs.rs); it puts the defaults back.
     #[test]
@@ -393,11 +401,18 @@ mod tests {
             assert_eq!(p.sfx_volume, prefs::slider_volume(pos, travel));
             assert_eq!(p.cd_volume, prefs::slider_volume(prefs::slider_pos(100, travel), travel));
             assert!(p.sfx_volume < 200);
-            // off the knob: no change
+            // off the knob (0x5E4500 keeps the pressed zone while the button is held): a fast move up in one frame
+            // still takes the knob along, to the top
+            o.held(kx + 300, ky - 400);
+            assert_eq!(o.opts.snd.knob[0], 0);
+            assert_eq!(prefs::get().sfx_volume, 255);
             o.held(kx + 300, y);
             assert_eq!(o.opts.snd.knob[0], pos);
             o.release(&mut s, kx + 300, y);
             assert_eq!(o.opts.snd.drag, None);
+            // after the release the held mouse moves nothing
+            o.held(kx, ky);
+            assert_eq!(o.opts.snd.knob[0], pos);
             for b in [PgBtn::Mute(0), PgBtn::Mute(1), PgBtn::TestSfx] {
                 let (x, y) = at(&o, b).unwrap();
                 o.click(&mut s, x, y);

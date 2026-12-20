@@ -41,6 +41,18 @@ pub struct MarkerData {
 }
 
 impl MarkerData {
+    /// The marker scripts of a pack's `world/damage.json`.
+    pub fn from_pack(d: &formats::locations::PackDamage) -> MarkerData {
+        MarkerData {
+            scripts: d
+                .scripts
+                .iter()
+                .map(|s| s.iter().map(|p| ScriptStep { banks: p.banks.clone(), dx: p.dx.clone(), dy: p.dy.clone(), flag: u8::from(p.refresh) }).collect())
+                .collect(),
+            bank_frames: d.bank_frames.clone(),
+        }
+    }
+
     pub fn from_damage(d: &formats::locations::DamageDat) -> MarkerData {
         MarkerData {
             scripts: d

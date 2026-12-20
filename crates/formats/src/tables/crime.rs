@@ -60,6 +60,74 @@ impl CrimeType {
     }
 }
 
+/// Limits of a pack-supplied `CRIME` (docs/status/stage5-step4.md): the pack's own, for an invented table.
+impl CrimeType {
+    /// Order times run 1 to this (the week the AI plans in; the AI treats 12000 as "all week").
+    pub const PACK_MAX_TIME: i32 = 12000;
+    /// Longest crime or newspaper string: the original's headline and log layouts are only known to work with short ones.
+    pub const PACK_MAX_TEXT: usize = 31;
+
+    fn pack_text(what: &str, i: usize, s: &str) -> Result<()> {
+        let ok = (1..=Self::PACK_MAX_TEXT).contains(&s.len())
+            && s.bytes().all(|b| (0x20..0x7F).contains(&b))
+            && !s.starts_with([' ', '#'])
+            && !s.ends_with(' ');
+        if !ok {
+            return invalid(format!(
+                "crime record {i}: the {what} string is not 1 to {} printable ASCII characters (no leading space or `#`, no trailing space)",
+                Self::PACK_MAX_TEXT
+            ));
+        }
+        Ok(())
+    }
+
+    /// Strict parse of a pack-supplied `CRIME`: exactly [`COUNT`] records in the table syntax, every number in its
+    /// field's range (no wrapping to a byte), order time 1 to [`PACK_MAX_TIME`], manpower 1 to 255 and not above the
+    /// maximum manpower (which is at most 255, the AI reads both as bytes), plain short strings, nothing after the
+    /// last record. Errors name the record and field.
+    pub fn parse_pack_all(data: &[u8]) -> Result<Vec<CrimeType>> {
+        let mut r = TextReader::new(data);
+        let mut out = Vec::with_capacity(Self::COUNT);
+        for i in 0..Self::COUNT {
+            let mut num = |what: &str, lo: i32, hi: i32| -> Result<i32> {
+                let v = r.int()?;
+                if !(lo..=hi).contains(&v) {
+                    return invalid(format!("crime record {i}: {what} is {v}, expected {lo} to {hi}"));
+                }
+                Ok(v)
+            };
+            let order_time = num("order_time", 1, Self::PACK_MAX_TIME)?;
+            let manpower = num("manpower_min", 1, 255)?;
+            let max_manpower = num("manpower_max", manpower, 255)?;
+            let mut bytes = [0u8; 6];
+            for (b, what) in bytes.iter_mut().zip(["suspicion_byte", "sentence_byte", "investigation_byte", "risk_public", "risk_private", "ai_priority"]) {
+                *b = num(what, 0, 255)? as u8;
+            }
+            let name = r.string()?;
+            Self::pack_text("crime", i, &name)?;
+            let newspaper = r.string()?;
+            Self::pack_text("paper_text", i, &newspaper)?;
+            out.push(CrimeType {
+                order_time,
+                manpower,
+                max_manpower,
+                suspicion: bytes[0],
+                sentence: bytes[1],
+                investigation: bytes[2],
+                risk_public: bytes[3],
+                risk_private: bytes[4],
+                ai_priority: bytes[5],
+                name,
+                newspaper,
+            });
+        }
+        if !r.only_blanks_left() {
+            return invalid("crime has data after its last record".into());
+        }
+        Ok(out)
+    }
+}
+
 /// `Business Suspicion.txt`: 150 rows × 15 bytes at game `+0x25F8` (0x8CA bytes), read with `read_byte`.
 /// Row = legal business (commercial then industrial, as in `economics.txt`), column = illegal business type
 /// (as in `illegal economics.txt`).
@@ -131,6 +199,43 @@ mod tests {
         assert!(err(&text(&|r, c| if (r, c) == (0, 0) { -1 } else { 0 })).contains("row 0 column 0 is -1"));
         assert!(err(&good.lines().take(149).collect::<Vec<_>>().join("\n")).contains("expected a number"));
         assert!(err(&(good.clone() + "1\n")).contains("after its last cell"));
+    }
+
+    /// One valid record per index with `f` applied to the text of record 7's line `line`.
+    fn crime_text(edit: &dyn Fn(usize, &mut Vec<String>)) -> String {
+        (0..CrimeType::COUNT)
+            .map(|i| {
+                let mut l = vec![format!("{} 2 5 1 2 3 4 5 6", 1000 + i), format!("Order {i}"), "0".to_string()];
+                edit(i, &mut l);
+                l.join("\n") + "\n"
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pack_crime_accepts_a_valid_table_and_rejects_each_fault() {
+        let good = crime_text(&|_, _| {});
+        let t = CrimeType::parse_pack_all(good.as_bytes()).unwrap();
+        assert_eq!((t.len(), t[7].order_time, t[7].manpower, t[7].max_manpower, t[7].ai_priority, t[7].name.as_str(), t[7].newspaper.as_str()), (61, 1007, 2, 5, 6, "Order 7", "0"));
+        assert_eq!(CrimeType::parse_all(good.as_bytes()).unwrap(), t);
+        let err = |s: &str| CrimeType::parse_pack_all(s.as_bytes()).unwrap_err().to_string();
+        let at7 = |n: &'static str| crime_text(&move |i, l| if i == 7 { l[0] = n.to_string() });
+        assert!(err(&at7("0 2 5 1 2 3 4 5 6")).contains("record 7: order_time is 0"));
+        assert!(err(&at7("12001 2 5 1 2 3 4 5 6")).contains("order_time is 12001"));
+        assert!(CrimeType::parse_pack_all(at7("12000 255 255 0 0 0 0 0 0").as_bytes()).is_ok());
+        assert!(err(&at7("5 0 5 1 2 3 4 5 6")).contains("manpower_min is 0"));
+        assert!(err(&at7("5 3 2 1 2 3 4 5 6")).contains("manpower_max is 2, expected 3 to 255"));
+        assert!(err(&at7("5 3 256 1 2 3 4 5 6")).contains("manpower_max is 256"));
+        assert!(err(&at7("5 3 4 1 2 300 4 5 6")).contains("investigation_byte is 300"));
+        assert!(err(&at7("5 3 4 1 2 3 4 5 -1")).contains("ai_priority is -1"));
+        let text = |s: &'static str| crime_text(&move |i, l| if i == 7 { l[1] = s.to_string() });
+        assert!(CrimeType::pack_text("crime", 7, "# note").is_err() && CrimeType::pack_text("crime", 7, " lead").is_err());
+        assert!(err(&text("A\u{e9}")).contains("record 7: the crime string"));
+        assert!(err(&text("Trailing ")).contains("record 7: the crime string"));
+        assert!(err(&text("0123456789012345678901234567890X")).contains("the crime string"));
+        assert!(err(&crime_text(&|i, l| if i == 7 { l[2] = "Long ".repeat(8) })).contains("record 7: the paper_text string"));
+        assert!(err(&good.lines().take(3 * 60).collect::<Vec<_>>().join("\n")).contains("expected"));
+        assert!(err(&(good + "1\n")).contains("after its last record"));
     }
 
     #[test]

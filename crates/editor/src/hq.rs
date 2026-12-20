@@ -308,9 +308,42 @@ pub(crate) fn territory_restore(w: &mut World, maps: &[Vec<u8>], grids: &[Option
     }
 }
 
+/// The file with the values the original's loader replaces while it reads them, as the original then holds them, or
+/// `None` when the loader replaces nothing in it. Only the case the port's World also does at load: an informer
+/// (type 0x24) of a saved-layout file keeps the low word of `+0x90` and its level byte (bits 16..23), a level 0 is
+/// read as 1 and the top byte is not kept (load 0x630D80, write 0x630E50; `sim::world::build` since c52c66db,
+/// 2026-11-24). The tutorials and some saved games hold an informer of level 0, so the World writes level 1 there
+/// and an edit that changes chunk 5 or 15 was refused on them (editor health check, docs/map_editor.md section 21).
+/// Writing the loaded value loads into the same state.
+pub(crate) fn as_loaded(file: &formats::save::Save) -> Option<formats::save::Save> {
+    use formats::save::objects::chunks::Object;
+    use formats::save::objects::person::Type24;
+    let loaded = |v: u32| (v & 0xFFFF) | (((v >> 16) & 0xFF).max(1) << 16);
+    let differs = |p: &Type24| p.f_9a.0.is_some() && loaded(p.f_90) != p.f_90;
+    let o = &file.objects;
+    let any = o.chunk5.t24.iter().any(differs) || o.chunk15.objects.iter().any(|x| matches!(x, Object::T24(p) if differs(p)));
+    if !any {
+        return None;
+    }
+    let mut f = file.clone();
+    let fix = |p: &mut Type24| {
+        if p.f_9a.0.is_some() {
+            p.f_90 = loaded(p.f_90);
+        }
+    };
+    f.objects.chunk5.t24.iter_mut().for_each(fix);
+    for x in &mut f.objects.chunk15.objects {
+        if let Object::T24(p) = x {
+            fix(p);
+        }
+    }
+    Some(f)
+}
+
 /// Runs `edit` on a `World::from_save` of the file and puts the result together chunk by chunk (module docs): a
 /// chunk the edit did not change keeps the file's bytes; a changed chunk is taken from the world only when the
-/// world writes the unedited chunk exactly as the file holds it, else the edit is refused.
+/// world writes the unedited chunk exactly as the file holds it (or as the original's loader holds it,
+/// [`as_loaded`]), else the edit is refused.
 pub(crate) fn edit_world(g: &GameDir, core: &editor_core::City, what: &str, edit: impl FnOnce(&mut World) -> Result<(), String>) -> Result<(Vec<u8>, Vec<u8>), String> {
     let file = core.raw();
     let orig = formats::save::write_chunks::chunks(file);
@@ -323,6 +356,8 @@ pub(crate) fn edit_world(g: &GameDir, core: &editor_core::City, what: &str, edit
     before.game.city.seed = file.game.city.seed;
     after.game.city.seed = file.game.city.seed;
     let (b, a) = (formats::save::write_chunks::chunks(&before), formats::save::write_chunks::chunks(&after));
+    // the file as the original's loader holds it (`as_loaded`): a changed chunk may differ from the file only there
+    let loaded = as_loaded(file).map(|f| formats::save::write_chunks::chunks(&f));
     let mut out: Vec<Chunk> = Vec::with_capacity(orig.len());
     let mut changed = Vec::new();
     for c in &orig {
@@ -332,7 +367,7 @@ pub(crate) fn edit_world(g: &GameDir, core: &editor_core::City, what: &str, edit
             out.push(c.clone());
             continue;
         }
-        if bd != c.data {
+        if bd != c.data && loaded.as_deref().and_then(find).as_ref() != Some(&bd) {
             return Err(format!("{what} changes chunk {}, which the game's writer does not write back exactly for this file; not done", c.id));
         }
         changed.push(c.id);

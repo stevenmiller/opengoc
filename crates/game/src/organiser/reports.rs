@@ -111,6 +111,8 @@ pub(super) enum RepBtn {
     Cat(u8),
     /// Verb `i` of the open category (zones 0x2E7..).
     Verb(u8),
+    /// The paper strip the verbs lie on (the group's background, zone 10): nothing happens, but it covers the map.
+    VerbStrip,
     /// Gang 0..3 of Deaths / Other Gangs (zones 0x2E7..0x2EA).
     Gang(u8),
     Prev,
@@ -1196,6 +1198,26 @@ impl Organiser {
             // the verbs' states `+0x3118 + 8 · cat` of 0x5AB220 (targets.rs): a disabled verb is drawn so and not hit
             let states = self.targets_for(s).verb_states()[usize::from(c).min(3)];
             let boxes = org_rec::draw_group(f, oa, g, &states, ox, oy);
+            // the strip over the map's left side takes the mouse where it is painted (measured in the original on the
+            // 800 and 640 sets: its whole height, between and around the verbs)
+            let strip = Btn::Rep(RepBtn::VerbStrip);
+            let (rec, small) = (if f.small { g.rec.r640 } else { g.rec.r800 }, f.small);
+            if let Some(sp) = oa.sprite(rec.file, u16::from(rec.bg)) {
+                let (x, y) = (rec.x + i32::from(sp.x), rec.y + i32::from(sp.y));
+                let (w, h) = (i32::from(sp.w), i32::from(sp.h));
+                let v = org_rec::virt_640;
+                if small {
+                    self.buttons.push((v(x), v(y), v(x + w) - v(x), v(y + h) - v(y), strip));
+                } else {
+                    self.buttons.push((ox + x, oy + y, w, h, strip));
+                    self.pic_px.push((strip, rec.file, u16::from(rec.bg), ox + rec.x, oy + rec.y));
+                }
+            }
+            if self.skill_tips {
+                for (&kind, &rect) in VERB_KINDS[usize::from(c)].iter().zip(&boxes) {
+                    crate::order_skills::Topic::Order(kind).zone(f, rect);
+                }
+            }
             for (i, b) in boxes.iter().enumerate() {
                 if states.get(i).copied().unwrap_or(0) != 2 {
                     self.buttons.push((b.0, b.1, b.2, b.3, Btn::Rep(RepBtn::Verb(i as u8))));
@@ -1526,6 +1548,7 @@ impl Organiser {
                 self.rep.gang = if matches!(t, 2 | 3) { (0..4).find(|&k| n(k) > 0).unwrap_or(0) } else { 0 };
             }
             RepBtn::Cat(c) => self.rep.cat = Some(c),
+            RepBtn::VerbStrip => {}
             RepBtn::Verb(i) => {
                 if let Some(&kind) = self.rep.cat.and_then(|c| VERB_KINDS[usize::from(c)].get(usize::from(i))) {
                     self.ord_open_kind(s, kind);
@@ -2144,7 +2167,7 @@ mod render_tests {
         for kind in [0x24u8, 0x10] {
             let mut h = sim::tick::people::new_order(&mut s.tick.next_order_id);
             h.f_10 = kind;
-            let r = sim::tick::accountant_orders::give_order(&mut s.world, a, &mut h, None);
+            let r = sim::tick::accountant_orders::give_order(&mut s.world, a, &mut h, None, &mut s.tick.next_order_id);
             assert!(r.queued, "kind {kind:#x}");
         }
         let n = s.world.obj(a).data.hood_base().unwrap().routes.len();
@@ -2166,7 +2189,7 @@ mod render_tests {
         let Some(&a) = s.world.obj(g).child_list("t1a").first() else { return };
         let mut h = sim::tick::people::new_order(&mut s.tick.next_order_id);
         h.f_10 = 0x24;
-        assert!(sim::tick::accountant_orders::give_order(&mut s.world, a, &mut h, None).queued);
+        assert!(sim::tick::accountant_orders::give_order(&mut s.world, a, &mut h, None, &mut s.tick.next_order_id).queued);
         let tw = this_week(&s.world, g);
         let mut f = Frame::new(800, 600);
         let open = |o: &mut Organiser, s: &mut Session, f: &mut Frame, k: usize| {

@@ -23,7 +23,7 @@ A file is a problem when:
 The patterns are blunt on purpose. If a legitimate file trips one, add the exception to ALLOW with a reason, in the same
 commit. Needs no game and no network. Exit code 1 when anything is flagged.
 """
-import fnmatch, os, pathlib, re, subprocess, sys
+import fnmatch, hashlib, os, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
@@ -58,8 +58,27 @@ KEEP_OUT = [
 GENERATED = ['*_gold*', '*/golden.txt', 'golden.txt', '*.gold']
 BAD_EXT = {'.exe', '.dll', '.spr', '.tyl', '.xtx', '.xtable', '.dat', '.raw', '.wav', '.mp3', '.bmp', '.png', '.jpg',
            '.gif', '.ico', '.smk', '.ogg', '.mid', '.pkl', '.bin', '.gob', '.gpr', '.pdb', '.lib', '.obj'}
-# Project-owned logo artwork, not files extracted from the game. Only the binary-type rule is waived.
-ARTWORK = frozenset({'assets/opengoc-256.png', 'assets/opengoc-512.png', 'assets/opengoc.ico', 'assets/editor.ico'})
+# Project logos, not extracted art. The approved, rendered menu wordmark is pinned to the reviewed
+# mask (see tools/ui_art/assets/title-opengoc.md); neither a font nor a replacement image may pass.
+TITLE_MASK = 'tools/ui_art/assets/title-opengoc.png'
+TITLE_SHA256 = '9a352861dcb4d7abb46eb722c5ef03d73b2976afb8d3396e3f0f6223323166ea'
+# Approved native-size sheets only. Do not trust a digest supplied by the file being checked.
+PAINTINGS = {
+    'tools/ui_art/painted/tender-800.png': '14870a2a2dcae9caf00ec87a7a42758e025ada005c96af2be0bc69dd049a255f',
+    'tools/ui_art/painted/tender-640.png': 'f06936aab98c92627584b83002d787399a875834b0b39a89935e20b4349b165d',
+    'tools/ui_art/painted/avenue.png': 'bd8243f34fa3c04536328774c3d9a53b3bf9bfe902f8f61f62c46a2c08c37efe',
+    'tools/ui_art/painted/office-640.png': '641e5cefb02aaf203a61406c0d881da9e75f6e59356191a51d876d5af6cb12cc',
+    'tools/ui_art/painted/office-800.png': 'cde639e69ad8451caf87f8c0e00e53b4188161fcd27b77881e08af94cc2cb564',
+    'tools/ui_art/painted/buttons-640.png': '7d900abc61c134049e2ffc7a4d0289183174ecd7302b5119716e0b427e59063c',
+    'tools/ui_art/painted/buttons-800.png': '9eecca9e8c0bbb6d4217f02d1eb66d710a656f4337e16bbc01ca4b103fd1c3d0',
+    'tools/ui_art/painted/keys-640.png': 'e70a800dc0a46cd22b205e0fc2618b5a8edaf57ac9a5edcb3880502854018ac1',
+    'tools/ui_art/painted/keys-800.png': '8fca6088e44626fb856238b591e0af37130f715075baef4bcdb43b7923238c26',
+    'tools/ui_art/painted/profiles-640.png': 'f958e2d9520e7f8a64a96d6719ab10184b84a1613748566b838a7ba79ff95da6',
+    'tools/ui_art/painted/profiles-800.png': 'e60413f200882e7b09e25c083d5c2e97cb3906ffb91520d5de45de271fed693b',
+    'tools/ui_art/painted/tabs-640.png': '71bd21e1ab39a8ce53fa1a347d2f0fee84143b28b83e4373de3f375fe0ea2140',
+    'tools/ui_art/painted/tabs-800.png': 'bc879d55f54479c2f33fe9f16b477392c952a4bf244704eb06b87b67c8f3930f',
+}
+ARTWORK = frozenset({'assets/opengoc-256.png', 'assets/opengoc-512.png', 'assets/opengoc.ico', 'assets/editor.ico', TITLE_MASK, *PAINTINGS})
 SAVE_NUMBER = re.compile(r'\.\d{2,3}$')
 MAX_BYTES = 1_000_000
 DISASM = re.compile(r'^\s*(?:0x)?[0-9a-f]{6,8}[: ]+(?:[0-9a-f]{2} ){3,}[0-9a-f]{2}\s+[a-z]{2,6}\b', re.I)
@@ -151,6 +170,10 @@ def check_file(rel, data):
     low = rel.lower()
     if pathlib.PurePosixPath(low).suffix in BAD_EXT and rel not in ARTWORK:
         problems.append('game-data or binary file type')
+    if rel == TITLE_MASK and (not data or hashlib.sha256(data).hexdigest() != TITLE_SHA256):
+        problems.append('not the reviewed title mask')
+    if rel in PAINTINGS and (not data or hashlib.sha256(data).hexdigest() != PAINTINGS[rel]):
+        problems.append('not the reviewed interface painting')
     if SAVE_NUMBER.search(low):
         problems.append('looks like a numbered game save')
     if data is None:

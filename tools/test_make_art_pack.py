@@ -37,6 +37,56 @@ class ArtPackTests(unittest.TestCase):
         self.assertEqual([image[-1] for image in images], source)
         self.assertTrue(all(image[:6] == (32, 32, 0, 0, 32, 32) for image in images))
 
+    def test_cursor_kit_and_default_reset(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow is required to draw the cursor kit')
+        from io import BytesIO
+        import subprocess
+        import sys
+        tools = pathlib.Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = pathlib.Path(tmp) / 'kit'
+            graphics = pathlib.Path(tmp) / 'pack' / 'Graphics'
+            pack = [sys.executable, tools / 'make_art_pack.py', graphics.parent]
+            # Exercise the whole conversion without needing Blender or its rendered art.
+            kit.mkdir()
+            for name, ramp in [('Loading', Image.linear_gradient), ('Prison', Image.radial_gradient)]:
+                ramp('L').resize((1280, 960)).save(kit / f'{name}.png')
+            subprocess.run([sys.executable, tools / 'ui_art' / 'cursors.py', kit], check=True)
+            subprocess.run(pack, check=True, capture_output=True)
+            images = [graphics / f'{name}{w}.bmp' for name in ('Loading', 'Prison') for w in (640, 800, 1024)]
+            files = [graphics / name for name in ('Sprites.spr', 'Dots.spr', 'game.pal')] + images
+            before = [path.read_bytes() for path in files]
+            subprocess.run([*pack, '--cursor-pngs', kit], check=True, capture_output=True)
+            frames = read_bank(files[0].read_bytes())
+            self.assertEqual({i for i, old in enumerate(read_bank(before[0])) if frames[i] != old},
+                             {*range(8, 16), *range(19, 37)})
+            self.assertEqual(len({frame[-1] for frame in frames[25:37]}), 12)
+            for i in (8, 20, 21, 22, 23, 24):  # mouse tip
+                self.assertEqual(frames[i][2:4], (0, 0))
+                self.assertNotEqual(frames[i][-1][0], 0)
+            for w, h, x, y, _, _, _ in frames[10:16]:
+                self.assertEqual((-x, -y), (w//2, h//2))
+            dots = read_bank(files[1].read_bytes())
+            self.assertEqual([d[:2] for d in dots], [(6, 6)]*7 + [(4, 4)]*16)
+            self.assertTrue(all(0 in d[-1] and any(d[-1]) for d in dots))
+            self.assertEqual(dots[6][-1][14], 0)  # selection ring leaves the centre clear
+            pal = graphics / 'cursor.pal'
+            colours = pal.read_text(encoding='ascii').splitlines()[3:]
+            self.assertEqual(len({colours[d[-1][14]] for d in dots[:6]}), 6)
+            r, g, b = map(int, colours[dots[0][-1][14]].split())
+            self.assertGreater(r, 3 * max(g, b))  # red can be remapped for more than four gangs
+            for path, w in zip(images, (640, 800, 1024)*2):
+                with Image.open(BytesIO(path.read_bytes())) as im:
+                    self.assertEqual((im.size, im.mode), ((w, w*3//4), 'P'))
+                    self.assertGreater(len(im.getcolors()), 32)
+            self.assertEqual(files[2].read_bytes(), before[2])  # game.pal untouched
+            subprocess.run(pack, check=True, capture_output=True)
+            self.assertFalse(pal.exists())
+            self.assertEqual([path.read_bytes() for path in files], before)
+
     def test_portrait_parts_and_default_reset(self):
         try:
             from PIL import Image
@@ -61,7 +111,10 @@ class ArtPackTests(unittest.TestCase):
                 layers = read_bank((dest / 'face-0.spr').read_bytes())
                 self.assertEqual(len(layers), 18)
                 self.assertTrue(all(r[4:6] == (size, size) for r in layers))
-                self.assertEqual(layers[-1][-1], bytes([255]) * size**2)
+                self.assertEqual(len(layers[-1][-1]), size**2)
+                self.assertNotIn(0, layers[-1][-1])
+                other = read_bank((dest / 'face-1.spr').read_bytes())
+                self.assertEqual(other[-1], layers[-1])
                 for start, count in ((1, 4), (5, 6), (11, 2), (13, 4)):
                     choices = [r[-1] for r in layers[start:start+count]]
                     self.assertEqual(len(set(choices)), count)
@@ -76,6 +129,37 @@ class ArtPackTests(unittest.TestCase):
             art.make(root)
             self.assertFalse(any(p.is_file() for p in portraits.rglob('*')))
 
+    def test_studio_ground_shades_only_the_cloth(self):
+        from unittest.mock import patch
+        from PIL import Image, ImageChops
+        from blender.portraits import convert
+        from ui_art import render
+        palette = [(0, 0, 0)] + [(v, v-12, v-26) for v in range(26, 255)] + [(250, 250, 250)]*26
+        for n in convert.SIZES:
+            plate = convert.photo_ground(n, palette)
+            self.assertEqual(plate.tobytes(), convert.photo_ground(n, palette).tobytes())
+            self.assertGreater(plate.getextrema()[0], 0)
+            self.assertGreater(plate.getpixel((n//2, n//2)), plate.getpixel((0, 0))+40)
+        sitter = Image.new('RGBA', (240, 240))
+        sitter.paste((25, 10, 40, 255), (90, 0, 150, 240))
+        with patch.dict(render.enamel.ART, hat=sitter), patch.dict(render.mixed.references):
+            for size in ((44, 63), (33, 52)):
+                tile = Image.new('RGBA', size, 'white')
+                render.side_portrait('test', tile)
+                old = render.mixed.references['test']
+                diff = ImageChops.difference(tile.convert('RGB'), old.convert('RGB'))
+                rim, left, n = render.pieces.side_socket(*size)
+                self.assertEqual(diff.getbbox(), (left+2, int(rim)+2, left+n-2, int(rim)+n-2))
+                self.assertIsNone(diff.crop((left+n//2-1, 0, left+n//2+2, size[1])).getbbox())
+            for size in ((46, 533), (34, 416)):
+                rail = Image.new('RGBA', size, 'white')
+                render.side_portrait('idle', rail, rail=True)
+                old = render.mixed.references['idle']
+                diff = ImageChops.difference(rail.convert('RGB'), old.convert('RGB'))
+                for i in range(8):
+                    step = round(size[1]/8.2)
+                    self.assertIsNotNone(diff.crop((0, 3+i*step, size[0], 3+(i+1)*step)).getbbox())
+
     def test_portrait_cuts_follow_both_sittings(self):
         try:
             from PIL import Image
@@ -85,7 +169,7 @@ class ArtPackTests(unittest.TestCase):
         for n in convert.SIZES:
             for woman in (False, True):
                 takes = [Image.new('L', (n, n), i + 1) for i in range(6)]
-                parts = list(convert.parts(takes, woman))
+                parts = list(convert.parts(takes, woman, Image.new('L', (n, n), 255)))
                 # The brow and glasses must move together, not with the nose
                 # or hair, even when the smaller sitting is raised in frame.
                 landmarks = [(0, 65, 1), (7, 52, 5), (12, 48, 5), (5, 43.5, 5),
@@ -97,6 +181,263 @@ class ArtPackTests(unittest.TestCase):
                     point = (round((40+u)*n/80), round((80-v)*n/80))
                     hits = [i for i in (1, 5, 11, 13) if parts[i].getpixel(point)]
                     self.assertEqual(hits, [part], (n, woman, point))
+
+    def test_classic_head_and_hat_fit(self):
+        from blender.portraits import classic, layout, render, wardrobe
+
+        class Outline(render.Model):
+            def cord(self, colour, points, radius):
+                # Ignore fine piping so we can measure the real lofts without Blender.
+                pass
+
+        for woman in (False, True):
+            top = 0
+            for k in range(4):
+                hair = Outline()
+                classic.hairdo(hair, classic.Features(), k, 'brown', woman, False)
+                # The fixed lower face mask must not retain locks from take zero
+                # when the compositor changes to the bob.
+                if woman:
+                    self.assertTrue(all(abs(x) > 10 for x, y, z in hair.vertices if z < 30))
+                hair.fit(woman)
+                top = max(top, max(z for x, y, z in hair.vertices))
+            for k in range(8 if woman else 9):
+                model = Outline()
+                marker = (1, 2, 3)
+                if not woman:
+                    model.vertices.append(marker)  # The mixed miniature is already in the mesh.
+                wardrobe.hat(model, k % 8, woman, uniform=k == 8)
+                if not woman:
+                    self.assertEqual(model.vertices.pop(0), marker)
+                width = max(abs(x) for x, y, z in model.vertices)
+                heights = [z for x, y, z in model.vertices]
+                self.assertLess(width, 23)
+                self.assertGreater(width, layout.fit(woman, 17, 0)[0])
+                self.assertGreater(max(heights), top)
+                self.assertLess(max(heights), 79)
+                self.assertLess(max(heights)-min(heights), 21)
+                self.assertGreater(min(heights), layout.fit(woman, 0, 52)[1])
+
+    def test_street_glass_is_warm_below_the_reflection(self):
+        from unittest.mock import Mock
+        from blender.buildings import facades, styles
+        for name in ('glass', 'smoke', 'iron', 'slate', 'lead', 'zinc'):
+            r, g, b = styles.STREET[name]
+            self.assertGreaterEqual(r, g)
+            self.assertGreaterEqual(g, b)
+        for scheme in (styles.NATURAL, *facades.SCHEMES[1:]):
+            self.assertFalse({'sky', 'smoke', 'glass'} & {scheme.frame, scheme.door})
+        r, g, b = styles.STREET['sky']
+        self.assertLess(max(styles.STREET['glass']), r)
+        self.assertLess(r, b)
+        self.assertLess(b, 1.5*r)
+        for style in styles.STYLES[1:]:
+            wall = Mock(style=style, facade=1)
+            styles.window(wall, wall.front, 8, 0, 18, 40)
+            panes = {call.args[0]: call.args[2] for call in wall.front.call_args_list}
+            self.assertEqual(panes['glass'], 0)
+            self.assertGreaterEqual(panes['sky'], 20)
+
+    def test_brick_schemes_leave_clapboard_in_wood(self):
+        from unittest.mock import Mock
+        from blender.buildings import facades, styles
+        fired = 0
+        for v in range(len(facades.SCHEMES)):
+            wood = Mock(style='clapboard', facade=v)
+            styles.shell(wood, 32)
+            self.assertEqual(wood.prism.call_count, 16)
+            for board in wood.prism.call_args_list:
+                self.assertEqual(board.args[0], styles.SIDING[v])
+                self.assertNotEqual(board.kwargs['lean'], (0, 0))
+            self.assertEqual(set(styles.paint(wood).bricks), {styles.SIDING[v]})
+            if styles.paint(Mock(style='walkup', facade=v)).bricks[0] in facades.FIRED:
+                fired += 1
+        self.assertGreater(fired, len(facades.SCHEMES)//2)
+        self.assertLess(fired, len(facades.SCHEMES)-1)
+
+    def test_wall_styles_cross_every_scheme_and_keep_the_same_cells(self):
+        from unittest.mock import patch
+        from blender.buildings import facades, layout, styles
+        renders = list(layout.style_renders())
+        self.assertEqual(len(styles.STYLES), 6)
+        self.assertEqual(len({name for name, _, _ in renders}), 40 * len(layout.FACADES))
+        for module in layout.FACADES:
+            variants = [v for _, m, v in renders if m == module]
+            self.assertEqual(variants, list(range(len(facades.SCHEMES), 48)))
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow is required for the optional Blender converter')
+        from blender.buildings import convert
+        # Exercise the real append order on two interlocking floors without
+        # making hundreds of PNGs. One colour per (style, scheme).
+        with tempfile.TemporaryDirectory() as tmp, patch.object(layout, 'FACADES', ('flats', 'balcony')):
+            root = pathlib.Path(tmp)
+            tiles = root / 'Graphics' / ('Map' + ' Graphics')
+            art.make(root)
+            palette = [(i*4, 40, 30) for i in range(64)]
+            colours = [(0, 0, 0)] * 256
+            for slot, rgb in zip(convert.INKS, palette):
+                colours[slot] = rgb
+            for name, module, v in (*layout.facade_renders(), *layout.style_renders()):
+                size = layout.WIDTH * layout.SAMPLES, layout.height(module) * layout.SAMPLES
+                Image.new('RGBA', size, (*palette[v], 255)).save(root / f'{name}.png')
+            # Enable the address-linked roof kit. The base atlas below
+            # is synthetic, so it needs only the presence of the marker.
+            (root / 'swatch-mansard.png').touch()
+            # The base atlas also supplies the linked cap rows. Give each
+            # deck a different ink from its raised copy and run the real join.
+            caps = ((p, v, bytes([10+v if m == 'tar' else 20+v])*1024)
+                    for m in ('tar', 'annex', 'mezzanine') for v in range(layout.VARIED[m])
+                    for p, _, _ in layout.cells(m))
+            with patch.object(convert, 'pieces', return_value=caps):
+                convert.replace(tiles, colours, root, art.street_shapes())
+            bank = (tiles / 'locations.tyl').read_bytes()
+            ids = {p for m in layout.FACADES for p, _, _ in layout.cells(m)}
+            raised = {p for m in ('annex', 'mezzanine') for p, x, y in layout.cells(m) if (x, y) == (32, 96)}
+            for line in (tiles / 'street-variants.tsv').read_text().splitlines():
+                if line.startswith('cap\t'):
+                    _, base, *extra = line.split()
+                    if int(base) in raised:
+                        raised.remove(int(base))
+                        self.assertEqual(len(extra), 47)
+                        for v, record in enumerate([base, *extra]):
+                            self.assertEqual(bank[int(record)*1028+25], 10+v%8)
+                if not line.startswith('wall\t'):
+                    continue
+                _, base, *extra = line.split()
+                ids.remove(int(base))
+                self.assertEqual(len(extra), 47)
+                for v, record in enumerate(extra, 1):
+                    pos = int(record)*1028
+                    self.assertEqual(set(bank[pos:pos+1024]) - {0}, {convert.INKS[v]})
+            self.assertFalse(ids)
+            self.assertFalse(raised)
+            (root / 'style-brownstone-flats-2.png').unlink()
+            with self.assertRaisesRegex(ValueError, 'incomplete facade kit'):
+                list(convert.facade_pieces(root, colours, art.street_shapes()))
+
+    def test_blind_shop_and_depot_sides_keep_only_the_wall_finish(self):
+        from unittest.mock import Mock, patch
+        from blender.buildings import styles
+        with patch.object(styles, 'shell') as shell:
+            for style in ('walkup', 'brownstone', 'foundry', 'deco'):
+                for scheme in (0, 1, 4, 7):
+                    for role, trade in (('shop', None), ('shop', 'bakery'), ('depot', None)):
+                        m = Mock(style=style, facade=scheme, trade=trade)
+                        styles.wall(m, role, 64)
+                        shell.assert_called_with(m, 64)
+                        m.side.assert_not_called()
+                        if trade:
+                            self.assertTrue(any(c.args[0].startswith('sign_') for c in m.front.call_args_list))
+
+    def test_shopfront_lettering_fits_the_end_ornaments(self):
+        from blender.buildings import shopfronts
+        # A short inscription, then a very wide one with an overhanging
+        # left edge. Keep every point; condense horizontally, never crop.
+        for width, span in ((20, 24), (100, 62)):
+            outline = [(-2, -1), (width-2, 9), (width/2-2, 4)]
+            self.assertEqual(list(shopfronts.lettering(outline)),
+                             [(48-span/2, 42), (48+span/2, 54), (48, 48)])
+
+    def test_shopfronts_share_packed_cells_in_wall_order(self):
+        from unittest.mock import patch
+        from blender.buildings import layout, shopfronts
+        self.assertEqual(len(layout.TRADES), 17)
+        self.assertEqual(set(layout.TRADES), set(shopfronts.BOARDS))
+        renders = [r for t in layout.TRADES for r in layout.shop_renders(t)]
+        self.assertEqual(len({r[0] for r in renders}), 17*48)
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow is required for the optional Blender converter')
+        from blender.buildings import convert
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            with self.assertRaisesRegex(ValueError, 'requires --building-pngs'):
+                art.make(root, shopfront_pngs=root)
+            art.make(root)
+            tiles = root / 'Graphics' / ('Map' + ' Graphics')
+            table = tiles / 'shopfront-variants.tsv'
+            self.assertFalse(table.exists())
+            bank_path = tiles / 'locations.tyl'
+            initial = bytearray(bank_path.read_bytes())
+            # An otherwise identical record with different metadata may not share an ID.
+            initial[1585*1028+1026] = 1
+            bank_path.write_bytes(initial)
+            shapes = art.street_shapes()
+            bases = {p for module in ('shop', 'cafe', 'bank') for p, _, _ in layout.cells(module)}
+            self.assertEqual(len(bases), 371)
+            colours = [(0, 0, 0)]*256
+            for i, slot in enumerate(convert.INKS):
+                colours[slot] = (4*i, 24, 20)
+            # The actual mapper and all cuts, but only two tenants. Use
+            # synthetic plain walls and omit unrelated floors and roofs.
+            def walls(*args):
+                for v in range(48):
+                    for p in bases:
+                        clip = convert.mask(shapes[p])
+                        # Bakery: a whole matching row, plus two matching wall columns.
+                        if p == 1583 or (p == 1584 and v < 2):
+                            clip = clip.replace(b'\xff', bytes([convert.INKS[v]]))
+                        yield p, v, clip
+
+            (root / 'style-marker.png').touch()
+            trades = ('bakery', 'bank')
+            for j, trade in enumerate(trades):
+                for name, module, v in layout.shop_renders(trade):
+                    size = layout.WIDTH * layout.SAMPLES, layout.height(module) * layout.SAMPLES
+                    rgb = colours[convert.INKS[v+j]]
+                    Image.new('RGBA', size, (*rgb, 255)).save(root / f'{name}.png')
+            with patch.object(layout, 'TRADES', trades), patch.object(convert, 'pieces', walls), \
+                    patch.object(convert, 'facade_pieces', return_value=()), patch.object(convert, 'join_caps'):
+                convert.replace(tiles, colours, root, shapes)
+                plain = (tiles / 'locations.tyl').read_bytes()
+                groups = (tiles / 'street-variants.tsv').read_bytes()
+                # make() starts each pack from the default bank.
+                bank_path.write_bytes(initial)
+                convert.replace(tiles, colours, root, shapes, shopfront_pngs=root)
+                bank = (tiles / 'locations.tyl').read_bytes()
+                self.assertTrue(bank.startswith(plain))
+                self.assertEqual((tiles / 'street-variants.tsv').read_bytes(), groups)
+                masks = (tiles / 'street-masks.tsv').read_text().splitlines()
+                rows = {(r, p) for r in (1, 2) for p in bases} - {(1, 1583)}
+                ordinary = {int(line.split()[1]): line.split()[1:] for line in groups.decode().splitlines()
+                            if line.startswith('wall\t')}
+                shared = {}
+                categories = {}
+                for line in table.read_text(encoding='ascii').splitlines():
+                    kind, value, ident, *extra = line.split('\t')
+                    if kind == 'category':
+                        categories[value] = int(ident)
+                        continue
+                    self.assertEqual(kind, 'shop')
+                    r, p = int(value), int(ident)
+                    rows.remove((r, p))
+                    self.assertEqual(len(extra), 48)
+                    clip = convert.mask(shapes[p])
+                    for i, record in enumerate(extra):
+                        pos = 1028*int(record)
+                        self.assertEqual(masks[int(record)], record+'\t'+shapes[p])
+                        ink = convert.INKS[i+r-1]
+                        pixels = clip.replace(b'\xff', bytes([ink]))
+                        metadata = plain[p*1028+1024:p*1028+1028]
+                        self.assertEqual(bank[pos:pos+1028], pixels + metadata)
+                        if r == 1 and p == 1584 and i < 2:
+                            self.assertEqual(record, ordinary[p][i])
+                        else:
+                            self.assertGreaterEqual(pos, len(plain))
+                            key = shapes[p], pixels, metadata
+                            self.assertEqual(record, shared.setdefault(key, record))
+                self.assertEqual(len(bank)-len(plain), len(shared)*1028)
+                self.assertEqual(categories, {'bakery': 1, 'bank': 2})
+                self.assertFalse(rows)
+                (root / 'shopfront-bakery-classic-0.png').unlink()
+                bank_path.write_bytes(initial)
+                with self.assertRaisesRegex(ValueError, 'incomplete shopfront kit'):
+                    convert.replace(tiles, colours, root, shapes, shopfront_pngs=root)
+                convert.replace(tiles, colours, root, shapes)
+                self.assertFalse(table.exists())
 
     def test_blender_conversion_preserves_shapes_and_metadata(self):
         try:
@@ -167,9 +508,129 @@ class ArtPackTests(unittest.TestCase):
                              ('tar', (1386, 1390, 1392, 1394)), ('asphalt', (307, 308, 309, 311, 312))]:
             self.assertEqual({surfaces.base(owners[p]) for p in shared}, {name})
 
+    def test_lawn_joins_and_local_shade(self):
+        from blender.buildings import layout, turf
+        for distant in (False, True):
+            def patch(seed, edges='', trees=()):
+                return turf.cover(seed, edges, trees, distant)
+
+            plain = patch(0)
+            centres = set()
+            for seed in range(layout.VARIED['lawn']):
+                other = patch(seed)
+                centres.add(other(48, 48))
+                for step in range(0, 97, 3):
+                    self.assertEqual(plain(step, 0), other(step, 96))
+                    self.assertEqual(plain(0, step), other(96, step))
+            self.assertEqual(len(centres), layout.VARIED['lawn'])
+            self.assertEqual(plain(48, 48), patch(0)(48, 48))
+            verge = patch(0, 'l', [(64, 45, 8)])
+            for point in ((10, 48), (64, 45)):
+                self.assertLess(sum(verge(*point)), sum(plain(*point)))
+            self.assertEqual(verge(82, 90), plain(82, 90))
+
+    def test_street_skyline_and_fence_openings(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow is required for the optional Blender converter')
+        from blender.buildings import convert, layout
+        shapes = art.street_shapes() | convert.RIDGE | convert.FENCE
+        # A gap in the ironwork or beside a chimney must show the picture
+        # behind it. Exercise the whole clipping path, not just the ID list.
+        for module, piece in (('rowhouse', 1620), ('works', 1627), ('fence_n', 402),
+                              ('pitched', 2199), ('pitched', 2235)):
+            with self.subTest(module=module, piece=piece):
+                image = Image.new('RGBA', (layout.WIDTH, layout.height(module)), 'white')
+                x, y = next((x, y) for p, x, y in layout.cells(module) if p == piece)
+                image.paste((0, 0, 0, 0), (x+4, y+20, x+12, y+28))
+                clip = next(m for p, _, m in convert.clipped_cells(image, module, shapes) if p == piece)
+                self.assertEqual(clip[24*32+3:24*32+13], bytes([255]) + bytes(8) + bytes([255]))
+        # Adjacent roof types used to slice the same ridge differently.
+        for p in range(2199, 2217):
+            self.assertEqual(shapes[p], shapes[p+36])
+
+    def test_street_skylights_leave_most_decks_clear(self):
+        from unittest.mock import Mock, patch
+        from blender.buildings import roofs
+        # Count roof windows, not dormers, door transoms or the factory's
+        # fixed sawtooth lantern. The plain tar cap repeats on larger sites.
+        for build, variants, expected in ((roofs.tar, range(8), 2), (roofs.mansard, range(8), 2),
+                                          (roofs.factory_fittings, range(1, 8), 4),
+                                          (roofs.pitched, range(8), 4)):
+            counts = []
+            for v in variants:
+                m = Mock(variant=v, swatch=False)
+                with patch.object(roofs, 'skylight') as lights:
+                    build(m)
+                    # The pitched lights follow the slope rather than using the flat fitting.
+                    counts.append(sum(c.args[0] == 'sky' for c in m.box.call_args_list)
+                                  if build is roofs.pitched else lights.call_count)
+            self.assertEqual(sum(counts), expected)
+            self.assertLessEqual(max(counts), 2)
+            if build is roofs.tar:
+                self.assertEqual(counts[0], 0)
+
+    def test_dormers_follow_the_wall_even_when_the_grid_flips(self):
+        from unittest.mock import Mock
+        try:
+            from blender.buildings import convert, layout, roofs, styles
+        except ImportError:
+            self.skipTest('Pillow is required for the optional Blender converter')
+        columns = dict(convert.roof_columns())
+        self.assertEqual(len(columns), 244)
+        dormered = set()
+        for v in range(8):
+            m = Mock(variant=v)
+            roofs.mansard(m)
+            # Only a dormer has a vertical, glazed opening on each slope.
+            if any(call.args[0] == 'sky' and call.args[5] == 1 and call.args[6] == 9
+                   for call in m.box.call_args_list):
+                dormered.add(v)
+        self.assertEqual(dormered, {1, 3})
+        for p in (*range(2181, 2199), *range(2217, 2235)):
+            self.assertEqual(columns[p], columns[p+18])
+            self.assertFalse(set(columns[p]) & dormered)
+        for p, _, _ in layout.cells('mansard'):
+            row = columns[p]
+            self.assertEqual(len(row), 48)
+            for i, style in enumerate(styles.STYLES):
+                choices = row[8*i:8*i+8]
+                if p >= 2300:
+                    self.assertEqual(choices, [styles.roof_choice(style, k) for k in range(8)])
+                if style in ('walkup', 'foundry', 'deco'):
+                    self.assertEqual(set(choices), {4, 5, 6, 7})
+                elif style == 'clapboard':
+                    self.assertEqual(set(choices), {0, 2})
+                elif p >= 2300:
+                    self.assertEqual(set(choices), set(range(8)))
+
+    def test_raised_roofs_share_deck_ink_not_wall_ink(self):
+        try:
+            from blender.buildings import convert, layout
+        except ImportError:
+            self.skipTest('Pillow is required for the optional Blender converter')
+        whole = {}
+        data = bytearray()
+        for m in ('tar', 'annex', 'mezzanine'):
+            for p, _, _ in layout.cells(m):
+                whole[p] = []
+                for k in range(layout.VARIED[m]):
+                    whole[p].append(len(data)//1028)
+                    data.extend(bytes([10+k if m == 'tar' else 20+k])*1028)
+                    data[-1028] = 0
+        convert.join_caps(data, whole)
+        for m in ('annex', 'mezzanine'):
+            # This front cell crosses the deck edge. Its missing corner,
+            # wall and metadata must survive; the deck follows the tar choice.
+            p = next(p for p, x, y in layout.cells(m) if (x, y) == (32, 96))
+            for k, i in enumerate(whole[p]):
+                cell = data[i*1028:(i+1)*1028]
+                self.assertEqual((cell[0], cell[25], cell[31*32], cell[-1]), (0, 10+k, 20+k, 20+k))
+
     def test_building_cells_masks_and_default_reset(self):
         try:
-            from PIL import Image, ImageDraw
+            from PIL import Image, ImageDraw, ImageEnhance
         except ImportError:
             self.skipTest('Pillow is required for the optional Blender converter')
         from blender.buildings import convert, layout
@@ -213,11 +674,18 @@ class ArtPackTests(unittest.TestCase):
             street_palette = tiles / 'street.pal'
             self.assertEqual(palette.read_bytes(), original[1])
             rendered = street.read_bytes(), street_palette.read_bytes()
+            # Even an atlas without green joinery reserves the two facade
+            # swatches, inside the masonry allocation and graded only once.
+            masonry = convert.INKS[:-8]
+            for slot, rgb in zip(masonry[-len(convert.JOINERY):], convert.JOINERY):
+                sample = Image.new('RGB', (1, 1), rgb)
+                expected = ImageEnhance.Color(sample).enhance(art.CITY_SATURATION).getpixel((0, 0))
+                self.assertEqual(tuple(map(int, rendered[1].splitlines()[3+slot].split())), expected)
             shapes = art.street_shapes()
             for piece, shape in (convert.NAVE | convert.STATION | convert.TOWER).items():
                 self.assertGreater(convert.mask(shape).count(255), convert.mask(shapes[piece]).count(255))
                 shapes[piece] = shape
-            shapes.update(convert.FENCE | convert.PLINTH)
+            shapes.update(convert.FENCE | convert.PLINTH | convert.RIDGE)
             # The three cells at the foot of the gable meet on one
             # diagonal, with no separate triangle protruding below it.
             for piece, x, y in layout.cells('nave'):
@@ -238,19 +706,30 @@ class ArtPackTests(unittest.TestCase):
             rows = [line.split() for line in variants.read_text().splitlines()]
             groups = [list(map(int, row)) for row in rows if row[0] != 'tile']
             whole = [list(map(int, row[1:])) for row in rows if row[0] == 'tile']
+            for module in ('roof', 'pitched', 'mansard', 'tar', 'annex', 'mezzanine'):
+                self.assertEqual(layout.VARIED[module], 8)
             counts = {p: n for m, n in layout.VARIED.items() for p, _, _ in layout.cells(m)}
             self.assertCountEqual([row[0] for row in whole], counts.keys())
             appended = [p for row in whole for p in row[1:]]
             self.assertCountEqual(appended, range(len(original[0])//1028, len(rendered[0])//1028))
             masks = (tiles / 'street-masks.tsv').read_text().splitlines()
             self.assertEqual(len(masks), len(rendered[0])//1028)
+            turf = {piece for piece, _, _ in layout.cells('lawn')}
+
+            def check_ink(ink, variant, lawn=False):
+                colour = (100, 40, 30+30*variant)
+                if not lawn:
+                    sample = Image.new('RGB', (1, 1), colour)
+                    colour = ImageEnhance.Color(sample).enhance(art.CITY_SATURATION).getpixel((0, 0))
+                self.assertEqual(tuple(map(int, rendered[1].splitlines()[3+ink].split())), colour)
+
             for row in whole:
                 self.assertEqual(len(row), counts[row[0]])
                 for k, p in enumerate(row):
                     self.assertEqual(masks[p], f'{p}\t{shapes[row[0]]}')
                     start = 1028*p
                     ink = next(i for i in rendered[0][start:start+1024] if i)
-                    self.assertEqual(rendered[1].splitlines()[3+ink], f'100 40 {30+30*k}'.encode())
+                    check_ink(ink, k, row[0] in turf)
                     shapes[p] = shapes[row[0]]
             self.assertCountEqual([p for group in groups for p in group], [p for p, _, _ in layout.cells('water')])
             for group in groups:
@@ -284,16 +763,156 @@ class ArtPackTests(unittest.TestCase):
             self.assertEqual(convert.mask('cut_1_0_b').count(255), 768)
             self.assertEqual(convert.mask('cut_-1_64_a').count(255), 784)
             mark = rendered[0][1593 * 1028 + 16*32 + 16]
-            self.assertEqual(rendered[1].splitlines()[3+mark], b'0 240 0')
+            marked = tuple(map(int, rendered[1].splitlines()[3+mark].split()))
+            self.assertEqual(marked[0], marked[2])
+            self.assertAlmostEqual(marked[1]-marked[0], 240*art.CITY_SATURATION, delta=1)
+            self.assertAlmostEqual(Image.new('RGB', (1, 1), marked).convert('L').getpixel((0, 0)),
+                                   240*.587, delta=1)
             art.make(root, building_pngs=root)
             self.assertEqual(rendered, (street.read_bytes(), street_palette.read_bytes()))
+            from blender.buildings import damage_layout as damage
+            # Replacing a training picture must not re-colour cutaways
+            # or move any other variant. Swatches never become records.
+            for name, _, _ in layout.palette_renders():
+                (root / f'{name}.png').write_bytes((root / f'{name[7:]}.png').read_bytes())
+            with Image.open(root / 'mansard-v2.png') as sample:
+                Image.new('RGBA', sample.size, (100, 40, 30, 255)).save(root / 'mansard-v2.png')
+            colours = [(0, 0, 0)]*256
+            pieces = {(p, v): pixels for p, v, pixels in convert.pieces(root, colours, shapes)}
+            for p, _, _ in layout.cells('mansard'):
+                # Both replacements use the same new paint, unlike their swatches.
+                self.assertEqual(pieces[p, 2], pieces[p, 0])
+            for p, _, _ in layout.cells('cutaway'):
+                self.assertEqual(pieces[p, 0], rendered[0][p*1028:p*1028+1024])
+            (root / 'mansard-v2.png').write_bytes((root / 'swatch-mansard-v2.png').read_bytes())
+            (root / 'swatch-mansard-v2.png').unlink()
+            with self.assertRaisesRegex(ValueError, 'incomplete roof swatches'):
+                list(convert.pieces(root, [(0, 0, 0)]*256, shapes))
+            for path in root.glob('swatch-*.png'):
+                path.unlink()
+            kit = root / 'damage'
+            kit.mkdir()
+            extra = set()
+            for name, module, variant in damage.renders():
+                size = (layout.WIDTH * scale, damage.height(module) * scale)
+                Image.new('RGBA', size, (85, 50, 35, 255)).save(kit / f'{name}.png')
+                if not variant and name != 'pile':
+                    for piece, x, y in damage.cells(name):
+                        self.assertNotIn(piece, ids | extra)
+                        self.assertTrue(0 <= x <= layout.WIDTH-32 and 0 <= y <= damage.height(name)-32)
+                        extra.add(piece)
+            self.assertEqual(ids | extra, set(range(1, 3103)))
+            with self.assertRaisesRegex(ValueError, 'building-pngs'):
+                art.make(root, damage_pngs=kit)
+            art.make(root, building_pngs=root, damage_pngs=kit)
+            effects = root / 'Graphics' / 'Damage.dat'
+            bank = effects.read_bytes()
+            self.assertEqual(struct.unpack_from('<IBB', bank), (0, 1, 16))
+            offset = 6
+            frames = set()
+            for _ in range(16):
+                w, h = struct.unpack_from('<hh', bank, offset)
+                frames.add(bank[offset+16:offset+16+w*h])
+                offset += 16+w*h
+            self.assertEqual((len(frames), offset), (16, len(bank)))
+            damaged = street.read_bytes()
+            for p in extra:
+                start = p * 1028
+                pixels = damaged[start:start+1024]
+                self.assertTrue(any(pixels), p)
+                expected[start:start+1024] = pixels
+            self.assertEqual(damaged[:len(expected)], expected)  # no original cells or metadata changed
+            for row in variants.read_text().splitlines():
+                fields = row.split()
+                if fields[0] == 'tile' and int(fields[1]) in extra:
+                    a, b = (int(n)*1028 for n in fields[1:])
+                    self.assertEqual(damaged[a:a+1028], damaged[b:b+1028])
+
+            # A complete set of facade schemes is append-only, including when
+            # the damage kit already owns records. Each colour labels one site.
+            from blender.buildings import facades
+            self.assertEqual(len(facades.SCHEMES), 8)
+            self.assertTrue(set(layout.FACADES).isdisjoint((*layout.VARIED, 'cutaway', 'cutbase')))
+            self.assertTrue({'flats', 'cafe', 'balcony', 'rowhouse', 'terrace', 'depot', 'mill', 'works'}
+                            <= set(layout.FACADES))
+            before = variants.read_text().splitlines()
+            damage_palette = street_palette.read_bytes()
+            for name, module, variant in layout.facade_renders():
+                size = layout.WIDTH * scale, layout.height(module) * scale
+                Image.new('RGBA', size, (100, 40, 30+30*variant, 255)).save(root / f'{name}.png')
+            art.make(root, building_pngs=root, damage_pngs=kit)
+            dressed = street.read_bytes()
+            self.assertEqual(dressed[:len(damaged)], damaged)
+            self.assertEqual(street_palette.read_bytes(), damage_palette)
+            lines = variants.read_text().splitlines()
+            self.assertEqual(lines[:len(before)], before)
+            owned = {p for m in layout.FACADES for p, _, _ in layout.cells(m)}
+            self.assertEqual(len(dressed)-len(damaged), len(owned)*7*1028)
+            for line in lines[len(before):]:
+                kind, base, *choices = line.split()
+                self.assertEqual((kind, len(choices)), ('tile', 7))
+                owned.remove(int(base))
+                original_piece = int(base)*1028
+                clip = convert.mask(shapes[int(base)])
+                for index, value in enumerate(choices, 1):
+                    pos = int(value)*1028
+                    pixels = dressed[pos:pos+1024]
+                    self.assertEqual(bytes(255 if i else 0 for i in pixels), clip)
+                    self.assertEqual(dressed[pos+1024:pos+1028], damaged[original_piece+1024:original_piece+1028])
+                    ink = pixels[clip.index(255)]
+                    check_ink(ink, index)
+            self.assertFalse(owned)
+            (root / 'facade-flats-2.png').unlink()
+            with self.assertRaisesRegex(ValueError, 'incomplete facade kit'):
+                list(convert.facade_pieces(root, [(0, 0, 0)]*256, shapes))
+            # Mixing an old annex with an eight-way tar roof would split
+            # its skylights. A complete four-way kit must still work.
+            (root / 'annex-v7.png').unlink()
+            with self.assertRaisesRegex(ValueError, 'incomplete roof kit'):
+                list(convert.pieces(root, [(0, 0, 0)]*256, shapes))
+            for name, module, variant in layout.renders():
+                if module in layout.ROOFS and variant >= 4:
+                    (root / f'{name}.png').unlink(missing_ok=True)
+            legacy = {(p, k): data for p, k, data in convert.pieces(root, [(0, 0, 0)]*256, shapes)}
+            roof_ids = {p for module in layout.ROOFS for p, _, _ in layout.cells(module)}
+            for row in whole:
+                last = 4 if row[0] in roof_ids else len(row)
+                for k, piece in enumerate(row[:last]):
+                    self.assertEqual(legacy[row[0], k], rendered[0][piece*1028:piece*1028+1024])
+                self.assertNotIn((row[0], last), legacy)
             art.make(root)
+            self.assertFalse(effects.exists())
             self.assertFalse(street_palette.exists())
             self.assertFalse(variants.exists())
             self.assertEqual(original, (street.read_bytes(), palette.read_bytes()))
             Image.new('RGBA', (layout.WIDTH * scale, layout.HEIGHT * scale)).save(root / 'shop.png')
             with self.assertRaisesRegex(ValueError, 'does not cover'):
                 art.make(root, building_pngs=root)
+
+    def test_plan_canals_have_closed_corners_and_matching_mouths(self):
+        from blender.buildings import overhead_layout as layout
+
+        size = layout.PLAN_SIZE
+        sides = {'l': [(0, i) for i in range(size)], 'r': [(size-1, i) for i in range(size)],
+                 'b': [(i, 0) for i in range(size)], 't': [(i, size-1) for i in range(size)]}
+        mouth = set(range(5, size-5))
+        for n, openings in ((19, 'bt'), (20, 'lr'), (21, 'lb'), (22, 'lt'),
+                            (23, 'rt'), (24, 'rb'), (37, 'lr'), (40, 'lr')):
+            with self.subTest(tile=n):
+                bed, water = ({(x, y) for y, a, b in layout.canal_rows(n, wet) for x in range(a, b)}
+                              for wet in (False, True))
+                for side, points in sides.items():
+                    wet = {i for i, p in enumerate(points) if p in water}
+                    self.assertEqual(wet, mouth if side in openings else set())
+                # Even a diagonal neighbour must be on the stone bed, or
+                # against the railing where the channel passes under a deck.
+                if n in layout.BRIDGES:
+                    edge = layout.BRIDGES[n]
+                    bed.update((x, y) for x in (edge, size-1-edge) for y in range(size))
+                for x, y in water:
+                    for u in range(max(0, x-1), min(size, x+2)):
+                        for v in range(max(0, y-1), min(size, y+2)):
+                            self.assertIn((u, v), bed)
 
     def test_overhead_tiles_palette_overlays_and_default_reset(self):
         try:
@@ -322,6 +941,20 @@ class ArtPackTests(unittest.TestCase):
                     # The raised railway keeps clear sides that the street shows through.
                     image.paste((0, 0, 0, 0), (0, 0, size * scale // 4, size * scale))
                 image.save(pngs / name)
+            # Levels work on the zoomed map, not the distant plan. Even a
+            # flat input must remain flat; no extra grain or alpha changes.
+            for size in (layout.ROOF_SIZE, layout.PLAN_SIZE):
+                tint = (70, 85, 145, 255)
+                Image.new('RGBA', (size * scale,) * 2, tint).save(pngs / 'test.png')
+                got = convert.read(pngs, 'test.png', size)
+                self.assertEqual(len(got.getcolors()), 1)
+                if size == layout.ROOF_SIZE:
+                    r, g, b, a = got.getpixel((0, 0))
+                    self.assertLess(r, tint[0])
+                    self.assertGreater(b, tint[2])
+                    self.assertEqual((g, a), (85, 255))
+                else:
+                    self.assertEqual(got.getpixel((0, 0)), tint)
             art.make(root, overhead_pngs=pngs)
             palette = (tiles / 'map.pal').read_text(encoding='ascii').splitlines()
             self.assertEqual((root / 'Graphics' / 'game.pal').read_bytes(), game_palette)
@@ -357,24 +990,104 @@ class ArtPackTests(unittest.TestCase):
             eco = after['EcoOverlay.tyl']
             self.assertEqual(eco[5 * 1024:6 * 1024].count(0) > 0, True)
             self.assertEqual(eco[19 * 1024:20 * 1024], after['maptiles.tyl'][19 * 1024:20 * 1024])
-            # repeatable, and the default pack comes back when the flag is dropped
+            # The optional inner courts must not influence the palette or the road ring.
+            courts = tiles / 'plan-courts.tyl'
+            self.assertFalse(courts.exists())
+            base_palette = (tiles / 'map.pal').read_bytes()
+            for n in layout.COURTS:
+                for v in range(1, 4):
+                    (pngs / f'court-{n:02d}-{v}.png').write_bytes((pngs / layout.plan_name(n)).read_bytes())
             art.make(root, overhead_pngs=pngs)
+            self.assertEqual(len(courts.read_bytes()), 21*24*24)
+            self.assertNotIn(0, courts.read_bytes())
+            self.assertEqual((tiles / 'map.pal').read_bytes(), base_palette)
             self.assertEqual(after, {name: (tiles / name).read_bytes() for name in files})
             # Old kits leave the spare roof pairs alone. A complete variant
             # row uses three of those pairs and repeats the base overlay cut.
             table = tiles / 'roof-variants.tsv'
             self.assertFalse(table.exists())
-            base, ids = next(iter(layout.VARIANTS.items()))
+            bases = (layout.REPEATS[0], layout.LAWNS[0])
             self.assertLess(max(max(row) for row in layout.VARIANTS.values()), len(roofs)//800)
-            for n in ids:
-                (pngs / layout.roof_name(n)).write_bytes((pngs / layout.roof_name(base)).read_bytes())
+            for base in bases:
+                for n in layout.VARIANTS[base]:
+                    (pngs / layout.roof_name(n)).write_bytes((pngs / layout.roof_name(base)).read_bytes())
             art.make(root, overhead_pngs=pngs)
-            self.assertEqual(list(map(int, table.read_text().split())), [base, *ids])
+            rows = [list(map(int, line.split())) for line in table.read_text().splitlines()]
+            self.assertEqual(rows, [[base, *layout.VARIANTS[base]] for base in bases])
             varied = (tiles / 'mediumroofs.tyl').read_bytes()
-            for n in ids:
-                self.assertEqual(varied[n*800:n*800+800], varied[base*800:base*800+800])
+            for base, *ids in rows:
+                for n in ids:
+                    self.assertEqual(varied[n*800:n*800+800], varied[base*800:base*800+800])
+            from blender.buildings import landmark_convert
+            from blender.vehicles import map_symbols
+            graphics = tiles.parent
+            extras = [tiles / 'landmarks.spr', tiles / 'landmarks.tsv', graphics / 'map-symbols.pal']
+            self.assertFalse(any(p.exists() for p in extras))
+            original = {name: (graphics / name).read_bytes() for name in ('Headquarters.spr', 'MEDMAP_VEHICLES.spr')}
+            model = Image.new('RGBA', (60*scale,)*2, 'navy')
+            model.paste('gold', (0, 0, 60*scale, 20*scale))
+            for family, key in layout.LANDMARKS:
+                model.save(pngs / (layout.landmark_name(family, key) + '.png'))
+            motor = Image.new('RGBA', (240, 240))
+            motor.paste('teal', (96, 64, 144, 176))
+            for i in range(152):
+                motor.save(pngs / f'traffic-{i:03}.png')
+            art.make(root, overhead_pngs=pngs)
+            self.assertEqual((graphics / 'game.pal').read_bytes(), game_palette)
+            self.assertEqual((tiles / 'mediumroofs.tyl').read_bytes(), varied)
+            self.assertFalse(set(convert.INKS).intersection(landmark_convert.INKS))
+            stamps = read_bank(extras[0].read_bytes())
+            header, *lines = extras[1].read_text().splitlines()
+            self.assertEqual(header, '# emblems-v1')
+            first = {tuple(row[:3]): row[3] for row in (list(map(int, s.split())) for s in lines)}
+            from blender.buildings import emblems
+            self.assertEqual(set(emblems.SIGNS), set(layout.LANDMARKS))
+            self.assertEqual(len({stamps[first[f, k, 0]+9][-1] for f, k in layout.LANDMARKS}), len(layout.LANDMARKS))
+            # Waterfront roofs turn, but their anchors must stay upright.
+            centre = stamps[first[3, 124, 0]+4]
+            for turn in range(1, 4):
+                self.assertEqual(stamps[first[3, 124, turn]+4], centre)
+            self.assertEqual(len(first), len(layout.LANDMARKS) + 4)
+            self.assertEqual(len(stamps), 10 * len(first))
+            for k in first.values():
+                for stamp in stamps[k:k+9]:
+                    self.assertEqual(stamp[:4], (20, 20, 0, 0))
+                    self.assertTrue(set(stamp[-1]) <= set(landmark_convert.INKS))
+            # The same strip of colour travels clockwise around the shore.
+            for turn, slot in enumerate((1, 5, 7, 3)):
+                i = first[3, 124, turn]
+                self.assertNotEqual(stamps[i+slot][-1], stamps[i+4][-1])
+            for key, size in [((7, 0, 0), (8, 8)), ((3, 103, 0), (24, 8)), ((3, 103, 1), (8, 24)), ((8, 10, 0), (8, 24))]:
+                self.assertEqual(stamps[first[key]+9][:2], size)
+            pins = read_bank((graphics / 'Headquarters.spr').read_bytes())
+            self.assertEqual(len(pins), 39)
+            self.assertEqual(len({p[-1] for p in pins[:4]}), 4)
+            self.assertTrue(all(p[:2] == (1, 1) and p[-1][0] for p in pins[:4]))
+            self.assertTrue(all(p[:2] == (20, 20) for p in pins[4:8]))
+            self.assertEqual(pins[8][:2], (28, 106))
+            self.assertTrue(all(p[2:4] == (6, 6) for p in pins[13:21]))
+            self.assertEqual(len(read_bank((graphics / 'MEDMAP_VEHICLES.spr').read_bytes())), 120)
+            extra = graphics / 'map-traffic.spr'
+            self.assertFalse(extra.exists())
+            (graphics / 'vehicle-variants.tsv').write_text('9 6 0\n18 4 0\n')
+            map_symbols.replace(graphics, pngs, art.framed_bank)
+            self.assertEqual(len(read_bank(extra.read_bytes())), 32)
+            # The local layout option consumes just the six metrics per frame,
+            # not the pixel offsets or any pixels. This synthetic bank has none.
+            reference = root / 'metrics.spr'
+            metrics = [(5+i%4, 8+i%3, 3-i%7, i%6, 20, 23) for i in range(120)]
+            reference.write_bytes(struct.pack('<I', 120) + b''.join(struct.pack('<hhhhhhI', *m, 0) for m in metrics))
+            map_symbols.replace(graphics, pngs, art.framed_bank, reference)
+            vehicles = read_bank((graphics / 'MEDMAP_VEHICLES.spr').read_bytes())
+            self.assertEqual([row[:6] for row in vehicles], metrics)
+            self.assertTrue(all(any(row[-1]) for row in vehicles))
+            self.assertEqual([row[:6] for row in read_bank(extra.read_bytes())], metrics[:16] + metrics[32:48])
+            reference.write_bytes(reference.read_bytes()[:-1])
+            with self.assertRaisesRegex(ValueError, 'incomplete'):
+                map_symbols.traffic_metrics(reference)
             art.make(root)
-            self.assertFalse(table.exists())
+            self.assertFalse(any(p.exists() for p in [table, extra, courts, *extras]))
+            self.assertEqual(original, {name: (graphics / name).read_bytes() for name in original})
             self.assertEqual(before, {name: (tiles / name).read_bytes() for name in files})
             self.assertFalse((tiles / 'map.pal').exists())
             Image.new('RGBA', (layout.ROOF_SIZE * scale, layout.ROOF_SIZE * scale)).save(pngs / layout.roof_name(3))
@@ -383,6 +1096,148 @@ class ArtPackTests(unittest.TestCase):
             (pngs / layout.roof_name(3)).write_bytes(b'')
             with self.assertRaises(Exception):
                 art.make(root, overhead_pngs=pngs)
+
+    def test_bird_pose_blocks_and_ground_shadow(self):
+        from PIL import Image
+        from blender.vehicles import flock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp)
+            records = [None]*1024
+            args = records, source, [(20, 30, 40)]*256, [8], 16
+            self.assertEqual(flock.replace(*args), ('', ''))
+            for i, name in enumerate(flock.POSES):
+                sample = Image.new('RGBA', (96, 96))
+                sample.paste('white', (30, 20+6*i, 66, 55))
+                sample.save(source / f'bird-{name}.png')
+            shadows, variants = flock.replace(*args)
+            self.assertEqual(shadows, '20\t1024\n')
+            self.assertEqual(variants, '20\t3\t1040\n')
+            self.assertEqual(len(records), 1088)
+            self.assertEqual(len({records[i] for i in (320, 1040, 1056, 1072)}), 4)
+            self.assertEqual(set(records[1024][1]), {0, 24})
+            self.assertEqual(records[320], records[335])
+
+            for f in range(8):
+                for d in range(8):
+                    sample = Image.new('RGBA', (96, 96))
+                    sample.paste('white', (12+3*d, 12+3*f, 72, 72))
+                    sample.save(source / flock.filename(f, d))
+            records[:] = [None]*1024
+            self.assertEqual(flock.replace(*args)[1], '20\t7\t1040\n')
+            for f, base in enumerate([320, *range(1040, 1152, 16)]):
+                for d in range(16):
+                    self.assertEqual(records[base+d][0][2:], (4+d%8, 4+f, 32, 53))
+
+    def test_crowns_keep_the_tree_anchor_and_use_existing_inks(self):
+        from PIL import Image
+        from blender.vehicles import convert, layout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp)
+            colours = [(50, 80, 20)]*256
+            records = []
+            for name in layout.CROWNS:
+                for d in range(4):
+                    tree = Image.new('RGBA', (3*layout.WIDTH, 3*layout.HEIGHT))
+                    tree.paste('green', (66, 51+3*d, 186, 258))
+                    tree.save(source / layout.filename(name, d))
+            self.assertEqual(convert.crowns(records, source, colours, [18]), '30\t4\t0\n')
+            self.assertEqual(len(records), 64)
+            for d, (header, pixels) in enumerate(records):
+                self.assertEqual(header[1]+header[3], 86)
+                self.assertEqual(header[3], 17+d%4)
+                self.assertEqual(set(pixels), {18})
+            shadow = convert.prop_shadow('tree-round', True)
+            self.assertLess(shadow[1].count(24), convert.prop_shadow('tree-round')[1].count(24))
+
+    def test_city_grade_matches_tree_tints_without_repainting_the_cars(self):
+        from PIL import Image
+        from blender import extras
+        # Synthetic paint pairs: provide both the car paint and the same
+        # hue in a muted building slot. Only the tree should choose the latter.
+        paints = [(161, 51, 31), (35, 99, 89), (53, 130, 34)]
+        colours = [(0, 0, 0)] + paints*2
+        extras.grade(colours, [4, 5, 6], art.CITY_SATURATION)
+        self.assertEqual(colours[1:4], paints)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'paint.png'
+            for i, paint in enumerate(paints, 1):
+                Image.new('RGBA', (6, 6), paint).save(path)
+                args = path, colours, list(range(1, 7)), (2, 2), (2, 2)
+                self.assertEqual(set(extras.sprite(*args)[1]), {i})
+                self.assertEqual(set(extras.sprite(*args, saturation=art.CITY_SATURATION)[1]), {i+3})
+                muted = colours[i+3]
+                self.assertAlmostEqual(max(muted)-min(muted), (max(paint)-min(paint))*art.CITY_SATURATION,
+                                       delta=1)
+
+    def test_summer_trees_have_four_forms_and_feathered_shadows(self):
+        from PIL import Image
+        from blender.vehicles import furniture as kit, layout
+        from blender.vehicles.convert import INKS
+        from blender.buildings.convert import VEHICLE_INKS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            with self.assertRaisesRegex(ValueError, 'requires --vehicle-pngs'):
+                art.make(root, tree_pngs=root)
+            self.assertFalse(kit.has_tree_renders(root))
+            for kind, tints in kit.PARK_TINTS.items():
+                self.assertIn(kind, (38, 39, 40))
+                self.assertCountEqual(tints, ('green', 'green', 'copper', 'blue'))
+            for kind, (views, *_) in kit.TREES.items():
+                x, y = kit.tree_foot(kind)
+                for i, form in enumerate(kit.FORMS):
+                    for d in range(views):
+                        im = Image.new('RGBA', tuple(3*n for n in kit.RENDER))
+                        im.paste(kit.GREENS[i], (3*(x+d), 3*(y-10-i), 3*(x+d+3), 3*y))
+                        im.save(root / layout.filename(f'{kind}-{form}', d))
+            self.assertTrue(kit.has_tree_renders(root))
+            records = [None]*1024
+            colours = [(i, i, i) for i in range(256)]
+            shadows, variants = kit.summer_trees(records, root, colours, VEHICLE_INKS, 16)
+            by_type = dict(map(int, row.split()) for row in shadows.splitlines())
+            self.assertEqual(set(by_type), {4, 30, 38, 39, 40})
+            self.assertEqual(len(variants.splitlines()), len(by_type))
+            for row in variants.splitlines():
+                kind, count, first = map(int, row.split())
+                self.assertEqual(count, 3)
+                for i, start in enumerate((kind*16, first, first+16, first+32)):
+                    for d in range(16):
+                        (w, h, x, y, fw, fh), pixels = records[start+d]
+                        self.assertEqual((fw, fh), kit.FRAME)
+                        self.assertEqual((x-d%kit.TREES[kind][0], y+h), kit.tree_foot(kind))
+                        self.assertEqual(h, 10+i)
+                        self.assertEqual({colours[k] for k in pixels}, {kit.GREENS[i]})
+                        self.assertEqual(records[by_type[kind]+d], records[by_type[kind]])
+                (w, h, *_), pixels = records[by_type[kind]]
+                # The middle third is denser than either rim, with no fixed checker parity.
+                bands = [sum(bool(p) for p in pixels[j*w//3:(j+1)*w//3]) for j in range(3*h)]
+                self.assertGreater(sum(bands[1::3]), max(sum(bands[::3]), sum(bands[2::3])))
+                self.assertEqual({(i%w+i//w)%2 for i, p in enumerate(pixels) if p}, {0, 1})
+
+            # A fresh full vehicle kit has no legacy tree models. It must
+            # include this bank without an extra command-line switch.
+            for name in layout.CURRENT_MODELS:
+                body = Image.new('RGBA', (3*layout.WIDTH, 3*layout.HEIGHT))
+                body.paste('navy', (6, 6, 60, 60))
+                for d in range(layout.DIRECTIONS):
+                    body.save(root / layout.filename(name, d))
+            art.make(root, vehicle_pngs=root)
+            graphics = root / 'Graphics'
+            rows = (graphics / 'vehicle-variants.tsv').read_text().splitlines()
+            table = [(int(k), int(n)) for k, n, _ in (r.split() for r in rows) if int(k) in kit.TREES]
+            self.assertCountEqual(table, [(k, 3) for k in kit.TREES])
+            bank = read_bank((graphics / 'PlaceholderVehicles.spr').read_bytes())
+            palette = (graphics / 'game.pal').read_text().splitlines()[3:]
+            for i, rgb in enumerate(kit.GREENS):
+                toned = tuple(map(int, palette[INKS[i-len(kit.GREENS)]].split()))
+                self.assertAlmostEqual(max(toned)-min(toned), (max(rgb)-min(rgb))*art.CITY_SATURATION, delta=1)
+            for k in kit.TREES:
+                self.assertEqual(bank[16*k][4:6], kit.FRAME)
+            (root / layout.filename('4-linden', 0)).unlink()
+            with self.assertRaises(FileNotFoundError):
+                art.make(root, vehicle_pngs=root)
 
     def test_vehicle_turntables_and_shadow_indices(self):
         try:
@@ -472,17 +1327,82 @@ class ArtPackTests(unittest.TestCase):
             self.assertFalse(variants.exists())
             self.assertEqual(original, (bank.read_bytes(), palette.read_bytes()))
 
+    def test_furniture_anchors_shadows_and_facings(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow required for street furniture')
+        from blender.vehicles import furniture, layout, convert
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            slots = [None] * (art.VEHICLE_TYPES * layout.DIRECTIONS)
+            colours = [(i, i, i) for i in range(256)]
+            def replace():
+                return furniture.replace(slots, root, colours, convert.INKS, layout.DIRECTIONS)
+            self.assertEqual(replace(), '')
+            for kind, (name, views, _, _) in furniture.PROPS.items():
+                for d in range(views):
+                    im = Image.new('RGBA', tuple(3*n for n in furniture.RENDER))
+                    x, y = furniture.foot(kind)
+                    im.paste('white', (3*(x+d), 3*(y-8), 3*(x+d+7), 3*y))
+                    im.save(root / layout.filename(name, d))
+            shadows = dict(map(int, line.split()) for line in replace().splitlines())
+            self.assertEqual(set(shadows), set(furniture.PROPS))
+            self.assertFalse(set(shadows) & set(convert.TYPES))
+            for kind, index in shadows.items():
+                for d in range(16):
+                    (w, h, x, y, fw, fh), pixels = slots[16*kind+d]
+                    view = int(d == 5) if kind == 15 else d % furniture.PROPS[kind][1]
+                    self.assertEqual((x-view, y+h), furniture.foot(kind))
+                    self.assertEqual((fw, fh), furniture.FRAME)
+                    self.assertTrue(set(pixels) <= set(convert.INKS))
+                    self.assertEqual(set(slots[index+d][1]), {0} if kind in (6, 15) else {0, 24})
+                if kind in (5, 37, 38, 39, 40):
+                    w, h, x, y, _, _ = slots[index][0]
+                    rx, ry = furniture.PROPS[kind][2:]
+                    self.assertGreater(w, 1.8*rx)
+                    self.assertGreater(h, 1.8*ry)
+                    self.assertLess(y+h, furniture.RENDER[1])
+
     def test_walk_plant_matches_street_step(self):
         import math
         from blender.people import layout
         from blender.vehicles.layout import SCALE
         for d in range(layout.DIRECTIONS):
             travel = 2 * layout.LEG * SCALE * math.sin(layout.walk_swing(d, SCALE))
+            phases = [layout.walk_phase(p, f, d, SCALE)
+                      for f in range(layout.FRAMES) for p in layout.WALK]
+            self.assertEqual(len(phases), 12)
+            planted = [2 * layout.LEG * SCALE * math.sin(a) for _, _, a in phases[:7]]
+            for a, b in zip(planted, planted[1:]):
+                self.assertAlmostEqual(a-b, travel/2)
             yaw = layout.yaw(d)
             # A planted ankle cancels the anchor's movement in each view axis.
             dx, dy = travel * math.cos(yaw), travel * math.sin(yaw) / 2
             self.assertAlmostEqual(abs(dx), 2 if d % 2 else 4 if d % 4 else 0)
             self.assertAlmostEqual(abs(dy), 1 if d % 2 else 0 if d % 4 else 2)
+
+    def test_run_is_one_planted_stride_over_twelve_frames(self):
+        import math
+        from blender.people import layout
+        poses = [layout.run_phase(p, f) for f in range(layout.FRAMES) for p in layout.RUN]
+        self.assertEqual(len(poses), 12)
+        # Each leg lands once per twelve frames, half a stride after the other.
+        for side, landing in ((1, 0), (-1, 6)):
+            heights = [hip - layout.ankle(*legs[side][:2])[1] for hip, legs in poses]
+            planted = [i for i, h in enumerate(heights) if h < .1]
+            self.assertEqual(planted, [(landing + k) % 12 for k in range(3)])
+            self.assertTrue(all(h > .14 for i, h in enumerate(heights) if i not in planted))
+            # The planted ankle sweeps back at an even pace, as the body moves on.
+            xs = [layout.ankle(*poses[i][1][side][:2])[0] for i in planted]
+            steps = [a - b for a, b in zip(xs, xs[1:])]
+            self.assertTrue(all(math.isclose(s, steps[0]) and s > .2 for s in steps))
+        # Never both feet down; flight between the steps.
+        both = [i for i, (hip, legs) in enumerate(poses)
+                if all(hip - layout.ankle(*legs[s][:2])[1] < .1 for s in (1, -1))]
+        self.assertEqual(both, [])
+        # No two pictures alike, so the legs move every frame instead of every third.
+        self.assertEqual(len({tuple(round(v, 3) for s in (1, -1) for v in legs[s]) for _, legs in poses}), 12)
 
     def test_people_pose_blocks_anchor_and_default_reset(self):
         try:
@@ -524,6 +1444,38 @@ class ArtPackTests(unittest.TestCase):
             self.assertEqual(set(shadow[-1]), {0, 24})
             art.make(root, people_pngs=root)
             self.assertEqual(rendered, [p.read_bytes() for p in paths])
+            for model in layout.OUTFITS:
+                for d in range(art.DIRECTIONS):
+                    for f in range(art.FRAMES):
+                        walk = root / layout.filename(model, 'walk', d, f)
+                        (root / layout.filename(model, 'run', d, f)).write_bytes(walk.read_bytes())
+            art.make(root, people_pngs=root)
+            extended = read_bank(paths[0].read_bytes())
+            self.assertEqual(poses.read_text().strip(), 'walk stand shoot fall run')
+            self.assertEqual(len(extended), 5 * len(layout.OUTFITS) * 32)
+            self.assertEqual(extended[:len(people)], people)
+            for old, new in zip(people, extended[len(people):]):
+                self.assertEqual(old[:6], new[:6])
+                self.assertTrue(set(new[-1]) <= {0, *convert.INKS})
+            for walk in root.glob('*-walk-*.png'):
+                for pose in layout.WALK[1:]:
+                    walk.with_name(walk.name.replace('-walk-', f'-{pose}-')).write_bytes(walk.read_bytes())
+            art.make(root, people_pngs=root)
+            smooth = read_bank(paths[0].read_bytes())
+            self.assertEqual(poses.read_text().strip(), 'walk stand shoot fall run walk1 walk2')
+            self.assertEqual(len(smooth), 7 * len(layout.OUTFITS) * 32)
+            self.assertEqual(smooth[:len(extended)], extended)
+            for run in root.glob('*-run-*.png'):
+                for pose in layout.RUN[1:]:
+                    run.with_name(run.name.replace('-run-', f'-{pose}-')).write_bytes(run.read_bytes())
+            art.make(root, people_pngs=root)
+            striding = read_bank(paths[0].read_bytes())
+            self.assertEqual(poses.read_text().strip(), 'walk stand shoot fall run walk1 walk2 run1 run2')
+            self.assertEqual(len(striding), 9 * len(layout.OUTFITS) * 32)
+            self.assertEqual(striding[:len(smooth)], smooth)
+            for pose in layout.RUN[1:]:
+                for run in root.glob(f'*-{pose}-*.png'):
+                    run.unlink()
             art.make(root)
             self.assertFalse(poses.exists())
             self.assertEqual(original, [p.read_bytes() for p in paths])
@@ -621,18 +1573,29 @@ class ArtPackTests(unittest.TestCase):
             pass
         import ast
         source = (pathlib.Path(__file__).parent / 'blender/vehicles/render.py').read_text(encoding='utf-8')
-        body = [n for n in ast.parse(source).body if isinstance(n, ast.Assign) and n.targets[0].id == 'PAINTS']
+        wanted = {'PAINTS', 'TRUCKS', 'COACHWORK'}
+        body = [n for n in ast.parse(source).body if isinstance(n, ast.Assign) and n.targets[0].id in wanted]
         scope = {}
         exec(compile(ast.Module(body, []), 'render.py', 'exec'), scope)
         from blender.vehicles import convert, layout
         cars = [m for m in layout.MODELS if m not in layout.PROPS]
         self.assertEqual(set(scope['PAINTS']), set(cars))
+        # The road-only refresh must include the three load beds and every repaint.
+        from string import digits
+        road = {name.rstrip(digits) for name in cars if name != 'tram'}
+        self.assertEqual(set(scope['COACHWORK']), road)
+        self.assertEqual(set(scope['TRUCKS']), {convert.TYPES[k] for k in (8, 16, 17, 18)})
         for repainted, count in layout.REPAINTS.items():
             colours = [scope['PAINTS'][repainted if k == 0 else f'{repainted}{k}'] for k in range(count + 1)]
             self.assertEqual(len(set(colours)), len(colours), repainted)
-        # types 16 and 18 got body styles of their own; the taxi is one of the saloon's turntables
         self.assertEqual((convert.TYPES[16], convert.TYPES[18]), ('crates', 'van'))
-        self.assertIn('taxi', convert.VARIANTS[9])
+        # The rooftop selector also expects the taxi in the last saloon slot.
+        self.assertEqual((convert.TYPES[9], convert.TYPES[13]), ('sedan', 'police'))
+        self.assertEqual((len(convert.VARIANTS[9]), convert.VARIANTS[9][-1]), (6, 'taxi'))
+        self.assertNotIn(13, convert.VARIANTS)
+        self.assertTrue({'police', 'taxi'}.isdisjoint(layout.REPAINTS))
+        choices = [model for variants in convert.VARIANTS.values() for model in variants]
+        self.assertEqual([m for m in choices if m.startswith(('taxi', 'police'))], ['taxi'])
         for models in convert.VARIANTS.values():
             self.assertTrue(set(models) <= set(cars))
 
@@ -674,7 +1637,7 @@ class ArtPackTests(unittest.TestCase):
             self.assertTrue(all(struct.unpack_from('<H', tiles, i + 1024)[0] >> 13 == 4 for i in range(0, len(tiles), 1028)))
             actor_file = root / 'actors.json'
             metadata = json.loads(actor_file.read_text(encoding='utf-8'))
-            self.assertEqual(metadata, {'generated': 'procedural-v1'})
+            self.assertEqual(metadata, {'generated': 'procedural-v2'})
             self.assertLess(actor_file.stat().st_size, 64)
             people = read_bank((root / 'Graphics/PlaceholderPeople.spr').read_bytes())
             cars = read_bank((root / 'Graphics/PlaceholderVehicles.spr').read_bytes())
@@ -688,6 +1651,22 @@ class ArtPackTests(unittest.TestCase):
             self.assertEqual(len(cars), art.VEHICLE_TYPES * art.VEHICLE_DIRECTIONS)
             self.assertEqual(len({art.person(0, 0, i) for i in range(art.LOOK_VARIANTS)}), art.LOOK_VARIANTS)
             self.assertEqual(len({art.person(0, i, 0) for i in range(art.FRAMES)}), art.FRAMES)
+
+    def test_desk_studio_centimetres_follow_the_book_not_the_cell(self):
+        from PIL import Image
+        from ui_art import convert, layout
+        for frames, length in [(layout.DESK_PROPS, 2_001_152), (layout.DESK_CLUTTER, 4_394_816)]:
+            strip = Image.new('RGBA', (416*len(frames), 416))
+            # A square half a model span wide in each studio cell.
+            for i, (_, _, units, _) in enumerate(frames):
+                x, radius = i*416+208, round(units/2)
+                strip.paste((64, 64, 64, 255), (x-radius, 208-radius, x+radius, 208+radius))
+            tiles = list(convert.desk_cutouts(strip, frames))
+            self.assertEqual(sum(map(len, tiles)), length)
+            for data, (w, h, _, cm) in zip(tiles, frames):
+                a = Image.frombytes('RGBA', (w,h), data).getchannel('A')
+                left, top, right, bottom = a.point(lambda v: 255 if v > 127 else 0).getbbox()
+                self.assertAlmostEqual(max(right-left, bottom-top), cm*10, delta=3)
 
     def test_interface_kit_banks_palettes_and_default_reset(self):
         try:
@@ -721,6 +1700,9 @@ class ArtPackTests(unittest.TestCase):
             before = files()
             dialog = [root / 'Graphics' / f'{name}.spr' for name in ('Sprites','Buttons')]
             original_dialog = [path.read_bytes() for path in dialog]
+            from ui_art import window_type
+            city_fonts = [root / path for path in (window_type.WINDOW, window_type.TIP)]
+            original_fonts = [path.read_bytes() for path in city_fonts]
             pngs = pathlib.Path(tmp) / 'pngs'
             see_through = layout.sprite_name('640', 1, 0)
             for k, name in enumerate(layout.all_names()):
@@ -735,8 +1717,19 @@ class ArtPackTests(unittest.TestCase):
                 image.save(pngs / name)
             generate(pngs)
             after = files()
-            self.assertEqual(set(after), set(before))
-            changed = {str(p).replace('\\', '/') for p in after if after[p] != before[p]}
+            self.assertEqual([p.read_bytes() for p in city_fonts], [bank for _, bank in window_type.banks(art.framed_bank)])
+            compact = pathlib.Path('Graphics/Interface/640/Font.spr')
+            boards = {pathlib.Path('Graphics/Interface', r, 'MemberBoard.spr') for r in layout.SETS}
+            bars = {pathlib.Path('Graphics/Interface', r, 'DealerBar.spr') for r in layout.SETS}
+            self.assertEqual(set(after), set(before) | {compact} | boards | bars)
+            for path in boards:
+                res = path.parent.name
+                board, = read_bank(after[path])
+                # The board and all insets end before the left ends of the binding rings.
+                start, ring = (45, 301) if res == '640' else (48, 382)
+                self.assertLess(start + board[0], ring)
+                self.assertEqual(board[1], layout.SIZES[res, 26, 244][1])
+            changed = {p.as_posix() for p in after if after[p] != before.get(p)}
             banks = {r: sorted({f for f, _ in {**layout.SPRITES[r], **layout.page_sprites(r)}}) for r in layout.SETS}
             expected = {f'Graphics/Interface/{r}/{n}' for r in layout.SETS for n in [layout.FILE_NAMES[f] for f in banks[r]] + ['Newspaper.bmp']}
             if layout.flags_covered():
@@ -745,24 +1738,56 @@ class ArtPackTests(unittest.TestCase):
                 self.assertEqual(len(set(flags[4][6])), 5)
             expected |= {'Graphics/Interface/800/Newspaper1024.bmp', 'Graphics/Menu/Menu Buttons.spr'}
             card_font = 'Graphics/Interface/800/Font.spr'
-            expected.add(card_font)
+            expected.update(p.as_posix() for p in boards | bars)
+            expected.update((card_font, compact.as_posix()))
             cards = read_bank(after[pathlib.Path(card_font)])
+            small = read_bank(after[compact])
+            self.assertEqual(len(small), 256)
+            self.assertEqual(after[compact], (root / window_type.WINDOW).read_bytes())
+            for face in (cards, small):
+                self.assertFalse(any(face[32][6]))
+                self.assertTrue(all(any(c[6]) for c in face[33:127]))
+                self.assertTrue(any(face[0x8D][6]))
+                self.assertNotEqual(face[ord('e')], face[ord('é')])
+                self.assertNotEqual(face[ord('a')], face[ord('A')])
+                self.assertEqual({v for glyph in face for v in glyph[6]}, {0, 255})
+                # Double stems, but keep the counter of the lower-case o open.
+                width, _, _, _, _, _, dots = face[ord('o')]
+                self.assertIn(bytes((255, 255, 0)), dots[3*width:4*width])
+            self.assertGreater(cards[ord('H')][6].count(255), small[ord('H')][6].count(255))
             self.assertEqual(len(cards), 256)
             self.assertNotEqual(cards[ord('a')], cards[ord('A')])
             self.assertLess(cards[ord('i')][0], cards[ord('m')][0])
             self.assertIn(255, cards[ord('g')][6][-5:])
-            for role, size in [('TITLE', (16,25)), ('HEADLINE', (14,32))]:
+            from ui_art import press_type
+            for role, size in [('TITLE', (29,37)), ('HEADLINE', (21,42)), ('LEADER', (10,26))]:
                 name = f'Graphics/Interface/800/SP_{role}_FONT.spr'
                 expected.add(name)
                 glyphs = read_bank(after[pathlib.Path(name)])
                 self.assertEqual(len(glyphs), 256)
                 self.assertEqual(glyphs[65][:2], size)
-                self.assertEqual(set(glyphs[65][6]), {0,255})
+                self.assertEqual(set(glyphs[65][6]), {0, *press_type.EDGES, 255})
+                # Cap ink, not just the nominal line step. At 640 the headline
+                # shares the gap between the seal row and the deck 43 px below.
+                box = Image.frombytes('L', size, glyphs[65][6]).getbbox()
+                self.assertEqual(box[3] - box[1], press_type.FACES[role][2])
+                self.assertLess(glyphs[ord('i')][0], glyphs[ord('m')][0])
+                self.assertNotEqual(glyphs[ord('a')][6], glyphs[ord('A')][6])
+                self.assertEqual(set(glyphs[32][6]), {0})
             expected |= {str(p).replace('\\', '/') for p in before if p.suffix == '.bmp' and 'Menu' in p.parts}
             self.assertEqual(changed, expected)
             frames, buttons = [read_bank(path.read_bytes()) for path in dialog]
             self.assertEqual(frames[2][:2], (32,21))
             self.assertEqual(frames[3][:2], (4,32))
+            for i in (0, 16, 17, 18):
+                frame = Image.frombytes('L', frames[i][:2], frames[i][6])
+                inside = frame.crop((4, 3, 19, 18))
+                if i == 18:  # no close button on this style
+                    self.assertEqual(len(inside.getcolors()), 1)
+                    continue
+                self.assertNotEqual(inside.getpixel((7, 7)), inside.getpixel((7, 1)))
+                for flip in (Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.TRANSPOSE):
+                    self.assertEqual(inside.tobytes(), inside.transpose(flip).tobytes())
             self.assertEqual(buttons[10][:6], read_bank(original_dialog[1])[10][:6])
             self.assertEqual(buttons[14], read_bank(original_dialog[1])[14])
             # the book palette keeps the text inks, the placeholder greys and the key; the book never uses the key
@@ -801,19 +1826,122 @@ class ArtPackTests(unittest.TestCase):
             generate(pngs)
             self.assertEqual(files(), after)
             # A per-page frame overrides just that backdrop and still uses the shared menu palette.
-            Image.new('RGB', layout.MENU_SIZE, (78,23,42)).save(pngs / layout.menu_page_name('details'))
+            for key in ('details', *layout.NOTICES.values()):
+                Image.new('RGB', layout.MENU_SIZE, (78,23,42)).save(pngs / layout.menu_page_name(key))
+            pay = pathlib.Path('Graphics/Interface/boxed-pay')
+            self.assertNotIn(pay, after)
+            (pngs / 'boxed-pay').touch()
+            surface = Image.new('RGB', layout.DESK_WIDE, (46, 70, 60))
+            surface.putpixel((0, 0), (112, 72, 40))
+            surface.save(pngs / layout.DESK_WIDE_NAME)
+            strip = Image.new('RGBA', layout.size_of(layout.DESK_PROPS_NAME))
+            strip.paste((0, 0, 0, 128), (0, 0, strip.width // 5, strip.height))
+            strip.save(pngs / layout.DESK_PROPS_NAME)
+            clutter = Image.new('RGBA', layout.size_of(layout.DESK_CLUTTER_NAME))
+            clutter.paste((50, 80, 90, 255), (clutter.width*6//7, 0, clutter.width, clutter.height))
+            clutter.save(pngs / layout.DESK_CLUTTER_NAME)
+            for res in layout.SETS:
+                Image.new('RGBA', layout.page_sprites(res)[1, 3][:2], 'white').save(pngs / res / 'star-outline.png')
+                Image.new('L', layout.page_sprites(res)[0, 28][:2], 72).save(pngs / res / 'jail-shadow.png')
             generate(pngs)
             updated = files()
+            self.assertIn(pay, updated)
+            fitted = pathlib.Path('Graphics/Interface/800/Desk.bmp')
+            self.assertNotIn(fitted, after)
+            props = fitted.with_name('DeskProps.rgba')
+            self.assertNotIn(props, after)
+            self.assertEqual(len(updated[props]), 4*sum(w*h for w,h,_,_ in layout.DESK_PROPS))
+            self.assertEqual(updated[props][3], 0)
+            self.assertEqual(updated[props][4*(408*204+204)+3], 128)
+            self.assertFalse(any(updated[props][408*408*4:]))
+            extra = fitted.with_name('DeskClutter.rgba')
+            self.assertNotIn(extra, after)
+            self.assertEqual(len(updated[extra]), 4*sum(w*h for w,h,_,_ in layout.DESK_CLUTTER))
+            pad = Image.frombytes('RGBA', (332, 388), updated[extra][-332*388*4:])
+            self.assertFalse(any(updated[extra][:-332*388*4]))
+            self.assertEqual(pad.getpixel((166, 194)), (50, 80, 90, 255))
+            with Image.open(io.BytesIO(updated[fitted])) as desk:
+                self.assertEqual(desk.size, layout.DESK_WIDE)
+                self.assertEqual(desk.mode, 'P')
+                self.assertEqual(desk.convert('RGB').tobytes(), surface.tobytes())
+            for res in layout.SETS:
+                outline, = read_bank(updated[pathlib.Path('Graphics/Interface', res, 'StarOutline.spr')])
+                self.assertEqual(outline[:2], layout.page_sprites(res)[1, 3][:2])
+                shadow, = read_bank(updated[pathlib.Path('Graphics/Interface', res, 'JailShadow.spr')])
+                self.assertEqual(shadow[:2], layout.page_sprites(res)[0, 28][:2])
+                self.assertEqual(set(shadow[-1]), {72})
             details = updated[pathlib.Path('Graphics/Menu/Change Details.bmp')]
             fallback = updated[pathlib.Path('Graphics/Menu/Load Game.bmp')]
             self.assertEqual(details[54:1078], fallback[54:1078])
             self.assertNotEqual(details[1078:], fallback[1078:])
+            for name in layout.NOTICES:
+                self.assertEqual(updated[pathlib.Path('Graphics', 'Menu', name)], details)
             generate()
             self.assertEqual(files(), before)
             self.assertEqual([path.read_bytes() for path in dialog], original_dialog)
+            self.assertEqual([path.read_bytes() for path in city_fonts], original_fonts)
             Image.new('RGBA', (5, 5)).save(pngs / layout.MENU_MAIN_NAME)
             with self.assertRaisesRegex(ValueError, 'expected'):
                 generate(pngs)
+
+    def test_city_controls(self):
+        try:
+            import numpy  # noqa: F401
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest('numpy and Pillow are required for the interface renderer')
+        from ui_art import convert, layout, render
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            art.make(root)
+            (root / 'city').mkdir()
+            pictures = render.city.render()
+            for name, im in pictures.items():
+                im.save(root / name)
+            convert.city_pieces(root, root, art.framed_bank)
+            palette = (root / 'Graphics/game.pal').read_text().splitlines()[3:]
+            ink, stock = (tuple(map(int, palette[i].split())) for i in (0x4C, 0xF5))
+            self.assertGreater(min(stock) - max(ink), 140)
+            normal, fill, hover = (tuple(map(int, palette[i].split())) for i in (0x88, 0xA8, 0xFB))
+            self.assertGreater(min(fill) - max(normal), 110)
+            self.assertGreater(min(hover) - max(normal), 145)
+            target = tuple(map(int, palette[0xE3].split()))
+            self.assertLess(max(target), 165)
+            self.assertGreater(target[1] - target[0], 35)
+            for other in (0xAE, 0xBC):
+                self.assertNotEqual(palette[0xE3], palette[other])
+
+            def bank(name):
+                return convert.read_bank((root / name).read_bytes())
+
+            icons = bank(layout.TOOLBAR)
+            self.assertEqual(len(icons), 88)
+            self.assertEqual([s[:2] for s, _ in icons[:4]], [(288, 24), (480, 24), (480, 24), (128, 24)])
+            self.assertEqual(icons[8][0][:2], (32, 24))
+            self.assertNotIn(0, icons[8][1])
+            for i in (44, 78):  # disabled overprint cannot cover up the subject
+                self.assertIn(0, icons[i][1])
+                self.assertTrue(any(icons[i][1]))
+            self.assertEqual(len({pixels for _, pixels in icons[9:19]}), 10)
+            self.assertEqual(len({pixels for _, pixels in icons[20:30]}), 10)
+
+            face, keys = bank(layout.DIAL), bank(layout.SWITCHES)
+            self.assertEqual((len(face), len(keys)), (50, 10))
+            for start, end in [(1, 26), (26, 31), (31, 43), (43, 48), (48, 50)]:
+                self.assertEqual(len({pixels for _, pixels in face[start:end]}), end - start)
+            self.assertEqual([s[:4] for s, _ in keys[:6]], [(19, 16, 3, 4)]*3 + [(20, 16, 47, 3)]*3)
+            self.assertEqual(list(map(bool, keys[9][1])), list(map(bool, face[48][1])))
+            self.assertEqual(len(bank(layout.LOG)), 14)
+            self.assertEqual(len(bank(layout.TAGS)), 16)
+            self.assertEqual(len(bank(layout.ARROWS)), 6)
+            shop = bank(layout.SHOP)
+            self.assertEqual(len(shop), 15)
+            self.assertEqual(len({pixels for _, pixels in shop[:9]}), 9)
+            for spec, pixels in shop[:9]:
+                self.assertEqual(spec[:4], (26, 25, 0, 0))
+                self.assertNotIn(0, pixels)
+            self.assertEqual(shop[9][0][:2], (64, 64))
+            self.assertEqual(shop[11][1], b''.join(shop[10][1][i:i+8] for i in range(0, 16*14, 16)))
 
     def test_interface_kit_draws_the_same_pixels_at_the_expected_sizes(self):
         try:
@@ -833,6 +1961,25 @@ class ArtPackTests(unittest.TestCase):
                 self.assertEqual(first.size, layout.SPRITES[res][key][:2])
                 alpha = set(first.getchannel('A').tobytes())
                 self.assertLessEqual(alpha, {0, 255})
+        # The compact selector's cell crosses the binding. Its paint must not.
+        w, h = layout.SIZES['640', 16, 0][:2]
+        strip = render.page_sprite('640', 16, 0, w, h).getchannel('A')
+        self.assertIsNone(strip.crop((42, 0, w, h)).getbbox())
+        self.assertEqual(strip.getpixel((21, h//2)), 255)
+        for res in layout.SETS:
+            # The stock overlays retain their original boxes but no longer
+            # draw a separate slip between the balance and the note.
+            for bank, slot in ((12, 0), (27, 19)):
+                size = layout.SIZES[res, bank, slot][:2]
+                overlay = render.page_sprite(res, bank, slot, *size)
+                self.assertEqual(overlay.size, size)
+                self.assertIsNone(overlay.getbbox())
+            for index in (7, 8, 9, 12, 13, 14, 15):
+                w, h = layout.page_sprites(res)[19, index][:2]
+                a, b = (render.page_sprite(res, 19, index, w, h) for _ in range(2))
+                self.assertEqual(a.size, (w, h))
+                self.assertEqual(a.tobytes(), b.tobytes())
+                self.assertLessEqual(set(a.getchannel('A').tobytes()), {0, 255})
         # the streets button's tower rises above its plate, leaving the corners clear
         tower = render.streets_button('800', False)
         self.assertEqual(tower.getpixel((0, 0))[3], 0)
@@ -844,7 +1991,7 @@ class ArtPackTests(unittest.TestCase):
         seen = set()
         for res in layout.SETS:
             for (file, index), (w, h, _, _) in sorted(layout.page_sprites(res).items()):
-                kind = catalog.entry(file, layout.index_800(res, file, index), w, h)[0]
+                kind = catalog.entry(file, layout.index_800(res, file, index), w, h, res)[0]
                 if (res, kind) in seen:
                     continue
                 seen.add((res, kind))
@@ -858,6 +2005,1379 @@ class ArtPackTests(unittest.TestCase):
                 self.assertEqual(flag.size, (w, h))
                 left, _, right, _ = flag.getchannel('A').getbbox()
                 self.assertGreaterEqual(left if index % 2 else w-right, 5)
+
+    def test_order_signs_and_filter_insets(self):
+        from ui_art import insets, layout, render
+        import verbs
+        from PIL import Image
+        keys = [v for _, _, group in verbs.STACKS for v in group] + list(verbs.LEGAL) + [36]
+        self.assertEqual(len(set(keys)), 28)
+        for res, first_disabled in (('640', 19), ('800', 18)):
+            for offset, key in enumerate(verbs.LEGAL):
+                index = layout.index_800(res, 9, first_disabled + offset)
+                self.assertEqual(layout.catalog.L[9][index], ('tile', key, 'b'))
+        for side in (32, 40):
+            marks = {render.pieces.tile(side, side, 1, key).tobytes() for key in keys}
+            self.assertEqual(len(marks), len(keys))
+        with tempfile.TemporaryDirectory() as tmp:
+            # A modular-only render supplies a front even without the assembled previews.
+            Image.new('RGBA', (64, 64), (1, 2, 3, 255)).save(pathlib.Path(tmp) / 'shop.png')
+            pictures = {layout.sprite_name(r, f, i): Image.new('RGBA', size[:2], 'white')
+                        for (r, f, i), size in layout.SIZES.items() if f in (5, 26, 29)}
+            insets.decorate(pictures, None, tmp)
+            for r in layout.SETS:
+                for index in (85, 86):  # unpressed strip and first pressed state
+                    self.assertEqual(pictures[layout.sprite_name(r, 26, index)].getpixel((12, 12))[:3], (1, 2, 3))
+                self.assertEqual(pictures[layout.sprite_name(r, 26, 244)].getpixel((12, 12))[:3], (255, 255, 255))
+
+    def test_typewriter_counts_keep_their_cells(self):
+        from ui_art import layout, render
+        if render.pieces.digit_font() is None:
+            self.skipTest('Supply the private Courier Prime build font')
+        for res in layout.SETS:
+            for bank, start in ((17, 1), (17, 16), (1, 43), (10, 6)):
+                row = set()
+                for i in range(start, start+10):
+                    size = layout.SIZES[res, bank, i][:2]
+                    glyph = render.page_sprite(res, bank, i, *size)
+                    self.assertEqual(glyph.size, size)
+                    self.assertEqual(set(glyph.getchannel('A').tobytes()), {0, 255})
+                    self.assertGreater(len(set(glyph.convert('L').tobytes())), 3)
+                    row.add(glyph.tobytes())
+                self.assertEqual(len(row), 10)
+
+    def test_resource_vehicle_states_keep_the_drag_mask(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import layout, render
+        cars = {'showroom-' + model: Image.new('RGBA', (64, 32), colour)
+                for model, colour in zip(('sedan', 'delivery', 'coupe'), ('red', 'blue', 'green'))}
+        with patch.object(render.enamel, 'ART', cars):
+            for res in layout.SETS:
+                def picture(i):
+                    return render.page_sprite(res, 16, i, *layout.page_sprites(res)[16, i][:2])
+                for model in range(3):
+                    for i in (49 + 2*model, 70 + 2*model):
+                        dim, lit = picture(i), picture(i+1)
+                        self.assertEqual(dim.getchannel('A').tobytes(), lit.getchannel('A').tobytes())
+                        self.assertNotEqual(dim.tobytes(), lit.tobytes())
+                        self.assertEqual(set(lit.getchannel('A').tobytes()), {0, 255})
+                        self.assertEqual(lit.getpixel((0, 0))[3], 0)
+                        self.assertGreater(lit.getpixel((lit.width//2, lit.height//2))[(0, 2, 1)[model]], 0)
+                    for i in range(58 + model*3, 61 + model*3):
+                        card = picture(i)
+                        self.assertIsNotNone(card.getbbox())
+                        self.assertEqual(card.getpixel((0, 0))[3], 0)
+                        self.assertEqual(card.getpixel((card.width//2, card.height-4))[:3], (116, 103, 82))
+
+    def test_showroom_rims_use_their_own_backings(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+
+        studio = render.enamel
+        car = Image.new('RGBA', (12, 8), 'black')
+        with patch.object(studio, 'ART', {'showroom-sedan': car, 'showroom-badge': car}):
+            row = studio.vehicle('sedan', 'lit', 15, 11)
+            self.assertGreater(row.getpixel((0, 5))[0], row.getpixel((13, 5))[0])
+            # Unlike a list sprite the badge must still blend into the live button face.
+            badge = studio.motor_badge(12)
+            self.assertTrue(any(0 < a < 255 for a in badge.getchannel('A').tobytes()))
+
+    def test_showroom_transfer_keys(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import layout, render
+        art = {'showroom-badge': Image.new('RGBA', (64, 32), 'red')}
+        for res in layout.SETS:
+            def key(i):
+                return render.page_sprite(res, 16, i, *layout.SIZES[res, 16, i][:2])
+            for i in (2, 55, 56, 57, 67, 68, 69):
+                painted = key(i)
+                with patch.object(render.enamel, 'ART', art):
+                    model = key(i)
+                self.assertEqual(model.size, painted.size)
+                self.assertEqual(model.getchannel('A').tobytes(), painted.getchannel('A').tobytes())
+                self.assertEqual(model.getpixel((model.width//2, model.height//2)), (255, 0, 0, 255))
+
+    def test_jail_overlay_and_stance_pointers(self):
+        from PIL import Image
+        from ui_art import layout, render
+
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = pathlib.Path(tmp)
+            for res in layout.SETS:
+                def sprite(bank, index, source=None):
+                    size = layout.page_sprites(res)[bank, index][:2]
+                    return render.page_sprite(res, bank, index, *size, portraits=source)
+                fallback = sprite(0, 28)
+                self.assertEqual(fallback.getchannel('A').getextrema(), (0, 255))
+                shade = render.card_art.shadow(fallback)
+                self.assertEqual(shade.getextrema()[0], 0)
+                self.assertTrue(0 < shade.getextrema()[1] < 128)
+                self.assertEqual(fallback.getpixel((fallback.width//2, fallback.height//2))[3], 0)
+                Image.new('RGBA', (240, 240)).save(studio / 'jail.png')
+                self.assertIsNone(sprite(0, 28, studio).getbbox())
+                markers = [sprite(24, i) for i in range(11, 17)]
+                self.assertEqual(len({m.tobytes() for m in markers}), 6)
+                self.assertTrue(all(set(m.getchannel('A').tobytes()) == {0, 255} for m in markers))
+                # Markers draw last. Leave an open rectangle for all five
+                # buttons, including the first compact face's extra offset.
+                for i in range(17, 22):
+                    w, h, dx, _ = layout.page_sprites(res)[24, i]
+                    x = (5 if res == '640' else 7) + dx
+                    for j, marker in enumerate(markers):
+                        y = ((10 if res == '640' else 13) if j == 5
+                             else (-13 if res == '640' else -19))
+                        self.assertIsNone(marker.getchannel('A').crop((x, y, x+w, y+h)).getbbox())
+
+    def test_skill_pictures(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            sizes = layout.page_sprites(res)
+            rail = render.page_sprite(res, 2, 66, *sizes[2, 66][:2])
+            faces = set()
+            for index in range(11):
+                w, h, dx, dy = sizes[2, 67+index]
+                pressed = render.page_sprite(res, 2, 67+index, w, h)
+                self.assertEqual(pressed.size, (w, h))
+                # The selected frame has a two-pixel red rim around the same illustration.
+                face = pressed.crop((2, 2, w-2, h-2))
+                x, y = (27, 9+43*index) if res == '800' else (20, 9+34*index)
+                normal = render.skills.tile(index, w-4)
+                self.assertEqual(normal.getpixel((0,0))[3], 0)
+                # The clipped corners show the rail or the selected rim beneath.
+                for surface in (rail.crop((x,y,x+w-4,y+h-4)), face):
+                    expected = surface.copy()
+                    expected.alpha_composite(normal)
+                    self.assertEqual(surface.tobytes(), expected.tobytes())
+                self.assertGreater(pressed.getpixel((w//2,1))[0], 180)
+                faces.add(face.tobytes())
+            self.assertEqual(len(faces), 11)
+
+    def test_graph_pictures(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            def draw(i):
+                w,h = layout.SIZES[res,20,i][:2]
+                return render.page_sprite(res,20,i,w,h)
+            faces = set()
+            for first in range(0, 21, 3):
+                up, down, blank = (draw(first+i) for i in range(3))
+                w,h = up.size
+                self.assertEqual(down.size, (w+4,h+4))
+                self.assertEqual(blank.size, up.size)
+                self.assertEqual(up.crop((4,4,w-4,h-4)).tobytes(), down.crop((6,6,w-2,h-2)).tobytes())
+                self.assertNotEqual(up.tobytes(),blank.tobytes())
+                faces.add(up.tobytes())
+            self.assertEqual(len(faces), 7)
+            self.assertIsNotNone(draw(21).getbbox())
+            self.assertIsNone(draw(23).getbbox())
+            # The painted poster lettering starts below its paper margin.
+            poster = draw(18)
+            self.assertGreater(max(sum(poster.getpixel((x,y))[0] < 80 for x in range(3,w-3))
+                                   for y in range(4, w//3)), 10)
+
+    def test_resource_inserts(self):
+        from ui_art import layout, render
+        from PIL import Image
+        from unittest.mock import patch
+        import math
+        # A completely square studio image exercises the worst possible corners.
+        art = {key: Image.new('RGBA',(64,64),'black') for key in ('hat','car','pistol')}
+        with patch.dict(render.enamel.ART, art):
+            for res in layout.SETS:
+                side = layout.SIZES[res,16,1][0]
+                for i,name in enumerate(('bust_hat','car','pistol'),1):
+                    for state in ('n','p'):
+                        button = render.pieces.resource_button(side,name,state)
+                        blank = render.pieces.resource_button(side,None,state)
+                        self.assertNotEqual(button.tobytes(),blank.tobytes())
+                        for y in range(side):
+                            for x in range(side):
+                                if math.hypot(x+.5-side/2,y+.5-side/2) > side*.4:
+                                    self.assertEqual(button.getpixel((x,y)), blank.getpixel((x,y)))
+                    for idx in (i,i+3):
+                        w,h = layout.SIZES[res,16,idx][:2]
+                        face = render.page_sprite(res,16,idx,w,h)
+                        self.assertEqual(face.size, (w,h))
+                        self.assertEqual(set(face.getchannel('A').tobytes()),{0,255})
+
+    def test_illustrated_keys(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            def page(bank, index):
+                return render.page_sprite(res,bank,index,*layout.SIZES[res,bank,index][:2])
+            grips = [page(22, i) for i in (44, 45)]
+            self.assertEqual([im.crop(im.getbbox()).size for im in grips], [(20, 24)] * 2)
+            self.assertEqual(*(im.crop(im.getbbox()).tobytes() for im in grips))
+            actions = [page(24,i) for i in range(17,22)]
+            self.assertEqual(len({im.tobytes() for im in actions}),5)
+            for im in [*actions,render.tab_pressed(res,0,4),render.menu_button(0)]:
+                self.assertEqual(im.getpixel((0,0))[3],0)
+                self.assertEqual(im.getpixel((im.width//2,im.height//2))[3],255)
+            # The ribbons distinguish the listeners even with no selected highlight.
+            rail = page(24, 0)
+            pitch = round(rail.height / 5)
+            for i, colour in enumerate(((229,34,25), (20,174,78), (38,108,226), (247,156,16))):
+                for tile in (rail.crop((4, 3+i*pitch, rail.width, 2+(i+1)*pitch)), page(24, i+1)):
+                    band = tile.crop((6, tile.height//4, tile.width-3, tile.height*4//9))
+                    pixels = band.convert('RGB').getcolors(band.width*band.height)
+                    self.assertGreater(sum(n for n, rgb in pixels
+                                           if max(abs(a-b) for a,b in zip(rgb, colour)) < 65), 6)
+            # All three informer slots use the neutral booth, not the unattached listener.
+            self.assertEqual(page(24, 39).tobytes(), page(24, 41).tobytes())
+            booth = page(24, 39)
+            for x in (1, booth.width-2):
+                self.assertEqual(booth.getpixel((x, booth.height//2))[:3], (205, 51, 36))
+            self.assertNotEqual(page(24, 39).tobytes(), page(24, 5).tobytes())
+            up, down = (render.streets_button(res,state) for state in (False,True))
+            self.assertEqual(up.getchannel('A').tobytes(),down.getchannel('A').tobytes())
+            self.assertNotEqual(up.tobytes(),down.tobytes())
+            self.assertEqual(up.tobytes(),page(18,27).tobytes())
+
+    def test_ui_requires_the_mixed_edition(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+        studio = render.mixed
+        clip = Image.new('RGBA', (648, 660))
+        clip.putpixel((3, 4), (20, 30, 40, 255))
+        # Stand in for Blender, including the separate clip photograph.
+        def photograph(command, check):
+            self.assertTrue(check)
+            folder = pathlib.Path(command[command.index('--') + 1])
+            if command[-1] == 'tender':
+                clip.save(folder / 'extension-tender.png')
+            else:
+                self.assertEqual(command[command.index('-P')+1].name, 'miniatures.py')
+                (folder / 'mixed').mkdir()
+                for group, (count, size) in studio.GROUPS.items():
+                    for i in range(count):
+                        Image.new('RGBA', size, (80, i, 70, 255)).save(folder / 'mixed' / f'{group}-{i}.png')
+
+        with patch.object(studio, 'clip', None), patch.object(studio, 'masters', {}), \
+                patch.object(studio, 'references', {}), patch.object(studio.subprocess, 'run', photograph):
+            with patch.object(studio.subprocess, 'run', side_effect=FileNotFoundError):
+                with self.assertRaisesRegex(FileNotFoundError, 'Blender'):
+                    studio.prepare('missing', None)
+            studio.prepare('blender', None)
+            self.assertEqual(studio.clip.tobytes(), clip.tobytes())
+            with patch.object(studio.subprocess, 'run') as run:
+                studio.prepare('unused', clip)
+                run.assert_not_called()
+            for res in ('640', '800'):
+                for bank, slot, number in ((13, 14, 5), (13, 15, 5), (7, 2, 31), (7, 7, 31),
+                                           (7, 93, 33), (7, 94, 33)):
+                    size = render.layout.page_sprites(res)[bank, slot][:2]
+                    image = render.page_sprite(res, bank, slot, *size)
+                    self.assertEqual(image.getpixel((size[0]//2, size[1]//2)), (80, number, 70, 255))
+            del studio.masters['reports-0']
+            with self.assertRaisesRegex(ValueError, 'Incomplete mixed studio'):
+                studio.prepare('unused', clip)
+
+    def test_mixed_tab_stock_and_masks(self):
+        from PIL import Image
+        from ui_art import convert, layout, render
+        studio = render.mixed
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            path = root / 'mixed'
+            path.mkdir()
+            count, size = studio.GROUPS['tabs']
+            for i in range(count):
+                Image.new('RGBA', size, (45, 60+i, 80, 255)).save(path / f'tabs-{i}.png')
+            try:
+                studio.load(root)
+                pictures = {}
+                for r in layout.SETS:
+                    for f in (0, 2):
+                        for i in range(5):
+                            name = layout.sprite_name(r, f, i)
+                            fn, args = (render.tab_pressed, (r, f, i)) if i else (render.strip, (r, f))
+                            pictures[name] = studio.draw(name, fn, *args)
+                studio.save(root)
+                samples = convert.mixed_stock(root, pictures)
+                self.assertEqual(samples.keys(), pictures.keys())
+                for key, old in samples.items():
+                    self.assertNotEqual(pictures[key].tobytes(), old.tobytes())
+                    self.assertEqual(pictures[key].getchannel('A').tobytes(), old.getchannel('A').tobytes())
+                (path / 'tabs-1.png').unlink()
+                with self.assertRaisesRegex(ValueError, 'Incomplete mixed'):
+                    studio.load(root)
+            finally:
+                studio.load(None)
+            studio.save(root)
+            self.assertFalse(convert.mixed_stock(root, pictures))
+            self.assertEqual(render.strip('640', 0).tobytes(), samples[layout.sprite_name('640', 0, 0)].tobytes())
+
+    def test_illustrated_trio_keeps_both_rims_and_the_other_tabs(self):
+        from PIL import Image, ImageChops
+        from ui_art import layout, trio
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, illustrated_trio=True)
+        master = trio.illustration()
+        self.assertEqual(master.tobytes(), trio.illustration().tobytes())
+        colours = [(i, i, i) for i in range(256)]
+        # Frame 0 includes all four resting tabs. Frame 1 is the selected overlay.
+        for res, boxes in [('800', [(4, 6, 82, 46), (4, 6, 82, 46)]),
+                           ('640', [(4, 8, 63, 36), (4, 6, 63, 34)])]:
+            for frame, box in enumerate(boxes):
+                size = layout.SPRITES[res][0, frame][:2]
+                old = Image.new('L', size, 1)
+                old.putpixel((15, 15), 0)  # A hole in a custom kit must stay transparent.
+                raw = trio.stamp(master, res, frame, old.tobytes(), colours)
+                new = Image.frombytes('L', size, raw)
+                self.assertEqual(ImageChops.difference(old, new).getbbox(), box)
+                self.assertEqual(new.getpixel((15, 15)), 0)
+                self.assertEqual(raw.count(0), 1)
+                self.assertGreater(len(set(raw)), 32)
+
+    def test_help_mark_keeps_the_click_box_and_keys_out_the_plate(self):
+        from ui_art import digitized, layout, render
+        inks = [(v, v, v) for v in range(256)]
+        for res, box in [('800', (52, 47, 0, 0)), ('640', (42, 45, -1, 0))]:
+            w, h = box[:2]
+            brightness = []
+            for frame in (121, 122):
+                self.assertEqual(layout.SPRITES[res][2, frame], box)
+                mark = render.help_button(res, frame == 122)
+                self.assertEqual(mark.size, (w, h))
+                pixels = digitized.help_mark(mark, inks, 'medium')
+                self.assertEqual(bytes(bool(v) for v in pixels), mark.getchannel('A').point(bool).tobytes())
+                left, top, right, bottom = mark.getbbox()
+                self.assertGreater(left, w//6)
+                self.assertLess(right, w - w//6)
+                self.assertGreater(top, 0)
+                self.assertLessEqual(bottom, h - (7 if res == '640' else 1))
+                # A clear row separates the round stop from the hook.
+                self.assertTrue(any(not any(pixels[y*w:(y+1)*w]) for y in range(top, bottom)))
+                brightness.append(sum(pixels) / (len(pixels) - pixels.count(0)))
+            self.assertGreater(brightness[1], brightness[0] + 15)
+
+    def test_digitized_print_suppresses_grain_before_screening(self):
+        from PIL import Image, ImageChops, ImageStat
+        from ui_art import digitized
+        # Alternating light/dark flecks across a broad sweep of grey.
+        image = Image.new('L', (78, 42))
+        image.putdata([x*3 + 20*((x+y) % 2) for y in range(42) for x in range(78)])
+        inks = [(v, v, v) for v in range(256)]
+        for strength in art.DIGITIZED:
+            photo = digitized.print_photo(image, image.size, inks, strength)
+            self.assertEqual(photo.tobytes(), digitized.print_photo(image, image.size, inks, strength).tobytes())
+            grain = ImageChops.difference(photo, ImageChops.offset(photo, 0, 1))
+            self.assertLess(ImageStat.Stat(grain).mean[0], 12)
+            low, high = photo.getextrema()
+            self.assertGreater(high-low, 200)
+
+    def test_digitized_tabs_reduce_the_paintings_inside_both_rims(self):
+        from PIL import Image, ImageChops, ImageDraw
+        from ui_art import digitized, layout, trio
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, digitized_tabs='medium')
+        with self.assertRaisesRegex(ValueError, 'only one'):
+            art.make(None, ui_pngs='unused', pixel_tabs=True, digitized_tabs='medium')
+        self.assertEqual(tuple(digitized.PRESETS), art.DIGITIZED)
+        inks = [(v, v, v) for v in range(256)]
+        # The selected master is a smooth ramp; the kit underneath is solid.
+        master = Image.linear_gradient('L').rotate(90).resize((512, 256)).convert('RGB')
+        for res in layout.SETS:
+            for file in (0, 2):
+                tabs = {(file, tab): master for tab in range(1, 5)}
+                for frame in [0, 1, 2, 3, 4] + ([121, 122] if file else []):
+                    size = layout.SPRITES[res][file, frame][:2]
+                    kit = Image.new('RGB', size, 'white')
+                    old = Image.new('L', size, 1)
+                    ImageDraw.Draw(old).line((0, 0, *size), 0)
+                    for strength, cap in zip(art.DIGITIZED, (48, 40, 32)):
+                        raw = digitized.stamp(kit, res, file, frame, old.tobytes(), inks, tabs, strength)
+                        new = Image.frombytes('L', size, raw)
+                        self.assertEqual(old.point(bool).tobytes(), new.point(bool).tobytes())
+                        diff = ImageChops.difference(old, new)
+                        for tab in ([frame] if frame else range(1, 5)):
+                            if tab >= 121:
+                                box = (5, 3, 46, 44) if res == '800' else (4, 3, 38, 37)
+                            else:
+                                box = trio.tab_box(res, frame, tab=tab, file=file)
+                            used = set(new.crop(box).tobytes()) - {0}
+                            self.assertLessEqual(len(used), cap)
+                            if tab < 121:
+                                self.assertGreater(len(used), 10)
+                            else:
+                                self.assertGreater(min(used), 245)
+                            diff.paste(0, box)
+                        self.assertIsNone(diff.getbbox())
+
+    def test_pixel_tabs_keep_rims_keys_and_a_small_palette(self):
+        from PIL import Image, ImageChops, ImageDraw
+        from ui_art import layout, pixel_tabs, trio
+        with self.assertRaisesRegex(ValueError, 'ui-pngs'):
+            art.make(None, pixel_tabs=True)
+        colours = [(0, 0, 0)] + [tuple(bytes.fromhex(ink)) for ink in pixel_tabs.INKS]
+        for res in layout.SETS:
+            for bank in (0, 2):
+                for frame in [0, 1, 2, 3, 4] + ([121, 122] if bank else []):
+                    size = layout.SPRITES[res][bank, frame][:2]
+                    source = Image.new('L', size, 200)
+                    ImageDraw.Draw(source).line((0, 0, *size), 0)
+                    raw = pixel_tabs.stamp(res, bank, frame, source.tobytes(), colours)
+                    final = Image.frombytes('L', size, raw)
+                    self.assertEqual(source.point(bool).tobytes(), final.point(bool).tobytes())
+                    diff = ImageChops.difference(source, final)
+                    for tab in ([frame] if frame else range(1, 5)):
+                        if tab >= 121:
+                            box = (5,3,46,44) if res == '800' else (4,3,38,37)
+                        else:
+                            box = trio.tab_box(res, frame, tab=tab, file=bank)
+                        inks = set(final.crop(box).tobytes()) - {0}
+                        self.assertGreaterEqual(len(inks), 4)
+                        self.assertTrue(inks <= set(range(1, 25)))
+                        diff.paste(0, box)
+                    self.assertIsNone(diff.getbbox())
+
+    def test_tailored_trio_crops_share_one_drawing(self):
+        from ui_art import tailors
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, tailored_trio='B')
+        with self.assertRaisesRegex(ValueError, 'choose only one trio'):
+            art.make(None, tailored_trio='A', illustrated_trio=True)
+        whole = tailors.illustration()
+        self.assertEqual(whole.size, (1450, 1090))
+        for crop in ('A', 'B', 'C'):
+            x, y, w, h = tailors.CROPS[crop]
+            image = tailors.illustration(crop)
+            self.assertEqual(image.size, (w, h))
+            self.assertAlmostEqual(w / h, 78 / 42, places=2)
+            # C extends the brushed paper beyond both edges of the portrait.
+            left, right = max(x, 0), min(x+w, whole.width)
+            self.assertEqual(image.crop((left-x, 0, right-x, h)).tobytes(),
+                             whole.crop((left, y, right, y+h)).tobytes())
+
+    def test_tailored_accountant_is_independent_of_the_first_tab(self):
+        from ui_art import accountant
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, tailored_accountant='B')
+        self.check_tailored_tab(accountant, 2, {
+            '800': [(90, 6, 167, 46), (4, 6, 81, 46)],
+            '640': [(72, 8, 132, 36), (4, 6, 64, 34)],
+        })
+
+    def test_tailored_counsel_keeps_the_adjacent_tabs(self):
+        from ui_art import counsel, scales
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, tailored_counsel='A')
+        # In the compact strip this tab starts one pixel left of its slot.
+        for artist in (counsel, scales):
+            self.check_tailored_tab(artist, 3, {
+                '800': [(175, 6, 251, 46), (4, 6, 80, 46)],
+                '640': [(139, 8, 198, 36), (4, 6, 63, 34)],
+            })
+
+    def test_tailored_rivals_keeps_the_adjacent_tabs(self):
+        from ui_art import rivals, truce
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, tailored_rivals='A')
+        for artist in (rivals, truce):
+            self.check_tailored_tab(artist, 4, {
+                '800': [(259, 6, 336, 46), (4, 6, 81, 46)],
+                '640': [(207, 8, 267, 36), (4, 6, 64, 34)],
+            })
+
+    def test_newspaper_uses_the_right_strip_only(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import extra
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, tailored_newspaper='A')
+        with patch.dict('os.environ', NEWS_FONT=''), patch.object(extra.Path, 'home', return_value=extra.Path('no-home')):
+            with self.assertRaisesRegex(ValueError, 'NEWS_FONT'):
+                extra.headline()
+        # The organiser's numeral font must not silently replace the headline.
+        with patch.dict('os.environ', NEWS_FONT='unused'), patch.object(extra.ImageFont, 'truetype') as load:
+            load.return_value.getname.return_value = ('Courier Prime', 'Regular')
+            with self.assertRaisesRegex(ValueError, 'Alfa Slab One'):
+                extra.headline()
+        # Check the real layout without requiring an external build font.
+        with patch.object(extra, 'headline', return_value=Image.new('L', (926, 186), 255)):
+            self.check_tailored_tab(extra, 1, {
+                '800': [(4, 6, 80, 46), (4, 6, 80, 46)],
+                '640': [(4, 8, 63, 36), (4, 6, 63, 34)],
+            }, file=2)
+
+    def test_statistics_keeps_the_newspaper_and_map(self):
+        from ui_art import stats
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, tailored_stats='A')
+        # Both selected sprites start a pixel to the left of the tab slot.
+        self.check_tailored_tab(stats, 2, {
+            '800': [(89, 6, 166, 46), (4, 6, 81, 46)],
+            '640': [(71, 8, 130, 36), (4, 6, 63, 34)],
+        }, file=2)
+
+    def test_map_tab_recolours_only_the_existing_drawing(self):
+        from PIL import Image, ImageChops
+        from ui_art import convert, layout
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, tailored_map=True)
+        # Key, charcoal, putty, grey-green, park, unchanged rim and neighbours.
+        inks = [convert.BOOK_KEY, (45, 40, 35), (165, 155, 139), (130, 140, 134), (80, 108, 66)]
+        inks += [(250, 240, 228)] * (256-len(inks))
+        for res, boxes in [('800', [(174, 6, 251, 46), (4, 6, 81, 46)]),
+                           ('640', [(140, 8, 199, 36), (4, 6, 63, 34)])]:
+            for frame, box in zip((0, 3), boxes):
+                size = layout.SPRITES[res][2, frame][:2]
+                picture = Image.new('RGBA', size, (135, 143, 150, 255))
+                old = Image.new('L', size, 5)
+                x, y = box[0]+5, box[1]+5
+                old.putpixel((x, y), 0)
+                for dx, rgb in enumerate(((48, 46, 40), (92, 141, 166), (80, 108, 66)), 1):
+                    picture.putpixel((x+dx, y), (*rgb, 255))
+                raw = convert.map_tab(picture, res, frame, old.tobytes(), inks)
+                new = Image.frombytes('L', size, raw)
+                self.assertEqual(ImageChops.difference(old, new).getbbox(), box)
+                self.assertEqual(new.crop((x, y, x+5, y+1)).tobytes(), bytes([0, 1, 3, 4, 2]))
+                self.assertEqual(raw.count(0), 1)
+
+    def test_options_keeps_the_other_right_tabs_and_help(self):
+        from ui_art import strongbox
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, tailored_options='A')
+        self.check_tailored_tab(strongbox, 4, {
+            '800': [(259, 6, 336, 46), (4, 6, 81, 46)],
+            '640': [(208, 8, 267, 37), (4, 6, 63, 35)],
+        }, file=2)
+
+    def check_tailored_tab(self, artist, tab, windows, *, file=0):
+        from PIL import Image, ImageChops
+        from ui_art import layout, trio
+        whole = artist.illustration()
+        self.assertEqual(whole.size, (1450, 1090))
+        colours = [(i, i, i) for i in range(256)]
+        for crop in artist.CROPS:
+            drawing = artist.illustration(crop)
+            x, y, w, h = artist.CROPS[crop]
+            self.assertEqual(drawing.size, (w, h))
+            x0, y0, x1, y1 = windows['800'][1]
+            # The selected window is the resting one (77 x 40 at 800): both print
+            # the crop a few per cent flatter than it was drawn.
+            self.assertLess(abs(w/h / ((x1-x0)/(y1-y0)) - 1), .05)
+            left, right = max(0, x), min(x+w, whole.width)
+            self.assertEqual(drawing.crop((left-x, 0, right-x, h)), whole.crop((left, y, right, y+h)))
+            for res, boxes in windows.items():
+                for frame, box in zip((0, tab), boxes):
+                    size = layout.SPRITES[res][file, frame][:2]
+                    old = Image.new('L', size, 1)
+                    hole = box[0]+10, box[1]+10
+                    old.putpixel(hole, 0)
+                    raw = trio.stamp(drawing, res, frame, old.tobytes(), colours, tab=tab, file=file)
+                    new = Image.frombytes('L', size, raw)
+                    self.assertEqual(ImageChops.difference(old, new).getbbox(), box)
+                    self.assertEqual(new.getpixel(hole), 0)
+                    self.assertEqual(raw.count(0), 1)
+
+    def test_painted_trio_requires_its_own_transparent_plate(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import oils
+        with self.assertRaisesRegex(ValueError, 'requires --ui-pngs'):
+            art.make(None, painted_trio='unused')
+        with self.assertRaisesRegex(ValueError, 'choose only one trio'):
+            art.make(None, illustrated_trio=True, painted_trio='unused')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'sitters.png'
+            plate = Image.new('RGBA', (312, 168), 'white')
+            plate.paste((0, 0, 0, 0), (0, 0, 156, 168))
+            plate.save(path)
+            with self.assertRaisesRegex(ValueError, 'expected transparent sitters'):
+                oils.finish(path)
+            # Exercise the full brush pass on a smaller synthetic sitting.
+            with patch.object(oils, 'SIZE', plate.size):
+                image = oils.finish(path)
+                self.assertEqual(image.mode, 'RGB')
+                self.assertEqual(image.tobytes(), oils.finish(path).tobytes())
+                # Check the vignette after reduction: even the warmest patch
+                # of wall should stay well below the lit shirt on the right.
+                thumb = image.resize((78, 42), Image.Resampling.LANCZOS)
+                red, green, blue = thumb.getpixel((30, 21))
+                self.assertGreater(red, green)
+                self.assertGreater(green, blue)
+                light = thumb.convert('L')
+                self.assertLess(light.getpixel((2, 2)), light.getpixel((30, 21)))
+                self.assertLess(2 * light.getpixel((30, 21)), light.getpixel((60, 21)))
+                Image.new('RGBA', plate.size, 'white').save(path)
+                with self.assertRaisesRegex(ValueError, 'expected transparent sitters'):
+                    oils.finish(path)
+
+    def test_mixed_button_inks_stop_at_the_socket(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import convert, render
+        studio = render.mixed
+        colours = [(255, 0, 255)] + [(i, i, i) for i in range(255)]
+        old = Image.new('RGBA', (24, 20))
+        old.paste((84, 84, 84, 255), (3, 3, 21, 17))
+        with patch.dict(studio.masters, {f'controls-{i}': Image.new('RGB', (40, 40), 'white')
+                                         for i in (0, 22, 23, 24)}):
+            for key in ('boot', 'pistol', 'check'):
+                for state in ('n', 'p', 'b'):
+                    new = studio.control(key, old, state, key == 'check')
+                    raw = convert.print_insert(new, colours, old)
+                    self.assertEqual(bytes(bool(v) for v in raw), bytes(bool(a) for a in old.getchannel('A').tobytes()))
+                    self.assertNotEqual(raw, convert.indexed(old, colours, True))
+
+    def test_card_privacy_and_weekly_use_different_faces(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+        # Zone 189: help 314 is privacy, 320 is weekly repeat. Use contrasting
+        # masters so a swapped assignment is visible even after fading.
+        masters = {f'controls-{n}': Image.new('RGB', (40, 40), colour)
+                   for n, colour in ((0, 'gray'), (31, 'black'), (33, 'white'))}
+        with patch.dict(render.mixed.masters, masters, clear=True):
+            for res in ('800', '640'):
+                def centre(index):
+                    w, h = render.layout.page_sprites(res)[7, index][:2]
+                    image = render.page_sprite(res, 7, index, w, h)
+                    return image.getpixel((w//2, h//2))[0]
+                for privacy, weekly in ((2, 93), (7, 94), (12, 95)):
+                    self.assertLess(centre(privacy), centre(weekly))
+
+    def test_mixed_sort_and_listener_states(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+        art = {f'{key}-{i}': Image.new('RGB', (46, 46), (45+i*12, 80, 20))
+               for key, n in (('profiles', 12), ('skills', 11)) for i in range(n)}
+        with patch.dict(render.mixed.masters, art):
+            for side in (32, 40):
+                for i in range(11):
+                    normal = render.skills.tile(i, side)
+                    down = render.skills.tile(i, side+4, pressed=True)
+                    self.assertEqual(normal.getpixel((8, 8)), down.getpixel((10, 10)))
+                    self.assertEqual(normal.getpixel((8, 8))[0], 45+i*12)
+            for slot in range(6):
+                states = [render.paintings.profile(44, 64, slot, down, disabled)
+                          for down, disabled in ((False, False), (True, False), (False, True))]
+                self.assertEqual(len({tile.getpixel((18, 28)) for tile in states}), 3)
+
+    def test_mixed_daybreak_and_street_marks(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+        studio = render.mixed
+        art = {f'{key}-{i}': Image.new('RGB', (40, 40), (120, 75, 50))
+               for key, n in (('actions', 8), ('avenue', 9)) for i in range(n)}
+        with patch.dict(studio.masters, art), patch.dict(studio.references, {}, clear=True):
+            for r in ('640', '800'):
+                for pressed in (True, False):
+                    studio.draw(r, render.streets_button, r, pressed)
+            self.assertEqual(len(studio.references), 2)
+            new = studio.street_set(lambda: {'street': render.city.key('streets')})
+            self.assertNotEqual(new['street'].tobytes(), studio.references['street'].tobytes())
+
+    def test_mixed_report_and_tender_masks(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import layout, render
+        studio = render.mixed
+        art = {f'{key}-{i}': Image.new('RGB', (40, 40), (200, 55+i, 11))
+               for key, n in (('reports', 8), ('tender', 7)) for i in range(n)}
+        with patch.dict(studio.masters, art), patch.dict(studio.references, {}, clear=True):
+            for r in layout.SETS:
+                # Even a complete sitting with the old slip must leave both
+                # overlays empty and out of the mixed palette references.
+                for bank, slot in ((12, 0), (27, 19)):
+                    name = layout.sprite_name(r, bank, slot)
+                    size = layout.page_sprites(r)[bank, slot][:2]
+                    overlay = studio.draw(name, render.page_sprite, r, bank, slot, *size)
+                    self.assertIsNone(overlay.getbbox())
+                    self.assertNotIn(name, studio.references)
+                for bank, start, n in ((0, 31, 4), (1, 5, 11), (12, 1, 11),
+                                       (27, 1, 4), (27, 5, 11), (27, 20, 11),
+                                       (20, 12, 2), (20, 18, 2), (20, 30, 2)):
+                    for slot in range(start, start+n):
+                        name = layout.sprite_name(r, bank, slot)
+                        size = layout.page_sprites(r)[bank, slot][:2]
+                        tile = studio.draw(name, render.page_sprite, r, bank, slot, *size)
+                        old = studio.references[name]
+                        self.assertEqual(tile.getchannel('A').tobytes(), old.getchannel('A').tobytes())
+                        self.assertNotEqual(tile.tobytes(), old.tobytes())
+
+    def test_painted_book_inserts(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            for file in (0, 2):
+                rail = render.strip(res, file)
+                for i in range(4):
+                    w, h, dx, _ = layout.SPRITES[res][file, i+1]
+                    x = layout.TAB_X[res][i]+dx+4
+                    y = layout.TAB_Y[res]+6
+                    for pressed in (False, True):
+                        art = render.paintings.cell('tabs', res, file*2+i+8*pressed)
+                        if pressed:
+                            # The selected tile covers the resting one: the same inset, its cell's middle.
+                            selected = render.tab_pressed(res, file, i+1)
+                            cut = selected.crop((4, 6, w-4, h-3))
+                            art = art.crop((1, 3, art.width-1, art.height))
+                            self.assertEqual(selected.getchannel('A').getbbox(), (1, 3, w-1, h))
+                        else:
+                            cut = rail.crop((x, y, x+w-8, y+h-9))
+                        self.assertEqual(art.tobytes(), cut.tobytes())
+            # Every disabled variant must fit, including the short second selected tab.
+            for i in (*range(1,11), *range(35,63)):
+                w, h = layout.SIZES[res,24,i][:2]
+                tile = render.page_sprite(res,24,i,w,h)
+                self.assertEqual(tile.size, (w,h))
+                self.assertEqual(tile.getpixel((0,0))[3], 0)
+            for i, index in ((247, 'members'), (248, 'members-in'), (250, 'members-off')):
+                w,h = layout.SIZES[res,26,i][:2]
+                tile = render.page_sprite(res,26,i,w,h)
+                art = render.paintings.cell('keys', res, render.paintings.KEYS.index(index))
+                x,y = (w-art.width)//2, (h-art.height)//2
+                if i == 247:
+                    a,b,n = render.catalog.sockets(w,h,26247,2)[0]
+                    x,y = a+(n-art.width)//2, b+(n-art.height)//2
+                # The diagonal frame meets the four extreme corner pixels.
+                cut = tile.crop((x+1, y, x+art.width-1, y+art.height))
+                self.assertEqual(cut.tobytes(), art.crop((1, 0, art.width-1, art.height)).tobytes())
+
+    def test_court_navigation(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            for slot in (24, 25, 26, 27, 31, 32, 33, 34, 35, 36, 43, 44):
+                size = layout.page_sprites(res)[9, slot][:2]
+                key = render.page_sprite(res, 9, slot, *size)
+                self.assertEqual(key.size, size)
+                self.assertEqual(key.getbbox() is None, slot in (33, 36, 43, 44))
+
+    def test_ballot_ink(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            for i in range(6, 17):
+                size = layout.page_sprites(res)[10, i][:2]
+                digit = render.page_sprite(res, 10, i, *size)
+                _, top, _, bottom = digit.getbbox()
+                self.assertGreaterEqual(min(top, size[1]-bottom), 2)
+
+    def test_studio_money_clip(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import layout, render
+        # An asymmetric studio stand-in detects a rotated or cropped fold.
+        wad = Image.new('RGBA', (648, 660))
+        wad.paste('green', (80, 32, 568, 626))
+        wad.paste('red', (80, 32, 568, 104))
+        wad.paste('blue', (12, 280, 636, 420))
+        art = {'extension-tender': wad}
+        for res in layout.SETS:
+            for bank, slot in ((0, 97), (27, 0), (0, 31), (1, 8), (12, 0), (27, 19), (27, 30)):
+                size = layout.SIZES[res, bank, slot][:2]
+                painted = render.page_sprite(res, bank, slot, *size)
+                with patch.object(render.enamel, 'ART', art):
+                    frame = render.page_sprite(res, bank, slot, *size)
+                self.assertEqual(frame.size, size)
+                if (bank, slot) in ((0, 97), (27, 0)):
+                    x, h = frame.width//2, frame.height
+                    self.assertEqual(frame.getpixel((x, h//10)), (255, 0, 0, 255))
+                    self.assertEqual(frame.getpixel((x, h//2)), (0, 0, 255, 255))
+                    self.assertEqual(frame.getpixel((x, 9*h//10)), (0, 128, 0, 255))
+                    self.assertEqual(frame.getpixel((1, h//10))[3], 0)
+                    # The balance must sit directly on this same green face.
+                    self.assertEqual(frame.getpixel((x, 3*h//4)), (0, 128, 0, 255))
+                elif (bank, slot) in ((12, 0), (27, 19)):
+                    self.assertIsNone(frame.getbbox())
+                else:
+                    self.assertEqual(frame.tobytes(), painted.tobytes())
+
+    def test_market_bar_matches_the_notes_not_the_knobs(self):
+        from PIL import Image, ImageDraw
+        from ui_art import convert, layout, render
+
+        for res in layout.SETS:
+            arch = render.page_sprite(res, 1, 27, *layout.SIZES[res, 1, 27][:2])
+            w, h = layout.SIZES[res, 0, 97][:2]
+            roll = Image.new('RGBA', (w, h))
+            d = ImageDraw.Draw(roll)
+            d.rectangle((9, 4, w-8, h-4), 'white')
+            d.rectangle((0, h//2, w-1, h//2+3), 'grey')
+            spec, bar = convert.dealer_bar(roll, arch)
+            left, _, right, _ = bar.getchannel('A').point(lambda a: 255 if a >= 128 else 0).getbbox()
+            self.assertEqual((spec[2]+left, spec[2]+right), (9, w-7))
+            self.assertEqual(bar.height, arch.height)
+
+    def test_money_clip_layers(self):
+        from PIL import ImageChops, ImageStat
+        from ui_art import layout, render
+
+        for res in layout.SETS:
+            def frame(bank, slot):
+                size = layout.page_sprites(res)[bank, slot][:2]
+                im = render.page_sprite(res, bank, slot, *size)
+                self.assertEqual(im.size, size)
+                self.assertTrue(im.getbbox())
+                self.assertEqual(set(im.getchannel('A').tobytes()), {0, 255})
+                return im
+
+            back = frame(1, 27)
+            self.assertEqual(back.getpixel((0, 0))[3], 0)
+            self.assertEqual(back.getpixel((back.width//2, 3))[3], 255)
+            # Window records have a separate compact set even with the large book.
+            for bank, start, printed in ((1, 5, True), (12, 1, False), (27, 5, True), (27, 20, False)):
+                row = [frame(bank, start+i) for i in range(11)]
+                self.assertEqual(len({im.tobytes() for im in row}), 11)
+                for im in row:
+                    ink = [rgb[:3] for n, rgb in im.getcolors(1024) if rgb[3]]
+                    # A hard alpha key with intermediate shades along the
+                    # strokes, not a binary staircase or a black bevel.
+                    self.assertGreater(len(ink), 4)
+                    if printed:
+                        self.assertTrue(any(r > 230 and g > 210 and b > 155 for r, g, b in ink))
+                        self.assertTrue(any(145 < r < 218 for r, g, b in ink))
+                        self.assertTrue(all(r > 128 and r > g > b for r, g, b in ink))
+                    else:
+                        self.assertTrue(any(g < 65 for r, g, b in ink))
+                        self.assertTrue(any(90 < g < 185 for r, g, b in ink))
+                        self.assertTrue(all(r > g and r > b for r, g, b in ink))
+            for bank, panel, first in ((0, 97, 31), (27, 0, 1)):
+                roll = frame(bank, panel)
+                self.assertGreater(min(roll.getpixel((roll.width//2, roll.height*3//4))[:3]), 155)
+                for slot in (first, first+2):
+                    up, pressed = frame(bank, slot), frame(bank, slot+1)
+                    self.assertNotEqual(up.tobytes(), pressed.tobytes())
+                    self.assertEqual(up.getbbox(), pressed.getbbox())
+                    left, top, right, bottom = up.getbbox()
+                    self.assertLessEqual(abs(left+right-up.width), 2)
+                    self.assertLessEqual(abs(top+bottom-up.height), 2)
+                    # Check the painted rim against the plain brass end it
+                    # covers. The arrow changes, but the rim must not jump.
+                    x = 0 if slot == first else roll.width-up.width
+                    y = round(roll.height * .53) - up.height//2
+                    end = roll.crop((x, y, x+up.width, y+up.height))
+                    delta = ImageChops.difference(end, up)
+                    mean = ImageStat.Stat(delta, up.getchannel('A')).mean
+                    self.assertLess(sum(mean[:3])/3, 25)
+            if res == '800':
+                for i in range(31):
+                    small = render.page_sprite('640', 27, i, *layout.SIZES['640', 27, i][:2])
+                    large = render.page_sprite('800', 27, i, *layout.SIZES['800', 27, i][:2])
+                    self.assertEqual(large.tobytes(), small.tobytes())
+
+    def test_offer_and_page_states(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            def face(f, i):
+                return render.page_sprite(res, f, i, *layout.page_sprites(res)[f, i][:2])
+            live = [face(24, i).tobytes() for i in range(22, 32, 2)]
+            self.assertEqual(len(set(live)), 5)
+            for i in range(23, 32, 2):
+                self.assertNotIn(face(24, i).tobytes(), live)
+            for i in (21, 24):
+                self.assertIsNone(face(18, i+2).getbbox())
+                self.assertNotEqual(face(18, i).tobytes(), face(18, i+1).tobytes())
+
+    def test_squad_paper_clearance(self):
+        from ui_art import layout, render
+        for res, clearance in (('800', 12), ('640', 10)):
+            size = layout.page_sprites(res)[1, 2][:2]
+            panel = render.page_sprite(res, 1, 2, *size)
+            self.assertEqual(panel.size, size)
+            self.assertGreater(panel.getbbox()[1], clearance)
+            self.assertLess(panel.getbbox()[1], clearance + 4)
+            # The first name and nickname straddle the generic card rule.
+            size = layout.page_sprites(res)[1, 54][:2]
+            names = render.page_sprite(res, 1, 54, *size)
+            plain = render.pieces.card(*size, 1054, header=False)
+            self.assertEqual(names.tobytes(), plain.tobytes())
+
+    def test_office_controls(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            def sprite(bank, slot):
+                w, h = layout.page_sprites(res)[bank, slot][:2]
+                image = render.page_sprite(res, bank, slot, w, h)
+                self.assertEqual(image.size, (w, h))
+                return image
+
+            # The market mark doesn't fill the click rectangle. Both directions
+            # to the market have a visible pressed state.
+            for first in (76, 78):
+                up, down = sprite(16, first), sprite(16, first+1)
+                self.assertNotEqual(up.tobytes(), down.tobytes())
+                for face in (up, down):
+                    x, y, right, bottom = face.getbbox()
+                    self.assertGreater(min(x, y, face.width-right, face.height-bottom), 0)
+                    self.assertLess(bottom-y, face.height/2)
+            # Status progresses clockwise from an empty bezel to full red glass.
+            levels = []
+            for slot in range(30, 43):
+                dial = sprite(1, slot)
+                levels.append(sum(count for count, (r, g, b, a) in dial.getcolors(dial.width*dial.height)
+                                  if a and r > 2*g))
+            self.assertTrue(all(a < b for a, b in zip(levels, levels[1:])))
+            # The face of the tax switch agrees with the key printed on the rail.
+            compact = res == '640'
+            side = 28 if compact else 36
+            up = render.pieces.tile(side, side, 13003, 'dollar')
+            down = sprite(13, 5)
+            dx, dy = (down.width-side)//2, (down.height-side)//2
+            box = (4, 4, side-4, side-4)
+            self.assertEqual(up.crop(box).tobytes(),
+                             down.crop((dx+4, dy+4, dx+side-4, dy+side-4)).tobytes())
+
+    def test_tax_ruling(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            w, h = layout.page_sprites(res)[14, 0][:2]
+            inset = render.page_sprite(res, 14, 0, w, h).convert('L')
+            # Seven dividers and the bottom edge. The last band ends at the paper edge.
+            for x in (w//4, w*3//4):
+                rules = [y for y in range(1, h)
+                         if inset.getpixel((x, y-1)) - inset.getpixel((x, y)) > 30]
+                self.assertEqual(len(rules), 8)
+                self.assertEqual(rules[-1], h-1)
+                self.assertEqual(len({b-a for a, b in zip(rules, rules[1:-1])}), 1)
+            w, h = layout.page_sprites(res)[14, 2][:2]
+            backing = render.page_sprite(res, 14, 2, w, h)
+            self.assertGreater(backing.getpixel((w-4, h-4))[0], 160)
+
+    def test_ring_relief_meets_at_the_gutter_without_changing_the_page_keys(self):
+        from PIL import Image, ImageChops
+        from ui_art import layout, render
+        for res in layout.SETS:
+            k, g = layout.SCALE[res], layout.GUTTER[res]
+            pair = render.ring_pair(k)
+            w, h = pair.width//2, pair.height//2
+            # The hole must stay visible between the wire and the lower cut edge.
+            for dx in (-22, 18):
+                for dy in (-7, 7):
+                    x = round(w + dx*k - .5)
+                    y = round(h + dy*k - .5)
+                    hole = pair.getpixel((x, y + round(4*k)))
+                    rim = pair.getpixel((x, y + round(5.5*k)))
+                    self.assertEqual(hole[3], 255)
+                    self.assertLess(hole[0], pair.getpixel((x, y))[0])
+                    self.assertGreater(rim[0], hole[0] + 50)
+            for file, x in ((1, g), (3, 0)):
+                page = Image.new('RGBA', layout.SPRITES[res][file, 0][:2], 'white')
+                page.putpixel((x, render.ring_rows(k)[0]), (0, 0, 0, 0))
+                bound = render.bind_page(page, res, file)
+                self.assertEqual(bound.getchannel('A').tobytes(), page.getchannel('A').tobytes())
+                diff = ImageChops.difference(page.convert('RGB'), bound.convert('RGB'))
+                for y in render.ring_rows(k):
+                    # Both leaves carry the same arch across their overlap.
+                    for dy in (-round(7*k), round(7*k)):
+                        for u in range(12):
+                            self.assertEqual(bound.getpixel((x+u, y+dy)), pair.getpixel((w+u, h+dy)))
+                    self.assertIsNotNone(diff.crop((x, y-h, x+12, y+h)).getbbox())
+                    diff.paste((0, 0, 0), (x-w, y-h, x+w, y+h))
+                self.assertIsNone(diff.getbbox())
+
+    def test_sheet_and_binding(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            w,h = layout.SIZES[res,15,1][:2]
+            sheet = render.page_sprite(res,15,1,w,h)
+            # Ring cutouts on this sheet must not uncover the whole gutter.
+            alpha = sheet.getchannel('A')
+            self.assertEqual(alpha.crop((32,0,w,h)).getextrema(),(255,255))
+            self.assertEqual(alpha.getpixel((2,h//4)),255)
+            self.assertGreater(sum(alpha.getpixel((2,y)) == 0 for y in range(h)),20)
+            # The rule changes columns below the split accounts.
+            for u,v in ((.45,.22),(.52,.81)):
+                x,y = round(w*u), round(h*v)
+                self.assertLess(sheet.getpixel((x,y))[0],sheet.getpixel((x+3,y))[0])
+
+    def test_rating_halves(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            w, h = layout.page_sprites(res)[1, 3][:2]
+            hw = layout.page_sprites(res)[1, 4][0]
+            full = render.page_sprite(res, 1, 3, w, h)
+            half = render.page_sprite(res, 1, 4, hw, h)
+            empty = render.pieces.star(w, h, 1003, empty=True)
+            self.assertEqual(empty.getchannel('A').tobytes(), full.getchannel('A').tobytes())
+            split = (w+1)//2
+            left = (0, 0, split, h)
+            self.assertEqual(half.getchannel('A').crop(left).tobytes(), full.getchannel('A').crop(left).tobytes())
+            self.assertEqual(half.getchannel('A').getbbox()[2], split)
+            empty.paste(half, (0,0), half)
+            self.assertNotEqual(empty.tobytes(), full.tobytes())
+            self.assertEqual(empty.getpixel((w//3,h//2))[:2], full.getpixel((w//3,h//2))[:2])
+            # The last staff star must clear the car socket (which shares the rating band).
+            frame, x, y, pitch = (84, 74, 72, 16) if res == '640' else (85, 91, 91, 19)
+            card = render.page_sprite(res, 1, frame, *layout.page_sprites(res)[1, frame][:2])
+            right = x + 4*pitch + w
+            band = card.crop((x, y+3, right+1, y+h-3))
+            self.assertTrue(all(lo == hi for lo, hi in band.getextrema()))
+
+    def test_press_seals(self):
+        from ui_art import layout, render
+        import numpy as np
+        for res in layout.SETS:
+            for i in range(3, 9):
+                w, h = layout.page_sprites(res)[18, i][:2]
+                image = render.page_sprite(res, 18, i, w, h)
+                radius = (min(w, h)-1)*.435
+                y, x = np.mgrid[:h, :w]
+                distance = np.hypot(x+.5-w/2, y+.5-h/2)
+                # Both signs need to occupy the centre but leave the inner ink ring clear.
+                tone = np.array(image.convert('L'))
+                mark = (tone < (190 if i % 3 == 2 else 130)) & (distance < radius-6.5)
+                rows, cols = np.where(mark)
+                self.assertGreater(np.ptp(cols), 1.18*radius)
+                self.assertGreater(np.ptp(rows), .8*radius)
+                self.assertLess(distance[mark].max(), radius-6.9)
+                if i < 6:
+                    # An open centre to either side and a connecting chain above the gap.
+                    for u, v in ((-.38, -.015), (.36, .17)):
+                        self.assertFalse(mark[round(h/2+v*radius), round(w/2+u*radius)])
+                    self.assertTrue(mark[:h//2, w//2].any())
+
+    def test_vault_spread(self):
+        from ui_art import layout, render
+        from unittest.mock import patch
+        for res in layout.SETS:
+            w, h = layout.page_sprites(res)[23, 0][:2]
+            room = render.page_sprite(res, 23, 0, w, h)
+            self.assertEqual(room.size, (w, h))
+            self.assertEqual(room.getchannel('A').getextrema(), (255, 255))
+            # A studio punch must not cover the framed cup. Keep its three button states.
+            w, h = layout.page_sprites(res)[22, 64][:2]
+            with patch.dict(render.enamel.ART, {'trophy': None}):
+                cuts = [render.page_sprite(res, 22, i, w, h) for i in range(64, 67)]
+            self.assertEqual(len({im.tobytes() for im in cuts}), 3)
+            self.assertEqual(cuts[0].tobytes(), render.page_sprite(res, 22, 64, w, h).tobytes())
+
+    def test_staff_strip(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            def bounds(index):
+                w, h = layout.page_sprites(res)[0, index][:2]
+                return render.page_sprite(res, 0, index, w, h).getchannel('A').getbbox()
+
+            # The frame origins differ even with the same visual baseline.
+            origins = (50, 50, 50, 49, 49, 49) if res == '800' else (42, 41, 42, 41, 41, 41)
+            intervals = set()
+            for index, origin in enumerate(origins, 35):
+                left, top, right, bottom = bounds(index)
+                self.assertEqual(right-left, bottom-top)
+                intervals.add((origin+top, origin+bottom))
+            self.assertEqual(len(intervals), 1)
+            # Each disabled cover needs a square recess, narrower than the group pitch.
+            from PIL import Image, ImageChops
+            for bank, first in ((0, 47), (9, 8), (13, 7)):
+                w, h = layout.page_sprites(res)[bank, first][:2]
+                slot = render.page_sprite(res, bank, first, w, h).convert('RGB')
+                flat = Image.new('RGB', slot.size, slot.getpixel((0, 0)))
+                left, top, right, bottom = ImageChops.difference(slot, flat).getbbox()
+                self.assertEqual(right-left, bottom-top)
+                self.assertLess(right-left, 43 if res == '800' else 34)
+            # The clipboard must fit inside the body, not merely inside its wider frame.
+            for index in (99, 100):
+                left, top, right, bottom = bounds(index)
+                self.assertEqual(right-left, bottom-top)
+                self.assertLess(right-left, 47 if res == '800' else 37)
+            w, h = layout.page_sprites(res)[16, 0][:2]
+            layer = render.page_sprite(res, 16, 0, w, h).getchannel('A')
+            if res == '640':
+                self.assertIsNone(layer.crop((0, 0, w, 38)).getbbox())
+
+    def test_newspaper_cuts(self):
+        from ui_art import press_type
+        # Flat-ended stems, an open counter and a straight-sided bowl.
+        cut = lambda ch, role='HEADLINE': press_type.letter(ch, role, None)
+        h, o = cut('H'), cut('O')
+        self.assertEqual(h.getpixel((0, 5)), 255)
+        self.assertEqual(o.getpixel((9, 20)), 0)
+        self.assertEqual(o.crop((0, 14, 19, 15)).tobytes(), o.crop((0, 24, 19, 25)).tobytes())
+        stem = cut('l', 'TITLE')
+        coverage = sum(stem.crop((0, 16, stem.width, 17)).tobytes()) / 255
+        self.assertTrue(3.5 < coverage < 4.5)
+
+    def test_plain_squad_note(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            w, h = layout.SIZES[res, 1, 2][:2]
+            sheet = render.page_sprite(res, 1, 2, w, h)
+            self.assertEqual(sheet.tobytes(), render.pieces.paper(w, h, 1002, lines=True).tobytes())
+            w, h = layout.SIZES[res, 0, 21][:2]
+            button = render.page_sprite(res, 0, 21, w, h)
+            self.assertEqual(button.size, (w, h))
+            self.assertIsNone(button.getchannel('A').getbbox())
+
+    def test_table_wordmark(self):
+        from unittest.mock import patch
+        from ui_art import render
+        from PIL import Image, ImageChops
+        import sign
+        def draw():
+            canvas = Image.new('RGB', (640*3, 100*3))
+            sign.marquee(render.tabletop.Brush(canvas))
+            return canvas
+        approved = draw()
+        with patch.object(sign, 'TITLE', sign.TITLE.with_suffix('.missing')):
+            fallback = draw()
+        self.assertIsNotNone(fallback.getbbox())
+        self.assertIsNotNone(ImageChops.difference(approved, fallback).getbbox())
+        # The soft shadow fades beyond the bounds of the lettering.
+        left, top, right, bottom = approved.convert('L').point(lambda v: 255 if v > 128 else 0).getbbox()
+        self.assertTrue(3*220 < left < right < 3*416)
+        self.assertTrue(3*18 < top < bottom < 3*87)
+
+    def test_book_scene_controls_keep_their_record_sizes(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+
+        with patch.object(render.enamel, 'ART', {}), tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            for name in render.enamel.SOLIDS | {'clerk', 'counsel', 'hat', 'west', 'east', 'book-vault'}:
+                Image.new('RGB', (8, 8), (75, 80, 90)).save(folder / (name + '.png'))
+            with self.assertRaisesRegex(ValueError, 'Missing book scene'):
+                render.enamel.load(folder)
+            for name in ('city', 'deposit', 'withdraw', 'trophy', 'note', 'disc', 'exit'):
+                Image.new('RGB', (8, 8), (75, 80, 90)).save(folder / f'book-{name}.png')
+            for key in ('insert-informant', 'insert-deck', 'insert-frontage', 'insert-vacant'):
+                Image.new('RGB', (8, 8), (87, 80, 90)).save(folder / f'{key}.png')
+            render.enamel.load(folder)
+            self.assertEqual(render.city.storefront().size, (64, 64))
+            for res in render.layout.SETS:
+                def frame(bank, index):
+                    size = render.layout.page_sprites(res)[bank, index][:2]
+                    image = render.page_sprite(res, bank, index, *size)
+                    self.assertEqual(image.size, size)
+                    return image
+                for bank, index in [(10, 0), (14, 3), (25, 2)]:
+                    shot = frame(bank, index)
+                    self.assertEqual(shot.getpixel((0, 0)), (87, 80, 90, 255))
+                    self.assertEqual(shot.getchannel('A').getextrema(), (255, 255))
+                for bank, index in [(23, 0), (25, 1)]:
+                    shot = frame(bank, index)
+                    self.assertEqual(shot.tobytes(), frame(bank, index).tobytes())
+                    self.assertTrue(55 < shot.getpixel((0, 0))[0] < 95)
+                for i in (16, 19, 40, 42, 57, 64):
+                    base = frame(22, i).getpixel((0, 0))
+                    self.assertEqual(base, (75, 80, 90, 255))
+                    self.assertNotEqual(frame(22, i+1).getpixel((0, 0)), base)
+                    if i not in (40, 42):
+                        self.assertNotEqual(frame(22, i+2).getpixel((0, 0)), base)
+
+            (folder / 'insert-deck.png').unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing book insert'):
+                render.enamel.load(folder)
+            Image.new('RGB', (800, 600)).save(folder / 'extension-short.png')
+            with self.assertRaisesRegex(ValueError, 'extension-hall2'):
+                render.enamel.load(folder)
+            for name in ('hall2', 'lessons', 'credits', 'network'):
+                Image.new('RGB', (800, 600)).save(folder / f'extension-{name}.png')
+            Image.new('RGB', (1024, 768)).save(folder / 'extension-desk.png')
+            with self.assertRaisesRegex(ValueError, 'extension-tender'):
+                render.enamel.load(folder)
+
+    def test_weapon_print_lifts_black_and_keys_after_the_shadow(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+
+        studio = render.enamel
+        with patch.object(studio, 'WEAPON_ART', {'weapon-test': Image.new('RGBA', (12, 8), 'black')}):
+            image = studio.weapon(15, 11, 'test', 'lit')
+            muted = studio.weapon(15, 11, 'test', 'inactive')
+            self.assertEqual(image.getchannel('A').tobytes(), muted.getchannel('A').tobytes())
+            self.assertEqual(image.getpixel((0, 0))[3], 0)
+            centre = image.getpixel((7, 5))[0]
+            self.assertGreater(centre, 0)
+            # The rim is tinted, not transparent black or an opaque cut.
+            for left, right in [((0, 5), (13, 5)), ((7, 0), (7, 9))]:
+                rim, shade = (image.getpixel(pos) for pos in (left, right))
+                self.assertEqual((rim[3], shade[3]), (255, 255))
+                self.assertLess(centre, shade[0])
+                self.assertLess(shade[0], rim[0])
+                self.assertLess(rim[0], render.kit.SECTION[0])
+
+    def test_weapon_studio_rows_and_states(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+
+        subjects = ('twins', 'tommy', 'rifle', 'shotgun', 'revolver', 'dynamite')
+        with patch.object(render.enamel, 'ART', {}), patch.object(render.enamel, 'WEAPON_ART', {}), \
+                tempfile.TemporaryDirectory() as tmp:
+            for k, name in enumerate(subjects):
+                Image.new('RGBA', (16, 8), (50 + 20*k, 80, 60, 255)).save(
+                    pathlib.Path(tmp) / f'weapon-{name}.png')
+            render.enamel.load(tmp)
+            for res in render.layout.SETS:
+                for k, start in enumerate((22, 13, 19, 16, 28, 25)):
+                    states = ('normal', 'pressed', 'disabled', 'inactive', 'lit')
+                    for index, state in zip((start, start+1, start+2, 37+2*k, 38+2*k), states):
+                        w, h = render.layout.page_sprites(res)[16, index][:2]
+                        actual = render.page_sprite(res, 16, index, w, h)
+                        expected = render.enamel.weapon(w, h, subjects[k], state)
+                        self.assertEqual(actual.size, (w, h))
+                        self.assertEqual(actual.tobytes(), expected.tobytes())
+                        alpha = set(actual.getchannel('A').tobytes())
+                        self.assertIn(255, alpha)
+                        self.assertLessEqual(alpha, {0, 255})
+            (pathlib.Path(tmp) / 'weapon-twins.png').unlink()
+            with self.assertRaisesRegex(ValueError, 'Incomplete weapon'):
+                render.enamel.load(tmp)
+
+    def test_office_studio_and_painted_fallback(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+
+        studio = render.enamel
+        with patch.object(studio, 'ART', {}), tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            for name in studio.SOLIDS | {'clerk', 'counsel', 'hat', 'west', 'east'}:
+                Image.new('RGBA', (8, 8)).save(folder / (name + '.png'))
+            painted = render.menu_main().tobytes()
+            studio.load(folder)
+            self.assertEqual(render.menu_main().tobytes(), painted)
+            other = render.menu_page('short').tobytes()
+            for key in studio.OFFICE.values():
+                Image.new('RGB', (800, 600), (124, 71, 48)).save(folder / f'office-{key}.png')
+            credit = folder / 'office-credits.md'
+            credit.write_bytes(b'prop credit')
+            studio.load(folder)
+            self.assertEqual(studio.OFFICE_CREDIT, b'prop credit')
+            credit.unlink()
+            studio.load(folder)
+            self.assertIsNone(studio.OFFICE_CREDIT)
+            self.assertEqual(len(studio.OFFICE), 8)
+            for page in studio.OFFICE:
+                image = render.menu_page(page)
+                self.assertEqual(image.size, (640, 480))
+                self.assertEqual(image.getpixel((0, 0)), (47, 26, 18), page)
+            self.assertNotEqual(render.menu_main().tobytes(), painted)
+            self.assertEqual(render.menu_page('short').tobytes(), other)
+            (folder / 'office-load.png').unlink()
+            with self.assertRaisesRegex(ValueError, 'office-load'):
+                studio.load(folder)
+
+    def test_desk_keeps_the_trim_and_binding(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from ui_art import render
+        layout = render.layout
+        wide = Image.new('RGBA', layout.DESK_WIDE, 'green')
+        book = Image.new('RGBA', layout.BOOK['800'], 'red')
+        for x in (32, 495, 1296, 1759):
+            wide.putpixel((x, 100), (180, 120, 40, 255))
+        with patch.object(render.enamel, 'ART', {'extension-desk': wide}):
+            self.assertIs(render.enamel.desk_surface('unused'), wide)
+        desk = render.desk(wide, book)
+        self.assertEqual(desk.size, layout.DESK)
+        self.assertEqual(desk.crop((112, 84, 912, 684)).tobytes(), book.tobytes())
+        for x in (32, 111, 912, 991):
+            self.assertEqual(desk.getpixel((x, 100)), (180, 120, 40, 255))
+
+    def test_pens_clear_controls(self):
+        try:
+            import numpy  # noqa: F401
+            from PIL import Image
+        except ImportError:
+            self.skipTest('numpy and Pillow are required for the desk renderer')
+        from ui_art import tabletop
+        # Bounds of the available paper or desk, above the bottom button bar.
+        safe = {'office': (400, 335, 590, 434), 'missions': (420, 224, 606, 428),
+                'short': (492, 148, 619, 410)}
+        for place, (left, top, right, bottom) in safe.items():
+            canvas = Image.new('RGBA', (640*3, 640*3))
+            tabletop.pen(canvas, place)
+            x, y, r, b = canvas.getchannel('A').getbbox()
+            self.assertTrue(3*left <= x < r <= 3*right and 3*top <= y < b <= 3*bottom, place)
+            self.assertLessEqual(max(r-x, b-y), 3*108)
+
+    def test_window_type(self):
+        try:
+            from PIL import Image  # noqa: F401
+        except ImportError:
+            self.skipTest('Pillow is required for the optional type cuts')
+        from ui_art import window_type as wt
+        own = dict(wt.banks(art.framed_bank))
+        self.assertEqual(set(own), {wt.WINDOW, wt.TIP})
+        for data in own.values():
+            bank = read_bank(data)
+            self.assertEqual(len(bank), 256)
+            self.assertFalse(any(bank[32][6]))
+            self.assertTrue(all(any(g[6]) for g in bank[33:127]))
+            self.assertNotEqual(bank[ord('a')][6], bank[ord('A')][6])
+            self.assertLess(bank[ord('i')][0], bank[ord('m')][0])
+            self.assertEqual({v for g in bank for v in g[6]}, {0, 255})
+        tip = read_bank(own[wt.TIP])
+        self.assertLess(tip[0x8D][6].count(255), tip[0x8E][6].count(255))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root/'Graphics').mkdir()
+            # Synthetic descriptors, no glyph stream. An attempt to read artwork would fail.
+            cells = [(6+i%4, 8, 1, i%3, 12, 13) for i in range(256)]
+            header = struct.pack('<I', len(cells)) + b''.join(struct.pack('<6hI', *c, 999999) for c in cells)
+            for name in own:
+                (root/name).write_bytes(header)
+            for res in ('640', '800'):
+                directory = root/'Graphics'/'Interface'/res
+                directory.mkdir(parents=True)
+                (directory/'Font.spr').write_bytes(header)
+                face = read_bank(wt.book_bank(art.framed_bank, res, root))
+                self.assertEqual([g[:6] for g in face], cells)
+                self.assertTrue(any(face[0x8D][6]))
+            fitted = dict(wt.banks(art.framed_bank, root))
+            for name, data in fitted.items():
+                self.assertEqual([g[:6] for g in read_bank(data)], cells)
+                self.assertNotEqual(data, own[name])
+                (root/name).write_bytes(header + b'no effect')
+            self.assertEqual(dict(wt.banks(art.framed_bank, root)), fitted)
+            for malformed in (header[:-1], bytes(len(header)), header[:4] + bytes(len(header)-4)):
+                (root/wt.WINDOW).write_bytes(malformed)
+                with self.assertRaises(ValueError):
+                    wt.metrics(root/wt.WINDOW)
+
+    def test_period_sans_cells(self):
+        from ui_art import typecase
+        for compact in (True, False):
+            glyphs = [typecase.slug(i, compact) for i in range(256)]
+            for i, (metrics, dots) in enumerate(glyphs):
+                w = 6 if compact else typecase.NARROW.get(chr(i), 5)
+                h = 8 if compact else 10
+                self.assertEqual(metrics, (w, h, 0, 0, w, h), i)
+                self.assertEqual(len(dots), w*h, i)
+                self.assertEqual(bool(any(dots)), i not in (32, 160), i)
+                self.assertLessEqual(set(dots), {0, 255})
+            # The badge is a shield, not the control-cell placeholder frame.
+            (w,*_), badge = glyphs[0x8D]
+            self.assertEqual(badge[w:2*w].count(255),5)
+            self.assertEqual(badge[-2*w:-w].count(255),1)
+            # Keep the dot separate and the counters open at native size.
+            self.assertEqual(len(set(glyphs[33:127])), 94)
+            for ch in 'ij':
+                (w, *_), dots = glyphs[ord(ch)]
+                self.assertTrue(any(dots[:w]))
+                self.assertFalse(any(dots[w:2*w]))
+            for ch in 'Amo':
+                (w, *_), dots = glyphs[ord(ch)]
+                self.assertIn(bytes((255, 0, 255)), dots[3*w:4*w])
+
+    def test_enamel_sockets(self):
+        from ui_art import render
+        from PIL import Image
+        enamel = render.enamel
+        with tempfile.TemporaryDirectory() as tmp:
+            # Synthetic studio portraits and a solid stand-in for one turned object.
+            for name in enamel.SOLIDS | {'clerk', 'counsel', 'hat', 'west', 'east'}:
+                Image.new('RGBA', (48, 48), (80, 107, 191, 255)).save(pathlib.Path(tmp) / (name+'.png'))
+            try:
+                enamel.load(tmp)
+                for size in (32, 40):
+                    faces = [render.pieces.tile(size, size, 1, 24, mode) for mode in 'npb']
+                    self.assertEqual(len({face.tobytes() for face in faces}), 3)
+                    self.assertEqual(faces[0].tobytes(), render.pieces.tile(size, size, 1, 'fist').tobytes())
+                    roundel = render.pieces.round_button(size, size, 1, 'dollar')
+                    self.assertEqual(set(roundel.getchannel('A').tobytes()), {0, 255})
+            finally:
+                enamel.load(None)
 
     def test_interface_catalog_names_real_sprites(self):
         import sys

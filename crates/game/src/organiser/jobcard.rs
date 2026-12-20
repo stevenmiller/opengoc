@@ -12,8 +12,8 @@
 //! | +0x00 | card background, file 8 #3 at (55, 206) | – | – |
 //! | +0x0C | Cancel Order (file 7, 0/5/10) | 187 | `+0x2DB4` |
 //! | +0x1A | Priority (1/6/11) | 188 | `+0x2DB5` (flag 2) |
-//! | +0x28 | Repeat (2/7/12) when `+0x2DB6` < 2 | 189 | `+0x2DB6` (flag 4) |
-//! | +0x44 | Public / Private (93/94/95) when `+0x2DB6` = 2 | 189 | `+0x2DB7` (flag 0x200) |
+//! | +0x28 | Public / Private (2/7/12) when `+0x2DB6` < 2 | 189 | `+0x2DB6` (flag 4) |
+//! | +0x44 | Weekly repeat (93/94/95) when `+0x2DB6` = 2 | 189 | `+0x2DB7` (flag 0x200) |
 //! | +0x36 | Wait (3/8/13) | 190 | `+0x2DB8` (flag 0x100) |
 //! | +0x52 | Confirm Order (4/9/14) | 191 | `+0x2DB9` (2 until a target is chosen) |
 //! | +0x60 | Manpower, file 7 sprite 103 + `+0x2DBA` (men − 1) | 192 | left click +1 below `+0x2E30`, right −1 |
@@ -23,9 +23,9 @@
 //! | +0xA6 + 0x14·i | four text rows (77, 225 + 17 i), 204×21, ink 87 | – | texts `+0x2DBC..+0x2DC8` |
 //! | +0x06 | clip, file 8 #2 at (47, 193), drawn last | – | – |
 //!
-//! Two modes (`+0x2E34`): placing a new order (1: Cancel, Priority, Public, Wait, Confirm, Manpower) and viewing
-//! the lieutenant's job cards (0: Edit, Priority, Public, Wait, Manpower, Next, Previous). Press handler 0x5B10E0
-//! (toggles Priority / Public / Wait at the press), release handler 0x5B1600 (Cancel 0xBB closes 0x5B1B60(0),
+//! Two modes (`+0x2E34`): placing a new order (1: Cancel, Priority, Private or Repeat, Wait, Confirm, Manpower) and viewing
+//! the lieutenant's job cards (0: Edit, Priority, Private or Repeat, Wait, Manpower, Next, Previous). Press handler 0x5B10E0
+//! (toggles Priority / Private or Repeat / Wait at the press), release handler 0x5B1600 (Cancel 0xBB closes 0x5B1B60(0),
 //! Confirm 0xBF -> 0x5B8DC0, Previous / Next step `+0x2E3C` and 0x5B3440, Repeat 0xC3 goes to the Reports panel,
 //! Edit 0xC4 -> 0x5B5340). Rows of a new order (0x5B1D70 / 0x5B6900): `"%s" %s` (nickname, surname of the
 //! lieutenant), the order name (0x5AA9B0 of the class `+0x2DD0`), then the target place (0x5B7AD0: "Free site",
@@ -45,7 +45,7 @@
 //! Adjust protection's level panel `+0x3138` with its arrows (zones 0xC5 / 0xC6, "Level: Zero".."Very high";
 //! cardsel.rs, `CardSel::level_step` in bizcard.rs), Set up business's type panel, cost panel `+0x3141` and front
 //! panel (bizcard.rs); both panels lie over the right page's map window, drawn over it and hit before it (run 34 Z).
-//! Options on a viewed card (run 73 l): Priority / Repeat or Public / Wait toggle at the press there too (0x5B10E0
+//! Options on a viewed card (run 73 l): Priority / Private or Repeat / Wait toggle at the press there too (0x5B10E0
 //! has no `+0x2E34` test). Run 77 h: but the hit test 0x590940 gives a viewed card only Previous / Next / Edit, so in
 //! the original the press never sees those zones; Legacy draws them only, the Fan edition keeps the toggles
 //! ([`Organiser::card_port_zones`], docs/fan_qol.md item 6). The bytes `+0x2DB5..+0x2DB8` are written only by 0x5B1D70 (a new card: 0 / disabled),
@@ -79,9 +79,9 @@ pub struct Recs {
     pub clip: Option<Pair<SprRec>>,
     pub cancel: Pair<BtnRec>,
     pub priority: Pair<BtnRec>,
-    pub repeat: Pair<BtnRec>,
+    pub private: Pair<BtnRec>,
     pub wait: Pair<BtnRec>,
-    pub public: Pair<BtnRec>,
+    pub repeat: Pair<BtnRec>,
     pub confirm: Pair<BtnRec>,
     pub manpower: Pair<SprRec>,
     /// The same record as a button record: its tooltip 317 "Manpower" (zone 192, help 317).
@@ -102,9 +102,9 @@ impl Recs {
             clip: if base == 0 { Some(s(6)?) } else { None },
             cancel: b(0xC)?,
             priority: b(0x1A)?,
-            repeat: b(0x28)?,
+            private: b(0x28)?,
             wait: b(0x36)?,
-            public: b(0x44)?,
+            repeat: b(0x44)?,
             confirm: b(0x52)?,
             manpower: s(0x60)?,
             manpower_btn: b(0x60)?,
@@ -243,13 +243,13 @@ impl Organiser {
         btn(self, f, r.cancel, 0, Some(OrdBtn::Open(false)));
         btn(self, f, r.priority, u8::from(flags & flag::PRIORITY != 0), opt(flag::PRIORITY));
         // 0x5B1D70 opens every card with `+0x2DB6` = `+0x2DB7` = 2 (disabled) and enables one of them by the class:
-        // Repeat (`+0x2DB6`, record `+0x28`, flag 4) on Smash up / Torch / Bomb, Public / Private (`+0x2DB7`, record
+        // Private (`+0x2DB6`, record `+0x28`, flag 4) on Smash up / Torch / Bomb, Repeat (`+0x2DB7`, record
         // `+0x44`, flag 0x200: the plan stays for the next week) on Collect protection / Guard business / Patrol;
         // 0x4735E0 draws `+0x28` while `+0x2DB6` < 2, else `+0x44` (owner report 2026-11-10 P5: every card offered it)
         match option_rec(kind) {
+            OptRec::Private => btn(self, f, r.private, u8::from(flags & flag::PRIVATE != 0), opt(flag::PRIVATE)),
             OptRec::Repeat => btn(self, f, r.repeat, u8::from(flags & flag::REPEAT != 0), opt(flag::REPEAT)),
-            OptRec::Public => btn(self, f, r.public, u8::from(flags & flag::PUBLIC != 0), opt(flag::PUBLIC)),
-            OptRec::Off => btn(self, f, r.public, 2, None),
+            OptRec::Off => btn(self, f, r.repeat, 2, None),
         }
         btn(self, f, r.wait, u8::from(flags & flag::WAIT != 0), opt(flag::WAIT));
         btn(self, f, r.confirm, if chosen { 0 } else { 2 }, Some(OrdBtn::Give));
@@ -288,6 +288,7 @@ impl Organiser {
                 }
             }
         }
+        if self.skill_tips { crate::order_skills::Topic::Order(kind).label(f, r.rows[1], ox, oy); }
         for (i, (rec, t)) in r.rows.iter().zip(rws).enumerate() {
             art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
             let (x, y) = rec.at(f, ox, oy);
@@ -382,8 +383,8 @@ impl Organiser {
         if self.card_class == 5 {
             self.prot_level = p.money;
         }
-        // 0x5B3440: the option bytes from the plan's flags (Priority 2, Wait 0x100, the class's Repeat 4 / Public 0x200)
-        self.ord.view_flags = p.flags & (flag::PRIORITY | flag::WAIT | flag::REPEAT | flag::PUBLIC);
+        // 0x5B3440: the option bytes from the plan's flags (Priority 2, Wait 0x100, the class's Private 4 / Repeat 0x200)
+        self.ord.view_flags = p.flags & (flag::PRIORITY | flag::WAIT | flag::PRIVATE | flag::REPEAT);
         // 0x5B3440: a plan with a person `+0x58` shows the squad panel (0x417780(1) clears the shown hood card's row
         // flag) and, when he is one of its rows, the card is his (0x5B6900(1)); a plan without one leaves the card
         // to 0x5B6900(0): the shown hood card's hood, else the lieutenant. Edit Order keeps it (0x5B5340).
@@ -529,7 +530,7 @@ impl Organiser {
         }
         self.ord.men = p.men.max(1);
         // the card's option bytes as they are on the viewed card (0x5B5340 leaves `+0x2DB5..+0x2DB8`)
-        self.ord.flags = (p.flags & !(flag::PRIORITY | flag::WAIT | flag::REPEAT | flag::PUBLIC)) | self.ord.view_flags;
+        self.ord.flags = (p.flags & !(flag::PRIORITY | flag::WAIT | flag::PRIVATE | flag::REPEAT)) | self.ord.view_flags;
         self.ord.money = p.money;
         self.ord.priced = matches!(p.kind, 6 | 17) && p.money != 0;
         self.ord.picked = plan_target(&s.world, &p);
@@ -544,7 +545,7 @@ impl Organiser {
         self.card_restore(s, &p, area.as_ref());
     }
 
-    /// Viewing mode (`+0x2E34` = 0): Edit, Priority, Public (disabled), Wait, Manpower, Next, Previous, the rows of
+    /// Viewing mode (`+0x2E34` = 0): Edit, Priority, Private or Repeat, Wait, Manpower, Next, Previous, the rows of
     /// the shown plan.
     fn view_draw(&mut self, f: &mut Frame, art: &Art, s: &Session, lt: ObjId, spread: bool) -> bool {
         let (Some(oa), Some(r)) = (org_art::get(), if spread { other_recs() } else { recs() }) else { return false };
@@ -579,9 +580,9 @@ impl Organiser {
         btn(self, f, r.priority, u8::from(vf & flag::PRIORITY != 0), opt(flag::PRIORITY));
         // 0x5B3440: `+0x2DB6` / `+0x2DB7` = 2, then the plan's bit for the classes that have the option
         match option_rec(p.kind) {
+            OptRec::Private => btn(self, f, r.private, u8::from(vf & flag::PRIVATE != 0), opt(flag::PRIVATE)),
             OptRec::Repeat => btn(self, f, r.repeat, u8::from(vf & flag::REPEAT != 0), opt(flag::REPEAT)),
-            OptRec::Public => btn(self, f, r.public, u8::from(vf & flag::PUBLIC != 0), opt(flag::PUBLIC)),
-            OptRec::Off => btn(self, f, r.public, 2, None),
+            OptRec::Off => btn(self, f, r.repeat, 2, None),
         }
         btn(self, f, r.wait, u8::from(vf & flag::WAIT != 0), opt(flag::WAIT));
         let mut men = p.men.max(1);
@@ -593,6 +594,7 @@ impl Organiser {
         btn(self, f, r.prev, if i == 0 { 2 } else { 0 }, Some(OrdBtn::View(-1)));
         let rws = viewed_order_rows(s, self.ord.person.unwrap_or(lt), p);
         let prev_ink = art.ink.get();
+        if self.skill_tips { crate::order_skills::Topic::Order(p.kind).label(f, r.rows[1], ox, oy); }
         for (rec, t) in r.rows.iter().zip(rws) {
             art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
             let (x, y) = rec.at(f, ox, oy);
@@ -670,19 +672,19 @@ fn wrap_text(art: &Art, text: &str, width: i32) -> Vec<String> {
 /// The option record of a card (`Org_jobcard_open` 0x5B1D70 by the class `+0x2DD0`, [`super::reports::card_class`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum OptRec {
-    /// `+0x2DB6` = 0: the Repeat record `+0x28` (flag 4), classes 0x12 / 0x14 / 0x15 (Smash up, Torch, Bomb).
-    Repeat,
-    /// `+0x2DB7` = 0: the Public / Private record `+0x44` (flag 0x200, the plan repeats every week), classes 4 / 8 /
+    /// `+0x2DB6` = 0: the Private record `+0x28` (flag 4), classes 0x12 / 0x14 / 0x15 (Smash up, Torch, Bomb).
+    Private,
+    /// `+0x2DB7` = 0: the Repeat record `+0x44` (flag 0x200, the plan repeats every week), classes 4 / 8 /
     /// 9 (Collect protection, Guard business, Patrol).
-    Public,
-    /// Both 2: the Public / Private record, disabled.
+    Repeat,
+    /// Both 2: the Repeat record, disabled.
     Off,
 }
 
 pub(super) fn option_rec(kind: u8) -> OptRec {
     match super::reports::card_class(kind) {
-        0x12 | 0x14 | 0x15 => OptRec::Repeat,
-        4 | 8 | 9 => OptRec::Public,
+        0x12 | 0x14 | 0x15 => OptRec::Private,
+        4 | 8 | 9 => OptRec::Repeat,
         _ => OptRec::Off,
     }
 }
@@ -693,8 +695,8 @@ pub(super) fn allowed_flags(kind: u8) -> u16 {
     flag::PRIORITY
         | flag::WAIT
         | match option_rec(kind) {
+            OptRec::Private => flag::PRIVATE,
             OptRec::Repeat => flag::REPEAT,
-            OptRec::Public => flag::PUBLIC,
             OptRec::Off => 0,
         }
 }
@@ -722,25 +724,33 @@ pub fn give_sample(code: i32) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    /// Owner report 2026-11-10 P5: 0x5B1D70 enables Repeat (`+0x2DB6`) only on Smash up / Torch / Bomb and Public /
-    /// Private (`+0x2DB7`, the weekly repeat) only on Collect protection / Guard business / Patrol.
+    /// Owner report 2026-11-10 P5: 0x5B1D70 enables Private (`+0x2DB6`) only on Smash up / Torch / Bomb and
+    /// Repeat (`+0x2DB7`) only on Collect protection / Guard business / Patrol.
     #[test]
     fn option_records_by_class() {
         use sim::orders::OrderType as T;
+        assert_eq!(oi::OPTIONS[1], ("Private", 4));
+        assert_eq!(oi::OPTIONS[3], ("Repeat weekly", 0x200));
         for k in [T::SmashUp, T::Torch, T::Bomb] {
-            assert_eq!(option_rec(k as u8), OptRec::Repeat, "{k:?}");
+            assert_eq!(allowed_flags(k as u8) & (4 | 0x200), 4);
+            assert_eq!(option_rec(k as u8), OptRec::Private, "{k:?}");
         }
         for k in [T::CollectProtection, T::GuardBusiness, T::Patrol] {
-            assert_eq!(option_rec(k as u8), OptRec::Public, "{k:?}");
+            assert_eq!(allowed_flags(k as u8) & (4 | 0x200), 0x200);
+            assert_eq!(option_rec(k as u8), OptRec::Repeat, "{k:?}");
         }
         for k in [T::Extort, T::Recruit, T::Intimidate, T::Explore, T::Kill, T::Bribe, T::Goto] {
             assert_eq!(option_rec(k as u8), OptRec::Off, "{k:?}");
-            assert_eq!(allowed_flags(k as u8) & (flag::PUBLIC | flag::REPEAT), 0);
+            assert_eq!(allowed_flags(k as u8) & (flag::REPEAT | flag::PRIVATE), 0);
         }
     }
 
     fn scene2_orders() -> (Session, Organiser, ObjId) {
         let game = formats::test_game_dir().expect("select an installed game");
+        // Editing consults the organiser records even without a draw. Initialise first so
+        // the process-wide executable and record caches don't remember a missing install.
+        org_art::init(&game);
+        assert!(recs().is_some(), "missing job card records");
         crate::names::init(&game);
         let s = Session::new_game(&game, "Scene2.dat").expect("load Scene2");
         let lt = s.world.obj(super::super::player_gang(&s)).child_list("t1f_a")[0];
@@ -877,6 +887,134 @@ mod tests {
         assert_eq!(amounts, [(6, 1234), (17, 1234), (8, 0)]);
     }
 
+    /// 0x5B1D70 does not clear the job card's price `+0x3144`: a Buy premises card opened after another card keeps
+    /// that card's price until its own pick sets one, as the emulated original showed (a second Buy premises card
+    /// still holding the first card's quote before any pick). Editing a plan still restores the plan's quote.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn new_job_card_keeps_the_previous_price_until_a_pick() {
+        let (mut s, mut o, _lt) = scene2_orders();
+        let targets = o.targets_for(&s);
+        // first Buy premises card: pick its first target so it obtains a quote
+        o.card_open(&s, 6, None);
+        let (x, y) = super::super::targets::cells(&targets.grids[4])[0];
+        let first = {
+            let sel = o.ord.sel.as_mut().expect("Buy premises card");
+            assert_eq!(sel.price, 0, "the first card of a visit starts from the organiser's initial price");
+            assert!(sel.roof_press(&s.world, x, y), "the pick selects the target");
+            sel.changed(&mut s);
+            sel.price
+        };
+        assert_ne!(first, 0, "the pick gives a quote");
+        o.keep_card_fields();
+        // the card closes, then a new Buy premises card opens: the price is still the last card's
+        o.ord.sel = None;
+        o.card_open(&s, 6, None);
+        assert_eq!(o.ord.sel.as_ref().unwrap().price, first);
+        // and stays until the new card's own pick changes it
+        o.keep_card_fields();
+        assert_eq!(o.card_price, first);
+    }
+
+    /// 0x5B1D70 writes the recruit person type `+0x3169` only for a Recruit card: a Buy premises card opened after a
+    /// Recruit card still holds the Recruit card's type (emulated original, bot game 8106: 0x1D on the Buy card).
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn a_card_after_a_recruit_card_keeps_its_person_type() {
+        let (s, mut o, _lt) = scene2_orders();
+        o.card_open(&s, 6, None);
+        assert_eq!(o.ord.sel.as_ref().unwrap().recruit, 0, "the first card of a visit");
+        let recruit_kind = oi::CARD_KINDS.iter().map(|&(k, _)| k).find(|&k| super::super::reports::card_class(k) == 0xB).expect("a Recruit order");
+        o.card_open(&s, recruit_kind, None);
+        assert_eq!(o.ord.sel.as_ref().unwrap().recruit, 0x1D);
+        o.keep_card_fields();
+        o.ord.sel = None;
+        o.card_open(&s, 6, None);
+        assert_eq!(o.ord.sel.as_ref().unwrap().recruit, 0x1D, "the Buy premises card keeps the Recruit card's type");
+    }
+
+    /// A given Buy premises order takes its picked tiles out of list 4's grid for the rest of the visit, so the next
+    /// Buy premises card no longer offers them (emulated original, edge tape 7020: 564 of 572 tiles). The verb states
+    /// stay as 0x5AB220 stored them when the lists were built.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn a_given_buy_order_leaves_the_next_card_without_its_tiles() {
+        let (mut s, mut o, _lt) = scene2_orders();
+        let targets = o.targets_for(&s);
+        let verbs = targets.verb_states();
+        let before = super::super::targets::cells(&targets.grids[4]);
+        o.card_open(&s, 6, None);
+        let (x, y) = before[0];
+        let picked = {
+            let sel = o.ord.sel.as_mut().expect("Buy premises card");
+            assert!(sel.roof_press(&s.world, x, y), "the pick selects the target");
+            sel.changed(&mut s);
+            assert!(sel.confirm, "Confirm enabled after a pick");
+            super::super::targets::cells(&sel.sel)
+        };
+        assert!(!picked.is_empty());
+        o.ord_click(&mut s, OrdBtn::Give);
+        let after = o.targets_for(&s);
+        let left = super::super::targets::cells(&after.grids[4]);
+        assert_eq!(left.len(), before.len() - picked.len(), "the given order's tiles leave the grid");
+        assert!(picked.iter().all(|c| !left.contains(c)));
+        assert_eq!(after.verb_states(), verbs, "the verbs stay as stored for the visit");
+        o.ord.sel = None;
+        o.card_open(&s, 6, None);
+        let next = super::super::targets::cells(&o.ord.sel.as_ref().unwrap().layer1);
+        assert!(picked.iter().all(|c| !next.contains(c)), "the next card does not offer them");
+    }
+
+    /// 0x5FF5E0: when the pool list (right page 5) has no hood left, the original calls set_pages(0, 2), so the City
+    /// Plan replaces it. Seen in the emulated original: assigning the only pool hood to a lieutenant leaves right
+    /// page 2. The port used to hide the pool but keep the Rooftop View (right page 4).
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn an_empty_pool_list_gives_way_to_the_city_plan() {
+        let (s, mut o, _lt) = scene2_orders();
+        assert!(super::super::pool_hoods(&s.world, super::super::player_gang(&s), 10).is_empty(), "Scene 2 starts with an empty pool");
+        let game = formats::test_game_dir().unwrap();
+        let art = crate::gfx::Art::load(&game).unwrap();
+        o.page = super::super::Page::Lieutenants;
+        o.set_lt_right(4);
+        o.pool_on = true;
+        let mut f = crate::gfx::Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        assert!(!o.pool_on, "the empty pool list closes");
+        assert_eq!(o.right_page(), 2, "and the City Plan takes the right page");
+    }
+
+    /// The squad rows' zones on the Lieutenants page (emulated original, zone scan at x 222, y 352..511, a squad of
+    /// five): row 0 (0x79) 359..380, then 16 lines a row from 381 (0x7A 381..396, .., 0x7D 429..444). The rows overlap
+    /// and the first one wins; the port gave the shared lines to the lower row, so a click there took the next hood.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn squad_row_zones_match_the_original() {
+        let (s, mut o, _) = scene2_orders();
+        let game = formats::test_game_dir().unwrap();
+        crate::org_art::init(&game);
+        let art = crate::gfx::Art::load(&game).unwrap();
+        let gang = super::super::player_gang(&s);
+        let lt = s.world.obj(gang).child_list("t1f_a").iter().copied().find(|&l| super::super::squad_rows(&s.world, l).len() >= 2);
+        let lt = lt.expect("a lieutenant with two hoods in Scene 2");
+        o.small = false;
+        o.page = super::super::Page::Lieutenants;
+        o.lt = Some(lt);
+        let mut f = crate::gfx::Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        let rows = super::super::squad_rows(&s.world, lt);
+        let last = 380 + 16 * (rows.len() as i32 - 1);
+        for y in 352..=last + 6 {
+            let want = match y {
+                359..=380 => Some(super::super::Btn::Person(rows[0])),
+                381.. if y <= last => Some(super::super::Btn::Person(rows[((y - 381) / 16 + 1) as usize])),
+                _ => None,
+            };
+            let got = o.hit(222, y).filter(|b| matches!(b, super::super::Btn::Person(p) if rows.contains(p)));
+            assert_eq!(got, want, "y {y}");
+        }
+    }
+
     fn exe() -> Option<Vec<u8>> {
         formats::test_game_dir().and_then(|game| game.read_executable().ok())
     }
@@ -902,9 +1040,9 @@ mod tests {
         assert_eq!((c.x, c.y, c.file, c.sprite), (47, 193, 8, 2));
         assert_eq!(p(r.cancel), (277, 208, 7, [0, 5, 10]));
         assert_eq!(p(r.priority), (104, 294, 7, [1, 6, 11]));
-        assert_eq!(p(r.repeat), (58, 291, 7, [2, 7, 12]));
+        assert_eq!(p(r.private), (58, 291, 7, [2, 7, 12]));
         assert_eq!(p(r.wait), (193, 294, 7, [3, 8, 13]));
-        assert_eq!(p(r.public), (58, 291, 7, [93, 94, 95]));
+        assert_eq!(p(r.repeat), (58, 291, 7, [93, 94, 95]));
         assert_eq!(p(r.confirm), (277, 291, 7, [4, 9, 14]));
         assert_eq!((r.manpower.r800.x, r.manpower.r800.y, r.manpower.r800.file, r.manpower.r800.sprite), (146, 291, 7, 103));
         // run 35 G: the same record's zone / tooltip (0x62B010 in the new-order hit test 0x590940)
@@ -921,6 +1059,13 @@ mod tests {
         assert_eq!(zone(0x44), 189);
         // The other pages' layout: the same records 0x104 further, the card at (76, 76).
         let o = Recs::load(&e, OTHER_PAGES).unwrap();
+        for card in [&r, &o] {
+            for (record, id) in [(card.private, 314), (card.repeat, 320)] {
+                for button in [record.r800, record.r640] {
+                    assert_eq!((button.zone, button.tip, button.help), (189, id, id));
+                }
+            }
+        }
         assert_eq!((o.bg.r800.x, o.bg.r800.y, o.bg.r800.sprite), (76, 76, 25));
         assert_eq!((o.cancel.r800.x, o.cancel.r800.y), (295, 76));
         assert_eq!((o.rows[0].r800.x, o.rows[0].r800.y), (95, 93));
@@ -943,12 +1088,53 @@ mod render_tests {
         Some((Art::load(&g).ok()?, crate::testdata::session(&g, "Week 25.011")?))
     }
 
+    #[test]
+    #[ignore = "needs a private install copy; run alone for the book art caches"]
+    fn gu31_order_and_rating_hover() {
+        use crate::order_skills::Topic;
+        let g = formats::GameDir::locate(&[]).unwrap();
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let art = Art::load(&g).unwrap();
+        let s = Session::new_game(&g, "Scene3.dat").unwrap();
+        let gang = super::super::player_gang(&s);
+        let lt = super::super::reports::lt_slots(&s.world, gang)[0];
+        for (w, h) in [(800, 600), (640, 480)] {
+            let mut f = Frame::new(w, h);
+            f.small = org_art::select(w, h);
+            let mut o = Organiser::new();
+            o.small = f.small;
+            o.lt = Some(lt);
+            o.ord.kind = oi::CARD_KINDS.iter().position(|k| k.0 == 21).unwrap();
+            for enabled in [false, true] {
+                o.skill_tips = enabled;
+                org_rec::tips_begin();
+                assert!(o.jobcard_draw(&mut f, &art, &s, false));
+                o.lt_skills(&mut f, &art, &s, lt);
+                o.acc.tips = org_rec::tips_end();
+                o.acc.tip_texts = org_rec::tip_texts_take();
+                let row = recs().unwrap().rows[1];
+                let (x, y) = row.at(&f, o.ox, o.oy);
+                let card = org_rec::lt_card().unwrap();
+                let (sx, sy) = card.stars[2].0[0].at(&f, o.ox, o.oy);
+                for (topic, (mx, my)) in [(Topic::Order(21), f.map(x + 4, y + 4)),
+                                          (Topic::Rating(2), f.map(sx + 4, sy + 4))] {
+                    let (tip, help) = topic.tip().unwrap();
+                    let found = o.org_tooltip(mx, my).and_then(|t| t.1);
+                    assert_eq!(found.as_ref() == Some(&tip), enabled, "{w} {topic:?}: {found:?}");
+                    assert_eq!(o.org_help(mx, my) == i32::from(help), enabled);
+                }
+            }
+        }
+    }
+
     fn find(o: &Organiser, b: Btn) -> Option<(i32, i32)> {
         o.buttons.iter().rev().find(|x| x.4 == b).map(|&(x, y, w, h, _)| (x + w / 2, y + h / 2))
     }
 
     /// Headless: Orders -> Violent Crimes -> Kill opens the overlay in the original layout (card art at (55, 206)
-    /// in place of the front-end panel), Confirm and Public are disabled until a target is picked, the target row
+    /// in place of the front-end panel), Repeat is disabled and Confirm needs a target, the target row
     /// asks for the City Plan pick, Priority / Wait toggle the order flags, Manpower steps the men, a City Plan pick
     /// of a rival hood enables Confirm, Confirm gives the order (the lieutenant's plans grow), Cancel closes.
     /// Writes `jobcard_*.png` to the temp dir.
@@ -1033,7 +1219,7 @@ mod render_tests {
         assert!(find(&o, Btn::Ord(OrdBtn::Card)).is_none());
     }
 
-    /// Run 73 l: Priority / Wait (and the class's Repeat / Public) on a **viewed** card toggle its bytes at the press
+    /// Run 73 l: Priority / Wait (and the class's Private / Repeat) on a **viewed** card toggle its bytes at the press
     /// (0x5B10E0) and change no plan; Previous / Next show the plan's own flags again (0x5B3440); Edit Order carries
     /// the toggled bytes into the new-order card (0x5B5340), whose Confirm writes them (0x5B8DC0).
     #[test]
@@ -1074,7 +1260,7 @@ mod render_tests {
         o.view_step(&s, d);
         o.view_step(&s, -d);
         assert_eq!(o.ord.view, Some(k));
-        assert_eq!(o.ord.view_flags, p0 & (flag::PRIORITY | flag::WAIT | flag::REPEAT | flag::PUBLIC));
+        assert_eq!(o.ord.view_flags, p0 & (flag::PRIORITY | flag::WAIT | flag::PRIVATE | flag::REPEAT));
         // toggled, then Edit Order: the new-order card has the toggled Priority
         if !oi::CARD_KINDS.iter().any(|c| c.0 == plans[k].kind) {
             return;
@@ -1355,7 +1541,7 @@ mod render_tests {
         assert_eq!(o.ord.men, 1);
         // run 82 m (player report): a Repeat (Priority, Wait) card does not make the next new card a Repeat card
         // (0x5B1D70 clears `+0x2DB5..+0x2DB8`)
-        o.ord.flags = flag::REPEAT | flag::PRIORITY | flag::WAIT | flag::PUBLIC;
+        o.ord.flags = flag::PRIVATE | flag::PRIORITY | flag::WAIT | flag::REPEAT;
         o.ord_open_kind(&s, 7);
         assert_eq!(o.ord.flags, 0, "a new card starts as a single order");
         if let Some(&l3) = lts.iter().find(|&&l| l != lt) {

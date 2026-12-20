@@ -26,6 +26,9 @@
 //! R roads, V river, T gang territory, H gang HQs, S the game's street view at the tile (S / Esc back), Esc back to the list. The mouse shows the tile under it in the info panel;
 //! a left click pins that tile (click again or Space to unpin).
 //!
+//! `--health-survey [--lot-template <file>]`: one place in the city per edit where the edit is done (src/health.rs,
+//! tests/health.rs); nothing is written.
+//!
 //! `--keys "<script>" --png out.png [--dump]`: the window's keys and mouse without a window (src/script.rs; the
 //! state and the panel's text with `--dump`), for tests (tests/keys.rs).
 //!
@@ -34,6 +37,12 @@
 //! the loaders are used; the rest comes along because those modules refer to it.
 
 #![allow(dead_code, unused_imports, clippy::all)]
+
+// A unit-test build of this binary (`cargo test --bins`, `--workspace`) is empty on purpose. The editor has no
+// unit tests of its own (its tests are the integration tests in `tests/`, which run the binary), and the game
+// modules included below carry test modules that need the game crate's own test helpers and fixtures. They are
+// run, once, by the game crate. Without this the editor's test build fails to compile.
+#![cfg(not(test))]
 
 #[path = "../../game/src/crt.rs"]
 mod crt;
@@ -48,6 +57,8 @@ mod gameover;
 mod gang_colour;
 #[path = "../../game/src/gfx.rs"]
 mod gfx;
+#[path = "../../game/src/placeholder_trace.rs"]
+mod placeholder_trace;
 #[path = "../../game/src/hof.rs"]
 mod hof;
 #[path = "../../game/src/info.rs"]
@@ -60,6 +71,8 @@ mod names;
 mod org_art;
 #[path = "../../game/src/overlays.rs"]
 mod overlays;
+#[path = "../../game/src/landmarks.rs"]
+mod landmarks;
 #[path = "../../game/src/plan.rs"]
 mod plan;
 #[path = "../../game/src/portrait.rs"]
@@ -68,12 +81,23 @@ mod portrait;
 mod rooftop;
 #[path = "../../game/src/session.rs"]
 mod session;
+/// session.rs's GU35 snapshot (`Session::record_refusals`, called from `end_week`) names the game's clipboard lists.
+/// The editor never ends a week; this stand-in only lets the shared file compile and returns empty lists.
+mod organiser {
+    pub mod clipboard {
+        pub fn build_lists(_: &sim::world::World, _: usize) -> Vec<Vec<sim::order_issue::Target>> {
+            vec![Vec::new(); 64]
+        }
+    }
+}
 #[path = "../../game/src/session_city.rs"]
 mod session_city;
 #[path = "../../game/src/session_launch.rs"]
 mod session_launch;
 #[path = "../../game/src/setup.rs"]
 mod setup;
+#[path = "../../game/src/shopfront.rs"]
+mod shopfront;
 #[path = "../../game/src/street.rs"]
 mod street;
 #[path = "../../game/src/street_balloons.rs"]
@@ -94,6 +118,7 @@ mod winframe;
 mod blocks;
 mod edit;
 mod guard;
+mod health;
 mod hq;
 mod owner;
 mod remove;
@@ -120,6 +145,14 @@ fn fail(msg: impl std::fmt::Display) -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let g = GameDir::locate(&args).unwrap_or_else(|e| fail(e));
+    // the replacement art pack, as the game takes it from the environment (game main.rs `asset_source`):
+    // `OPENGOC_ASSET_PACK` = the pack folder, `OPENGOC_ASSET_MODE=packonly` = only the pack's pictures (strict), else
+    // the install fills the gaps. The game's independent mode (no install) is not offered: the editor edits the
+    // install's cities. Without the variable the editor draws the install's art, as before (health check 2026-12-20).
+    let g = match std::env::var_os("OPENGOC_ASSET_PACK").filter(|p| !p.is_empty()) {
+        Some(pack) => g.with_pack(pack, std::env::var("OPENGOC_ASSET_MODE").is_ok_and(|m| m.eq_ignore_ascii_case("packonly"))),
+        None => g,
+    };
     // run 82 j (Fan large city step 7): the map editor is a Fan edition tool, so it opens a Fan V2 save (a Huge
     // city) the way the Fan edition's loader does (`session::legacy_refuses`); nothing else of the editor reads it
     edition::set_running(edition::Edition::Fan);
@@ -148,6 +181,14 @@ fn main() {
         let city = source::open(&g, &src).unwrap_or_else(|e| fail(e));
         let core = city.core.as_ref().unwrap_or_else(|| fail("--clear-survey needs a file (saved game, scenario or tutorial)"));
         println!("{}", remove::survey(&g, core));
+        return;
+    }
+    if flag("--health-survey") {
+        // one place per edit where the edit is done (editor health check, docs/map_editor.md section 21; src/health.rs)
+        let src = Source::parse(&city_arg.unwrap_or_else(|| fail("--health-survey needs a city")));
+        let mut city = source::open(&g, &src).unwrap_or_else(|e| fail(e));
+        let template = value("--lot-template").map(std::path::PathBuf::from);
+        println!("{}", health::survey(&g, &mut city, template.as_deref()));
         return;
     }
     if let Some(script) = value("--keys") {

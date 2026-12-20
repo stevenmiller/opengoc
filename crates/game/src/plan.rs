@@ -249,6 +249,18 @@ impl View {
         self.clamp(w);
     }
 
+    /// The block a drag is over at a frame pixel (`CityPlan_area_drag` 0x4ED310): the row is taken three pixels lower
+    /// than the pixel (0x4ED35B / 0x4ED3FA), the column as it is. `None` outside the view.
+    pub fn drag_block(&self, fx: i32, fy: i32) -> Option<(i32, i32)> {
+        self.to_plan(fx, fy).map(|(px, py)| (px.div_euclid(BLOCK), (py + 3).div_euclid(BLOCK)))
+    }
+
+    /// [`View::drag_block`] for the press: no rectangle starts on a block whose left or top edge is scrolled out of the
+    /// view (0x4ED387..0x4ED3C1). The held button then starts it at the first point where that is not so.
+    pub fn drag_anchor(&self, fx: i32, fy: i32) -> Option<(i32, i32)> {
+        self.drag_block(fx, fy).filter(|&(bx, by)| bx * BLOCK >= self.sx && by * BLOCK >= self.sy)
+    }
+
     /// Frame pixel → plan pixel (None outside the view).
     pub fn to_plan(&self, fx: i32, fy: i32) -> Option<(i32, i32)> {
         (fx >= self.x && fy >= self.y && fx < self.x + self.w && fy < self.y + self.h).then(|| (fx - self.x + self.sx, fy - self.y + self.sy))
@@ -511,6 +523,21 @@ pub fn protection_colours(w: &World, table: &[u8; 8]) -> Vec<u8> {
     w.game.city.blocks.iter().map(|b| table.get(usize::from(b.v_79[g]) + 1).copied().unwrap_or(0)).collect()
 }
 
+/// Pack-only 24px inner courts. Keep the base tile in one block of four, and vary
+/// the others by world position. Never use this for the tinted map overlays.
+fn court(pixels: &[u8], kind: usize, x: i32, y: i32) -> Option<&[u8]> {
+    const TYPES: [usize; 7] = [1, 2, 3, 15, 16, 17, 18];
+    const SIZE: usize = 24 * 24;
+    if pixels.len() != TYPES.len() * 3 * SIZE {
+        return None;
+    }
+    let row = TYPES.iter().position(|&t| t == kind)?;
+    let hash = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca6b);
+    let choice = ((hash >> 15) as usize & 2) | ((x ^ y) & 1) as usize;
+    let offset = (3 * row + choice.checked_sub(1)?) * SIZE;
+    pixels.get(offset..offset + SIZE)
+}
+
 fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, layers: Option<&Layers>, marks: Option<&[Marker]>, sel: Option<Selection>) {
     f.set_clip(v.x, v.y, v.x + v.w, v.y + v.h);
     let (bw, bh) = (w.game.city.blocks_w as i32, w.game.city.blocks_h as i32);
@@ -536,17 +563,31 @@ fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, laye
                 let colour = if ordinary { LayerBlocks::colour(lb.as_ref(), &chain, bi, (bx, by)) } else { None };
                 match (art.map_tiles.get(t), art.eco.get(t), colour) {
                     (Some(_), Some(eco), Some(c)) => {
-                        f.fill(x, y, BLOCK, BLOCK, art.rgb[usize::from(c)]);
+                        let palette = if OVERLAY_COLOURS.contains(&c) { &art.symbol_rgb } else { &art.rgb };
+                        f.fill(x, y, BLOCK, BLOCK, palette[usize::from(c)]);
                         f.tile_keyed(&art.map_rgb, eco, BLOCK, x, y);
                     }
-                    (Some(px), _, _) => f.tile(&art.map_rgb, px, BLOCK, x, y),
+                    (Some(px), _, _) => {
+                        f.tile(&art.map_rgb, px, BLOCK, x, y);
+                        if let Some(inner) = court(&art.plan_courts, t, bx, by) {
+                            f.tile(&art.map_rgb, inner, 24, x + 4, y + 4);
+                        }
+                    }
                     // Types >= 71 (past the 0x47 tile slots `+0x52C`, docs/formats/tyl.md) are not made: the generator's and
                     // the lot rebuilds' block types stop at 0x44 (run 49 f6), so this is a guard only.
                     _ => f.fill(x, y, BLOCK, BLOCK, 0xFF00FF),
                 }
+                if colour.is_none() {
+                    if let Some(ra) = crate::rooftop::art() {
+                        let lot = ra.landmarks.plan(&w.game.city.blocks, bw as usize, bi);
+                        for (stamp, dx, dy) in lot.into_iter().chain(ra.landmarks.singles(b)) {
+                            f.sprite(&art.map_rgb, stamp, x + dx, y + dy);
+                        }
+                    }
+                }
                 let ctl = w.tile_links.find(bi, 12).and_then(|l| l.f_2c.obj());
                 if let Some(s) = gang_mark(w, bi, me, ctl).and_then(|k| hq.and_then(|h| h.get(k))) {
-                    f.sprite(&gang_mark_palette(w, ctl, &art.rgb), s, x, y);
+                    f.sprite(&gang_mark_palette(w, ctl, &art.symbol_rgb), s, x, y);
                 }
             } else if let Some(px) = border_piece(bx, by, bw, bh).and_then(|i| art.borders.get(i)) {
                 f.tile(&art.map_rgb, px, BLOCK, x, y);
@@ -577,11 +618,11 @@ fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, laye
     if flags.has(Overlay::RecentEvents) {
         // the sheet of 0x6A0820 here is game `+0x86E0` = `Headquarters.spr` (Game_ctor 0x650EE0; run 32 G): frames
         // 4..7 are 20 x 20, centred in the 32-pixel block by the + 6 (Dots.spr only when that file is missing)
-        let sheet = crate::rooftop::art().map_or(&art.dots, |a| &a.hq);
+        let (sheet, rgb) = crate::rooftop::art().map_or((&art.dots, &art.cursor_rgb), |a| (&a.hq, &art.symbol_rgb));
         for by in by0.max(0)..=by1.min(bh - 1) {
             for bx in bx0.max(0)..=bx1.min(bw - 1) {
                 let Some(s) = crate::overlays::events(&w.game.city.blocks[(by * bw + bx) as usize]).and_then(|k| sheet.get(k)) else { continue };
-                f.sprite(&art.rgb, s, v.x + bx * BLOCK - v.sx + 6, v.y + by * BLOCK - v.sy + 6);
+                f.sprite(rgb, s, v.x + bx * BLOCK - v.sx + 6, v.y + by * BLOCK - v.sy + 6);
             }
         }
     }
@@ -589,7 +630,7 @@ fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, laye
     // 8 of the same sheet at the client's top right less its width and 0x10 (as the Rooftop's 0x756FE0)
     if flags.0 & 0x690 != 0 {
         if let Some(sp) = crate::rooftop::art().and_then(|a| a.hq.get(8)) {
-            f.sprite(&art.rgb, sp, v.x + v.w - i32::from(sp.w) - 0x10, v.y);
+            f.sprite(&art.symbol_rgb, sp, v.x + v.w - i32::from(sp.w) - 0x10, v.y);
         }
     }
     if let Some(marks) = marks {
@@ -603,7 +644,7 @@ fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, laye
             f.fill(x - 1, y - 1, 3, 3, c);
         }
         for m in marks.iter().filter(|m| m.kind == MarkerKind::Person) {
-            let (dot, pal) = dot_palette(m, &art.rgb);
+            let (dot, pal) = dot_palette(m, &art.cursor_rgb);
             if let Some(s) = art.dots.get(dot) {
                 let (x, y) = (v.x + m.px - v.sx, v.y + m.py - v.sy);
                 f.sprite(&pal, s, x - i32::from(s.frame_w) / 2, y - i32::from(s.frame_h) / 2);
@@ -621,7 +662,7 @@ fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, laye
             if let Some(m) = marks.and_then(|ms| ms.iter().find(|m| m.id == id)) {
                 if let Some(s) = art.dots.get(6) {
                     let (x, y) = (v.x + m.px - v.sx, v.y + m.py - v.sy);
-                    f.sprite(&art.rgb, s, x - i32::from(s.frame_w) / 2, y - i32::from(s.frame_h) / 2);
+                    f.sprite(&art.cursor_rgb, s, x - i32::from(s.frame_w) / 2, y - i32::from(s.frame_h) / 2);
                 }
             }
         }
@@ -814,6 +855,23 @@ impl Pick {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_courts_are_optional_and_position_stable() {
+        let data: Vec<u8> = (1..=21).flat_map(|i| [i; 24 * 24]).collect();
+        assert!(court(&data[1..], 1, 1, 0).is_none());
+        assert!(court(&data, 8, 1, 0).is_none());
+        for (row, kind) in [1, 2, 3, 15, 16, 17, 18].into_iter().enumerate() {
+            let mut seen = std::collections::BTreeSet::new();
+            for x in 0..32 {
+                let pick = court(&data, kind, x, 0);
+                assert_ne!(pick, court(&data, kind, x+1, 0));
+                assert_ne!(pick, court(&data, kind, x, 1));
+                seen.insert(pick.map_or(0, |v| usize::from(v[0])));
+            }
+            assert_eq!(seen, [0, 3*row+1, 3*row+2, 3*row+3].into_iter().collect());
+        }
+    }
 
     /// The pick mode of 0x4EB620 / 0x4EBCD0 / 0x4EB730: the buttons' toggles, the rectangle sizes of the 800 / 640
     /// plan clients, the map point of a press (the rectangle's centre, 15 map units per plan pixel).

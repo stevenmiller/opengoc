@@ -78,12 +78,13 @@ def pin(m, k):
 
 
 def hat(m, k, woman=False, uniform=False):
+    start = len(m.vertices)  # Mixed miniatures already have the sitter in this mesh.
     styles = ('cloche', 'broad', 'cloche', 'broad', 'cloche', 'broad', 'cloche', 'broad') if woman else (
         'fedora', 'homburg', 'cap', 'fedora', 'homburg', 'fedora', 'cap', 'fedora')
     style = 'uniform' if uniform else styles[k]
     cloth = '2c3a57' if uniform else (SILK if woman else FABRIC)[k]
     band = BLACK if k % 3 else SILK[(k+3) % 8]
-    brim = {'cloche': 23, 'broad': 34, 'fedora': 27, 'homburg': 25, 'cap': 20, 'uniform': 21}[style]
+    brim = {'cloche': 23, 'broad': 29, 'fedora': 26, 'homburg': 25, 'cap': 20, 'uniform': 21}[style]
     tilt = (-.21 if k % 4 == 1 else .19) if style == 'broad' else (.045 if k % 2 else -.045)
 
     def drape(x, y, z, angle):
@@ -96,8 +97,8 @@ def hat(m, k, woman=False, uniform=False):
             pinch = max(0, 1-abs(abs(x)-9)/6) * max(0, 1-abs(z-73)/10)
         return x, y + pinch*4, z + (x*tilt - 1.35*cos(angle))*roll + edge*edge*lift - pinch*1.6
 
-    # Brow at z=53, ear tips just below. The low underside and the band
-    # overlap the temples; the crown encloses even the highest swept wave.
+    # Construct in the milliner's frame. Fit the whole assembly, including
+    # the band, visor, flower and badge, before the final sitting transform.
     seat = 54.6 if style != 'cloche' else 53.4
     m.loft(BLACK if uniform else cloth, [(seat, .1, .1, 0), (seat, brim-1, 26, 0),
                                         (seat+1, brim, 27, 0), (seat+2, brim-1, 26, 0),
@@ -125,7 +126,13 @@ def hat(m, k, woman=False, uniform=False):
             for j in range(6):
                 m.bead(SILK[(k+4) % 8], -16 + 3*cos(j*tau/6), -23, 60 + 3*sin(j*tau/6), 2, 2, 2)
             m.bead(BRASS, -16, -26, 60, 2, 1, 2)
-    m.fit(woman)
+    # A raised seat leaves the brows clear; the highest comb wave still
+    # has to fit under the crown. Keep the cloche low and the caps flared.
+    width = .89 if woman else .84 if style in ('cap', 'uniform') else .88
+    base = 56.5 if style == 'cloche' else 58.5
+    m.vertices[start:] = [(x*width, y*width, base + (z-seat)*.74) for x, y, z in m.vertices[start:]]
+    if woman:
+        m.fit(woman)
 
 
 SHEETS = {'suit': jacket, 'dress': lambda m, i: jacket(m, i, dress=True), 'tie': tie,

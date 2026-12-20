@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Cut the original studio strips into indexed layers for the existing compositor."""
 from pathlib import Path
+from random import Random
 
 from PIL import Image, ImageChops
 
@@ -38,7 +39,30 @@ def atlas(folder):
     return {key: ink.crop(box) for key, box in boxes.items()}, palette
 
 
-def parts(takes, woman):
+def backdrop(n):
+    """One warm grey studio cloth. A broad spot behind the head fades to sepia."""
+    grain = Random(197)
+    cloth = Image.new('RGB', (n, n))
+    for y in range(n):
+        for x in range(n):
+            radius = (((x+.5)/n-.46)**2 + ((y+.5)/n-.39)**2)
+            shade = min(1, 2.15*radius)
+            value = round(187 - 82*shade + grain.uniform(-6, 6))
+            cloth.putpixel((x, y), (value, value-12, value-26))
+    return cloth
+
+
+def photo_ground(n, palette):
+    """Use existing inks, never the key. Adding a new ramp to the atlas
+    would change the colour reduction of the figures and clothes as well.
+    """
+    swatch = Image.new('P', (1, 1))
+    swatch.putpalette(bytes(c for ink in [palette[255], *palette[1:]] for c in ink))
+    ground = backdrop(n).quantize(palette=swatch, dither=Image.Dither.NONE)
+    return Image.frombytes('L', ground.size, ground.tobytes()).point(lambda v: v or 255)
+
+
+def parts(takes, woman, ground):
     """One head, four hairstyles, six expressions, two noses, four mouths and photo ground.
 
     Cut all takes at the same landmarks after scaling. Keep the locks beside
@@ -65,7 +89,7 @@ def parts(takes, woman):
     for region, count in [(hair, 4), (eyes, 6), (nose, 2), (mouth, 4)]:
         for frame in takes[:count]:
             yield ImageChops.multiply(frame, region)
-    yield Image.new('L', (n, n), 255)
+    yield ground
 
 
 def record(image):
@@ -80,10 +104,11 @@ def replace(root, folder, framed_bank):
         dest = root / str(n)
         dest.mkdir(parents=True, exist_ok=True)
         empty = Image.new('L', (n, n))
+        ground = photo_ground(n, palette)
         for i in range(layout.FACES):
             name = f'face-{i}'
             takes = [cells[n, name, j] for j in range(6)]
-            (dest / f'{name}.spr').write_bytes(framed_bank([record(p) for p in parts(takes, layout.female(i))]))
+            (dest / f'{name}.spr').write_bytes(framed_bank([record(p) for p in parts(takes, layout.female(i), ground)]))
         for i in layout.COSTUMES:
             frames = [cells[(n,) + cell] if cell else empty for cell in layout.costume(i)]
             (dest / f'outfit-{i}.spr').write_bytes(framed_bank([record(p) for p in frames]))

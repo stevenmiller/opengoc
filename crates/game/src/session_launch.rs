@@ -111,6 +111,7 @@ impl Setup {
             money: v[6] as i32,
             hoods: v[7] as i32,
             businesses: v[8] as i32,
+            rules: Default::default(),
         }
     }
 }
@@ -143,12 +144,28 @@ impl Session {
     /// description, which the loader copies to game `+0x86D8` (the objective text: the objectives window, New City
     /// back to the Scenarios page, Restart loads the scenario again) and `+0x86DC`.
     pub fn new_game_with(g: &GameDir, name: &str, leader: &Leader) -> Result<Session, String> {
+        if g.is_independent() {
+            let base = Session::city_template(g, Some(name))?;
+            let seed = base.world.game.city.g_86d4;
+            let entry = base.world.tables.scenarios.iter().find(|e| base.source.ends_with(&e.file)).ok_or("missing scenario menu entry")?;
+            let file = format!("Scenarios\\{}", entry.file);
+            let text = entry.description.clone();
+            let mut s = Self::build_city(g, &Setup::default(), leader, seed, &[], sim::map_size::MapSize::ORIGINAL,
+                sim::gang_slots::ORIGINAL_GANGS, None, None, Some(base))?;
+            s.world.game.settings.objective = Some(bytes(&text));
+            s.world.game.settings.next_scenario = Some(bytes(&file));
+            s.launch.text = Some(text);
+            s.launch.file = Some(file);
+            s.launch_leader = Some(leader.details());
+            return Ok(s);
+        }
         let entry = formats::tables::Tables::load(g).ok().and_then(|t| t.scenarios.iter().find(|e| e.title.eq_ignore_ascii_case(name)).cloned());
         let file = entry.as_ref().map_or_else(|| name.to_string(), |e| e.file.clone());
         let mut s = Session::load(g, &file)?;
         if s.world.layout != formats::save::header::Layout::Scenario {
             return Err(format!("{}: not a scenario file", s.source.display()));
         }
+        crate::session::apply_pack_economy(&mut s.world)?;
         let launch_file = entry.as_ref().map(|e| format!("Scenarios\\{}", e.file));
         let launch_text = entry.as_ref().map(|e| e.description.clone());
         // Game_load: game +0x86D8 / +0x86DC = copies of launch +0x30 / +0x2C (each only when set)
@@ -169,12 +186,6 @@ impl Session {
         // cleared ones): the session's tick map, built by the load, is rebuilt from the World so the next save's
         // `sync_tick_map` does not write the load-time flags back
         s.tick.map = sim::map::Map::from_world(&s.world);
-        // the scenario file's territory edge planes stay as loaded until the first week end (see
-        // `Session::file_planes`; measured: the original's start calls neither 0x5C3C80 nor 0x5FD8A0)
-        s.file_planes = true;
-        // the first organiser opening also keeps the gangs' milestone bits `+0x4EC` (the emulated start runs no
-        // `Organiser_open`; docs/newgame-compare.md 7c)
-        s.file_milestones = true;
         s.world.crt = sim::rng::CrtRng::default();
         s.launch = LaunchBlock { file: launch_file, text: launch_text, g25a8: s.world.game.settings.g_25a8, leader: leader.clone() };
         s.launch_leader = Some(leader.details());
@@ -199,8 +210,9 @@ impl Session {
         // Fan (run 81 f): the gangs keep their own difficulties (`sim::gang_difficulty`; empty in the Legacy edition)
         let mut ns = Session::build_city(
             g, &Setup::from_g25a8(&l.g25a8), &l.leader, seed, &self.world.gang_difficulty,
-            sim::map_size::MapSize::ORIGINAL, sim::gang_slots::ORIGINAL_GANGS, self.clock, Some(self),
+            sim::map_size::MapSize::ORIGINAL, sim::gang_slots::ORIGINAL_GANGS, self.clock, Some(self), None,
         )?;
+        ns.world.city_rules = self.world.city_rules;
         ns.world.game.city.g_86d4 = self.world.game.city.g_86d4;
         ns.launch = l.clone();
         ns.launch_leader = self.launch_leader.clone();
@@ -216,7 +228,7 @@ mod tests {
 
     #[test]
     fn setup_round_trip() {
-        let s = Setup { objective: 2, territory: 300, wealth: 250_000, power: 40, res: 800, economy: 2, opponents: 3, money: 9000, hoods: 8, businesses: 4 };
+        let s = Setup { rules: Default::default(), objective: 2, territory: 300, wealth: 250_000, power: 40, res: 800, economy: 2, opponents: 3, money: 9000, hoods: 8, businesses: 4 };
         assert_eq!(Setup::from_g25a8(&s.to_g25a8()), s);
     }
 

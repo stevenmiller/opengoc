@@ -2,11 +2,11 @@
 """Fixed camera and lights for horizontal strips of independently lit models."""
 from math import pi
 
-import bpy
-from mathutils import Vector
-
 
 def init():
+    import bpy
+    from mathutils import Vector
+
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
@@ -39,6 +39,7 @@ def init():
 
 
 def shoot(scene, models, path):
+    import bpy
     count = len(models)
     scene.camera.data.ortho_scale = count * 80
     scene.render.resolution_x, scene.render.resolution_y = count * 240, 240

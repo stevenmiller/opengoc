@@ -47,10 +47,6 @@ fn case(g: &Path, file: &str, orig_path: &str, at: (u32, u32), centre: (u32, u32
     let o = editor(g, &[file, "--new-hq", &arg, "--save-as", out.to_str().unwrap()]);
     if !o.status.success() {
         let err = String::from_utf8_lossy(&o.stderr).to_string();
-        if err.contains("chunk 5") {
-            eprintln!("skipped: the editor refuses to write this file (its chunk 5 cannot be written back): {err}");
-            return;
-        }
         panic!("{err}");
     }
     let text = String::from_utf8_lossy(&o.stdout);
@@ -81,7 +77,11 @@ fn case(g: &Path, file: &str, orig_path: &str, at: (u32, u32), centre: (u32, u32
     assert_eq!((a.base.pos.x, a.base.pos.y, a.f_3e.0, a.f_3f.0), (at.0 as i16, at.1 as i16, at.0 as u16, at.1 as u16));
     assert_eq!(a.game_id, w0.game.city.g_16f4, "the id from the game's counter");
     assert_eq!(w.game.city.g_16f4, w0.game.city.g_16f4 + 1);
-    assert_eq!(hb.flags, 0x20100, "+0x84 as the new city's HQ lieutenant of gang 0");
+    // +0x84 as the new city's HQ lieutenant of gang 0 (0x20000 | 0x100 << g | g); a saved-layout file (tutorial, saved
+    // game) holds it without the runtime-only bits 12..17, as `HoodBase_save` 0x460D00 writes it (the port since
+    // 4a508095; this expectation was 0x20100 for every layout before)
+    let saved = w0.layout == formats::save::header::Layout::Saved;
+    assert_eq!(hb.flags, if saved { 0x100 } else { 0x20100 }, "+0x84 as the new city's HQ lieutenant of gang 0");
     assert_eq!(hb.intelligence, sim::new_city::week_tail::LIEUTENANT_INTELLIGENCE);
     assert_eq!(t.base.skills, sim::new_city::week_tail::LIEUTENANT_SKILLS);
     assert_eq!((hb.wage_paid, hb.wage_demanded, hb.f_9d), (96, 96, 100), "wage demand 96 for every start lieutenant");

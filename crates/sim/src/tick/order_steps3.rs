@@ -697,7 +697,7 @@ pub fn attack_step(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8) {
         return;
     }
     let pos = order_pos(p);
-    if f & 4 != 0 {
+    if f & crate::plans::flag::PRIVATE != 0 {
         match phase(f) {
             0 => walk_phase(p, w, r, false),
             1 => {

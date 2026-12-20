@@ -32,7 +32,7 @@ pub struct Extra {
     /// [`crate::gang_ai_turn::tree_turn`] before the walk; empty = not built (as no intel).
     pub intel: Vec<crate::gang_intel::IntelRecord>,
     /// (planning-list index, flag bits) of the orders whose handler sets the order flags `+0x10` (head `+0x0C`):
-    /// Attack IBusiness / LBusiness strategy 4's bomb / torch `|= 4` ([`crate::plans::flag::REPEAT`]), which
+    /// Attack IBusiness / LBusiness strategy 4's bomb / torch `|= 4` ([`crate::plans::flag::PRIVATE`]), which
     /// `Lieutenant_add_plan` 0x48F860 copies into the plan (run 34 U: emulator Week 25.011 after a played week, the
     /// plans 25 / 28 of gang 1 carry flags 0x24).
     pub order_flags: Vec<(usize, u16)>,

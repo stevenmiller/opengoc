@@ -3,7 +3,6 @@
 import sys
 from math import cos, pi, sin
 from pathlib import Path
-from random import Random
 from shutil import copyfile
 from string import digits
 
@@ -11,12 +10,15 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import layout
+import coachwork
+import furniture
+import flock
 
 
 # Enamel of every car model: the original five first, then the body styles and the period repaints
 # (black, oxblood, cream, slate, mustard, bottle green...). Linear RGB. Police cars have one look.
 PAINTS = {
-    'sedan': (0.028, 0.285, 0.24), 'pickup': (0.65, 0.20, 0.043), 'police': (0.018, 0.042, 0.093),
+    'sedan': (0.028, 0.285, 0.24), 'pickup': (0.65, 0.20, 0.043), 'police': (0.014, 0.026, 0.092),
     'coupe': (0.61, 0.026, 0.036), 'delivery': (0.115, 0.219, 0.37),
     'taxi': (0.72, 0.43, 0.02), 'crates': (0.045, 0.19, 0.075), 'van': (0.60, 0.52, 0.33),
     'tram': (0.025, 0.16, 0.12),
@@ -128,6 +130,7 @@ def front(body):
 
 
 TRUCKS = ('pickup', 'delivery', 'crates', 'van')
+COACHWORK = ('sedan', 'taxi', 'police', 'coupe', *TRUCKS)
 
 
 def style_of(name):
@@ -159,6 +162,22 @@ def cabin(model, body):
     block((mid, 0, 1.658), (length + 0.09, 1.53, 0.078), dark)
     top = ivory if model == 'coupe' or police else body
     block((mid, 0, 1.74), (length + 0.05, 1.515, 0.19), top, 0.093)
+    if model == 'coupe':
+        # The top is stretched over two bows. Keep the roll seam and
+        # split windshield wide enough to read in the street palette.
+        for x in (rear+.31, mid+.24):
+            block((x, 0, 1.831), (.058, 1.35, .018), canvas, .007)
+        for side in (-1, 1):
+            block((mid, side*.712, 1.80), (length-.06, .092, .075), canvas, .022)
+            block((mid, side*.685, 1.555), (length-.31, .027, .11), dark, .008)
+            # A narrow pillar and reflected sky on the side and rear panes.
+            block((-.36, side*.702, 1.40), (.076, .035, .44), chrome, .011)
+            for x in (-.74, .32):
+                piping([(x, side*.688, 1.49), (x-.18, side*.688, 1.22)], .032, zinc)
+            for x in (rear+.035, .63):
+                piping([(x, side*.40, 1.56), (x, side*.21, 1.23)], .031, zinc)
+        block((rear+.025, 0, 1.4), (.054, .079, .48), chrome, .016)
+        block((.644, 0, 1.4), (.043, .075, .49), chrome, .017)
     if model == 'taxi':
         taxi_fittings(mid, length, body)
     if police:
@@ -240,7 +259,13 @@ def rear_body(model, body):
         disc((tail, 0.60 * side, 0.66), 0.072, 0.08, red, 'x')
 
 
-def build(model, body):
+def build(name, body):
+    """Street, overhead and showroom use the selected B bodies, including repaints."""
+    coachwork.build(sys.modules[__name__], name, body, 'B')
+
+
+def build_classic(model, body):
+    """Earlier bodies for the comparison studio and loading scene."""
     enamel = dark if model in ('sedan', 'police', 'delivery', 'taxi', 'van') else body
     extra = 0.46 if model in TRUCKS else 0
     mid = -extra / 2
@@ -299,70 +324,6 @@ def post(twin):
         prop_sphere((x, 0, z + 0.62), (0.06, 0.06, 0.085), prop_brass)
 
 
-def crown(round_top):
-    # One mesh of irregular, overlapping leaf sprays. Cluster them at branch
-    # tips, not on a sphere: gaps between boughs survive palette reduction.
-    rng = Random(45 if round_top else 71)
-    vertices, faces, shades = [], [], []
-
-    def spray(x, y, z, r):
-        start = len(vertices)
-        vertices.extend([(x, y, z + r), (x, y, z - r * 0.8)])
-        angle = rng.random() * pi
-        shade = rng.randrange(len(leaves))
-        for i in range(6):
-            a = angle + i * pi / 3
-            width = r * rng.uniform(0.7, 1.35)
-            vertices.append((x + width * cos(a), y + width * sin(a), z + rng.uniform(-0.4, 0.4) * r))
-            u, v = start + 2 + i, start + 2 + (i + 1) % 6
-            faces.extend([(start, u, v), (start + 1, v, u)])
-            shades.extend([shade, shade])
-
-    # Pruned oval, or a spreading vase with a low, rounded top.
-    tiers = ([(8, 0.98, 2.87), (7, 1.04, 3.53), (5, 0.59, 3.96)] if round_top else
-             [(8, 1.01, 2.62), (7, 0.80, 3.29), (5, 0.46, 3.90)])
-    for count, reach, height in tiers:
-        for i in range(count):
-            a = 2 * pi * i / count + height + rng.uniform(-0.18, 0.18)
-            x, y = reach * cos(a), reach * sin(a)
-            z = height + rng.uniform(-0.13, 0.13)
-            piping([(0, 0, z - 1.42), (x * 0.48, y * 0.48, z - 0.87), (x, y, z)], 0.056, bark)
-            spray(x * 0.66, y * 0.66, z, 0.57)
-            for _ in range(64):
-                az, el = rng.random() * 2 * pi, rng.uniform(-pi / 2, pi / 2)
-                r = rng.uniform(0.32, 0.56)
-                u, v = x + r * cos(az) * cos(el), y + r * sin(az) * cos(el)
-                w = z + r * sin(el)
-                spray(u, v, w, 0.18)
-                for _ in range(4):
-                    spray(u + rng.uniform(-0.20, 0.20), v + rng.uniform(-0.20, 0.20),
-                          w + rng.uniform(-0.14, 0.14), rng.uniform(0.055, 0.12))
-    mesh = bpy.data.meshes.new('Leaf sprays')
-    mesh.from_pydata(vertices, [], faces)
-    for mat in leaves:
-        mesh.materials.append(mat)
-    for face, shade in zip(mesh.polygons, shades):
-        face.material_index = shade
-    obj = bpy.data.objects.new('Crown', mesh)
-    bpy.context.collection.objects.link(obj)
-    obj.parent = chassis
-
-
-def tree(round_top):
-    # Flush iron grate, open soil well and a flared root collar.
-    prop_cylinder((0, 0, 0.025), 0.56, 0.05, cast_iron)
-    prop_cylinder((0, 0, 0.05), 0.48, 0.03, dark)
-    prop_cylinder((0, 0, 0.07), 0.27, 0.04, bark)
-    for i in range(14):
-        a = i * pi / 7
-        piping([(r * cos(a), r * sin(a), 0.074) for r in (0.25, 0.52)], 0.025, zinc)
-    bpy.ops.mesh.primitive_cone_add(vertices=10, radius1=0.18, radius2=0.10, depth=0.60,
-                                    location=(0, 0, 0.34))
-    finish(bpy.context.object, bark)
-    piping([(0, 0, 0.48), (0.04, 0, 1.41), (0, 0, 2.07), (0, 0, 3.38)], 0.105, bark)
-    crown(round_top)
-
-
 def hydrant():
     # Cast standpipe with a bolted foot, two capped hose outlets and a
     # shallow bell bonnet. Keep the wrench nut distinct at street scale.
@@ -383,8 +344,6 @@ def hydrant():
 def build_prop(name):
     if name.startswith('lamp'):
         post(name == 'lamp-twin')
-    elif name.startswith('tree'):
-        tree(name == 'tree-round')
     elif name == 'hydrant':
         hydrant()
     elif name == 'bin':
@@ -398,7 +357,177 @@ def build_prop(name):
         block((0, 0, 1.30), (0.25, 0.07, 0.10), cast_iron)
 
 
-def tram(body):
+def bench(length):
+    # Slatted oak, bronze rivets and a curled cast-iron arm at either end.
+    for side in (-1, 1):
+        x = side * (length / 2 - .17)
+        for y in (-.31, .31):
+            piping([(x, y, .05), (x, .67*y, .42), (x, y, .55)], .065, cast_iron)
+            block((x, y, .05), (.15, .21, .09), cast_iron)
+        piping([(x, .34, .52), (x, -.29, .52), (x, -.44, 1.29)], .067, cast_iron)
+        piping([(x, -.36, .87), (x, .18, .87), (x, .29, .78), (x, .22, .62)], .047, cast_iron)
+        for z in (.94, 1.15):
+            disc((x, -.27, z), .043, .16, prop_brass)
+    for i in range(4):
+        block((0, -.22 + .155*i, .59), (length, .124, .084), timber)
+    for i in range(3):
+        block((0, -.31 - .04*i, .87 + .19*i), (length, .09, .154), timber)
+
+
+def grave(model):
+    stone = paint('Limestone', (.55, .48, .38), 0, .93)
+    if model == 'grave-bed':
+        block((0, .38, .045), (.94, 1.8, .09), bark)
+        for s in (-1, 1):
+            block((s*.48, .38, .11), (.08, 1.88, .14), stone)
+            block((0, .38 + s*.9, .11), (.94, .08, .14), stone)
+    y = -.39 if model == 'grave-bed' else 0
+    block((0, y, .12), (.73, .37, .24), stone, .04)
+    if model == 'headstone':
+        block((0, y, .53), (.59, .18, .71), stone)
+        disc((0, y, .86), .29, .18, stone)
+        block((0, y+.093, .65), (.4, .035, .42), zinc)
+    else:
+        block((0, y, .75), (.18, .17, 1.09), stone)
+        block((0, y, .94), (.68, .17, .18), stone)
+
+
+def elevated(engine):
+    """Riveted steel cars for the street camera, nose along local X."""
+    oxide = paint('Oxide primer', (.18, .042, .021), .24, .52)
+    green = paint('Coach green', (.024, .085, .072), .27, .43)
+    soot = paint('Boiler jacket', (.043, .049, .054), .58, .44)
+    bronze = paint('Worn bronze', (.36, .205, .071), .55, .46)
+    block((0, 0, .54), (7.32, 2.14, .24), dark)
+    for side in (-1, 1):
+        # Gauge: 22 projected map units between the two contact patches.
+        for x in (-2.62, -1.61, 1.61, 2.62):
+            disc((x, side*.82, .36), .36, .18, rubber)
+            disc((x, side*.93, .36), .28, .07, cast_iron)
+            disc((x, side*.99, .36), .115, .08, zinc)
+        block((side*3.8, 0, .43), (.44, .4, .18), cast_iron)
+        block((0, side*1.07, .65), (7.32, .08, .09), zinc)
+        for end in (-1, 1):
+            block((end*2.12, side*1.02, .37), (1.65, .08, .12), soot)
+            block((end*2.12, side*1.07, .35), (.43, .07, .18), zinc)
+    if engine:
+        disc((.95, 0, 1.47), .83, 4.8, soot, 'x')
+        for x in (-1.12, -.1, .98, 2.06, 3.21):
+            disc((x, 0, 1.47), .86, .075, cast_iron, 'x')
+        for x in (-.59, 1.13):
+            disc((x, 0, 2.32), .35, .44, soot, 'z')
+            prop_sphere((x, 0, 2.52), (.35, .35, .16), cast_iron)
+        for z, r, h, metal in ((2.51,.32,.66,soot), (2.86,.4,.14,zinc), (2.94,.32,.04,rubber)):
+            disc((2.73, 0, z), r, h, metal, 'z')
+        disc((3.37, 0, 1.47), .74, .13, cast_iron, 'x')
+        disc((3.47, 0, 1.47), .61, .12, soot, 'x')
+        disc((3.55, 0, 1.86), .18, .08, lamp, 'x')
+        block((-2.43, 0, 1.54), (2.27, 2.16, 1.85), oxide, .08)
+        block((-2.43, 0, 2.53), (2.55, 2.43, .23), soot, .11)
+        block((-2.43, 0, 2.69), (1.22, 1.12, .13), cast_iron)
+        for s in (-1, 1):
+            block((-3.58, s*.5, 1.85), (.07, .62, .72), glass)
+            for x in (-2.96, -2.05):
+                block((x, s*1.09, 1.85), (.77, .07, .82), bronze)
+                block((x, s*1.14, 1.85), (.64, .06, .69), glass)
+            for z, material in ((1.1, zinc), (1.83, bronze)):
+                piping([(-1.44, s*.9, z), (2.67, s*.9, z), (3.04, s*.91, z-.24)], .046, material)
+            block((.91, s*1.09, .78), (4.99, .11, .12), oxide)
+        return
+    block((0, 0, 1.51), (7.12, 2.17, 1.82), green, .11)
+    block((0, 0, 2.47), (7.37, 2.38, .29), soot, .14)
+    block((0, 0, 2.68), (5.85, 1.31, .31), cast_iron, .13)
+    for x in range(-2, 3):
+        block((x, 0, 2.87), (.48, .76, .12), zinc)
+        for dx in (-.13, 0, .13):
+            block((x+dx, 0, 2.94), (.07, .61, .03), dark)
+    for s in (-1, 1):
+        for z in (.83, 1.24, 2.19):
+            block((0, s*1.09, z), (6.95, .05, .06), bronze)
+        for j in range(-4, 5):
+            x = j*.63
+            block((x, s*1.1, 1.76), (.58, .06, .81), canvas)
+            block((x, s*1.14, 1.76), (.48, .04, .7), glass)
+            block((x, s*1.17, 1.93), (.5, .03, .055), cast_iron)
+        block((s*3.57, 0, 1.49), (.07, 1, 1.68), dark)
+        block((s*3.61, 0, 1.83), (.05, .7, .63), glass)
+        for end in (-1, 1):
+            block((end*3.15, s*1.1, 1.47), (.53, .08, 1.6), oxide)
+            block((end*3.15, s*1.15, 1.81), (.39, .04, .72), glass)
+            block((end*3.15, s*1.18, .51), (.68, .31, .11), zinc)
+
+
+def park_prop(name):
+    if name.startswith('bench'):
+        bench(2.38 if name == 'bench' else 2.08)
+    elif name in ('coach', 'engine'):
+        elevated(name == 'engine')
+    elif name == 'lamp-trio':
+        post(False)
+        for s in (-1, 1):
+            x = .63*s
+            piping([(0, 0, 2.68), (.3*s, 0, 3.05), (x, 0, 3.05)], .078, cast_iron)
+            prop_cylinder((x, 0, 3.08), .18, .13, prop_brass)
+            prop_sphere((x, 0, 3.36), (.23, .23, .29), prop_glass)
+            prop_cylinder((x, 0, 3.63), .14, .07, cast_iron)
+    elif name == 'empties':
+        # A returnable hamper and empty slatted crates on the pavement.
+        for z in (.21, .64):
+            for s in (-1, 1):
+                for t in (-1, 1):
+                    block((-.27 + .29*s, .27*t, z), (.07, .07, .41), timber)
+                for j in range(3):
+                    h = z - .14 + .13*j
+                    block((-.27, .29*s, h), (.69, .06, .088), canvas)
+                    block((-.27 + .33*s, 0, h), (.06, .59, .088), timber)
+        prop_cylinder((.38, .19, .29), .29, .55, timber)
+        for z in (.14, .47):
+            prop_cylinder((.38, .19, z), .30, .064, cast_iron)
+        prop_cylinder((.38, .19, .57), .23, .01, bark)
+    elif name == 'rail-post':
+        block((0, 0, .16), (1.03, 1.03, .32), zinc)
+        block((0, 0, 3.61), (.66, .66, 7.11), cast_iron)
+        for s in (-1, 1):
+            for t in (-1, 1):
+                block((s*.32, t*.32, 3.61), (.13, .13, 7.11), zinc)
+            block((0, 0, 3.61 + s*3.18), (.86, .86, .24), cast_iron)
+        block((1.7, 0, 6.99), (4.24, .59, .37), cast_iron)
+        piping([(0, 0, 4.04), (2.94, 0, 6.91)], .145, cast_iron)
+        piping([(0, 0, 5.41), (1.62, 0, 6.91)], .08, zinc)
+    else:
+        grave(name)
+
+
+def render_furniture(output):
+    global chassis
+    w, h = furniture.RENDER
+    scene.render.resolution_x, scene.render.resolution_y = 3*w, 3*h
+    scene.camera.data.ortho_scale = w / layout.SCALE
+    # Camera height stays fixed when the orthographic gate changes size.
+    rise = layout.GROUND - layout.HEIGHT/2
+    for kind, (name, count, _, _) in furniture.PROPS.items():
+        if kind in furniture.TREES:
+            continue
+        x, y = furniture.foot(kind)
+        scene.camera.data.shift_x = (w/2 - x) / w
+        scene.camera.data.shift_y = (y - h/2 - rise) / w
+        chassis = bpy.data.objects.new(name, None)
+        bpy.context.collection.objects.link(chassis)
+        park_prop(name)
+        for d in range(count):
+            # The front of the bench faces the viewer at headings 0 and 1.
+            chassis.rotation_euler.z = layout.yaw(-4*d) if kind != 24 else layout.yaw(4 + 8*d)
+            if kind in (6, 15):
+                chassis.rotation_euler.z = layout.yaw(8 if d == 0 else 0)
+            path = output / layout.filename(name, d)
+            scene.render.filepath = str(path)
+            bpy.ops.render.render(write_still=True)
+            remove_stamps(path)
+        for obj in list(chassis.children) + [chassis]:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def tram(body, street=False):
     # Compact double-ended streetcar, cream window band, paired folding
     # doors and raised clerestory. The lit end is the direction of travel.
     block((0, 0, .38), (6.15, 1.74, .24), dark)
@@ -409,6 +538,16 @@ def tram(body):
     block((0, 0, 2.07), (6.30, 2.08, .15), cast_iron, .07)
     block((0, 0, 2.18), (4.9, 1.28, .15), timber)
     block((0, 0, 2.27), (5, 1.36, .11), zinc, .05)
+    if street:
+        for x in (-1.8, -.6, .6, 1.8):
+            block((x, 0, 2.36), (.43, .75, .11), cast_iron)
+            for dx in (-.11, .11):
+                block((x+dx, 0, 2.42), (.06, .58, .03), dark)
+        for s in (-1, 1):
+            block((0, s*1.01, .57), (4.27, .05, .09), cast_iron)
+            for i in range(-3, 4):
+                block((i*.56, s*1.012, .82), (.5, .04, .34), body)
+                block((i*.56, s*.99, 1.7), (.55, .05, .06), zinc)
     for side in (-1, 1):
         for i in range(-4, 5):
             block((i*.52, side*.97, 1.50), (.08, .06, .72), ivory)
@@ -474,13 +613,11 @@ def rig(scene):
     scene.camera.data.ortho_scale = layout.WIDTH / layout.SCALE
 
 
-if __name__ == '__main__':
-    output = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = bpy.context.scene
-    scene.world = bpy.data.worlds.new('Sky')
-    rig(scene)
+def motor_paints():
+    """The street and overhead studios build identical chassis and fittings."""
+    global rubber, dark, glass, chrome, ivory, lamp, brass, red, timber, canvas, zinc, cast_iron
+    cast_iron = paint('Lamp iron', (0.055, 0.075, 0.065), 0.72, 0.3)
+    zinc = paint('Galvanized steel', (0.28, 0.31, 0.32), 0.55, 0.54)
     rubber = paint('Tyre', (0.015, 0.014, 0.019), 0, 0.72)
     dark = paint('Lacquer', (0.018, 0.025, 0.041), 0.22, 0.26)
     glass = paint('Smoked glass', (0.055, 0.135, 0.188), 0.38, 0.16)
@@ -491,17 +628,43 @@ if __name__ == '__main__':
     red = paint('Ruby', (0.95, 0.012, 0.015), 0, 0.23)
     timber = paint('Oak', (0.42, 0.19, 0.066))
     canvas = paint('Canvas', (0.54, 0.41, 0.245), 0, 0.76)
-    cast_iron = paint('Lamp iron', (0.055, 0.075, 0.065), 0.72, 0.3)
+
+
+if __name__ == '__main__':
+    output = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.world = bpy.data.worlds.new('Sky')
+    rig(scene)
+    motor_paints()
     prop_brass = paint('Lamp brass', (0.44, 0.28, 0.095), 0.68, 0.28)
     prop_glass = paint('Frosted glass', (0.82, 0.77, 0.53), 0.08, 0.2)
     bark = paint('Tree bark', (0.22, 0.105, 0.045), 0, 0.85)
-    zinc = paint('Galvanized steel', (0.28, 0.31, 0.32), 0.55, 0.54)
-    leaves = [paint('Leaves', colour, 0, 0.91) for colour in
-              ((0.028, 0.058, 0.014), (0.072, 0.12, 0.018), (0.17, 0.19, 0.025), (0.04, 0.09, 0.034))]
-    for name in layout.MODELS:
+    import trees
+    if sys.argv[-1] == '--trees-only':
+        trees.render(output, sys.modules[__name__])
+        sys.exit(0)
+    if sys.argv[-1] == '--birds-only':
+        flock.render(output, sys.modules[__name__])
+        sys.exit(0)
+    if sys.argv[-1] == '--furniture-only':
+        render_furniture(output)
+        trees.render(output, sys.modules[__name__])
+        sys.exit(0)
+    for name in layout.CURRENT_MODELS:
         if name not in layout.PROPS and name not in PAINTS:
             raise KeyError(f'no paint for {name}')
-    for name in layout.MODELS:
+    details = sys.argv[-1] == '--details-only'
+    rails = sys.argv[-1] == '--rail-only'
+    cars = sys.argv[-1] == '--cars-only'
+    for name in layout.CURRENT_MODELS:
+        if cars and style_of(name) not in COACHWORK:
+            continue
+        if rails and name != 'tram':
+            continue
+        if details and style_of(name) != 'coupe':
+            continue
         chassis = bpy.data.objects.new(name, None)
         bpy.context.collection.objects.link(chassis)
         if name in layout.PROPS:
@@ -512,11 +675,12 @@ if __name__ == '__main__':
             x, y = layout.WIDTH / 2, layout.GROUND
             body = paint(name, PAINTS[name], 0.18, 0.26)
             if name == 'tram':
+                y = layout.TRAM_GROUND
                 turns = 4
-                tram(body)
+                tram(body, street=True)
             else:
                 turns = layout.DIRECTIONS
-                build(style_of(name), body)
+                build(name, body)
         scene.camera.data.shift_x = (layout.WIDTH / 2 - x) / layout.WIDTH
         scene.camera.data.shift_y = (y - layout.GROUND) / layout.WIDTH
         for direction in range(layout.DIRECTIONS):
@@ -532,3 +696,12 @@ if __name__ == '__main__':
             remove_stamps(path)
         for obj in list(chassis.children) + [chassis]:
             bpy.data.objects.remove(obj, do_unlink=True)
+    if not details and not cars:
+        render_furniture(output)
+        if not rails:
+            # The bird studio moves the camera; restore the street projection.
+            view = scene.camera.matrix_world.copy()
+            flock.render(output, sys.modules[__name__])
+            scene.camera.matrix_world = view
+    if not cars and not rails:
+        trees.render(output, sys.modules[__name__])

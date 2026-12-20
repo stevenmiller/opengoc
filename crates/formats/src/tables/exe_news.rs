@@ -233,6 +233,9 @@ news_table! {
     WinProduced = 0x7B_C71C, "Made:\x01\x01\x01\x01\x01%i\n";
     WinDispatched = 0x7B_C730, "Shipped:\x01\x01\x01\x01\x01%i\n";
     WinWarehouseBoss = 0x7B_C27C, "Nothing but a warehouse.\n";
+    WinCrates = 0x7B_CB64, "\nStock:\x01\x01\x01%s\x01\x01\x01%s\x01\x01\x01%s";
+    WinSpace = 0x7B_CB7C, "\nRoom: \x01\x01\x01%s\x01\x01\x01%s\x01\x01\x01%s";
+    WinGoodsValue = 0x7B_CBA0, "\nWorth: \x01\x01\x01%s\x01\x01\x01%s\x01\x01\x01%s";
     WinEmpty = 0x7B_BD1C, "Nothing here yet.";
     WinAppearsTo = 0x7B_BD50, "The business looks ";
     WinAppearsPoor = 0x7B_BD68, "weak.";

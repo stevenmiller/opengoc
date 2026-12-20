@@ -161,6 +161,16 @@ impl Clock {
         self.slow_phase = false;
     }
 
+    /// 0x5C3BC0, run by the clock panel before it closes the week: a clock at or past the last tick of the week goes
+    /// back to exactly `week_length - 60` after the week's start. The tick that set the end-of-week flag had already
+    /// moved it on, so without this every played week starts later than the original's (30 units at speed 1).
+    pub fn hold_at_week_end(&mut self) {
+        let last = self.week_length.wrapping_sub(60);
+        if self.time > self.week_start && self.time - self.week_start >= last {
+            self.time = self.week_start.wrapping_add(last);
+        }
+    }
+
     /// End of `Game_tick` (0x664CDF..0x664D40): flips the slow-phase flag, sets the end-of-week flag when less than
     /// 60 time units of the week remain, advances the clock by `speed * 30` and the tick byte by one.
     pub fn end(&mut self) {
@@ -364,6 +374,28 @@ impl SoundBurst {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x5C3BC0: the clock is put back at the end of the week, whatever the speed, and left alone before it.
+    #[test]
+    fn week_end_puts_the_clock_back() {
+        for speed in [1, 10] {
+            let mut c = Clock::new(1_000, 1_000, 720_000, speed);
+            while !c.end_of_week {
+                c.hold_at_week_end();
+                c.end();
+            }
+            assert!(c.time > 1_000 + 719_940);
+            c.hold_at_week_end();
+            assert_eq!(c.time, 1_000 + 719_940, "speed {speed}");
+        }
+        let mut c = Clock::new(5_000, 1_000, 720_000, 1);
+        c.hold_at_week_end();
+        assert_eq!(c.time, 5_000);
+        // the original compares without a wrap: a clock below its start is left alone
+        let mut c = Clock::new(10, u32::MAX - 5, 720_000, 1);
+        c.hold_at_week_end();
+        assert_eq!(c.time, 10);
+    }
 
     fn clock(time: u32, week_start: u32, speed: u8, tick: u8, slow: bool) -> Clock {
         Clock { tick, slow_phase: slow, tick_counter: 5, ..Clock::new(time, week_start, 720_000, speed) }

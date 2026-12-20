@@ -29,7 +29,6 @@ const EDGE_COLOURS: [u8; 4] = [0xBC, 0x08, 0x7B, 0xD1];
 /// The label (0x754570): fill 0xFD, 2-pixel border 0xD5, text 0x86 at (3, 3).
 const LABEL_FILL: u8 = 0xFD;
 const LABEL_BORDER: u8 = 0xD5;
-const LABEL_INK: u8 = 0x86;
 /// Outline of the street-view pick rectangle (`+0x12C`, 0x5D0430 colour 0xBC, 1 pixel).
 const PICK_COLOUR: u8 = 0xBC;
 /// Outline of the flash rectangle of slot 29 modes 1 / 2 (2 pixels): the window's frame colour `+0xDC[+0xD8]`.
@@ -40,6 +39,7 @@ const FLASH_COLOURS: [u8; 2] = [0xB1, 0xB6];
 
 /// The view's art (game `+0x7B8` loader 0x727DB0, `MapGfx_load_tiles` 0x5C20B0, `Game_ctor` 0x650EE0).
 pub struct RoofArt {
+    pub landmarks: crate::landmarks::Kit,
     /// `mediumroofs.tyl` tile 2i: the plain roof (`+0x7D0`, opaque).
     pub roofs: Vec<Vec<u8>>,
     /// Tile 2i + 1: the overlay roof (`+0x7D4`, colour key 0, drawn over an overlay colour).
@@ -52,6 +52,8 @@ pub struct RoofArt {
     pub hq: Vec<Sprite>,
     /// `MEDMAP_VEHICLES.spr` (`+0x980`): vehicles and trains.
     pub veh: Vec<Sprite>,
+    /// Optional matching street variants; the regular 120-frame bank stays in its original order.
+    traffic: Vec<Sprite>,
     /// `locations.dat`: each location's byte `+0x30` (its roof index).
     pub roof_of: Vec<u8>,
     /// `locations.dat` list `+0x828` (the elevated railway's locations by tile `+6`).
@@ -68,7 +70,7 @@ pub fn init(g: &formats::GameDir) {
 fn load(g: &formats::GameDir) -> Option<RoofArt> {
     let roofs = formats::tyl::parse_raw(&g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/mediumroofs.tyl").ok()?, 20).ok()?;
     let borders = formats::tyl::parse_counted(&g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/medborders.tyl").ok()?, 20).ok()?;
-    let loc = formats::locations::parse_locations(&g.read("Graphics/Map Graphics/locations.dat").ok()?).ok()?;
+    let loc = formats::locations::load_locations(g).ok()?;
     let spr = |n: &str| g.read_cat(formats::AssetCategory::GraphicsSprites, n).ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
     // 0x727DB0: size / 800 pairs of 400-byte tiles, the plain one first
     let (mut plain, mut over) = (Vec::new(), Vec::new());
@@ -83,12 +85,14 @@ fn load(g: &formats::GameDir) -> Option<RoofArt> {
         }
     }
     Some(RoofArt {
+        landmarks: crate::landmarks::Kit::load(g),
         variants,
         roofs: plain,
         over,
         borders: borders.into_iter().map(|t| t.pixels).collect(),
         hq: spr("Graphics/Headquarters.spr"),
         veh: spr("Graphics/MEDMAP_VEHICLES.spr"),
+        traffic: if g.has_pack() { spr("Graphics/map-traffic.spr") } else { Vec::new() },
         roof_of: loc.locations.iter().map(|l| l.flag).collect(),
         rail: loc.lists[2].clone(),
     })
@@ -337,6 +341,45 @@ impl Roof {
         }
     }
 
+    /// The people this view draws, in the order of the drawing loop of 0x756FE0: rows from the top, tiles from the left,
+    /// each street tile's list from its head. The kinds without a dot there (a business owner, 0x15..0x18, the mayor)
+    /// and people out of play (`+0x24 & 0x38000000`, not asked of a gang's boss) are left out.
+    pub(crate) fn drawn_people(&self, w: &World) -> Vec<sim::world::ObjId> {
+        let tiles = crate::street::TileIndex::new(w);
+        let (x0, y0) = (self.sx / CELL, self.sy / CELL);
+        let mut ids = Vec::new();
+        for y in y0..y0 + self.h / CELL + 2 {
+            for x in x0..x0 + self.w / CELL + 2 {
+                if !tiles.get(w, x, y).is_some_and(|t| t.kind == 0) {
+                    continue;
+                }
+                for &id in w.tile_people.at(x as i16, y as i16) {
+                    if w.is_removed(id) {
+                        continue;
+                    }
+                    let Some(e) = w.obj(id).data.entity() else { continue };
+                    let dot = matches!(e.kind, 0x10..=0x14 | 0x19..=0x1F | 0x21..=0x24);
+                    let out = e.kind != 0x1E && w.obj(id).data.life_state().is_some_and(|l| l != 0);
+                    if dot && !out && i32::from(e.pos.x) == x && i32::from(e.pos.y) == y {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+        ids
+    }
+
+    /// 0x756FE0 calls the people's collision step 0x5D8160 for each of them while it draws, as the street view's
+    /// collection does ([`crate::street_ui::Street::prepare_people`]), but not while the week is over.
+    pub fn prepare_people(&self, s: &mut Session) {
+        if week_over(s) {
+            return;
+        }
+        let ids = self.drawn_people(&s.world);
+        let tick = &mut s.tick;
+        crate::crt::on_main(&mut s.world, |w| sim::tick::run::street_periodic(w, tick, &ids));
+    }
+
     /// Slot 24 0x753A00: the map point at the client's centre.
     pub fn centre(&self) -> (i32, i32) {
         (((self.w & !1) + self.sx * 2) * 0x30 / CELL, ((self.h & !1) + self.sy * 2) * 0x30 / CELL)
@@ -486,8 +529,9 @@ impl Roof {
     #[allow(clippy::too_many_arguments)]
     pub fn make_label(&mut self, s: &Session, art: &Art, fx: i32, fy: i32, tx: i32, ty: i32, now: u64) {
         let text = crate::street_balloons::label_text(s, tx, ty);
-        let w = Frame::text_width(art, &text) + 6;
-        let h = crate::msgbox::line_height(&art.font) + 6;
+        let (pad, _) = crate::street_balloons::label_style(art);
+        let w = Frame::text_width(art, &text) + 2 * pad;
+        let h = crate::street_balloons::font_h(art) + 2 * pad;
         let (cmx, cmy) = (fx - self.x, fy - self.y);
         let mut x = cmx + self.sx - (w >> 1);
         let mut y = cmy + self.sy - h - 5;
@@ -562,27 +606,35 @@ impl Roof {
                 let roof = roof_variant(&ra.variants, roof, tx, ty);
                 let bi = ((ty / 5) * bw + tx / 5) as usize;
                 let colour = tile_colour(&chain, &tl, &per, w, bi, (tx, ty), t.kind);
+                let joined = if colour.is_none() {
+                    ra.landmarks.roof(&w.game.city.blocks, bw as usize, bi, (tx % 5) as usize, (ty % 5) as usize)
+                } else {
+                    None
+                };
                 match colour {
                     Some(c) => {
-                        f.fill(x, y, CELL, CELL, rgb[usize::from(c)]);
+                        let palette = if OVERLAY_COLOURS.contains(&c) { &art.symbol_rgb } else { rgb };
+                        f.fill(x, y, CELL, CELL, palette[usize::from(c)]);
                         if let Some(px) = ra.over.get(roof) {
                             f.tile_keyed(&art.map_rgb, px, CELL, x, y);
                         }
                     }
-                    None => match ra.roofs.get(roof) {
+                    None => match joined.map(|(px, _)| px).or_else(|| ra.roofs.get(roof).map(Vec::as_slice)) {
                         Some(px) => f.tile(&art.map_rgb, px, CELL, x, y),
                         None => f.fill(x, y, CELL, CELL, rgb[0]),
                     },
                 }
                 let st = save_tile(w, tx, ty);
                 if let Some((icon, pc)) = st.and_then(|(k, st)| business_icon(w, tx, ty, st, w.tile_links.find(bi, usize::from(k)).map(|l| l.f_2c), player_gang, local, colours)) {
-                    if let Some(sp) = ra.hq.get(icon) {
-                        f.sprite(&crate::gang_colour::palette(rgb, pc), sp, x, y);
+                    // Only the civic pin duplicates a baked-in emblem. Always keep ownership and events.
+                    let duplicate = ra.landmarks.emblems && joined.is_some() && (21..=33).contains(&icon);
+                    if let Some(sp) = ra.hq.get(icon).filter(|_| !duplicate) {
+                        f.sprite(&crate::gang_colour::palette(&art.symbol_rgb, pc), sp, x, y);
                     }
                 }
                 if flags.has(Overlay::RecentEvents) {
                     if let Some(sp) = st.and_then(|(_, t)| event_frame(t.base.b_8)).and_then(|k| ra.hq.get(k)) {
-                        f.sprite(rgb, sp, x, y);
+                        f.sprite(&art.symbol_rgb, sp, x, y);
                     }
                 }
             }
@@ -602,8 +654,16 @@ impl Roof {
                 for &i in list {
                     let d = &objs.all[i as usize];
                     let Some((bank, frame, pc)) = object_frame(w, d, street, local, colours) else { continue };
-                    let sheet = if bank { &ra.veh } else { &art.dots };
-                    let Some(sp) = sheet.get(frame) else { continue };
+                    let (sprite, rgb) = if bank {
+                        let alt = match d.thing {
+                            crate::street::Thing::Obj(id) if !ra.traffic.is_empty() => traffic_variant(id.0, d.f0c, frame).and_then(|i| ra.traffic.get(i)),
+                            _ => None,
+                        };
+                        (alt.or_else(|| ra.veh.get(frame)), &art.symbol_rgb)
+                    } else {
+                        (art.dots.get(frame), &art.cursor_rgb)
+                    };
+                    let Some(sp) = sprite else { continue };
                     let (mut px, mut py) = (x + i32::from(d.sub_x as i8) * CELL / UNITS, y + i32::from(d.sub_y as i8) * CELL / UNITS);
                     if let (8, crate::street::Thing::Obj(id)) = (d.class, d.thing) {
                         let (dx, dy) = tram_lane_shift(w, id);
@@ -619,6 +679,11 @@ impl Roof {
             for ty in ty0..=ty1 {
                 let Some(t) = tiles.get(w, rail, ty) else { continue };
                 if t.b6 < 0 {
+                    continue;
+                }
+                // The joined station already includes the elevated track and both platforms.
+                let bi = ((ty / 5) * bw + rail / 5) as usize;
+                if ra.landmarks.roof(&w.game.city.blocks, bw as usize, bi, 2, (ty % 5) as usize).is_some_and(|(_, station)| station) {
                     continue;
                 }
                 let roof = ra.rail.get(t.b6 as usize).and_then(|&l| ra.roof_of.get(usize::from(l))).map(|&r| usize::from(r));
@@ -639,7 +704,7 @@ impl Roof {
                     };
                     let Some(sp) = ra.veh.get(frame) else { continue };
                     let (px, py) = (x + i32::from(d.sub_x as i8) * CELL / UNITS, y + i32::from(d.sub_y as i8) * CELL / UNITS);
-                    f.sprite(rgb, sp, px - ((i32::from(sp.w) + 1) >> 1) - i32::from(sp.x), py - ((i32::from(sp.h) + 1) >> 1) - i32::from(sp.y));
+                    f.sprite(&art.symbol_rgb, sp, px - ((i32::from(sp.w) + 1) >> 1) - i32::from(sp.x), py - ((i32::from(sp.h) + 1) >> 1) - i32::from(sp.y));
                 }
             }
         }
@@ -667,7 +732,7 @@ impl Roof {
         // 6. the legend sprite (flags 0x690: Land Value, Security, Hostility, Crime Hot Spots)
         if flags.0 & 0x690 != 0 {
             if let Some(sp) = ra.hq.get(8) {
-                f.sprite(rgb, sp, self.x + self.w - i32::from(sp.w) - 0x10, self.y);
+                f.sprite(&art.symbol_rgb, sp, self.x + self.w - i32::from(sp.w) - 0x10, self.y);
             }
         }
         // 7. the label and the pick rectangle
@@ -696,8 +761,9 @@ pub fn draw_label(f: &mut Frame, art: &Art, x: i32, y: i32, l: &Label) {
     let rgb = &art.rgb;
     f.fill(x, y, l.w, l.h, rgb[usize::from(LABEL_BORDER)]);
     f.fill(x + 2, y + 2, l.w - 4, l.h - 4, rgb[usize::from(LABEL_FILL)]);
-    let old = art.ink.replace(Some(rgb[usize::from(LABEL_INK)]));
-    f.text(art, x + 3, y + 3, &l.text);
+    let (pad, ink) = crate::street_balloons::label_style(art);
+    let old = art.ink.replace(Some(rgb[usize::from(ink)]));
+    f.text(art, x + pad, y + pad, &l.text);
     art.ink.set(old);
 }
 
@@ -968,6 +1034,16 @@ fn lane_shift(b: u8, n: u8) -> (i32, i32) {
     } else {
         (0, 2)
     }
+}
+
+/// Same object slot and choice as street_draw. No extra frames in legacy or install-only games.
+fn traffic_variant(id: u32, look: u16, frame: usize) -> Option<usize> {
+    let (first, count) = match (look, frame) {
+        (9, 0..=15) => (0, 6),
+        (18, 32..=47) => (16, 4),
+        _ => return None,
+    };
+    (crate::street_draw::pack_variant(id, look, count) == count).then_some(first + frame % 16)
 }
 
 /// A truck's / car's frame of `MEDMAP_VEHICLES.spr` (0x756FE0, classes 0xC / 0xD): the look's first frame
@@ -1344,6 +1420,38 @@ mod tests {
             assert!((cx / UNITS - tx).abs() <= 1 && (cy / UNITS - ty).abs() <= 1, "centre {cx},{cy} vs tile {tx},{ty}");
         }
         assert_eq!(r.lt_key(&s, lts.len(), 0), None);
+    }
+
+    /// The people the view draws (0x756FE0) take the collision step 0x5D8160: they stand on street tiles in the view, rows
+    /// from the top; nobody once the week is over.
+    #[test]
+    fn the_people_in_view_take_their_step() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Ok(mut s) = crate::session::Session::new_game(&g, "Scene2.dat") else { return };
+        s.hit_the_streets();
+        for _ in 0..600 {
+            s.tick();
+        }
+        let mut r = Roof::new(&s.world, (4, 45, 792, 551));
+        r.centre_on(100 * UNITS, 80 * UNITS, 0, 0);
+        let ids = r.drawn_people(&s.world);
+        let at: Vec<(i32, i32)> = ids.iter().map(|&id| s.world.obj(id).data.entity().unwrap()).map(|e| (i32::from(e.pos.y), i32::from(e.pos.x))).collect();
+        assert!(at.len() > 10, "{}", at.len());
+        assert!(at.windows(2).all(|p| p[0] <= p[1]), "rows from the top, tiles from the left");
+        assert!(at.iter().all(|&(y, x)| (x * CELL - r.sx).abs() <= r.w + CELL && (y * CELL - r.sy).abs() <= r.h + CELL));
+        // some frames with ticks between them: a step that avoids another person draws from the game generator
+        let mut drew = false;
+        for _ in 0..200 {
+            s.tick();
+            let before = s.world.rng.seed;
+            r.prepare_people(&mut s);
+            drew |= s.world.rng.seed != before;
+        }
+        assert!(drew, "nobody met anybody");
+        s.tick.clock.end_of_week = true;
+        let before = s.world.rng.seed;
+        r.prepare_people(&mut s);
+        assert_eq!(s.world.rng.seed, before);
     }
 
     /// The art (skips without an install): 89 roof pairs, 13 border pieces, the icon and vehicle sheets, every

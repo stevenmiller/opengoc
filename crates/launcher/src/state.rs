@@ -99,8 +99,11 @@ pub struct LauncherState {
     pub original_bugs: bool,
     /// The launcher's view-size choice (`""` = the game's own frame; else passed as `--view-size`).
     pub view_size: String,
-    /// The hi-res view's UI scale (`""` = 1x, `"2"` = 2x; `settings::UI_SCALES`).
+    /// The hi-res view's UI scale (`""` = Auto, `"1"` = 1x, `"2"` = 2x; `settings::UI_SCALES`).
     pub ui_scale: String,
+    detectives: u8,
+    ai_expansion: u8,
+    witnesses: u8,
     /// What the game program said about its mod layer (the `--mods-supported` probe).
     pub support: ModSupport,
     /// Set when the most recent recorded mod run has a matching game crash report.
@@ -147,6 +150,9 @@ impl LauncherState {
             original_bugs: settings.original_bugs,
             view_size: settings.view_size.clone(),
             ui_scale: settings.ui_scale.clone(),
+            detectives: settings.detectives,
+            ai_expansion: settings.ai_expansion,
+            witnesses: settings.witnesses,
             support: ModSupport::Unknown("not checked yet".into()),
             safe_mode,
             marker_backup: None,
@@ -277,6 +283,9 @@ impl LauncherState {
             original_bugs: self.original_bugs,
             view_size: self.view_size.clone(),
             ui_scale: self.ui_scale.clone(),
+            detectives: self.detectives,
+            ai_expansion: self.ai_expansion,
+            witnesses: self.witnesses,
         }
     }
 

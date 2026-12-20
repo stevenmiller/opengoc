@@ -32,6 +32,8 @@ pub struct Tooltips {
     idx: Vec<formats::help::Entry>,
     dat: Vec<u8>,
     font: Vec<Sprite>,
+    /// Only the print kit positions its larger slip around the pointer.
+    pub(crate) print_pointer: Option<(i32, i32)>,
     /// `+0x74` / `+0x84` / `+0x78`: wanted id, wanted text and position (set by `request` / `request_text`).
     want: u16,
     want_text: Option<String>,
@@ -50,14 +52,15 @@ pub struct Tooltips {
 
 impl Tooltips {
     pub fn load(g: &formats::GameDir) -> Tooltips {
-        let idx = g.read("Help/Tooltips.idx").ok().and_then(|d| formats::help::parse_index(&d).ok()).unwrap_or_default();
-        let dat = g.read("Help/Tooltips.dat").unwrap_or_default();
+        let idx = g.optional_resource("Help/Tooltips.idx").and_then(|d| formats::help::parse_index(&d).ok()).unwrap_or_default();
+        let dat = g.optional_resource("Help/Tooltips.dat").unwrap_or_default();
         let font = g.read_cat(formats::AssetCategory::Fonts, "Graphics/TooltipFont.spr").ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
-        Tooltips { idx, dat, font, want: 0, want_text: None, pos: (0, 0), shown: 0, shown_text: None, at: (0, 0), boxed: None, show_at: 0, waiting: false, quiet_until: 0 }
+        Tooltips { idx, dat, font, print_pointer: None, want: 0, want_text: None, pos: (0, 0), shown: 0, shown_text: None, at: (0, 0), boxed: None, show_at: 0, waiting: false, quiet_until: 0 }
     }
 
     pub fn text(&self, id: u16) -> Option<String> {
         formats::help::text(&self.idx, &self.dat, usize::from(id))
+            .or_else(|| crate::help_win::order_fallback(i32::from(id)).map(|(tip, _)| tip.to_owned()))
     }
 
     /// 0x42B4C0: the zone under the mouse wants tooltip `id` (0 none) at `pos`.
@@ -170,6 +173,21 @@ impl Tooltips {
         }
         let Some(text) = &self.boxed else { return };
         let (w, h, lines) = self.layout(text);
+        if let Some(pointer) = self.print_pointer {
+            let (w, h) = (w + 6, h + 4);
+            let (x, y) = print_origin(self.at, pointer, (w, h), (f.w, f.h));
+            for row in 0..h {
+                let inset = (2 - row.min(h - 1 - row)).max(0);
+                let edge = if row == 0 || row == h - 1 { DARK } else { 0xF5 };
+                f.fill(x + inset, y + row, w - inset * 2, 1, rgb[edge]);
+                f.fill(x + inset, y + row, 1, 1, rgb[DARK]);
+                f.fill(x + w - 1 - inset, y + row, 1, 1, rgb[DARK]);
+            }
+            for (k, line) in lines.iter().enumerate() {
+                f.ctext(&self.font, rgb[INK], x + 5, y + 4 + self.line() * k as i32, line);
+            }
+            return;
+        }
         let x = self.at.0.min(f.w - w).max(0);
         let y = self.at.1.min(f.h - h).max(0);
         f.fill(x, y, w, h, rgb[FILL]);
@@ -184,9 +202,31 @@ impl Tooltips {
     }
 }
 
+fn print_origin(at: (i32, i32), (mx, my): (i32, i32), (w, h): (i32, i32), screen: (i32, i32)) -> (i32, i32) {
+    let x = at.0.clamp(0, (screen.0 - w).max(0));
+    let mut y = at.1.clamp(0, (screen.1 - h).max(0));
+    if (x - 24..x + w + 24).contains(&mx) && (y - 24..y + h + 24).contains(&my) {
+        y = if my + 28 + h <= screen.1 { my + 28 } else { (my - 28 - h).max(0) };
+    }
+    (x, y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_box_clears_pointer_at_each_edge() {
+        for screen in [(640, 480), (800, 600)] {
+            for mx in [0, screen.0 - 1] {
+                for my in [0, screen.1 - 1] {
+                    let (x, y) = print_origin((mx, my), (mx, my), (112, 36), screen);
+                    assert!(x >= 0 && x + 112 <= screen.0 && y >= 0 && y + 36 <= screen.1);
+                    assert!(my + 24 < y || my > y + 36 + 24);
+                }
+            }
+        }
+    }
 
     /// Timing of 0x42B600 and the box of 0x42B0B0 for the street view's Pause button (tooltip 39 "Pause"),
     /// rendered to `tooltip_pause.png` in the temp dir.

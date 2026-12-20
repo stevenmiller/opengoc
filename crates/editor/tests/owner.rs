@@ -60,10 +60,6 @@ fn edit(g: &Path, file: &str, orig_path: &str, args: &[&str]) -> Option<(City, C
     let o = editor(g, &a);
     if !o.status.success() {
         let err = String::from_utf8_lossy(&o.stderr).to_string();
-        if err.contains("chunk 5") {
-            eprintln!("skipped: the editor refuses to write this file (its chunk 5 cannot be written back): {err}");
-            return None;
-        }
         panic!("{args:?}: {err}");
     }
     let Ok(bytes) = std::fs::read(&out) else { eprintln!("skipped: private game data is not in this install"); return None; };

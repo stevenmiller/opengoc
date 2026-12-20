@@ -699,12 +699,7 @@ impl Organiser {
             LawBtn::CloseTab if has => self.law_close_tab(),
             LawBtn::Vehicles => {
                 if let Some(l) = lawyer(s) {
-                    self.holder = Some(l);
-                    self.res_back = Some((Page::Lawyer, false));
-                    self.page = Page::Resources;
-                    self.res_mode = 1;
-                    self.scroll = 0;
-                    self.msg.clear();
+                    self.staff_vehicles(l, Page::Lawyer);
                 }
             }
             _ => {}

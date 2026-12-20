@@ -49,6 +49,20 @@ fn main_menu_renders() {
     assert!(f.px.iter().filter(|&&p| p != 0).count() > 100_000);
 }
 
+#[test]
+fn revisiting_a_background_reuses_pixels_and_restores_its_palette() {
+    let Some((g, art)) = setup() else { return };
+    let mut m = Menu::new(&g);
+    let first = draw(&m, &art);
+    let path = m.bg_path.clone();
+    m.background("New Game Menu.bmp");
+    assert_eq!(m.backgrounds.len(), 2);
+    // No backing files for a second read. Keep the button state unchanged.
+    m.g = GameDir::new(std::env::temp_dir().join("no-menu-install"));
+    m.background_path(&path);
+    assert!(draw(&m, &art).px == first.px);
+}
+
 /// Run 50 f4: the bevel of `FE_draw_button` 0x642E40. A 192x24 button with its 189x21 face: normal = the dark frame,
 /// the dark right / bottom two pixels wide, the face at (+1, +1); pressed = the frame, a shade frame inside, the face at
 /// (+2, +2), and (focus) a dark frame 5 pixels in.
@@ -185,7 +199,7 @@ fn new_game_options_and_short_game() {
         return;
     }
     m.press(0x50, 0x26 + 4);
-    assert_eq!(click(&mut m, 0x40 + 10, 0x1B8 + 10), Some(Launch::Scenario { title: m.scenarios[0].0.clone(), leader: m.leader.clone() }));
+    assert_eq!(click(&mut m, 0x40 + 10, 0x1B8 + 10), Some(Launch::Scenario { title: m.scenarios[0].0.clone(), rules: Default::default(), leader: m.leader.clone() }));
 }
 
 /// Change Details: the name edits take typed letters (13 at most, letters only), the arrows step the face, a colour
@@ -311,6 +325,198 @@ fn hall_of_fame_pages() {
     // Quit Game (code 1): straight to the Main Menu
     let m = Menu::after_game(&g, 1, 0, None);
     assert_eq!(m.page, Page::Main);
+}
+
+/// The centre of the button of `act` on the page shown.
+fn at(m: &Menu, act: Act) -> (i32, i32) {
+    let b = m.buttons.iter().find(|b| b.act == act).unwrap_or_else(|| panic!("no button {act:?} on {:?}", m.page));
+    (b.x + b.w / 2, b.y + b.h / 2)
+}
+
+fn press_act(m: &mut Menu, act: Act) -> Option<Launch> {
+    let (x, y) = at(m, act);
+    click(m, x, y)
+}
+
+/// The Game Rules page's controls and text: on the screen, text at most two lines, nothing overlapping.
+fn check_rules_layout(m: &Menu) {
+    // no two controls overlap, every one is on the screen, the text lines do not run past the right edge
+    for (i, a) in m.buttons.iter().enumerate() {
+        assert!(a.x >= 0 && a.y >= 0 && a.x + a.w <= 640 && a.y + a.h <= 480);
+        for b in &m.buttons[i + 1..] {
+            assert!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, "{:?} overlaps {:?}", a.act, b.act);
+        }
+    }
+    // the text: at most two lines each, inside the screen, over no button and no other text
+    let boxes: Vec<(i32, i32, i32, i32, String)> = m
+        .labels
+        .iter()
+        .filter(|l| l.align == Align::Left)
+        .map(|l| {
+            let lines = wrap(&l.text, l.w);
+            assert!(lines.len() <= 2 && l.x + l.w <= 640, "too long: {}", l.text);
+            let w = lines.iter().map(|t| gdi_width(false, t)).max().unwrap_or(0);
+            (l.x, l.y, w, LINE_H * lines.len() as i32, l.text.clone())
+        })
+        .chain(m.buttons.iter().map(|b| (b.x, b.y, b.w, b.h, format!("{:?}", b.act))))
+        .collect();
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            assert!(a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0 || a.1 + a.3 <= b.1 || b.1 + b.3 <= a.1, "{} overlaps {}", a.4, b.4);
+        }
+    }
+    // every line of text and every rule button sits inside a backing panel (OK / Restore / Cancel are below them)
+    let inside = |b: &(i32, i32, i32, i32, String)| RULES_PANELS.iter().any(|&(x, y, w, h)| b.0 >= x + 2 && b.1 >= y + 2 && b.0 + b.2 <= x + w - 2 && b.1 + b.3 <= y + h - 2);
+    for b in &boxes {
+        if !["RulesOk", "RulesRestore", "Cancel"].contains(&b.4.as_str()) {
+            assert!(inside(b), "{} is outside the panels", b.4);
+        }
+    }
+}
+
+/// Each preset sets the documented rules (docs/player/game-rules.md), each set of rules maps back to its preset, and
+/// any other mix is Custom.
+#[test]
+fn game_rules_presets_map_to_their_rules() {
+    use sim::city_rules::{CityRules, Detectives as D, Expansion as E, Witnesses as W};
+    let want = [
+        (RulesPreset::Classic, (D::Standard, E::Normal, W::Rare)),
+        (RulesPreset::Standard, (D::Standard, E::Normal, W::Standard)),
+        (RulesPreset::Easier, (D::Standard, E::Slow, W::Rare)),
+        (RulesPreset::Harder, (D::Many, E::Fast, W::Common)),
+    ];
+    for (p, (detectives, expansion, witnesses)) in want {
+        let r = p.rules();
+        assert_eq!(r, CityRules { detectives, expansion, witnesses }, "{p:?}");
+        assert_eq!(RulesPreset::of(r), Some(p));
+    }
+    // Standard is what a new game got before the page existed (the default rules, no bytes in a save)
+    assert_eq!(RulesPreset::Standard.rules(), CityRules::default());
+    assert_eq!(new_game_rules(false), RulesPreset::Standard.rules());
+    assert_eq!(new_game_rules(true), RulesPreset::Classic.rules());
+    // the 1998 values are 40 detectives, Normal expansion and the bar of 64
+    assert_eq!((CityRules::CLASSIC.detectives.limit(), CityRules::CLASSIC.witnesses.min()), (40, sim::tick::crime_commit::WITNESS_MIN));
+    let mut custom = CityRules::STANDARD;
+    custom.detectives = D::More;
+    assert_eq!(RulesPreset::of(custom), None);
+    assert_eq!(preset_help(None), "Custom: your own mix of the settings below.");
+}
+
+/// The Game Rules page: Game Options' button opens it with Standard chosen; a preset sets every rule; editing one
+/// rule shows Custom; Cancel (button or Esc) restores the rules of the opening; OK keeps them; Restore Defaults is
+/// Standard; the Advanced Options page has only the original's check boxes now.
+#[test]
+fn game_rules_click_ok_cancel_and_restore() {
+    use sim::city_rules::{CityRules, Detectives, Expansion, Witnesses};
+    let Some((g, art)) = setup() else { return };
+    let mut m = Menu::new(&g);
+    m.open(Page::Options);
+    press_act(&mut m, Act::Advanced);
+    assert_eq!(m.page, Page::Advanced);
+    assert!(!m.buttons.iter().any(|b| matches!(b.act, Act::Detectives(_) | Act::Expansion(_) | Act::Witnesses(_))));
+    press_act(&mut m, Act::AdvOk);
+    press_act(&mut m, Act::GameRules);
+    assert_eq!(m.page, Page::GameRules);
+    let rules: Vec<_> = m.buttons.iter().filter(|b| matches!(b.act, Act::Preset(_) | Act::Custom | Act::Detectives(_) | Act::Expansion(_) | Act::Witnesses(_))).collect();
+    assert_eq!(
+        rules.iter().map(|b| b.text).collect::<Vec<_>>(),
+        ["Classic", "Standard", "Easier", "Harder", "40 (1998)", "60", "80", "Rare (1998)", "Standard", "Common", "Slow", "Normal (1998)", "Fast"]
+    );
+    assert_eq!(rules.iter().filter(|b| !b.enabled).map(|b| b.text).collect::<Vec<_>>(), ["Standard", "40 (1998)", "Standard", "Normal (1998)"]);
+    assert!(rules.iter().all(|b| gdi_width_bold(false, b.text) < b.w));
+    // the layout with each help line (Standard, Rare, Common) and the Custom button shown
+    for w in [Witnesses::Standard, Witnesses::Rare, Witnesses::Common] {
+        m.setup.rules = CityRules { witnesses: w, detectives: Detectives::More, ..CityRules::STANDARD };
+        m.open(Page::GameRules);
+        check_rules_layout(&m);
+    }
+    m.setup.rules = CityRules::STANDARD;
+    m.open(Page::GameRules);
+    check_rules_layout(&m);
+    assert!(m.labels.iter().any(|l| l.text == "Original bugs are fixed. To play with them, tick Use original behavior in the launcher."));
+    draw(&m, &art);
+    // a preset sets all three rules
+    press_act(&mut m, Act::Preset(RulesPreset::Harder));
+    assert_eq!(m.setup.rules, CityRules::HARDER);
+    assert!(!m.buttons.iter().find(|b| b.act == Act::Preset(RulesPreset::Harder)).unwrap().enabled);
+    assert!(!m.buttons.iter().any(|b| b.act == Act::Custom));
+    // one rule edited: Custom shows (disabled, as a chosen preset) and every preset can be clicked
+    press_act(&mut m, Act::Witnesses(Witnesses::Rare));
+    assert_eq!(m.setup.rules, CityRules { witnesses: Witnesses::Rare, ..CityRules::HARDER });
+    assert!(!m.buttons.iter().find(|b| b.act == Act::Custom).expect("Custom shown").enabled);
+    assert!(m.buttons.iter().filter(|b| matches!(b.act, Act::Preset(_))).all(|b| b.enabled));
+    assert!(m.labels.iter().any(|l| l.text == preset_help(None)));
+    draw(&m, &art);
+    // Cancel: the rules of the opening (Standard)
+    press_act(&mut m, Act::Cancel);
+    assert_eq!((m.page, m.setup.rules), (Page::Options, CityRules::STANDARD));
+    // Esc is Cancel
+    press_act(&mut m, Act::GameRules);
+    press_act(&mut m, Act::Detectives(Detectives::Many));
+    m.key(0x1B);
+    assert_eq!((m.page, m.setup.rules), (Page::Options, CityRules::STANDARD));
+    // OK keeps the choice; Game Options' Cancel then drops it with the rest of the set-up
+    press_act(&mut m, Act::GameRules);
+    press_act(&mut m, Act::Detectives(Detectives::More));
+    press_act(&mut m, Act::Expansion(Expansion::Slow));
+    press_act(&mut m, Act::RulesOk);
+    assert_eq!((m.page, m.setup.rules), (Page::Options, CityRules { detectives: Detectives::More, expansion: Expansion::Slow, witnesses: Witnesses::Standard }));
+    // Restore Defaults = Standard
+    press_act(&mut m, Act::GameRules);
+    press_act(&mut m, Act::RulesRestore);
+    assert_eq!(m.setup.rules, CityRules::STANDARD);
+    // the chosen rules go with Start Game
+    press_act(&mut m, Act::Preset(RulesPreset::Easier));
+    press_act(&mut m, Act::RulesOk);
+    press_act(&mut m, Act::OptionsOk);
+    match press_act(&mut m, Act::Start) {
+        Some(Launch::NewCity { setup, .. }) => assert_eq!(setup.rules, CityRules::EASIER),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The Game Rules page's narrow preset buttons end like the wide choice buttons (owner play-test 2026-12-20: only the
+/// left corners were rounded, the 128-wide face was cut off on the right): the last eight columns of an enabled
+/// preset button's face rows are those of an enabled choice button.
+#[test]
+fn game_rules_narrow_buttons_end_like_wide_ones() {
+    use sim::city_rules::CityRules;
+    let Some((g, art)) = setup() else { return };
+    let mut m = Menu::new(&g);
+    m.setup.rules = CityRules::STANDARD;
+    m.open(Page::GameRules);
+    let f = draw(&m, &art);
+    let find = |a: Act| m.buttons.iter().find(|b| b.act == a && b.enabled).map(|b| (b.x, b.y, b.w, b.h)).unwrap();
+    let narrow = find(Act::Preset(RulesPreset::Classic));
+    let wide = find(Act::Detectives(sim::city_rules::Detectives::More));
+    assert!(narrow.2 < wide.2 && narrow.3 == wide.3);
+    let tail = |(x, y, w, h): (i32, i32, i32, i32)| -> Vec<u32> {
+        (y + 3..y + h - 3).flat_map(|yy| (x + w - 8..x + w).map(move |xx| (xx, yy))).map(|(xx, yy)| f.px[(yy * f.w + xx) as usize]).collect()
+    };
+    assert_eq!(tail(narrow), tail(wide));
+}
+
+/// Under the launcher's "Use original behavior" a new game starts with the Classic preset (the player can still
+/// change it) and the page's note says the original bugs are on.
+#[test]
+fn game_rules_original_behaviour_starts_with_classic() {
+    use sim::city_rules::{CityRules, Witnesses};
+    let Some((g, _art)) = setup() else { return };
+    let mut m = Menu::new(&g);
+    m.set_original_mode(true);
+    assert_eq!(m.setup.rules, CityRules::CLASSIC);
+    m.open(Page::Options);
+    press_act(&mut m, Act::GameRules);
+    assert!(!m.buttons.iter().find(|b| b.act == Act::Preset(RulesPreset::Classic)).unwrap().enabled);
+    assert!(m.labels.iter().any(|l| l.text == "Original bugs are on (Use original behavior is ticked in the launcher)."));
+    press_act(&mut m, Act::Witnesses(Witnesses::Standard));
+    press_act(&mut m, Act::RulesOk);
+    assert_eq!(m.setup.rules, CityRules { witnesses: Witnesses::Standard, ..CityRules::CLASSIC });
+    // normal mode keeps the rules it has (the remembered ones)
+    let mut n = Menu::new(&g);
+    n.setup.rules = CityRules::HARDER;
+    n.set_original_mode(false);
+    assert_eq!(n.setup.rules, CityRules::HARDER);
 }
 
 /// Credits: the video stand-in, then the Main Menu; Advanced Options check boxes and Cancel.
@@ -713,6 +919,10 @@ fn front_end_button_labels_are_the_exe_strings() {
         m.open(page);
         for b in &m.buttons {
             let t = b.text;
+            // OpenGOC's Game Rules controls are checked against their own labels (game_rules_* tests).
+            if matches!(b.act, Act::GameRules | Act::Preset(_) | Act::Custom | Act::Detectives(_) | Act::Expansion(_) | Act::Witnesses(_)) {
+                continue;
+            }
             if t.is_empty() || t.contains('{') || t.contains('%') || fan.contains(&t) {
                 continue;
             }

@@ -21,8 +21,9 @@ On Windows, **Check for updates at start** is on by default. The launcher makes 
 The launcher offers **View size** and **UI scale** for a wide-view layout. Its view-size choices are **Native**, 1280×720, 1280×800, 1366×768, 1440×900, 1600×900, 1680×1050, 1920×1080, 1920×1200, 2560×1080, 2560×1440, 3440×1440, and 3840×2160. You can also enter a custom **WxH** value. The 800×600 and 1024×768 frames are native modes, not `--view-size` values.
 
 - **Native** uses the normal frame. Larger choices show more of the street at its normal zoom.
-- **1×** keeps controls at their original size. **2×** enlarges the interface, making controls easier to read and using more screen space for them.
-- Some screens, such as the organiser, stay at their original size and are centered in a larger frame; the front-end menus keep their own original-sized window rather than filling the larger view.
+- **Auto** (the default) enlarges the interface as far as the organiser book still fits with a small margin around it: the organiser book, windows, toolbar, clock, tooltips and the pointer grow (by 1.5× at 1920×1080, 2× at 2560×1440, 3× at 3840×2160), while the street view keeps the whole wide view and shows more of the city. Whole factors stay sharp; 1.5× and other in-between sizes follow the display setting, smooth or sharp (Shift+F11). A view of 1366×768 or smaller stays at 1×.
+- **1×** keeps controls at their original pixel size (small on a big screen). **2×** doubles them where the view is at least 1600×1200; on a smaller view it uses Auto instead.
+- Auto is an OpenGOC change (`GU32`); **Use original behavior** or `--keep-bug GU32` gives the old 1× interface. The front-end menus keep their own original-sized window, which the display scales to the screen.
 
 A larger frame uses more memory and drawing time. If performance is poor, choose a smaller view size or Native.
 
@@ -55,7 +56,7 @@ The music mute control silences playback; it does not act as a stop button. The 
 ## Known limits
 
 - Display scaling can look different from the original game, especially in Stretch mode. Integer scaling can fall back to Fit when the window is too small.
-- Wide-view layouts enlarge the playable street area, but some menus and planning screens retain their original layout and size.
+- Wide-view layouts enlarge the playable street area; with **UI scale** Auto the interface is enlarged to match, with 1× some menus and planning screens keep their original pixel size.
 - Optional view mods add overlays or controls and therefore do not reproduce a vanilla screen exactly.
 - Audio parity is still in progress. Some modulated ambient loops are not yet wired, and the exact conditions for spatial pitch changes are not fully verified. As a result, some ambient behavior may differ from the original.
 - The asset pack is experimental; see the section above for what it does and does not cover.

@@ -289,6 +289,36 @@ impl Actions {
         }
         Ok(Actions { rows })
     }
+
+    /// The most animations a table can name (an animation number is one byte).
+    pub const PACK_MAX_ANIM: i32 = 255;
+
+    /// A pack-supplied table (family `ACTIONS`): exactly 13 rows of 51 numbers, each -1 (the action does not exist
+    /// for that body set; `tick::people::anim_index` then uses the first body set that has it) or an animation number
+    /// 0 to 255; column 0 (walking), 1 (running) and 2 (standing) must exist in every row, as the engine's goals
+    /// start them on every body. Text after the numbers of a line, from a `#`, is ignored by the reader, so a pack may
+    /// name the columns there. Nothing else may follow the last row. The animation numbers are checked against the
+    /// pack's actor description by the caller that has both (`Tables::cross_check_pack` knows only the table).
+    pub fn parse_pack(data: &[u8]) -> Result<Actions> {
+        let bad = |m: String| crate::Error::Invalid(m);
+        let mut r = TextReader::new(data);
+        let mut rows = Vec::with_capacity(Self::ROWS);
+        for row_no in 0..Self::ROWS {
+            let mut row = [0i16; 51];
+            for (col, v) in row.iter_mut().enumerate() {
+                let n = r.int().map_err(|e| bad(format!("actions row {row_no} column {col}: {e}")))?;
+                if !(-1..=Self::PACK_MAX_ANIM).contains(&n) || (col < 3 && n < 0) {
+                    return Err(bad(format!("actions row {row_no} column {col} is {n}, expected {} to {}", if col < 3 { 0 } else { -1 }, Self::PACK_MAX_ANIM)));
+                }
+                *v = n as i16;
+            }
+            rows.push(row);
+        }
+        if !r.only_blanks_left() {
+            return Err(bad("actions table has data after its last row".into()));
+        }
+        Ok(Actions { rows })
+    }
 }
 
 #[cfg(test)]
@@ -421,6 +451,30 @@ mod tests {
         let short = WeaponTable { rows: vec![vec![1; 16], vec![1; 8]] };
         let e = WeaponTable::cross_check_pack(&hit, &short).unwrap_err().to_string();
         assert!(e.contains("row 0 can hit at range 2") && e.contains("needs 24"), "{e}");
+    }
+
+    fn actions_text(edit: &dyn Fn(&mut Vec<Vec<i32>>)) -> String {
+        let mut rows: Vec<Vec<i32>> = (0..13).map(|_| (0..51).collect()).collect();
+        edit(&mut rows);
+        let mut out = String::from("# test table\n");
+        for r in &rows {
+            out += &r.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" ");
+            out += " # row name\n";
+        }
+        out
+    }
+
+    #[test]
+    fn pack_actions_accept_a_valid_table_and_reject_each_fault() {
+        let ok = Actions::parse_pack(actions_text(&|_| {}).as_bytes()).unwrap();
+        assert_eq!((ok.rows.len(), ok.rows[12][50], ok.rows[0][2]), (13, 50, 2));
+        let err = |edit: &dyn Fn(&mut Vec<Vec<i32>>)| Actions::parse_pack(actions_text(edit).as_bytes()).unwrap_err().to_string();
+        assert!(err(&|r| { r.pop(); }).contains("row 12 column 0"));
+        assert!(err(&|r| r[4][7] = 256).contains("row 4 column 7 is 256"));
+        assert!(err(&|r| r[4][7] = -2).contains("row 4 column 7 is -2"));
+        assert!(err(&|r| r[1][1] = -1).contains("row 1 column 1 is -1, expected 0 to 255"));
+        assert!(Actions::parse_pack(actions_text(&|r| r[1][30] = -1).as_bytes()).is_ok());
+        assert!(Actions::parse_pack((actions_text(&|_| {}) + "5\n").as_bytes()).unwrap_err().to_string().contains("after its last row"));
     }
 
     #[test]

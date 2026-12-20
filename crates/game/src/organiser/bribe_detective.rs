@@ -273,7 +273,8 @@ fn bribe_detective_what_the_player_can_pick_and_see() {
 fn bribe_control_witnessed_case_is_solved() {
     let Some(mut o) = open("control") else { return };
     let me = o.s.player();
-    assert!(o.s.tick.opts.people.witness_min.is_some_and(|m| m < 0x40), "GL9 on: witnesses need a margin below 64");
+    let bar = sim::tick::crime_commit::witness_min(&o.s.world, &o.s.tick.opts.people);
+    assert!(bar < 0x40, "GL9 on, the save's Standard witnesses: a margin below 64");
     let c = pick_case(&o.s.world, me as u8).expect("a case");
     add_witness(&mut o.s.world, &c);
     assert_eq!(witnesses(&o.s.world, &c), 1);
@@ -323,7 +324,7 @@ fn bribe_order_on_the_detective_drops_the_case() {
     let price = oi::bribe_price(&o.s.world, c.d, me as u8);
     let cash = sim::week::gang_data_mut(&mut o.s.world, me).cash;
     let mut h = oi::lawyer_head(&o.s.world, 0x19, price, None, 0, &mut o.s.tick.next_order_id);
-    oi::lawyer_give(&mut o.s.world, law, &mut h, Some(c.d));
+    oi::lawyer_give(&mut o.s.world, law, &mut h, Some(c.d), &mut o.s.tick.next_order_id);
     sim::human_turn::lawyer_week(&mut o.s.world, law);
     free_lawyer(&mut o.s, law);
     snapshot(&o.s, law, &c, 0);
@@ -542,7 +543,7 @@ impl Ui {
 
     /// Click row `i` of the clipboard's shown list, scrolled so that it is on the page.
     fn press_row(&mut self, s: &mut Session, i: usize) {
-        self.og.clip.top = i.min(self.og.clip.list().len().saturating_sub(super::clipboard::ROWS));
+        self.og.clip.top = i.min(self.og.clip.list().len().saturating_sub(self.og.clip.rows()));
         self.press(s, Btn::Clip(ClipBtn::Row(i)));
     }
 

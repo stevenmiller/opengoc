@@ -27,7 +27,7 @@
 //!   group / type), the price of the selection's mean cell vt `+0xD4(group, type)` "Cost $%i", the cost panel, and for
 //!   an illegal business **its front** (0x69DAB0 on that cell): our buildings among the eight neighbours; none →
 //!   0x5B8B90(0) (the selection goes again); one (or only one unlinked kind-3 / 9 among several) → that one
-//!   (the highest direction bit), "Behind %s"; else the **front panel** (`+0x34D8`, `+0x3160` until chosen: rows =
+//!   (the lowest set direction bit), "Behind %s"; else the **front panel** (`+0x34D8`, `+0x3160` until chosen: rows =
 //!   the candidates' names, 8 direction buttons (zones 201..208), OK 199 / Cancel 200, a size-3 building's three
 //!   directions go together, 0x69E110 / 0x69DF70).
 //! - Confirm 0x5B8DC0 case 2: order type 9 at the mean cell, report `+0x44` group, `+0x45` type, `+0x46` / `+0x48`
@@ -61,8 +61,11 @@ use sim::plans::{self, gbit, gset};
 use sim::world::World;
 use std::sync::OnceLock;
 
-/// Rows of the business type panel (`+0x202 + 0x14 i` of the clipboard's records, i < 11).
-pub const ROWS: usize = 11;
+// The panel's rows are the clipboard's row records (`+0x202 + 0x14 i`, i < [`ROWS`]); GU33's rows a page
+// ([`page_rows`]) are shared with the clipboard's own lists (clipboard.rs).
+use super::clipboard::page_rows;
+#[cfg(test)]
+use super::clipboard::{rows_on_page, ROWS};
 
 /// One entry of a category list (0x541510: record, type, group, size).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +102,8 @@ pub struct BizPanel {
     pub focus: bool,
     /// The time (ms) of the last key: the caret blinks from it (as the clipboard's, 0x5FA7B0).
     pub key_ms: u64,
+    /// The rows of one page ([`page_rows`]: [`ROWS`] in the original, the rows wholly on the page with GU33).
+    pub rows: usize,
 }
 
 /// 0x541D20: the name of business `ty` of `group` (2 illegal, 3 legal by index, 6 / 7 / 8 / 9 / 10 by the group's
@@ -189,7 +194,7 @@ impl BizPanel {
     pub fn open(w: &World, max: i32, illegal: bool) -> BizPanel {
         let lists = entries(w, max, illegal);
         let tabs = std::array::from_fn(|i| if lists[i].is_empty() { 2 } else { 0 });
-        let mut p = BizPanel { open: true, tabs, cat: -1, lists, top: 0, sel: 0, sel_on: false, hover: None, typed: String::new(), focus: true, key_ms: 0 };
+        let mut p = BizPanel { open: true, tabs, cat: -1, lists, top: 0, sel: 0, sel_on: false, hover: None, typed: String::new(), focus: true, key_ms: 0, rows: page_rows() };
         if !p.choose() {
             p.open = false;
         }
@@ -230,7 +235,22 @@ impl BizPanel {
     /// 0x541FA0: page up `+0x343F` (2 at the top) and down `+0x3440` (2 when the last row is shown).
     pub fn page_states(&self) -> (u8, u8) {
         let n = self.list().len();
-        (if self.top < 1 { 2 } else { 0 }, if self.top + ROWS < n { 0 } else { 2 })
+        (if self.top < 1 { 2 } else { 0 }, if self.top + self.rows < n { 0 } else { 2 })
+    }
+
+    /// GU33: the shown entries and the list's length, `(first, last, count)` counted from 1, when the list is longer
+    /// than one page (the panel's "first-last of count" hint); `None` for a list that fits.
+    pub fn shown_range(&self) -> Option<(usize, usize, usize)> {
+        clipboard::shown_range(self.top, self.rows, self.list().len())
+    }
+
+    /// GU33: the mouse wheel over the panel, `notches` > 0 away from the player (up the list): the shown page moves
+    /// by one row per notch, kept inside the list; the chosen entry stays chosen. True when the page moved.
+    pub fn scroll(&mut self, notches: i32) -> bool {
+        let top = clipboard::scrolled(self.top, self.rows, self.list().len(), notches);
+        let moved = top != self.top;
+        self.top = top;
+        moved
     }
 
     /// The state of shown row `i` (0x5420B0 / 0x541FA0: 2 the chosen one, 1 under the mouse).
@@ -260,12 +280,12 @@ impl BizPanel {
     pub fn page(&mut self, d: i32) {
         let n = self.list().len();
         if d < 0 {
-            self.top = self.top.saturating_sub(ROWS);
+            self.top = self.top.saturating_sub(self.rows);
         } else {
             let old = self.top;
-            self.top = old + ROWS;
-            if n < old + 2 * ROWS {
-                self.top = n.saturating_sub(ROWS);
+            self.top = old + self.rows;
+            if n < old + 2 * self.rows {
+                self.top = n.saturating_sub(self.rows);
             }
         }
     }
@@ -314,8 +334,8 @@ impl BizPanel {
         };
         let n = keys.len();
         self.sel = i;
-        // top <= count - 11; the original does not keep it >= 0 (GU21)
-        self.top = if n < i + ROWS { n.saturating_sub(ROWS) } else { i };
+        // top <= count - 11 (a page's rows, GU33); the original does not keep it >= 0 (GU21)
+        self.top = if n < i + self.rows { n.saturating_sub(self.rows) } else { i };
         self.sel_on = true;
         true
     }
@@ -328,7 +348,7 @@ impl BizPanel {
             return false;
         }
         let n = self.list().len() as i32;
-        let r = ROWS as i32;
+        let r = self.rows as i32;
         let (mut top, mut sel) = (self.top as i32, self.sel as i32);
         match vk {
             VK_DOWN => {
@@ -426,6 +446,11 @@ pub struct FrontPanel {
 
 /// The neighbours in direction order (0x69DAB0; bit `1 << i`, 0x69D920).
 const DIRS: [(i32, i32); 8] = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)];
+
+/// 0x69DAB0 keeps the first set direction. Each later check sees only that single bit.
+fn automatic_front(bits: u8) -> Option<usize> {
+    (bits != 0).then(|| bits.trailing_zeros() as usize)
+}
 
 impl FrontPanel {
     /// Rebuilds `+0x34DC` from the directions: the k-th candidate (state 0 or 1) is chosen when its state is 1.
@@ -552,6 +577,7 @@ impl CardSel {
         let mut c = CardSel {
             class: 2,
             list: None,
+            grid_from: None,
             layer1: targets::tile_grid(w),
             sel: targets::tile_grid(w),
             table: Default::default(),
@@ -581,6 +607,10 @@ impl CardSel {
     /// 0x542540: the chosen entry's selectable grid, select mode 6 with its size, the card when a location is there.
     pub(super) fn biz_pick_row(&mut self, s: &mut Session, t: &TargetLists) {
         let Some(e) = self.biz.as_ref().and_then(|b| b.panel.current()).cloned() else { return };
+        let mut from = match e.size {
+            1 | 3 | 8 | 9 if t.lots.of_size(e.size).is_some() => Some(super::cardsel::GridFrom::Lot(e.size)),
+            _ => None,
+        };
         let mut l1 = match e.size {
             1 | 3 | 8 | 9 => t.lots.of_size(e.size).cloned().unwrap_or_else(|| targets::tile_grid(&s.world)),
             _ => {
@@ -591,8 +621,10 @@ impl CardSel {
         };
         if e.group == 2 {
             l1 = t.lots.centre.clone();
+            from = Some(super::cardsel::GridFrom::Lot(0));
         }
         self.layer1 = l1;
+        self.grid_from = from;
         if !self.biz.as_ref().is_some_and(|b| b.need_location) {
             for (i, b) in self.sel.data.iter_mut().enumerate() {
                 *b &= self.layer1.data.get(i).copied().unwrap_or(0);
@@ -675,10 +707,10 @@ impl CardSel {
             }
         }
         fp.at = (x, y);
-        if count == 0 {
+        let Some(i) = automatic_front(bits) else {
             b.front_bit = 0xFF;
             return false;
-        }
+        };
         if count != 1 && unlinked != 1 {
             fp.picked = [false; 8];
             fp.cancel = 0;
@@ -708,8 +740,6 @@ impl CardSel {
             }
             return true;
         }
-        // the highest direction bit (the ifs of 0x69DAB0 overwrite each other)
-        let i = 7 - bits.leading_zeros() as usize;
         b.front_bit = 1 << i;
         b.front = (x + DIRS[i].0, y + DIRS[i].1);
         false
@@ -987,14 +1017,21 @@ impl Organiser {
             }
         }
         let (up, down) = p.page_states();
-        for (b, st, d) in [(cr.up, up, -1i8), (cr.down, down, 1)] {
+        let mut arrows = [None; 2];
+        for (k, (b, st, d)) in [(cr.up, up, -1i8), (cr.down, down, 1)].into_iter().enumerate() {
             if st != 2 {
                 let bx = org_rec::draw_btn_b4(f, oa, b, st, ox, oy);
                 self.buttons.push((bx.0, bx.1, bx.2, bx.3, Btn::Biz(BizBtn::Page(d))));
+                arrows[k] = Some(bx);
             }
         }
         let prev_ink = art.ink.get();
-        for (i, rec) in cr.rows.iter().enumerate() {
+        // GU33: "first-last" / "of count" under the page-down arrow's place while the list is longer than a page
+        if let Some(range) = p.shown_range().filter(|_| crate::fixes::global().has("GU33")) {
+            clipboard::page_count(f, art, oa, cr, arrows, range, None);
+        }
+        // GU33: only the rows wholly on the page (the original's last row lies under the page's bottom edge)
+        for (i, rec) in cr.rows.iter().enumerate().take(p.rows) {
             let Some(e) = p.list().get(p.top + i) else { break };
             let st = p.row_state(i);
             art.ink.set(Some(oa.ink(rec.r800.ink[usize::from(st)].0)));
@@ -1044,6 +1081,23 @@ impl Organiser {
             return false;
         }
         self.ord.sel.as_mut().and_then(|c| c.biz.as_mut()).is_some_and(|b| b.panel.key(vk))
+    }
+
+    /// GU33: a mouse-wheel turn of `notches` (> 0 away from the player) at UI point (x, y). Over the open business
+    /// type panel (its clipboard, rows, tabs, arrows or edit box; not a panel drawn over it) the list scrolls one
+    /// row per notch ([`BizPanel::scroll`]). True when the panel took the turn. The original reads no wheel, so
+    /// `--keep-bug GU33` / `--original-bugs` leave it out.
+    pub fn biz_wheel(&mut self, x: i32, y: i32, notches: i32) -> bool {
+        if notches == 0 || !crate::fixes::global().has("GU33") || !self.biz_panel_open() {
+            return false;
+        }
+        if !matches!(self.hit(x, y), Some(Btn::Biz(BizBtn::Bg | BizBtn::Row(_) | BizBtn::Page(_) | BizBtn::Tab(_) | BizBtn::Edit))) {
+            return false;
+        }
+        if let Some(b) = self.ord.sel.as_mut().and_then(|c| c.biz.as_mut()) {
+            b.panel.scroll(notches);
+        }
+        true
     }
 
     /// Enter / Return: the business panel's edit box drops the focus (0x5FAAF0). True when it had it.
@@ -1113,6 +1167,8 @@ impl Organiser {
             org_rec::tip_block(bg);
         }
         let states: Vec<u8> = [fp.ok, fp.cancel].into_iter().chain(fp.dirs).collect();
+        // `Org_hit_front_panel` 0x590E10 tests the buttons before the rows: their zones go on top of the rows' below
+        let mut btn_zones = Vec::new();
         for (i, (b, &st)) in r.front_btns.iter().zip(&states).enumerate() {
             let bx = org_rec::draw_btn(f, oa, *b, st, ox, oy);
             if st != 2 && live {
@@ -1121,7 +1177,7 @@ impl Organiser {
                     1 => BizBtn::FrontCancel,
                     d => BizBtn::FrontDir(d as u8 - 2),
                 };
-                self.buttons.push((bx.0, bx.1, bx.2, bx.3, Btn::Biz(what)));
+                btn_zones.push((bx.0, bx.1, bx.2, bx.3, Btn::Biz(what)));
             }
         }
         let prev_ink = art.ink.get();
@@ -1132,18 +1188,25 @@ impl Organiser {
                 b.fp.states = row_states;
             }
         }
+        // The rows' zones are `Org_rec_text_hit` 0x62A800's (edges included). They overlap and 0x590E10 takes the first
+        // row that holds the mouse, so each row starts below the zone of the row before it (emulated original, x 573
+        // to 729: rows at y 246, 268, 286, 303, 321, 338, 355, 373 to 388).
+        let mut below = i32::MIN;
         for (i, (rec, t)) in r.front_rows.iter().zip(&fp.rows).enumerate() {
             art.ink.set(Some(oa.ink(rec.r800.ink[usize::from(row_states.get(i).copied().unwrap_or(0).min(2))].0)));
             let (x, y) = rec.at(f, ox, oy);
-            let (w, h) = if f.small { (rec.r640.w, rec.r640.h) } else { (rec.r800.w, rec.r800.h) };
             f.text(art, x, y, t);
             if !live {
                 continue;
             }
-            self.buttons.push((x, y, w, h, Btn::Biz(BizBtn::FrontRow(i as u8))));
+            let (zx, zy, zw, zh) = super::pages::slot_zone(f.small, *rec, ox, oy);
+            let y0 = zy.max(below);
+            below = zy + zh;
+            self.buttons.push((zx, y0, zw, below - y0, Btn::Biz(BizBtn::FrontRow(i as u8))));
             // row i's tooltip 196 + i ("North" .. "Northwest", `Org_hit_front_panel` 0x590E10 with 0x62A800)
             org_rec::tip_text(f, *rec, ox, oy);
         }
+        self.buttons.extend(btn_zones);
         art.ink.set(prev_ink);
     }
 
@@ -1270,11 +1333,36 @@ impl CardSel {
         self.update_confirm();
         self.rows[2] = Some(super::cardsel::level_text(self.level).into());
     }
+
+    /// One held step of a level arrow as 0x5B1600 does it, without GU34 (`--keep-bug GU34`): the level steps by one
+    /// with no bound (0x5B1600 0x5B1938..0x5B1942 / 0x5B1A21..0x5B1A31 test nothing before the store); the pressed
+    /// arrow is disabled (2) only when the level is exactly 0 / 4, and the other arrow's disabled state is cleared.
+    /// A level outside 0..4 shows no level text in row 4 (the original passes a stale stack slot, `TODO(verify)`
+    /// what that shows) and the gauge is drawn at the nearest end (the original's out-of-range sprite index is not
+    /// known, `TODO(verify)`).
+    pub(super) fn level_step_unbounded(&mut self, d: i8) {
+        if !self.level_panel {
+            return;
+        }
+        let (me, other) = if d < 0 { (0, 1) } else { (1, 0) };
+        self.level = self.level.saturating_add(i32::from(d));
+        self.level_states[me] = if (d < 0 && self.level == 0) || (d > 0 && self.level == 4) { 2 } else { 0 };
+        if self.level_states[other] == 2 {
+            self.level_states[other] = 0;
+        }
+        self.update_confirm();
+        self.rows[2] = super::cardsel::level_row(self.level).map(Into::into);
+    }
 }
 
 /// The business panel of a Set up business card, for the headless driver (playscript.rs `biz`): the shown category
 /// and its entries.
 impl Organiser {
+    /// The business type panel's first shown entry (play scripts).
+    pub fn biz_top(&self) -> Option<usize> {
+        self.biz().filter(|b| b.panel.open).map(|b| b.panel.top)
+    }
+
     pub fn biz_rows(&self) -> Option<(i32, Vec<String>)> {
         let b = self.biz()?;
         Some((b.panel.cat, b.panel.list().iter().map(|e| format!("{} (type {} group {} size {})", e.name, e.ty, e.group, e.size)).collect()))
@@ -1353,11 +1441,18 @@ mod tests {
         assert_eq!(names.len(), 15);
         let k = names.len() - 1;
         assert_eq!((k, p.list()[k].ty), (14, 14), "the last row of the sorted list");
-        assert!(k >= ROWS && p.top == 0, "not on the first page");
+        // a page is 11 rows in the original, the rows wholly on the page with GU33 (page_rows)
+        let r = p.rows;
+        assert_eq!(r, page_rows());
+        assert!(k >= r && p.top == 0, "not on the first page");
         assert_eq!(p.page_states(), (2, 0), "page down enabled");
         p.page(1);
-        assert_eq!(p.top, 15 - ROWS);
-        assert!(k - p.top < ROWS, "shown after page down");
+        assert_eq!(p.top, 15 - r);
+        assert!(k - p.top < r, "shown after page down");
+        if r == ROWS {
+            // the original: the last type is in the 11th row, under the page's bottom edge (GU33)
+            assert_eq!(k - p.top, ROWS - 1);
+        }
         // typing W finds it (0x541B90)
         p.press_tab(0);
         p.press_tab(4);
@@ -1372,6 +1467,7 @@ mod tests {
         CardSel {
             class: 2,
             list: None,
+            grid_from: None,
             sel: BitGrid { data: vec![0; layer1.data.len()].into(), ..layer1.clone() },
             layer1,
             table: Default::default(),
@@ -1453,6 +1549,15 @@ mod tests {
 
     /// The front panel's links (a size-3 building's three directions) and its rows.
     #[test]
+    fn automatic_front_uses_the_first_eligible_direction() {
+        assert_eq!(automatic_front(0), None);
+        for bits in 1..=u8::MAX {
+            let first = (0..DIRS.len()).find(|i| bits & (1 << i) != 0);
+            assert_eq!(automatic_front(bits), first, "mask {bits:08b}");
+        }
+    }
+
+    #[test]
     fn front_panel_presses() {
         let mut fp = FrontPanel { ok: 2, dirs: [0, 0, 2, 2, 0, 2, 2, 0], rows: vec!["N".into(), "NE".into(), "S".into(), "NW".into()], ..Default::default() };
         for a in [7usize, 0, 1] {
@@ -1528,7 +1633,7 @@ mod tests {
             o.click(&mut s, x, y);
             o.draw(&mut f, &art, &s);
         }
-        while row >= o.ord.sel.as_ref().unwrap().biz.as_ref().unwrap().panel.top + ROWS {
+        while row >= o.ord.sel.as_ref().unwrap().biz.as_ref().unwrap().panel.top + o.ord.sel.as_ref().unwrap().biz.as_ref().unwrap().panel.rows {
             let (x, y) = find(&o, Btn::Biz(BizBtn::Page(1))).expect("page down");
             o.click(&mut s, x, y);
             o.draw(&mut f, &art, &s);
@@ -1636,9 +1741,101 @@ mod tests {
         let mut lists: [Vec<BizEntry>; 5] = Default::default();
         lists[0] = list;
         let tabs = [0, 2, 2, 2, 2];
-        let mut p = BizPanel { open: true, tabs, cat: -1, lists, top: 0, sel: 0, sel_on: false, hover: None, typed: String::new(), focus: true, key_ms: 0 };
+        let mut p = BizPanel { open: true, tabs, cat: -1, lists, top: 0, sel: 0, sel_on: false, hover: None, typed: String::new(), focus: true, key_ms: 0, rows: ROWS };
         assert!(p.choose());
         p
+    }
+
+    /// A panel of `n` made-up names (sorted) with `rows` rows a page.
+    fn paged(n: usize, rows: usize) -> BizPanel {
+        let names: Vec<String> = (0..n).map(|i| format!("T{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let mut p = named(&refs);
+        p.rows = rows;
+        p
+    }
+
+    /// Issue #17 (GU33): a list of 15 (the illegal tab) on the original's 11-row pages puts the last entry, after
+    /// page down, in the 11th row, which lies under the page's bottom edge (never seen). With GU33 a page is the
+    /// rows on the page (10): page down shows entries 6..15 with the last in the 10th row, the count reads
+    /// "1-10" / "of 15" then "6-15" / "of 15", the wheel moves one row a notch inside the list, and typing or the
+    /// keys keep the chosen entry on the shown rows.
+    #[test]
+    fn gu33_last_illegal_type_on_a_shown_row() {
+        use super::super::clipboard::{VK_DOWN, VK_NEXT};
+        // the original's paging: the last of 15 in row 10 (the hidden one)
+        let mut o = paged(15, ROWS);
+        o.page(1);
+        assert_eq!((o.top, 14 - o.top), (4, ROWS - 1));
+        // GU33: ten rows a page
+        let shown = ROWS - 1;
+        let mut p = paged(15, shown);
+        assert_eq!(p.shown_range(), Some((1, 10, 15)));
+        assert_eq!(p.page_states(), (2, 0));
+        p.page(1);
+        assert_eq!(p.top, 5);
+        assert!(14 - p.top < shown, "the last entry is on a shown row");
+        assert_eq!(p.shown_range(), Some((6, 15, 15)));
+        assert_eq!(p.page_states(), (0, 2), "page down off at the end");
+        assert!(p.press_row(shown - 1) && p.current().is_some_and(|e| e.name == "T14"));
+        p.page(-1);
+        assert_eq!(p.top, 0);
+        // the wheel: one row a notch (negative = towards the player, down the list), kept inside the list
+        assert!(p.scroll(-1));
+        assert_eq!(p.top, 1);
+        p.scroll(-10);
+        assert_eq!(p.top, 5);
+        assert!(!p.scroll(-1), "no further than the last page");
+        p.scroll(3);
+        assert_eq!(p.top, 2);
+        p.scroll(10);
+        assert_eq!(p.top, 0);
+        assert!(!p.scroll(1));
+        // the chosen entry stays chosen while the list scrolls
+        assert!(p.press_row(0));
+        p.scroll(-2);
+        assert_eq!((p.sel, p.sel_on, p.row_state(0)), (0, true, 0));
+        // typing the last name: top = count - 10
+        p.choose();
+        for c in "T14".chars() {
+            p.type_char(c, 24, 0);
+        }
+        assert_eq!((p.sel, p.top), (14, 5));
+        // Down to the end keeps the chosen row on the page; PgDn ends on the last page
+        p.choose();
+        for _ in 0..20 {
+            p.key(VK_DOWN);
+            assert!(p.sel >= p.top && p.sel < p.top + shown, "sel {} top {}", p.sel, p.top);
+        }
+        assert_eq!((p.sel, p.top), (14, 5));
+        p.choose();
+        p.key(VK_NEXT);
+        p.key(VK_NEXT);
+        assert_eq!(p.top, 5);
+        // a list that fits one page has no count and does not scroll
+        let mut q = paged(shown, shown);
+        assert_eq!((q.shown_range(), q.scroll(-1), q.page_states()), (None, false, (2, 2)));
+    }
+
+    /// GU33: the page's rows come from the install's row records and the page clip: the rows whose record lies
+    /// wholly above the page's bottom edge, and the last of the 11 does not (needs the install's executable:
+    /// `OPENGOC_GAME_EXE` / `OPENGOC_GAME_DIR`). Without the switch a page is the original's 11 rows.
+    #[test]
+    fn gu33_page_rows_from_the_records() {
+        if !crate::fixes::global().has("GU33") {
+            assert_eq!(page_rows(), ROWS);
+        }
+        let Some(exe) = formats::test_game_dir().and_then(|g| g.read_executable().ok()) else { return };
+        let Some(cr) = clipboard::Recs::load(&exe) else { return };
+        let bottom = 48 + super::super::PAGE_ART_H;
+        let n = rows_on_page(&cr.rows);
+        let end = |i: usize| cr.rows[i].r800.y + cr.rows[i].r800.h;
+        assert!(n < ROWS, "the last row record ends below the page ({} > {bottom})", end(ROWS - 1));
+        assert!((0..n).all(|i| end(i) <= bottom) && end(n) > bottom);
+        // the count lines go under the page-down arrow, beside the rows (not over them) and on the page
+        let (up, down) = (cr.up.r800, cr.down.r800);
+        assert!(down.y > up.y && up.x == down.x);
+        assert!(cr.rows.iter().all(|r| r.r800.x + r.r800.w <= down.x), "the arrows are right of the rows");
     }
 
     /// Run 73 l: 0x541B90 / 0x5418D0 on the edit box's text: case-sensitive prefix search, the walk back stops at
@@ -1845,6 +2042,40 @@ mod tests {
             if clip_focus && o.clip.open {
                 assert!(o.biz_reopen(&s));
                 assert!(!o.ord.sel.as_ref().unwrap().biz.as_ref().unwrap().panel.focus);
+            }
+        }
+    }
+
+    /// The front panel's row zones (emulated original: 0x590E10 run with eight rows, x 572..730, y 236..399): the rows
+    /// overlap and the first one wins; the port gave the shared lines to the lower row.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn front_row_zones_match_the_original() {
+        let g = formats::test_game_dir().expect("select an installed game");
+        crate::org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        let art = Art::load(&g).unwrap();
+        let s = Session::new_game(&g, "Scene2.dat").expect("load Scene2");
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        // Scene 2 starts without a lot to set up, so its Set up verb is off: the card is opened directly
+        let kind = (0..32).find(|&k| super::super::reports::card_class(k) == 2).expect("the Set up business order");
+        o.ord.open = true;
+        o.card_open(&s, kind, None);
+        let c = o.ord.sel.as_mut().filter(|c| c.class == 2).expect("the Set up business card");
+        let rows = (0..8).map(|i| format!("Row {i}")).collect();
+        c.biz.as_mut().unwrap().fp = FrontPanel { open: true, ok: 2, cancel: 2, dirs: [2; 8], rows, at: (40, 40), ..Default::default() };
+        o.draw(&mut f, &art, &s);
+        let starts = [246, 268, 286, 303, 321, 338, 355, 373];
+        for x in [572, 573, 650, 729, 730] {
+            for y in 240..=396 {
+                let row = starts.iter().rposition(|&a| y >= a).filter(|_| y <= 388 && (573..=729).contains(&x));
+                let got = o.hit(x, y).filter(|b| matches!(b, Btn::Biz(BizBtn::FrontRow(_))));
+                assert_eq!(got, row.map(|i| Btn::Biz(BizBtn::FrontRow(i as u8))), "x {x} y {y}");
             }
         }
     }

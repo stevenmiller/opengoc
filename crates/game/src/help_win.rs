@@ -45,17 +45,33 @@ const OPEN_SIZE: (i32, i32) = (300, 200);
 /// The exe's text for a missing entry (0x79D738).
 const SORRY_VA: u32 = 0x79D738;
 
+/// Our short labels and explanations when the help files lack the card entry.
+/// Zone 189 uses two different records. ID 320 also serves the retry action.
+pub(crate) fn order_fallback(id: i32) -> Option<(&'static str, &'static str)> {
+    match id {
+        314 => Some(("Private approach", "Switch on to act inside the building. Switch off to act publicly from the street.")),
+        320 => Some(("Repeat", "Keep this plan for next week. On a failed job, try it again.")),
+        _ => None,
+    }
+}
+
 /// The text of help entry `id` (0x589F90).
 pub fn text(g: &formats::GameDir, id: i32) -> String {
-    let entry = g.read("Help/Help.idx").ok().and_then(|i| formats::help::parse_index(&i).ok()).and_then(|idx| {
-        let dat = g.read("Help/Help.dat").ok()?;
+    if let Some(text) = crate::order_skills::help(g, id) {
+        return text;
+    }
+    let entry = g.optional_resource("Help/Help.idx").and_then(|i| formats::help::parse_index(&i).ok()).and_then(|idx| {
+        let dat = g.optional_resource("Help/Help.dat")?;
         usize::try_from(id).ok().and_then(|id| formats::help::text(&idx, &dat, id))
     });
-    entry.unwrap_or_else(|| sorry(g))
+    entry.or_else(|| order_fallback(id).map(|(_, help)| help.to_owned())).unwrap_or_else(|| sorry(g))
 }
 
 /// the no-help line read from the exe (0x79D738, up to the NUL).
 fn sorry(g: &formats::GameDir) -> String {
+    if g.is_independent() {
+        return formats::tables::ui_text::exe(SORRY_VA).into();
+    }
     let exe = g.read_executable().unwrap_or_default();
     let b = crate::org_art::pe_slice(&exe, SORRY_VA, 0x40).unwrap_or(&[]);
     b.iter().take_while(|&&c| c != 0).map(|&c| char::from(c)).collect::<String>().trim_end().to_string()
@@ -202,6 +218,17 @@ pub fn plan_help(zone: u32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_card_text_distinguishes_private_from_repeat() {
+        let g = formats::GameDir::new("missing-card-text-fixture");
+        let tips = crate::tooltip::Tooltips::load(&g);
+        assert_eq!(tips.text(314).as_deref(), Some("Private approach"));
+        assert!(text(&g, 314).contains("inside"));
+        assert_eq!(tips.text(320).as_deref(), Some("Repeat"));
+        assert!(text(&g, 320).contains("next week"));
+        assert_eq!(tips.text(0), None);
+    }
 
     /// The help ids of the strips (0x709220 / 0x4EBDA0) and a help text window laid out by 0x589D80; writes
     /// `help_window.png` to the temp dir.

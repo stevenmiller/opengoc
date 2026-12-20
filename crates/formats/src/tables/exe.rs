@@ -7,7 +7,41 @@
 //! original's), so the simulation still runs; the caller sees a gap, not a crash. Nothing in this file is a copy of
 //! the original's text — only addresses and lengths.
 
-use crate::GameDir;
+use crate::{Error, GameDir};
+use std::collections::HashMap;
+
+pub const PACK_ENCOUNTERS: &str = "world/encounters.bin";
+
+fn encounter_classes(dir: &GameDir) -> crate::Result<[u8; 64]> {
+    let data = dir.pack_file(PACK_ENCOUNTERS)?.ok_or_else(|| Error::Invalid(format!("missing {PACK_ENCOUNTERS}")))?;
+    data.try_into().ok().filter(|a: &[u8; 64]| a.iter().all(|&c| c <= 2))
+        .ok_or_else(|| Error::Invalid(format!("{PACK_ENCOUNTERS}: expected 64 classes from 0 to 2")))
+}
+
+pub const PACK_WORDS: &str = "world/words.json";
+
+/// Keys are numeric reader IDs, not offsets into a binary image.
+pub(super) fn pack_words(dir: &GameDir) -> crate::Result<HashMap<u32, String>> {
+    let bytes = dir.pack_file(PACK_WORDS)?.ok_or_else(|| Error::Invalid(format!("missing {PACK_WORDS}")))?;
+    let words: HashMap<u32, String> = serde_json::from_slice(&bytes)
+        .map_err(|e| Error::Invalid(format!("{PACK_WORDS}: {e}")))?;
+    for (&id, s) in &words {
+        if s.is_empty() || s.len() >= 200 || !s.bytes().all(|c| matches!(c, b' '..=b'~' | b'\n')) {
+            return Err(Error::Invalid(format!("{PACK_WORDS}: invalid text {id:X}")));
+        }
+    }
+    for id in (0..57).chain([0x7B4174, 0x7A3E5C, 0x7B5B58, 0x79D738]) {
+        if !words.contains_key(&id) {
+            return Err(Error::Invalid(format!("{PACK_WORDS}: missing text {id:X}")));
+        }
+    }
+    for &(id, fallback) in NEWS_TABLE {
+        if words.get(&id).is_some_and(|s| directives(s) != directives(fallback)) {
+            return Err(Error::Invalid(format!("{PACK_WORDS}: wrong arguments at {id:X}")));
+        }
+    }
+    Ok(words)
+}
 use super::exe_news::{directives, format_with, News, NEWS_TABLE};
 
 /// The exe strings the simulation shows, one per distinct original string it needs. `Default` is the fallback set
@@ -54,7 +88,8 @@ pub struct ExeTexts {
     pub leader_second: String,
     pub leader_nick: String,
     /// `0x79D538`, 64 bytes: the order-fight table (32 entries by order type) and the 32 bytes after it, which the
-    /// readers index for order types 32..63 (`sim::tick::gang_fight::order_fight`). All 0 without an install.
+    /// readers index for order types 32..63 (`sim::tick::gang_fight::order_fight`).
+    /// Independent mode instead requires a deliberate class for every index.
     pub order_fight: [u8; 64],
     /// The log names of the AI goal node types 0..=56 (`goal_name`).
     goals: Vec<String>,
@@ -175,19 +210,28 @@ impl ExeTexts {
     /// read in a process is also what [`ExeTexts::install`] hands to callers without a [`GameDir`] (the game loads its
     /// tables, and so reads this, before it builds a paper or a window, whatever folder `--game-dir` named).
     pub fn load(dir: &GameDir) -> ExeTexts {
-        let t = Self::read(dir);
+        Self::try_load(dir).unwrap_or_default()
+    }
+
+    pub(super) fn try_load(dir: &GameDir) -> crate::Result<ExeTexts> {
+        let t = Self::read(dir)?;
         if t != ExeTexts::default() {
             let _ = INSTALL.set(t.clone());
             let _ = INSTALL_DIR.set(dir.clone());
         }
-        t
+        Ok(t)
     }
 
-    fn read(dir: &GameDir) -> ExeTexts {
-        let Ok(exe) = dir.read_executable() else { return ExeTexts::default() };
+    fn read(dir: &GameDir) -> crate::Result<ExeTexts> {
+        let words = dir.is_independent().then(|| pack_words(dir)).transpose()?;
+        let exe = if words.is_some() { Vec::new() } else { dir.read_executable().unwrap_or_default() };
         let mut t = ExeTexts::default();
+        let lookup = |va, max| match &words {
+            Some(w) => w.get(&va).cloned(),
+            None => text_at(&exe, va, max),
+        };
         let f = |va: u32, max: usize, slot: &mut String| {
-            if let Some(s) = text_at(&exe, va, max) {
+            if let Some(s) = lookup(va, max) {
                 *slot = s;
             }
         };
@@ -211,22 +255,26 @@ impl ExeTexts {
         f(0x7A_1268, 32, &mut t.leader_first);
         f(0x7A_12A0, 32, &mut t.leader_second);
         f(0x7A_12D8, 32, &mut t.leader_nick);
-        if let Some(b) = bytes_at(&exe, 0x79_D538, 64) {
+        if words.is_some() {
+            t.order_fight = encounter_classes(dir)?;
+        } else if let Some(b) = bytes_at(&exe, 0x79_D538, 64) {
             t.order_fight.copy_from_slice(&b);
         }
-        for (slot, &va) in t.goals.iter_mut().zip(&GOAL_NAME_VA) {
-            if let Some(name) = text_at(&exe, va, 48).and_then(|s| s.strip_suffix(" | ").map(str::to_string)) {
+        for (i, (slot, &va)) in t.goals.iter_mut().zip(&GOAL_NAME_VA).enumerate() {
+            if let Some(w) = &words {
+                slot.clone_from(&w[&(i as u32)]);
+            } else if let Some(name) = text_at(&exe, va, 48).and_then(|s| s.strip_suffix(" | ").map(str::to_string)) {
                 *slot = name;
             }
         }
         for (slot, &(va, fallback)) in t.news.iter_mut().zip(NEWS_TABLE) {
             // a string is taken only when its directives match the fallback's: another version that moved it
             // cannot hand the builders a format with other arguments
-            if let Some(s) = text_at(&exe, va, 128).filter(|s| directives(s) == directives(fallback)) {
+            if let Some(s) = lookup(va, 128).filter(|s| directives(s) == directives(fallback)) {
                 *slot = s;
             }
         }
-        t
+        Ok(t)
     }
 
     /// The log name of AI goal node type `t` (0..=56; the install's, or a plain "Goal t").
@@ -247,10 +295,7 @@ impl ExeTexts {
     /// The install's strings, read once per process (callers without a [`GameDir`] at hand, such as the text
     /// builders the tests call directly). Falls back to the plain wording when there is no install.
     pub fn install() -> &'static ExeTexts {
-        INSTALL.get_or_init(|| match GameDir::locate(&[]) {
-            Ok(g) => ExeTexts::read(&g),
-            Err(_) => ExeTexts::default(),
-        })
+        INSTALL.get_or_init(|| install_dir().and_then(|g| Self::read(&g).ok()).unwrap_or_default())
     }
 }
 

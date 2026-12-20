@@ -37,9 +37,14 @@ pub struct LauncherSettings {
     /// The game's view size: empty (the game's own frame), or a `WxH` the launcher passes as `--view-size`
     /// (a larger street view with the UI at 1:1, docs/design/hires-street.md).
     pub view_size: String,
-    /// The hi-res view's UI scale: empty (1x, the default) or `2` (`--ui-scale 2`, only meaningful with a
+    /// The hi-res view's UI scale: empty (Auto, the default: the game's fractional scale, BUGS.md GU32), `1`
+    /// (`--ui-scale 1`) or `2` (`--ui-scale 2`); only meaningful with a
     /// `--view-size`; the toolbar, windows and organiser drawn twice as large).
     pub ui_scale: String,
+    /// Last new-game selections from the game's Game Rules page (codes 0/1/2; 0 = Standard).
+    pub detectives: u8,
+    pub ai_expansion: u8,
+    pub witnesses: u8,
 }
 
 impl Default for LauncherSettings {
@@ -53,6 +58,9 @@ impl Default for LauncherSettings {
             original_bugs: false,
             view_size: String::new(),
             ui_scale: String::new(),
+            detectives: 0,
+            ai_expansion: 0,
+            witnesses: 0,
         }
     }
 }
@@ -120,9 +128,20 @@ impl LauncherSettings {
                         s.check_updates = v;
                     }
                 }
+                "detectives" | "ai_expansion" | "witnesses" => {
+                    let Some(code) = value.parse::<u8>().ok().filter(|&v| v <= 2) else { return Self::default() };
+                    if !seen.insert(key) {
+                        return Self::default();
+                    }
+                    match key {
+                        "detectives" => s.detectives = code,
+                        "ai_expansion" => s.ai_expansion = code,
+                        _ => s.witnesses = code,
+                    }
+                }
                 "ui_scale" => {
-                    // empty is 1x; only the offered factors are accepted (the game refuses anything else)
-                    if !seen.insert(key) || !(value.is_empty() || value == "2") {
+                    // empty is Auto; only the offered factors are accepted (the game refuses anything else)
+                    if !seen.insert(key) || !(value.is_empty() || value == "1" || value == "2") {
                         return LauncherSettings::default();
                     }
                     s.ui_scale = value;
@@ -151,11 +170,25 @@ impl LauncherSettings {
         out.push_str(&format!("close_after_start = {}\n", self.close_after_start));
         out.push_str(&format!("check_updates = {}\n", self.check_updates));
         out.push_str(&format!("original_bugs = {}\n", self.original_bugs));
+        out.push_str(&format!("detectives = {}\nai_expansion = {}\nwitnesses = {}\n", self.detectives, self.ai_expansion, self.witnesses));
         out.push_str(&format!("view_size = {}
 ", one_line(&self.view_size)));
         out.push_str(&format!("ui_scale = {}
 ", one_line(&self.ui_scale)));
         out
+    }
+
+    /// The game is the editor for these choices. Keep the launcher copy in
+    /// sync on startup; only restore it when a registry value is absent.
+    pub fn sync_city_rules(&mut self, read: impl Fn(&str) -> Option<u32>, mut restore: impl FnMut(&str, u32)) {
+        for (key, value) in [("DETECTIVES", &mut self.detectives), ("AI_EXPANSION", &mut self.ai_expansion), ("WITNESSES", &mut self.witnesses)] {
+            match read(key) {
+                Some(v @ 0..=2) => *value = v as u8,
+                Some(_) => *value = 0,
+                None if *value != 0 => restore(key, u32::from(*value)),
+                None => {}
+            }
+        }
     }
 
     /// A missing file (or one that cannot be read) is the defaults: never an error the player must clear.
@@ -199,15 +232,16 @@ pub const VIEW_SIZES: [(&str, &str); 13] = [
     ("3840 x 2160", "3840x2160"),
 ];
 
-/// The UI scale choices (label, the value stored in `ui_scale`): 1x (the default, no argument) and 2x.
-pub const UI_SCALES: [(&str, &str); 2] = [("1x", ""), ("2x", "2")];
+/// The UI scale choices (label, the value stored in `ui_scale`): Auto (the default, no argument: the game's
+/// fractional scale that fills the screen's height, BUGS.md GU32), 1x and 2x.
+pub const UI_SCALES: [(&str, &str); 3] = [("Auto", ""), ("1x", "1"), ("2x", "2")];
 
 /// Logical frame required by fixed-size 800-set organiser art and windows.
 pub const UI_MIN_LOGICAL: (i32, i32) = (800, 600);
 /// The launcher's concise status message when a stored 2x request cannot fit.
-pub const UI_SCALE_FALLBACK_NOTE: &str = "2x needs a view of at least 1600 x 1200; using 1x";
+pub const UI_SCALE_FALLBACK_NOTE: &str = "2x needs a view of at least 1600 x 1200; using Auto";
 
-/// Whether 2x would be reduced to 1x by the game's minimum logical-frame rule.
+/// Whether 2x would be reduced by the game's minimum logical-frame rule (the game then uses Auto, GU32).
 pub fn ui_scale_needs_fallback(view_size: &str, ui_scale: &str) -> bool {
     if ui_scale.trim() != "2" {
         return false;
@@ -223,18 +257,15 @@ fn view_dimensions(view_size: &str) -> Option<(i32, i32)> {
     (w > 0 && h > 0).then_some((w, h))
 }
 
-/// The label of a stored `ui_scale` value ("1x" for empty or 1, "2x" for 2).
+/// The label of a stored `ui_scale` value ("Auto" for empty or unknown, "1x" for 1, "2x" for 2).
 pub fn ui_scale_label(value: &str) -> &str {
-    UI_SCALES.iter().find(|(_, v)| *v == value.trim()).map_or("1x", |(label, _)| label)
+    UI_SCALES.iter().find(|(_, v)| *v == value.trim()).map_or("Auto", |(label, _)| label)
 }
 
 /// The value a UI scale choice label stands for: a row of [`UI_SCALES`] by label or value; `None` for anything else
 /// (the caller keeps the old choice and says why).
 pub fn ui_scale_from_label(text: &str) -> Option<String> {
     let t = text.trim().to_ascii_lowercase();
-    if t == "1" || t == "1x" {
-        return Some(String::new());
-    }
     UI_SCALES.iter().find(|(label, v)| label.eq_ignore_ascii_case(&t) || *v == t).map(|(_, v)| (*v).to_string())
 }
 
@@ -303,6 +334,9 @@ mod tests {
             original_bugs: true,
             view_size: "1920x1080".into(),
             ui_scale: "2".into(),
+            detectives: 2,
+            ai_expansion: 1,
+            witnesses: 2,
         };
         let text = s.render();
         assert_eq!(LauncherSettings::parse(&text), s);
@@ -330,19 +364,37 @@ mod tests {
 
     /// The view-size choice: the offered sizes, the accepted values and what a bad one does.
     #[test]
+    fn city_rules_follow_menu_and_restore_missing_choices() {
+        let mut settings = LauncherSettings::parse("detectives = 1\nai_expansion = 2\nwitnesses = 1");
+        let mut restored = Vec::new();
+        settings.sync_city_rules(|key| (key == "DETECTIVES").then_some(0), |key, v| restored.push((key.to_owned(), v)));
+        assert_eq!(restored, [("AI_EXPANSION".to_owned(), 2), ("WITNESSES".to_owned(), 1)]);
+        assert_eq!((settings.detectives, settings.ai_expansion, settings.witnesses), (0, 2, 1));
+        assert_eq!(LauncherSettings::parse("witnesses = 3"), LauncherSettings::default());
+        assert_eq!(LauncherSettings::parse(&settings.render()), settings);
+        assert_eq!(LauncherSettings::parse("detectives = 5"), LauncherSettings::default());
+    }
+
+    #[test]
     fn ui_scale_choices_are_stored_and_validated() {
-        // 1x is the default and is stored empty; 2x is "2"
+        // Auto is the default and is stored empty; 1x is "1", 2x is "2"
         assert_eq!(LauncherSettings::default().ui_scale, "");
-        assert_eq!(ui_scale_label(""), "1x");
+        assert_eq!(ui_scale_label(""), "Auto");
+        assert_eq!(ui_scale_label("1"), "1x");
         assert_eq!(ui_scale_label("2"), "2x");
-        assert_eq!(ui_scale_label("7"), "1x");
-        assert_eq!(ui_scale_from_label("1x"), Some(String::new()));
+        assert_eq!(ui_scale_label("7"), "Auto");
+        assert_eq!(ui_scale_from_label("Auto"), Some(String::new()));
+        assert_eq!(ui_scale_from_label("auto"), Some(String::new()));
+        assert_eq!(ui_scale_from_label("1x"), Some("1".to_string()));
+        assert_eq!(ui_scale_from_label("1"), Some("1".to_string()));
         assert_eq!(ui_scale_from_label("2x"), Some("2".to_string()));
         assert_eq!(ui_scale_from_label("2"), Some("2".to_string()));
         assert_eq!(ui_scale_from_label("3"), None);
         // round trip through the file
         let mut s = LauncherSettings { ui_scale: "2".into(), ..Default::default() };
         assert_eq!(LauncherSettings::parse(&s.render()).ui_scale, "2");
+        s.ui_scale = "1".into();
+        assert_eq!(LauncherSettings::parse(&s.render()).ui_scale, "1");
         s.ui_scale = String::new();
         assert_eq!(LauncherSettings::parse(&s.render()).ui_scale, "");
         // a value the game would not take resets the file to the defaults (like the other fields)

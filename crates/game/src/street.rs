@@ -14,12 +14,22 @@ use formats::{locations::LocationsDat, people::PeopleSprites, spr::Sprite, tyl::
 use sim::map::Map;
 use sim::world::{ObjId, World};
 
-/// A strict-pack choice between identical masks. Whole-tile choices keep
-/// fittings crossing a cell boundary in the same render on both sides.
+/// Water can vary by cell, roof fittings by tile. Walls also have to
+/// match across linked tiles, not just across cells of the same tile.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum PieceSeed {
+    #[default]
+    Cell,
+    Tile,
+    Building,
+}
+
+/// A pack choice between identical masks. Share the row across all its
+/// members rather than storing a square of the number of pictures.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PieceVariants {
-    pub ids: Vec<usize>,
-    pub whole_tile: bool,
+    pub ids: std::sync::Arc<[usize]>,
+    pub seed: PieceSeed,
 }
 
 /// The street view's art (loaded by `Game_load_map_graphics` 0x5C1E50 / `Map_loadSpriteFiles` 0x5C1E80).
@@ -30,6 +40,9 @@ pub struct StreetArt {
     pub pieces: Vec<LocationTile>,
     /// Strict pack: interchangeable pieces with identical coverage, indexed by piece ID.
     pub piece_variants: Vec<PieceVariants>,
+    /// Optional pack (`shopfront-variants.tsv`): ground-floor pictures by the business a building shows
+    /// ([`crate::shopfront`]). `None` without the file: the street draws as before.
+    pub shopfronts: Option<crate::shopfront::ShopFronts>,
     /// `locations.dat` (game `+0x7B8`): locations (`+0x7DC`), building records (`+0x7BC`), the four special
     /// locations `words` (`+0x80C..+0x812`) and the tile-overlay list `lists[2]` (`+0x828`).
     pub loc: LocationsDat,
@@ -40,6 +53,12 @@ pub struct StreetArt {
     pub posed_people: bool,
     /// Optional pack: outfit variants per slot inside each pose block (1 = the four plain outfits).
     pub people_variants: usize,
+    /// Optional fifth pose block for RUN and FLEE, in the same outfit order.
+    pub running_people: bool,
+    /// Two interleaved in-between blocks after the optional run.
+    pub extended_walk: bool,
+    /// Two more after those, interleaved the same way with the run block.
+    pub extended_run: bool,
     /// Optional pack (`vehicle-variants.tsv`): per vehicle sprite type, how many further complete turntables follow
     /// the shadows and where the first starts, as (count, first sprite). Empty without the file.
     pub vehicle_variants: Vec<(usize, usize)>,
@@ -153,27 +172,49 @@ fn piece_variants(pieces: &[LocationTile], text: &str) -> Result<Vec<PieceVarian
     let mut table = Vec::new();
     for (row, line) in text.lines().enumerate() {
         let invalid = || format!("invalid street variants at row {}", row + 1);
-        let whole_tile = line.starts_with("tile\t");
-        let line = line.strip_prefix("tile\t").unwrap_or(line);
+        // A cap's columns correspond one-to-one with the wall columns.
+        // Several styles may share the same roof picture within this row.
+        let cap = line.strip_prefix("cap\t");
+        let (seed, line) = if let Some(row) = cap.or_else(|| line.strip_prefix("wall\t")) {
+            (PieceSeed::Building, row)
+        } else if let Some(row) = line.strip_prefix("tile\t") {
+            (PieceSeed::Tile, row)
+        } else {
+            (PieceSeed::Cell, line)
+        };
         let ids = line.split('\t').map(|v| v.parse::<usize>().map_err(|_| invalid())).collect::<Result<Vec<_>, _>>()?;
-        // Bound the copies per row; all IDs must be unique across the file.
-        if !(2..=16).contains(&ids.len()) { return Err(invalid()); }
+        // Wall sets are six architectural styles times eight paint schemes.
+        let limit = if seed == PieceSeed::Building { 48 } else { 16 };
+        if !(2..=limit).contains(&ids.len()) || (cap.is_some() && ids.len() != 48) { return Err(invalid()); }
+        let ids: std::sync::Arc<[usize]> = ids.into();
         let first = pieces.get(ids[0]).ok_or_else(invalid)?;
-        for &i in &ids {
+        for (index, &i) in ids.iter().enumerate() {
+            if cap.is_some() && ids[..index].contains(&i) { continue; }
             let tile = pieces.get(i).ok_or_else(invalid)?;
             if tile.kind != first.kind || tile.pixels.iter().zip(&first.pixels).any(|(&a, &b)| (a == 0) != (b == 0)) {
                 return Err(invalid());
             }
             if table.len() <= i { table.resize(i + 1, PieceVariants::default()); }
             if !table[i].ids.is_empty() { return Err(invalid()); }
-            table[i] = PieceVariants { ids: ids.clone(), whole_tile };
+            table[i] = PieceVariants { ids: ids.clone(), seed };
         }
     }
     Ok(table)
 }
 
-fn preserve_location_masks(pieces: &mut [formats::tyl::LocationTile], source: &[formats::tyl::LocationTile]) {
-    for (piece, original) in pieces.iter_mut().zip(source) {
+fn preserve_location_masks(pieces: &mut Vec<LocationTile>, source: &[LocationTile], variants: &mut [PieceVariants], shops: Option<&mut crate::shopfront::ShopFronts>) {
+    // Only appended pictures can inherit an install piece's mask. Never
+    // exchange two install IDs (in particular the open-water groups).
+    for group in variants.iter_mut() {
+        if group.seed == PieceSeed::Cell || group.ids.iter().skip(1).any(|&i| i != group.ids[0] && i < source.len()) {
+            group.ids = Default::default();
+        }
+    }
+    // Resolve shared shop pictures before applying any install masks.
+    let shop_base = shops.map(|s| s.mixed_masks(pieces, source, variants)).unwrap_or_default();
+    for (i, piece) in pieces.iter_mut().enumerate() {
+        let base = variants.get(i).and_then(|v| v.ids.first()).copied().or_else(|| shop_base.get(&i).copied()).unwrap_or(i);
+        let Some(original) = source.get(base) else { continue };
         for (pixel, &mask) in piece.pixels.iter_mut().zip(&original.pixels) {
             if mask == 0 { *pixel = 0; }
         }
@@ -181,6 +222,13 @@ fn preserve_location_masks(pieces: &mut [formats::tyl::LocationTile], source: &[
         piece.value = original.value;
         piece.extra = original.extra;
     }
+}
+
+// Only the pictures for 0x5C8F80 are presentation. Session::load_assets still
+// reads the install's marker scripts and frame counts for simulation timing.
+fn damage_art(g: &GameDir) -> Option<formats::locations::DamageDat> {
+    let bytes = g.read_cat(formats::AssetCategory::GraphicsSprites, "Graphics/Damage.dat").ok()?;
+    formats::locations::parse_damage(&bytes).ok()
 }
 
 impl StreetArt {
@@ -192,9 +240,22 @@ impl StreetArt {
         let read = |p: &str| g.read(p).map_err(|e| format!("{p}: {e}"));
         let mut pieces = formats::tyl::parse_locations(&g.read_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/locations.tyl").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let mut variants = Vec::new();
+        let mut shopfronts = None;
         if g.has_mixed_pack() {
             if let Ok(source) = read("Graphics/Map Graphics/locations.tyl").and_then(|b| formats::tyl::parse_locations(&b).map_err(|e| e.to_string())) {
-                preserve_location_masks(&mut pieces, &source);
+                // Validate the pack's own coverage before applying the
+                // same install stencil to a base and all its alternatives.
+                let rel = "Graphics/Map Graphics/street-variants.tsv";
+                let own = g.pack_has("Graphics/Map Graphics/locations.tyl");
+                if own && g.pack_has(rel) {
+                    let bytes = g.read_cat(formats::AssetCategory::MapTiles, rel).map_err(|e| e.to_string())?;
+                    variants = piece_variants(&pieces, std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?;
+                }
+                if own && g.pack_has(crate::shopfront::FILE) {
+                    let bytes = g.read_cat(formats::AssetCategory::MapTiles, crate::shopfront::FILE).map_err(|e| e.to_string())?;
+                    shopfronts = Some(crate::shopfront::ShopFronts::parse(&pieces, &variants, std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?);
+                }
+                preserve_location_masks(&mut pieces, &source, &mut variants, shopfronts.as_mut());
             }
         } else if g.has_pack() {
             let path = g.path_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/street-masks.tsv").map_err(|e| e.to_string())?;
@@ -211,10 +272,18 @@ impl StreetArt {
             if path.try_exists().map_err(|e| e.to_string())? {
                 variants = piece_variants(&pieces, &std::fs::read_to_string(path).map_err(|e| e.to_string())?)?;
             }
+            let path = g.path_cat(formats::AssetCategory::MapTiles, crate::shopfront::FILE).map_err(|e| e.to_string())?;
+            if path.try_exists().map_err(|e| e.to_string())? {
+                let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                shopfronts = Some(crate::shopfront::ShopFronts::parse(&pieces, &variants, &text)?);
+            }
         }
-        let loc = formats::locations::parse_locations(&read("Graphics/Map Graphics/locations.dat")?).map_err(|e| e.to_string())?;
+        let loc = formats::locations::load_locations(g).map_err(|e| e.to_string())?;
         let mut posed_people = false;
         let mut people_variants = 1;
+        let mut running_people = false;
+        let mut extended_walk = false;
+        let mut extended_run = false;
         let mut vehicle_variants_table = Vec::new();
         let mut pack_tram = false;
         let (people, veh, actor) = if let Some(mut actor) = g.pack_actor_description().map_err(|e| e.to_string())? {
@@ -224,8 +293,19 @@ impl StreetArt {
             let poses = g.path_cat(formats::AssetCategory::GraphicsSprites, "Graphics/people-poses.txt").map_err(|e| e.to_string())?;
             if poses.try_exists().map_err(|e| e.to_string())? {
                 let order = std::fs::read_to_string(poses).map_err(|e| e.to_string())?;
-                let rounds = people.sprites.len() / (4 * PEOPLE_POSE_SIZE);
-                if order.trim() != "walk stand shoot fall" || rounds == 0 || people.sprites.len() != rounds * 4 * PEOPLE_POSE_SIZE {
+                let blocks = match order.trim() {
+                    "walk stand shoot fall" => 4,
+                    "walk stand shoot fall run" => 5,
+                    "walk stand shoot fall run walk1 walk2" => 7,
+                    "walk stand shoot fall run walk1 walk2 run1 run2" => 9,
+                    _ => return Err("unexpected people pose layout".into()),
+                };
+                running_people = blocks >= 5;
+                extended_walk = blocks >= 7;
+                extended_run = blocks == 9;
+                let size = blocks * PEOPLE_POSE_SIZE;
+                let rounds = people.sprites.len() / size;
+                if rounds == 0 || people.sprites.len() != rounds * size {
                     return Err("unexpected people pose layout".into());
                 }
                 posed_people = true;
@@ -257,9 +337,7 @@ impl StreetArt {
             .into_iter()
             .next()
             .ok_or("shadow.spr: no sprite")?;
-        let damage = read("Graphics/Damage.dat")
-            .ok()
-            .and_then(|b| formats::locations::parse_damage(&b).ok())
+        let damage = damage_art(g)
             .map(|d| {
                 d.overlays
                     .into_iter()
@@ -283,7 +361,7 @@ impl StreetArt {
                 })));
             }
         }
-        let mut art = StreetArt { palette, pieces, piece_variants: variants, loc, people, posed_people, people_variants, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
+        let mut art = StreetArt { palette, pieces, piece_variants: variants, shopfronts, loc, people, posed_people, people_variants, running_people, extended_walk, extended_run, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
         art.add_fan_marks();
         Ok(art)
     }
@@ -1726,6 +1804,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn damage_overlay_is_art_but_marker_data_is_not() {
+        let root = std::env::temp_dir().join(format!("opengoc-damage-{}", std::process::id()));
+        let pack = root.join("pack");
+        let rel = "Graphics/Damage.dat";
+        let bank = |pixel: u8| {
+            // No scripts, one bank of one 1x1 picture.
+            let mut data = vec![0, 0, 0, 0, 1, 1];
+            for field in [1i16, 1, 0, 0, 1, 1] {
+                data.extend(field.to_le_bytes());
+            }
+            data.extend([0, 0, 0, 0, pixel]);
+            data
+        };
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("Graphics")).unwrap();
+        std::fs::create_dir_all(pack.join("Graphics")).unwrap();
+        std::fs::write(root.join(rel), bank(12)).unwrap();
+        let strict = GameDir::new(&root).with_pack(&pack, true);
+        let mixed = GameDir::new(&root).with_pack(&pack, false);
+        assert!(damage_art(&strict).is_none());
+        assert_eq!(damage_art(&mixed).unwrap().overlays[0][0].pixels, [12]);
+        std::fs::write(pack.join(rel), bank(34)).unwrap();
+        assert_eq!(damage_art(&GameDir::new(&root)).unwrap().overlays[0][0].pixels, [12]);
+        assert_eq!(damage_art(&strict).unwrap().overlays[0][0].pixels, [34]);
+        assert_eq!(strict.read(rel).unwrap(), bank(12));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn pack_shadow_changes_only_the_shadow_picture() {
         use formats::actor_desc::{VehicleAnim, VehicleFrame, VehicleType};
         let anim = VehicleAnim { dirs: vec![vec![VehicleFrame { sprites: vec![0] }; 2]; 2] };
@@ -1744,12 +1851,30 @@ mod tests {
     fn pack_piece_variants_preserve_coverage() {
         let tile = |pixels| LocationTile { pixels, kind: 4, value: 0, extra: 0 };
         let pieces = [tile(vec![0, 1]), tile(vec![0, 2]), tile(vec![1, 0])];
-        for (text, whole_tile) in [("0\t1", false), ("tile\t0\t1", true)] {
-            assert_eq!(piece_variants(&pieces, text).unwrap(), vec![PieceVariants { ids: vec![0, 1], whole_tile }; 2]);
+        for (text, seed) in [("0\t1", PieceSeed::Cell), ("tile\t0\t1", PieceSeed::Tile), ("wall\t0\t1", PieceSeed::Building)] {
+            assert_eq!(piece_variants(&pieces, text).unwrap(), vec![PieceVariants { ids: [0, 1].into(), seed }; 2]);
         }
-        for bad in ["tile\t0\t2", "tile\t0\t1\n1\t0", "0\t2", "1\t1", "0\t1\n1\t0", "0\t3", "1", "0\tx"] {
+        for bad in ["wall\t0\t2", "tile\t0\t2", "tile\t0\t1\n1\t0", "0\t2", "1\t1", "0\t1\n1\t0", "0\t3", "1", "0\tx"] {
             assert!(piece_variants(&pieces, bad).is_err());
         }
+    }
+
+    #[test]
+    fn cap_choices_can_share_a_picture_but_not_exchange_install_ids() {
+        let tile = |ink| LocationTile { pixels: vec![ink, 1], kind: 4, value: 0, extra: 0 };
+        let mut pack = vec![tile(1), tile(2), tile(3)];
+        let row = format!("cap{}", "\t0\t2".repeat(24));
+        let mut groups = piece_variants(&pack, &row).unwrap();
+        assert_eq!(groups[0].ids.len(), 48);
+        assert_eq!(groups[2].seed, PieceSeed::Building);
+        preserve_location_masks(&mut pack, &[tile(0), tile(1)], &mut groups, None);
+        assert_eq!(groups[0].ids[47], 2);
+        assert_eq!(pack[2].pixels[0], 0);
+        let mut groups = piece_variants(&pack, &row).unwrap();
+        preserve_location_masks(&mut pack, &[tile(0), tile(1), tile(1)], &mut groups, None);
+        assert!(groups[0].ids.is_empty());
+        assert!(piece_variants(&pack, "cap\t0\t2").is_err());
+        assert!(piece_variants(&pack, &format!("{row}\n{row}")).is_err());
     }
 
     #[test]
@@ -1766,10 +1891,33 @@ mod tests {
     }
 
     #[test]
+    fn shopfront_shared_pictures_keep_each_install_stencil() {
+        let tile = |pixels, value| LocationTile { pixels, kind: 4, value, extra: 0 };
+        let mut pack = vec![tile(vec![8, 9], 0); 6];
+        let source = vec![tile(vec![1, 0], 1), tile(vec![0, 2], 1), tile(vec![0, 3], 1), tile(vec![0, 4], 2)];
+        let mut variants = piece_variants(&pack, "wall\t0\t4").unwrap();
+        let text = "category\tbakery\t1\nshop\t1\t0\t4\t5\nshop\t1\t1\t5\nshop\t1\t2\t5\nshop\t1\t3\t5";
+        let mut shops = crate::shopfront::ShopFronts::parse(&pack, &variants, text).unwrap();
+        preserve_location_masks(&mut pack, &source, &mut variants, Some(&mut shops));
+        assert_eq!(pack.len(), 8);
+        assert_eq!(&*shops.rows[0][0].ids, &[4, 5]); // reuse the ordinary wall and the first shop picture
+        assert_eq!(pack[4], tile(vec![8, 0], 1));
+        assert_eq!(pack[5], tile(vec![8, 0], 1));
+        assert_eq!(shops.rows[1][0].ids, shops.rows[2][0].ids);
+        assert_eq!(pack[shops.rows[1][0].ids[0]], tile(vec![0, 9], 1));
+        assert_eq!(pack[shops.rows[3][0].ids[0]], tile(vec![0, 9], 2));
+    }
+
+    #[test]
     fn mixed_art_preserves_location_mask_and_kind() {
         let mut pack = vec![formats::tyl::LocationTile { pixels: vec![9, 9, 9], kind: 4, value: 0, extra: 0 }];
         let original = vec![formats::tyl::LocationTile { pixels: vec![0, 8, 0], kind: 1, value: 2, extra: 3 }];
-        preserve_location_masks(&mut pack, &original);
+        pack.push(pack[0].clone());
+        let mut variants = piece_variants(&pack, "tile\t0\t1").unwrap();
+        preserve_location_masks(&mut pack, &original, &mut variants, None);
+        assert_eq!(&*variants[0].ids, &[0, 1]);
+        assert_eq!(pack[1].pixels, [0, 9, 0]);
+        assert_eq!(pack[1].kind, 1);
         assert_eq!(pack[0].pixels, [0, 9, 0]);
         assert_eq!((pack[0].kind, pack[0].value, pack[0].extra), (1, 2, 3));
     }

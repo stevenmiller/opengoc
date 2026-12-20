@@ -52,6 +52,9 @@
 //! f4). Run 29 piece F:
 //! the row's map marks / centring (0x50F3C0 / 0x50F050, organiser/accountant.rs), the edit box's focus and caret
 //! (0x5FBB70 / 0x5FAAF0 / 0x5FA7B0), the payroll filter left behind by Close (`ClipUi::payroll_stale`).
+//!
+//! GU33 (BUGS.md, an OpenGOC improvement, on by default): the 11th row record lies under the book page's bottom edge,
+//! so a page is the 10 rows on it ([`page_rows`]); the wheel scrolls the list and a count shows under the arrows.
 
 use super::{Btn, Organiser};
 use crate::gfx::{Art, Frame};
@@ -66,6 +69,73 @@ use std::sync::OnceLock;
 pub const MEMBER: u32 = 0x7AC8E0;
 /// Rows per page (`+0x202 + 0x14·i`, i < 11).
 pub const ROWS: usize = 11;
+
+/// The rows one page of a list drawn on the clipboard's row records shows: the People / Buildings / "Your
+/// Lieutenants" / "Bribed" lists (0x473150, every page that shows the clipboard and the job card's picker) and the
+/// Set up business type panel (0x541FA0, bizcard.rs). The original pages by [`ROWS`], but the last row record lies
+/// below the bottom of the book's page (the page clip ends at `48 + PAGE_ART_H`), so its name is never seen: after
+/// page down the last entry sat in that hidden row (issue #17, BUGS.md GU33). With `GU33` (on by default) a page is
+/// the rows whose record lies wholly on the page (10 with the install's records), the hidden row takes no click, and
+/// the list also scrolls with the mouse wheel and shows a count. `--keep-bug GU33` / `--original-bugs`: [`ROWS`].
+pub fn page_rows() -> usize {
+    page_rows_with(crate::fixes::global().has("GU33"))
+}
+
+/// [`page_rows`] with the switch given.
+pub fn page_rows_with(gu33: bool) -> usize {
+    if !gu33 {
+        return ROWS;
+    }
+    recs().map_or(ROWS, |r| rows_on_page(&r.rows))
+}
+
+/// GU33: how many of the row records (from the first) lie wholly above the bottom of the book's page (the page
+/// clip `48 + PAGE_ART_H` of the Lieutenants, Recruit, Accountant and Lawyer pages, on the 800 records; the 640 set
+/// is the same layout scaled), at least 1 and at most [`ROWS`].
+pub fn rows_on_page(rows: &[Pair<TextRec>]) -> usize {
+    let bottom = 48 + super::PAGE_ART_H;
+    rows.iter().take(ROWS).take_while(|rec| rec.r800.y + rec.r800.h <= bottom).count().clamp(1, ROWS)
+}
+
+/// GU33: the shown entries of a list of `n` from `top` on pages of `rows`, `(first, last, count)` counted from 1,
+/// when the list is longer than one page (the "first-last of count" hint); `None` for a list that fits.
+pub fn shown_range(top: usize, rows: usize, n: usize) -> Option<(usize, usize, usize)> {
+    (n > rows).then(|| (top + 1, (top + rows).min(n), n))
+}
+
+/// GU33: the first shown entry after a mouse-wheel turn of `notches` (> 0 away from the player: up the list), one
+/// row per notch, kept inside the list (at most `n - rows`).
+pub fn scrolled(top: usize, rows: usize, n: usize, notches: i32) -> usize {
+    let max = n.saturating_sub(rows) as i64;
+    (top as i64 - i64::from(notches)).clamp(0, max) as usize
+}
+
+/// GU33: the "first-last" / "of count" lines under the page-down arrow's place (centred on the arrow, in the rows'
+/// normal ink), for the clipboard's lists and the business type panel. `arrows`: the drawn page up / down boxes
+/// (None when not drawn, i.e. disabled). `above`: the top of what is drawn below them (the clipboard's People /
+/// Buildings buttons): the two lines are lifted to end 4 pixels above it (the arrow's box ends 8 transparent
+/// pixels below its arrow, so there is room).
+pub(super) fn page_count(f: &mut Frame, art: &Art, oa: &org_art::OrgArt, cr: &Recs, arrows: [Option<(i32, i32, i32, i32)>; 2], range: (usize, usize, usize), above: Option<i32>) {
+    let below = match arrows {
+        [_, Some(d)] => Some((d.0 + d.2 / 2, d.1 + d.3, d.0 + d.2)),
+        // only page up: the down arrow's place is the record's distance below it
+        [Some(u), None] => Some((u.0 + u.2 / 2, u.1 + u.3 + (cr.down.r800.y - cr.up.r800.y), u.0 + u.2)),
+        _ => None,
+    };
+    let Some((cx, y, right)) = below else { return };
+    let (a, b, n) = range;
+    art.ink.set(Some(oa.ink(cr.rows[0].r800.ink[0].0)));
+    let lh = crate::msgbox::line_height(&art.font);
+    let y = above.map_or(y + 4, |b| (y + 4).min(b - 2 * lh - 4));
+    let lines = [format!("{a}-{b}"), format!("of {n}")];
+    // a long count ("of 2003") would run onto the clipboard's edge right of the arrows: both lines move left until
+    // the wider one ends 2 pixels right of the arrow's box
+    let wide = lines.iter().map(|t| Frame::text_width(art, t)).max().unwrap_or(0);
+    let shift = (cx + wide / 2 - (right + 2)).max(0);
+    for (k, t) in lines.iter().enumerate() {
+        f.text(art, cx - shift - Frame::text_width(art, t) / 2, y + lh * k as i32, t);
+    }
+}
 
 /// The People tabs and their sub-tabs (Tooltips.dat 235..270, the ids of the group records; names for the tooltips,
 /// not wired yet).
@@ -181,8 +251,9 @@ pub(super) struct Item {
     pub mark: bool,
     /// The search key: "Surname First" of a person (0x5076E0 "%s %s"), the record name of a building.
     pub key: Vec<u8>,
-    /// BUGS.md GL11: the case a detective works on, shown after his name in the lawyer's Bribe Officials picker
-    /// (empty for every other row, and always empty without the switch). Not part of the search key.
+    /// BUGS.md GL11: the case a detective works on, shown after his name in the lawyer's Bribe Officials picker;
+    /// BUGS.md GU30: the game's own person descriptor after a rival hood's name in the Kill card's picker (empty for every
+    /// other row, and always empty without the switch). Not part of the search key.
     pub note: String,
 }
 
@@ -278,6 +349,8 @@ pub(super) struct ClipUi {
     /// 0x50F510 has taken a person out of its builder list without showing it again (any list but the People
     /// refresh cases): the copy stays until another list is shown.
     stale: Option<Vec<Item>>,
+    /// Tests only: GU33 on / off and the rows a page in place of the switch and [`page_rows`] (None: those).
+    pub(super) page_test: Option<(bool, usize)>,
 }
 
 /// "Surname, First" (0x503880 "%s, %s" of vt +0x74 / +0x70).
@@ -1173,6 +1246,30 @@ pub fn card_template(w: &World, me: u8, n: usize) -> Option<[u8; 16]> {
     Some(t)
 }
 
+/// BUGS.md GU30 (presentation only): the role of a rival gang's hood in the Kill card's picker, read from the live
+/// object: a living lieutenant (type 0x1F), gangster (0x1C) or plain hood (0x1D), as the game's own person descriptor
+/// (exe 0x79CB14, 0x79CAE8, 0x79CAF8: the table at 0x79CA.. of descriptors, one per person kind, read from the
+/// player's install). Other targets (the boss, the accountant and the lawyer, police, reporters,
+/// officials, shopkeepers) get no label, and none without the install's strings.
+pub(super) fn kill_role(w: &World, p: ObjId) -> Option<&'static str> {
+    let o = w.obj(p);
+    if w.is_removed(p) || o.data.life_state() != Some(0) {
+        return None;
+    }
+    let va = match o.class.type_id() {
+        Some(0x1F) => 0x79CB14,
+        Some(0x1C) => 0x79CAE8,
+        Some(0x1D) => 0x79CAF8,
+        _ => return None,
+    };
+    Some(formats::tables::ui_text::exe(va)).filter(|t| t.starts_with("(A "))
+}
+
+/// The labels of [`kill_role`] for the targets `list`, for [`ClipUi::note_cases`].
+pub(super) fn kill_roles(w: &World, list: &[ObjId]) -> std::collections::HashMap<ObjId, String> {
+    list.iter().filter_map(|&p| kill_role(w, p).map(|r| (p, r.to_string()))).collect()
+}
+
 /// The row text, colour override and search key of a list entry (0x503880 for a person: "Surname, First"; for a
 /// hood class 0x1A..0x1F known to game `+0x505` (0x461600) the colour 0x7AF9FC[game `+0x214 + (+0x84 & 0x1F)`]
 /// unless the gang is 0xF, and the glyph 0x8D before the name for `+0x84 & 0x40` without `& 0x80`; a building's
@@ -1229,9 +1326,16 @@ pub(super) fn tests_build(s: &Session, raw: &[Vec<Target>]) -> [Lists; 4] {
 }
 
 /// The builder lists from the World, sorted (`Clip_build` 0x4FE1A0 with the qsorts).
-fn build_raw(s: &Session) -> Vec<Vec<Target>> {
+pub(super) fn build_raw(s: &Session) -> Vec<Vec<Target>> {
     let (w, me) = (&s.world, s.player());
     let mut raw = build_lists(w, me);
+    // GU35: the list is empty whenever it can be seen (the week-end clean-up clears the marks first); with the fix on,
+    // it shows the refusals the session kept just before that clean-up
+    if let Some([owners, bribed]) = &s.wont_pay {
+        let live = |t: &&Target| !matches!(**t, Target::Person(p) if w.is_removed(p));
+        raw[24] = owners.iter().filter(live).copied().collect();
+        raw[54] = bribed.iter().filter(live).copied().collect();
+    }
     sort_lists(w, me, &mut raw);
     raw
 }
@@ -1632,7 +1736,32 @@ impl ClipUi {
 
     pub fn page_states(&self) -> (u8, u8) {
         let n = self.list().len();
-        (if self.top < 1 { 2 } else { 0 }, if self.top + ROWS >= n { 2 } else { 0 })
+        (if self.top < 1 { 2 } else { 0 }, if self.top + self.rows() >= n { 2 } else { 0 })
+    }
+
+    /// GU33 (BUGS.md) is on for these lists (the switch; tests may set it).
+    pub fn gu33(&self) -> bool {
+        self.page_test.map_or_else(|| crate::fixes::global().has("GU33"), |t| t.0)
+    }
+
+    /// The rows of one page ([`page_rows`]: [`ROWS`] in the original, the rows wholly on the book's page with GU33).
+    pub fn rows(&self) -> usize {
+        self.page_test.map_or_else(page_rows, |t| t.1)
+    }
+
+    /// GU33: the shown entries and the list's length, `(first, last, count)` counted from 1, while the list is longer
+    /// than a page ([`shown_range`]).
+    pub fn shown_range(&self) -> Option<(usize, usize, usize)> {
+        shown_range(self.top, self.rows(), self.list().len())
+    }
+
+    /// GU33: the mouse wheel over the clipboard, `notches` > 0 away from the player (up the list): the shown page
+    /// moves one row per notch inside the list; the selection stays. True when the page moved.
+    pub fn scroll(&mut self, notches: i32) -> bool {
+        let top = scrolled(self.top, self.rows(), self.list().len(), notches);
+        let moved = top != self.top;
+        self.top = top;
+        moved
     }
 
     /// A click on the clipboard (0x50E940 press, 0x50E330 release); returns the target of a clicked row.
@@ -1659,10 +1788,11 @@ impl ClipUi {
                 self.key_ms = crate::street_balloons::now_ms();
             }
             // 0x50E330 on the release of 0xAE / 0xAF.
-            ClipBtn::Up => self.top = self.top.saturating_sub(ROWS),
+            // (pages of 11 rows; of the rows on the book's page with GU33)
+            ClipBtn::Up => self.top = self.top.saturating_sub(self.rows()),
             ClipBtn::Down => {
-                let (old, n) = (self.top, self.list().len());
-                self.top = if n < old + 2 * ROWS { n.saturating_sub(ROWS) } else { old + ROWS };
+                let (old, n, r) = (self.top, self.list().len(), self.rows());
+                self.top = if n < old + 2 * r { n.saturating_sub(r) } else { old + r };
             }
             ClipBtn::Row(i) => {
                 let t = self.list().get(i)?.target;
@@ -1680,17 +1810,19 @@ impl ClipUi {
     /// None for another key (or an empty list, where the original reads past the list).
     pub fn key(&mut self, vk: u32) -> Option<Target> {
         let n = self.list().len() as i32;
+        // 11 rows a page in the original, the rows on the book's page with GU33
+        let r = self.rows() as i32;
         let (mut top, mut sel) = (self.top as i32, self.sel as i32);
         match vk {
             VK_DOWN => {
                 if sel < n - 1 {
                     sel += 1;
                 }
-                if top + ROWS as i32 <= sel {
+                if top + r <= sel {
                     let old = top;
                     top += 1;
-                    if n < old + ROWS as i32 + 1 {
-                        top = n - ROWS as i32;
+                    if n < old + r + 1 {
+                        top = n - r;
                         if n <= sel {
                             sel = n - 1;
                         }
@@ -1699,10 +1831,10 @@ impl ClipUi {
             }
             VK_NEXT => {
                 let old = top;
-                top = old + ROWS as i32;
+                top = old + r;
                 sel = top;
-                if n < old + 2 * ROWS as i32 {
-                    top = n - ROWS as i32;
+                if n < old + 2 * r {
+                    top = n - r;
                     sel = top;
                     if top < 0 {
                         top = 0;
@@ -1720,7 +1852,7 @@ impl ClipUi {
                 }
             }
             VK_PRIOR => {
-                top -= ROWS as i32;
+                top -= r;
                 sel = top;
                 if top < 0 {
                     top = 0;
@@ -1775,7 +1907,8 @@ impl ClipUi {
             Some(i) => {
                 let n = keys.len();
                 self.sel = i;
-                self.top = if n < i + ROWS { n.saturating_sub(ROWS) } else { i };
+                let r = self.rows();
+                self.top = if n < i + r { n.saturating_sub(r) } else { i };
                 self.has_sel = true;
             }
             None => self.has_sel = false,
@@ -1819,12 +1952,15 @@ impl Organiser {
                     me.buttons.push((x, y, w, h, Btn::Clip(what(i as u8))));
                 }
             }
+            boxes
         };
         let m = usize::from(self.clip.mode.min(3));
         let (ms, ts, ss) = (self.clip.mode_states(), self.clip.tab_states(), self.clip.sub_states());
         // People / Buildings only in modes 0 / 1; mode 2 has no sub-tabs.
+        // (the top of the People / Buildings buttons: GU33's count stays above them)
+        let mut kinds_top = None;
         if m < 2 {
-            group(self, f, &r.kinds, &ms, ClipBtn::Mode);
+            kinds_top = group(self, f, &r.kinds, &ms, ClipBtn::Mode).iter().map(|b| b.1).min();
         }
         group(self, f, &r.tabs[m], &ts, ClipBtn::Tab);
         if let Some(g) = r.subs[m].get(self.clip.tab) {
@@ -1837,17 +1973,24 @@ impl Organiser {
         let bx = org_rec::draw_btn_b4(f, oa, r.close, 0, ox, oy);
         self.buttons.push((bx.0, bx.1, bx.2, bx.3, Btn::Clip(ClipBtn::Close)));
         let (up, down) = self.clip.page_states();
-        for (b, st, what) in [(r.up, up, ClipBtn::Up), (r.down, down, ClipBtn::Down)] {
+        let mut arrows = [None; 2];
+        for (k, (b, st, what)) in [(r.up, up, ClipBtn::Up), (r.down, down, ClipBtn::Down)].into_iter().enumerate() {
             if st != 2 {
                 let bx = org_rec::draw_btn_b4(f, oa, b, st, ox, oy);
                 self.buttons.push((bx.0, bx.1, bx.2, bx.3, Btn::Clip(what)));
+                arrows[k] = Some(bx);
             }
         }
         // Rows (0x6298E0): state 2 selected, 1 under the mouse, else 0 with the row's colour override; then the
         // marks (#252 in mode 3, #253 otherwise).
         let prev_ink = art.ink.get();
+        // GU33: "first-last" / "of count" under the page-down arrow's place while the list is longer than a page
+        if let Some(range) = self.clip.shown_range().filter(|_| self.clip.gu33()) {
+            page_count(f, art, oa, r, arrows, range, kinds_top);
+        }
         let top = self.clip.top;
-        let rows: Vec<Item> = self.clip.list().iter().skip(top).take(ROWS).cloned().collect();
+        // GU33: only the rows wholly on the page (the original's 11th row lies under the page's bottom edge)
+        let rows: Vec<Item> = self.clip.list().iter().skip(top).take(self.clip.rows()).cloned().collect();
         // run 80 j: the rows' zones are `Org_rec_text_hit` 0x62A800's (x ..= x + w, y ..= y + h), tested from row 0
         // down by `Org_hit_clipboard` 0x5903D0 (the first hit wins): row 0 takes its last line y + h = the next
         // row's first, so rows 1.. start a line lower (emulated original: rows at y 364, 386, 407, .., 470)
@@ -1968,6 +2111,33 @@ impl Organiser {
     /// Whether the clipboard is open (its edit box then takes the typed keys).
     pub fn clip_is_open(&self) -> bool {
         self.clip.open
+    }
+
+    /// GU33: a mouse-wheel turn of `notches` (> 0 away from the player) at UI point (x, y). Over the open clipboard
+    /// (its art, rows, tabs, sub-tabs, People / Buildings, arrows, Close or edit box; not a panel drawn over it) the
+    /// list scrolls one row per notch ([`ClipUi::scroll`]). True when the clipboard took the turn. The original
+    /// reads no wheel, so `--keep-bug GU33` / `--original-bugs` leave it out.
+    pub fn clip_wheel(&mut self, x: i32, y: i32, notches: i32) -> bool {
+        if notches == 0 || !self.clip.open || !self.clip.gu33() {
+            return false;
+        }
+        use ClipBtn::*;
+        if !matches!(self.hit(x, y), Some(Btn::Clip(Bg | Row(_) | Up | Down | Tab(_) | Sub(_) | Mode(_) | Close | Edit))) {
+            return false;
+        }
+        self.clip.scroll(notches);
+        true
+    }
+
+    /// GU33: the wheel over the organiser's lists: the business type panel ([`Organiser::biz_wheel`]), else the
+    /// clipboard ([`Organiser::clip_wheel`]). True when one of them took the turn.
+    pub fn list_wheel(&mut self, x: i32, y: i32, notches: i32) -> bool {
+        self.biz_wheel(x, y, notches) || self.clip_wheel(x, y, notches)
+    }
+
+    /// The first shown entry of the open clipboard's list (play scripts).
+    pub fn clip_top(&self) -> Option<usize> {
+        self.clip.open.then_some(self.clip.top)
     }
 
     /// A key while the clipboard is open (0x50E330: Down / PgDn / Up / PgUp); the selected person goes to the job
@@ -2185,6 +2355,12 @@ impl ClipUi {
                 }
             }
         }
+    }
+
+    /// Every row of People (mode 0) in every tab and sub-tab (tests).
+    #[cfg(test)]
+    pub(super) fn people_rows(&self) -> Vec<Item> {
+        self.lists[0].iter().flatten().flatten().cloned().collect()
     }
 
     /// Every row target of People (mode 0) / Buildings (mode 1) (tests).
@@ -2541,6 +2717,76 @@ mod tests {
         assert_eq!((at(&c), c.typed.as_str()), ((0, 0, false), ""));
     }
 
+    /// GU33 on the clipboard's own lists (People, Buildings, modes 2 / 3: one list code): a 30-entry list on pages of
+    /// the 10 rows on the book's page. Page down ends at 20 (entries 21..30, the last in the 10th row), the count
+    /// reads 1-10 / 11-20 / 21-30 "of 30", the keys and the typed search keep the chosen entry on the 10 shown rows,
+    /// the wheel moves one row a notch inside the list. With the switch off the same list pages by 11 (the
+    /// original's 0, 11, 19, the last entry then in the hidden 11th row) and has no count.
+    #[test]
+    fn gu33_clipboard_pages_by_the_rows_on_the_page() {
+        let at = |c: &ClipUi| (c.top, c.sel, c.has_sel);
+        // the original: pages of 11, after the last page down the last entry is in row 10 (the hidden one)
+        let mut o = thirty();
+        o.page_test = Some((false, ROWS));
+        assert!(!o.gu33());
+        o.click(ClipBtn::Down);
+        o.click(ClipBtn::Down);
+        assert_eq!((o.top, 29 - o.top), (19, ROWS - 1));
+        // GU33: ten rows a page
+        let shown = ROWS - 1;
+        let mut c = thirty();
+        c.page_test = Some((true, shown));
+        assert_eq!((c.rows(), c.shown_range(), c.page_states()), (shown, Some((1, 10, 30)), (2, 0)));
+        c.click(ClipBtn::Down);
+        assert_eq!((c.top, c.shown_range()), (10, Some((11, 20, 30))));
+        c.click(ClipBtn::Down);
+        assert_eq!((c.top, c.shown_range(), c.page_states()), (20, Some((21, 30, 30)), (0, 2)));
+        assert!(29 - c.top < shown, "the last entry is on a shown row");
+        c.click(ClipBtn::Up);
+        c.click(ClipBtn::Up);
+        assert_eq!(c.top, 0);
+        // the wheel: negative = towards the player (down the list), kept inside the list
+        assert!(c.scroll(-1));
+        assert_eq!(c.top, 1);
+        c.scroll(-50);
+        assert_eq!(c.top, 20);
+        assert!(!c.scroll(-1));
+        c.scroll(3);
+        assert_eq!(c.top, 17);
+        c.scroll(50);
+        assert!(c.top == 0 && !c.scroll(1));
+        // the selection stays while the list scrolls
+        assert!(c.click(ClipBtn::Row(2)).is_some());
+        c.scroll(-4);
+        assert_eq!((c.top, c.selected()), (4, Some(2)));
+        c.scroll(4);
+        // the keys: Down past the page scrolls by one, PgDn / PgUp by 10, the chosen entry always shown
+        c.click(ClipBtn::Sub(0));
+        for _ in 0..40 {
+            c.key(VK_DOWN);
+            assert!(c.sel >= c.top && c.sel < c.top + shown, "sel {} top {}", c.sel, c.top);
+        }
+        assert_eq!(at(&c), (20, 29, true));
+        c.click(ClipBtn::Sub(0));
+        c.key(VK_NEXT);
+        assert_eq!(at(&c), (10, 10, true));
+        c.key(VK_NEXT);
+        c.key(VK_NEXT);
+        assert_eq!(at(&c), (20, 20, true));
+        c.key(VK_PRIOR);
+        assert_eq!(at(&c), (10, 10, true));
+        // typing the last name: top = count - 10, the entry in the 10th row
+        c.click(ClipBtn::Sub(0));
+        for ch in "029".chars() {
+            c.type_char(ch, 24);
+        }
+        assert_eq!(at(&c), (20, 29, true));
+        // a list that fits one page: no count, no scroll
+        c.lists[0][7][0].truncate(shown);
+        c.click(ClipBtn::Sub(0));
+        assert_eq!((c.shown_range(), c.scroll(-1), c.page_states()), (None, false, (2, 2)));
+    }
+
     /// 0x5076E0 / 0x507830: binary search with `strncmp` over the typed length, then back over equal prefixes,
     /// never to index 0; 0x50B720: trailing spaces cut, empty = no selection, top clamped to count − 11.
     #[test]
@@ -2641,6 +2887,80 @@ mod render_tests {
 
     fn find(o: &Organiser, b: Btn) -> Option<(i32, i32)> {
         o.buttons.iter().rev().find(|x| x.4 == b).map(|&(x, y, w, h, _)| (x + w / 2, y + h / 2))
+    }
+
+    /// GU33 on the drawn clipboard (needs the install's executable and its `Week 11.011`: `OPENGOC_GAME_EXE` /
+    /// `OPENGOC_GAME_DIR`): the People > Citizens and the Buildings lists, with the switch on and off. On: the 10 rows
+    /// wholly on the book's page are drawn and take clicks (the 11th row's place none), page down steps 10, the
+    /// wheel over the clipboard scrolls one row a notch (not elsewhere), and the count is drawn between the page-down
+    /// arrow and the People / Buildings buttons, inside the clipboard (the only pixels that differ from the same
+    /// frame without it). Off: 11 rows a page, the wheel not taken.
+    #[test]
+    fn gu33_clipboard_lists_drawn() {
+        let Some(g) = formats::test_game_dir() else { return };
+        if !g.has_executable() {
+            return;
+        }
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let (Ok(art), Some(mut s)) = (Art::load(&g), crate::testdata::session(&g, "Week 11.011")) else { return };
+        let Some(r) = recs() else { return };
+        let shown = rows_on_page(&r.rows);
+        assert!(shown < ROWS, "the 11th row record ends below the page");
+        let rows_drawn = |o: &Organiser| {
+            let mut v: Vec<usize> = o.buttons.iter().filter_map(|b| if let Btn::Clip(ClipBtn::Row(i)) = b.4 { Some(i) } else { None }).collect();
+            v.sort();
+            v
+        };
+        for (mode, tab) in [(0u8, 7u8), (1, 0)] {
+            for fix in [true, false] {
+                let rows = page_rows_with(fix);
+                assert_eq!(rows, if fix { shown } else { ROWS });
+                let mut o = Organiser::new();
+                let mut f = Frame::new(800, 600);
+                o.draw(&mut f, &art, &s);
+                let (x, y) = find(&o, Btn::Clip(ClipBtn::Open)).expect("clipboard button");
+                o.click(&mut s, x, y);
+                o.clip.page_test = Some((fix, rows));
+                o.clip.click(ClipBtn::Mode(mode));
+                o.clip.click(ClipBtn::Tab(tab));
+                let n = o.clip.list().len();
+                assert!(n > 2 * ROWS, "mode {mode} tab {tab}: {n} entries");
+                o.draw(&mut f, &art, &s);
+                assert_eq!(rows_drawn(&o), (0..rows).collect::<Vec<_>>(), "mode {mode} fix {fix}");
+                let (x, y) = find(&o, Btn::Clip(ClipBtn::Down)).expect("page down");
+                o.click(&mut s, x, y);
+                assert_eq!(o.clip.top, rows);
+                o.draw(&mut f, &art, &s);
+                assert_eq!(rows_drawn(&o), (rows..2 * rows).collect::<Vec<_>>());
+                // the wheel over a row: one row a notch with the switch, nothing without; off the clipboard: nothing
+                let (rx, ry) = find(&o, Btn::Clip(ClipBtn::Row(rows))).unwrap();
+                assert_eq!(o.list_wheel(rx, ry, -2), fix);
+                assert_eq!(o.clip.top, if fix { rows + 2 } else { rows });
+                assert!(!o.list_wheel(700, 100, -1));
+                if !fix {
+                    continue;
+                }
+                // the count: the only pixels the switch's count adds lie under the down arrow, above the People /
+                // Buildings buttons and inside the clipboard's art
+                o.clip.top = rows;
+                o.draw(&mut f, &art, &s);
+                let with = f.px.clone();
+                o.clip.page_test = Some((false, rows));
+                o.draw(&mut f, &art, &s);
+                let diff: Vec<(i32, i32)> = (0..600).flat_map(|y| (0..800).map(move |x| (x, y))).filter(|&(x, y)| with[(y * 800 + x) as usize] != f.px[(y * 800 + x) as usize]).collect();
+                assert!(!diff.is_empty(), "the count is drawn");
+                let down = o.buttons.iter().find(|b| b.4 == Btn::Clip(ClipBtn::Down)).map(|b| (b.0, b.1, b.2, b.3)).unwrap();
+                let bg = o.buttons.iter().find(|b| b.4 == Btn::Clip(ClipBtn::Bg)).map(|b| (b.0, b.1, b.2, b.3)).unwrap();
+                let kinds_top = o.buttons.iter().filter(|b| matches!(b.4, Btn::Clip(ClipBtn::Mode(_)))).map(|b| b.1).min().unwrap();
+                let last_row_right = r.rows[0].r800.x + r.rows[0].r800.w + o.ox;
+                for &(x, y) in &diff {
+                    assert!(y > down.1 + down.3 - 10 && y < kinds_top, "count pixel at {x},{y}: below the arrow, above the buttons");
+                    assert!(x > last_row_right && x <= down.0 + down.2 + 2 && x >= bg.0, "count pixel at {x},{y}: right of the rows, on the clipboard");
+                }
+            }
+        }
     }
 
     /// Headless: the clipboard button opens the People directory in the original layout (art at (48, 272)), the

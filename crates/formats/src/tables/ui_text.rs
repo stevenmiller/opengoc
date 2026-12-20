@@ -23,8 +23,23 @@ fn image() -> Option<&'static [u8]> {
     EXE.get_or_init(|| dir()?.read_executable().ok()).as_deref()
 }
 
+/// None means install or mixed mode. A missing independent ID never falls
+/// through to a PE read, even when other executable inputs are allowed.
+pub fn independent_word(id: u32) -> Option<&'static str> {
+    static WORDS: OnceLock<HashMap<u32, String>> = OnceLock::new();
+    let d = dir()?;
+    if !d.is_independent() {
+        return None;
+    }
+    let words = WORDS.get_or_init(|| super::exe::pack_words(d).unwrap_or_default());
+    Some(words.get(&id).map_or(MISSING, String::as_str))
+}
+
 /// The exe string at virtual address `va` (printable ASCII, NUL-terminated, at most 200 bytes), `"?"` if there is none.
 pub fn exe(va: u32) -> &'static str {
+    if let Some(s) = independent_word(va) {
+        return s;
+    }
     static CACHE: OnceLock<Mutex<HashMap<u32, &'static str>>> = OnceLock::new();
     let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() else { return MISSING };
     *cache.entry(va).or_insert_with(|| {
@@ -61,7 +76,7 @@ pub fn tip(id: u16) -> &'static str {
     static CACHE: OnceLock<Mutex<HashMap<u16, &'static str>>> = OnceLock::new();
     let tips = TIPS.get_or_init(|| {
         let d = dir()?;
-        Some((crate::help::parse_index(&d.read("Help/tooltips.idx").ok()?).ok()?, d.read("Help/tooltips.dat").ok()?))
+        Some((crate::help::parse_index(&d.optional_resource("Help/tooltips.idx")?).ok()?, d.optional_resource("Help/tooltips.dat")?))
     });
     let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() else { return MISSING };
     *cache.entry(id).or_insert_with(|| {

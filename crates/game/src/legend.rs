@@ -389,7 +389,11 @@ impl List {
             f.set_clip(lx, ly, lx + l.text_w, ly + ch);
             for k in 0..l.shown {
                 let colour = if k == l.hover { HOVER_INK } else { INK };
-                draw_row(f, l.top + k, ly + rh * k as i32, colour);
+                let y = ly + rh * k as i32;
+                if art.print_ui && colour == HOVER_INK {
+                    f.fill(lx, y, l.text_w, rh, art.rgb[INK]);
+                }
+                draw_row(f, l.top + k, y, colour);
             }
             f.clip = saved;
             let bx = lx + l.text_w;
@@ -398,7 +402,7 @@ impl List {
                 f.sprite(&art.rgb, sp, bx, ly);
             }
             if let Some(sp) = arrows.get(if held(0x194) { 3 } else { 1 }) {
-                f.sprite(&art.rgb, sp, bx, ly + ch - rh);
+                f.sprite(&art.rgb, sp, bx, ly + tagged::lower_arrow(art.print_ui, ch, rh, ah));
             }
             let (track, len, pos) = l.thumb(art);
             f.fill(bx, ly + ah, bw, track, art.rgb[FILL]);

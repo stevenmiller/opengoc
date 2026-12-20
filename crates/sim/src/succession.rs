@@ -741,6 +741,11 @@ fn new_gang(w: &mut World, g: ObjId, difficulty: u8, explosives: u32, ids: &mut 
         w.gangs[slot].tiles = Default::default();
         w.game.city.g_20c[slot] = 1;
         w.gangs[slot].tiles.tiles_1fc.push(office_xy);
+        // The week's counters `+0x834` / `+0x838` / `+0x83C` and the intel records `+0x5A4` belong to the gang object
+        // (`Gang_ctor` 0x6CAB20 and the record constructor 0x6DEC60): the new gang does not go on with the old one's.
+        w.gang_week_crimes[slot] = 0;
+        w.gang_week_takings[slot] = [0; 2];
+        w.gang_intel_node[slot] = [56; crate::gang_slots::MAX_GANGS];
     } else if slot == 4 {
         // bug GX9: the alive byte at game +0x20C + 4 is the low byte of the player's gang pointer +0x210 (run 50 c3:
         // emulator case succ3, 0x10A15830 -> 0x10A15801 inside 0x6D1410; read by `GameEnd_check`, week.rs)
@@ -1379,6 +1384,32 @@ fn draws_since(a: u32, b: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A gang made after its leader's death is a new object (`Gang_ctor` 0x6CAB20): it does not go on with the old
+    /// gang's counters of the week or intel records, and its ledger belongs to it after the weekly recalculation.
+    #[test]
+    fn a_new_gang_starts_with_its_own_counters_and_ledger() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let slot = 1;
+        let old = w.gangs[slot].boss;
+        let ids: Vec<ObjId> = w.obj(old).child_list("t1f_a").iter().chain(w.obj(old).child_list("hoods_a").iter()).copied().collect();
+        let (mut ids, group): (Vec<ObjId>, Vec<SplitHood>) = ids.into_iter().filter_map(|h| Some((h, split_hood(&w, h, slot)?))).unzip();
+        let mut tiles = std::mem::take(&mut w.gangs[slot].tiles);
+        w.gang_week_crimes[slot] = 7;
+        w.gang_week_takings[slot] = [8, 9];
+        w.gang_intel_node[slot][0] = 3;
+        w.gang_week_crimes[2] = 5;
+        let new = new_gang(&mut w, old, 1, 0, &mut ids, &group, &mut tiles, slot, None, None).expect("a successor");
+        assert_ne!(new, old);
+        assert_eq!(w.gang_week_crimes[slot], 0);
+        assert_eq!(w.gang_week_takings[slot], [0; 2]);
+        assert_eq!(w.gang_intel_node[slot], [56; crate::gang_slots::MAX_GANGS]);
+        assert_eq!(w.gang_week_crimes[2], 5, "the other gangs keep theirs");
+        crate::goods_ledger::ledger_step(&mut w, slot);
+        assert_eq!(w.gangs[slot].stats_88.obj(), Some(new));
+    }
 
     #[test]
     #[ignore = "requires the installed Scene1 scenario"]

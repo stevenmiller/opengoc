@@ -355,7 +355,10 @@ impl Organiser {
                 }
                 Win::Building => {
                     if let (Some(b), None) = (&mut self.wins.building, &s.week_box) {
-                        b.draw(f, art, s);
+                        // The 1024 desk covers the whole frame. On wider desktops only the centred
+                        // book is drawn; start the window there, not in the empty margin.
+                        let origin = if screen == (1024, 768) { (0, 0) } else { (self.ox, self.oy) };
+                        b.draw_at(f, art, s, origin);
                     }
                 }
             }

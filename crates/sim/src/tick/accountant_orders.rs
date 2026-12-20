@@ -79,8 +79,9 @@ pub struct Given {
 /// the gang's HQ `+0x2D0`; audit (36): timer `+0x08` = the `crime.txt` order time of type 36; other types refused.
 /// A copy of the head (goals cleared, `0x568810`) is appended to the queue `+0x88` (`0x568FE0`, which refuses an
 /// order object already in the list — never the case for the new copy) and accountant `+0x10C` = the week length
-/// (game `+0x86E8`, [`crate::plans::WEEK`]). `target` is the head's `+0x1C`.
-pub fn give_order(w: &mut World, acc: ObjId, head: &mut RouteHead, target: Option<ObjId>) -> Given {
+/// (game `+0x86E8`, [`crate::plans::WEEK`]). `target` is the head's `+0x1C`. The copy is a new order object (0x568670),
+/// which takes an order number of its own before it gets the head's.
+pub fn give_order(w: &mut World, acc: ObjId, head: &mut RouteHead, target: Option<ObjId>, next_order_id: &mut i16) -> Given {
     let mut duplicate = false;
     if let Some(hb) = w.obj(acc).data.hood_base() {
         let links = &w.obj(acc).links;
@@ -116,6 +117,7 @@ pub fn give_order(w: &mut World, acc: ObjId, head: &mut RouteHead, target: Optio
     let o = w.obj_mut(acc);
     let Some(hb) = people::hood_base_mut(&mut o.data) else { return Given { queued: false, duplicate } };
     let k = hb.routes.len() as u32;
+    *next_order_id = next_order_id.wrapping_add(1);
     hb.routes.push(Route { head: head.clone(), steps: Vec::new() });
     if let Some(t) = target {
         o.links.push(Link { field: "routes_88.+0x1C", at: [k, 0, 0], target: Ref::To(t) });

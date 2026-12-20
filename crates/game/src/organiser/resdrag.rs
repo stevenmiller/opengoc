@@ -366,6 +366,40 @@ mod tests {
         assert!(hits > 0 && misses > 0, "{hits} {misses}");
     }
 
+    /// The black market's weapons are hit by their pictures' pixels (0x62B170 -> 0x6A1420) too. Their boxes overlap, so
+    /// with boxes alone a click on one weapon opened the price of its neighbour. Every set pixel gives the first weapon
+    /// in 0x591B10's order (the array's) whose picture is set there, in both frames.
+    #[test]
+    fn market_weapon_pixel_hit() {
+        let Some((art, s)) = setup() else { return };
+        let oa = org_art::get().unwrap();
+        for (w, h) in [(800, 600), (640, 480)] {
+            let mut o = Organiser::new();
+            o.page = Page::Resources;
+            o.market = true;
+            let mut f = Frame::new(w, h);
+            f.small = w == 640;
+            o.draw(&mut f, &art, &s);
+            let items: Vec<_> = o.pic_px.iter().copied().filter(|p| matches!(p.0, Btn::Res(Res::Pick(_)))).collect();
+            assert_eq!(items.len(), 6, "{w}");
+            let set = |&(_, file, fr, px, py): &(Btn, u8, u16, i32, i32), x: i32, y: i32| {
+                let sp = oa.sprite(file, fr).unwrap();
+                let (cx, cy) = (x - px - i32::from(sp.x), y - py - i32::from(sp.y));
+                let inside = (0..i32::from(sp.w)).contains(&cx) && (0..i32::from(sp.h)).contains(&cy);
+                (inside, inside && sp.pixels[(cy * i32::from(sp.w) + cx) as usize] != 0)
+            };
+            let mut neighbour = 0;
+            for y in 0..h {
+                for x in 0..w {
+                    let Some(first) = items.iter().find(|i| set(i, x, y).1) else { continue };
+                    assert_eq!(o.hit(x, y), Some(first.0), "{w}: ({x}, {y})");
+                    neighbour += usize::from(items.iter().find(|i| set(i, x, y).0).unwrap().0 != first.0);
+                }
+            }
+            assert!(neighbour > 0, "{w}: the boxes overlap");
+        }
+    }
+
     /// Run 35 N2: drag and drop on the Resources page (Week 25.011, the first lieutenant, weapons): a pool weapon
     /// dragged onto the left page is given, the holder's weapon dragged onto the right page goes back; a press
     /// without a move or a drop between the pages does nothing; in the black market an item dragged to the left is
@@ -511,6 +545,48 @@ mod tests {
         o.release(&mut s, accept.0, accept.1);
         assert_eq!(res::held(&s.world, o.holder.unwrap(), gun), held + 1, "check buys the gun");
         assert_eq!(s.cash(), cash - res::WEAPON_PRICES[gun]);
+    }
+
+    /// Owner play test 2026-12-18: with a price panel open, another gun or car can be chosen at once. 0x591B10 tests
+    /// the market items with the panel open (weapons before the panel, vehicles after it) and a press on one opens
+    /// the panel on it (0x5EAB70 -> `OrgRes_price_buy` 0x530E00); nothing is bought until Accept Price.
+    #[test]
+    fn another_item_while_the_price_panel_is_open() {
+        let Some((art, mut s)) = setup_save("Week 10.012") else { return };
+        let mut o = Organiser::new();
+        o.page = Page::Resources;
+        o.res_mode_set = true;
+        o.market = true;
+        let player = s.player();
+        sim::week::gang_data_mut(&mut s.world, player).cash = 1_000_000;
+        let mut f = Frame::new(800, 600);
+        for (mode, n) in [(0u8, 6usize), (1, 3)] {
+            o.res_mode = mode;
+            o.buy = None;
+            o.draw(&mut f, &art, &s);
+            let cash = s.cash();
+            let first = centre(&o, Btn::Res(Res::Pick(0))).expect("first market item");
+            o.click(&mut s, first.0, first.1);
+            o.release(&mut s, first.0, first.1);
+            assert_eq!((o.buy, o.sell), (Some(0), false));
+            let mut moved = 0;
+            for k in 1..n {
+                o.draw(&mut f, &art, &s);
+                // a model wholly under the open panel is not reachable (the vehicle panel is tested first)
+                let Some(p) = centre(&o, Btn::Res(Res::Pick(k))) else { continue };
+                moved += 1;
+                assert_eq!(o.hit(p.0, p.1), Some(Btn::Res(Res::Pick(k))), "mode {mode} item {k} is pressable");
+                o.click(&mut s, p.0, p.1);
+                o.release(&mut s, p.0, p.1);
+                assert_eq!((o.buy, o.sell), (Some(k), false), "mode {mode}: the panel moves to item {k}");
+            }
+            assert!(moved >= 1, "mode {mode}: another item can be chosen with the panel open");
+            assert_eq!(s.cash(), cash, "choosing does not buy");
+            // the panel's own buttons still answer where they are
+            o.draw(&mut f, &art, &s);
+            let reject = centre(&o, Btn::Res(Res::Reject)).expect("the panel's reject button");
+            assert_eq!(o.hit(reject.0, reject.1), Some(Btn::Res(Res::Reject)));
+        }
     }
 
     /// Vehicles: a pool vehicle dragged left goes to the lieutenant (kind 0x1F), back right to the pool (0x20).

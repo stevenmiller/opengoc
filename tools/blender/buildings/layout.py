@@ -278,10 +278,11 @@ runs('viaduct_span', '- 2 234 0345 01245 123 3', 3086)
 
 # Alternate whole renders for a tile. Keep these out of MODULES: they
 # supply new pack-only records, never a second owner of a location ID.
-VARIED = dict.fromkeys(('quay_nw', 'quay_ne', 'quay_sw', 'quay_se'), 8)
+VARIED = dict.fromkeys(('quay_nw', 'quay_ne', 'quay_sw', 'quay_se', 'lawn'), 8)
 # The annex and its raised copy share part of the tar cap. Render their
 # embedded cap in step with the separate tar cells to avoid split lights.
-VARIED.update(dict.fromkeys(('roof', 'pitched', 'mansard', 'tar', 'annex', 'mezzanine'), 4))
+ROOFS = ('roof', 'pitched', 'mansard', 'tar', 'annex', 'mezzanine')
+VARIED.update(dict.fromkeys(ROOFS, 8))
 # Alternate the centre-column road wear as a whole tile. Only one of
 # the four choices carries a cover. Isolated asphalt IDs can recur in
 # different cells of the same road and must stay cover-free.
@@ -289,11 +290,61 @@ ROAD_VARIANTS = ('kerb_w-1', 'bend_w-1', 'inside_n', 'bend_s', 'bend_e')
 VARIED.update(dict.fromkeys(ROAD_VARIANTS, 4))
 
 
+# The combined row houses borrow cells from the free-standing bases and
+# uppers. Every member needs the same number and order of schemes.
+FACADES = ('shop', 'storey', 'attic', 'flats', 'balcony', 'loft', 'cafe', 'rowhouse',
+           'terrace', 'depot', 'mill', 'works', 'lantern', 'bank', 'office', 'hall')
+
+
+# The cafe cuts just the front. The bank (also used under commercial
+# stacks 297 and 299) has the same STEPS footprint as shops 959 and
+# 1153. Clip the same corner independently to each module's own cells.
+SHOP_MODULES = ('shop', 'cafe', 'bank')
+TRADES = ('bakery', 'grocer', 'diner', 'clothier', 'jewels', 'pawnshop',
+          'garage', 'barber', 'drugstore', 'hardware', 'office', 'bank',
+          'hotel', 'leisure', 'undertaker', 'laundry', 'general')
+
+
+def shop_renders(trade):
+    from .facades import SCHEMES
+    from .styles import STYLES
+    for index, style in enumerate(STYLES):
+        for scheme in range(len(SCHEMES)):
+            yield f'shopfront-{trade}-{style}-{scheme}', 'shop', index*len(SCHEMES) + scheme
+
+
+def facade_renders():
+    from .facades import SCHEMES
+    for module in FACADES:
+        for variant in range(1, len(SCHEMES)):
+            yield f'facade-{module}-{variant}', module, variant
+
+
+def style_renders():
+    from .facades import SCHEMES
+    from .styles import STYLES
+    # The first eight columns already exist (plain + seven dressings).
+    for index, style in enumerate(STYLES[1:], 1):
+        for module in FACADES:
+            for scheme in range(len(SCHEMES)):
+                yield f'style-{style}-{module}-{scheme}', module, index*len(SCHEMES) + scheme
+
+
 def renders():
     for module in MODULES:
         yield module, module, 0
         for variant in range(1, VARIED.get(module, 1)):
             yield f'{module}-v{variant}', module, variant
+
+
+# Only the old training atlas defines the shared street inks. These
+# swatches replace the changed samples there, never in the piece bank.
+def palette_renders():
+    for name, module, v in renders():
+        if ((module == 'mansard' and v in (0, 2))
+                or (module in ('tar', 'annex', 'mezzanine', 'roof') and v == 1)
+                or module in ('rowhouse', 'terrace', 'works')):
+            yield f'swatch-{name}', module, v
 
 
 def height(name):

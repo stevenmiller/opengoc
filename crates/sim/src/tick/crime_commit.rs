@@ -101,10 +101,21 @@ pub fn squeal(w: &World, id: ObjId, g: u8) -> u8 {
 /// toward the criminal's gang is above this (0x4DBE11 / 0x4DBEBB).
 pub const WITNESS_MIN: i32 = 0x40;
 
-/// BUGS.md GL9 (gameplay improvement, switch on by default): the threshold with the improvement. A civilian in sight
-/// whose hostility exceeds his fear toward the criminal's gang by more than this becomes a witness (tuned with
-/// `trials_check`: a few police cases per 32-week game reach a trial; 0 gave 8 to 33, the original's 64 gave none).
+/// BUGS.md GL9 (gameplay improvement): the threshold of the Game Rules page's Standard witnesses
+/// (`city_rules::Witnesses`). A civilian in sight whose hostility exceeds his fear toward the criminal's gang by more
+/// than this becomes a witness (tuned with `trials_check`: a few police cases per 32-week game reach a trial; 0 gave
+/// 8 to 33, the original's 64 gave none).
 pub const GL9_WITNESS_MIN: i32 = 16;
+
+/// The witness bar in force: an explicit `witness_min` (test tools), else the game's Game Rules witnesses when the
+/// game binary asks for them (`witness_by_rule`), else the original's 64. The sim harnesses set neither.
+pub fn witness_min(w: &World, o: &super::people::PeopleOptions) -> i32 {
+    match o.witness_min {
+        Some(m) => m,
+        None if o.witness_by_rule => w.city_rules.witnesses.min(),
+        None => WITNESS_MIN,
+    }
+}
 
 /// `Actor_hostility` 0x5A2AB0 − `Actor_fear` 0x5A42B0 toward gang `g` (0 − 0 for g > 3).
 fn hostility_minus_fear(w: &World, id: ObjId, g: u8) -> i32 {
@@ -206,7 +217,7 @@ fn scan_tile(w: &mut World, r: &mut PeopleRun, e: ObjId, g: u8, at: Pos, radius:
                 continue;
             }
         }
-        if hostility_minus_fear(w, c, g) > r.opts.witness_min.unwrap_or(WITNESS_MIN) {
+        if hostility_minus_fear(w, c, g) > witness_min(w, &r.opts) {
             add_witness(w, e, c);
         }
     }

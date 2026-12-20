@@ -137,6 +137,12 @@ impl GameAssets {
         self
     }
 
+    /// The marker scripts of a pack's `world/damage.json` (the same field as [`GameAssets::with_damage`]).
+    pub fn with_pack_damage(mut self, d: &formats::locations::PackDamage) -> GameAssets {
+        self.markers = Some(std::sync::Arc::new(crate::map_markers::MarkerData::from_pack(d)));
+        self
+    }
+
     /// Adds the people animation table of a `PeopleSprites*.dat` (see [`GameAssets::people_anims`]).
     pub fn with_people_anims(mut self, s: &formats::people::PeopleSprites) -> GameAssets {
         self.people_anims = Some(crate::tick::people::PeopleAnims::from_sprites(s));
@@ -295,15 +301,24 @@ impl World {
     }
 
     /// The name pool (game `+0x1210`) as `sim::new_business::FaceSlot`s, one per Names.dat group: first-name
-    /// counts per sex, surname count and the used grids, all from chunk 4 (`World::names_used`).
+    /// counts per sex and surname count, and the used grids from chunk 4 (`World::names_used`). The counts are those of
+    /// Names.dat (the records `+0x0C..+0x14`, which a load leaves alone); only the grids take the size in the file. The
+    /// tutorials were saved with fewer names in one group, so there the two differ: a name beyond the grid always reads
+    /// as free. Without the assets the grid's size stands in.
     pub fn name_pool(&self) -> Vec<FaceSlot> {
+        let names = self.assets.as_ref();
         self.names_used
             .groups
             .iter()
-            .map(|[m, f]| FaceSlot {
-                cols: [m.firsts as i32, f.firsts as i32],
-                rows: m.lasts as i32,
-                used: [grid_of(m), grid_of(f)],
+            .enumerate()
+            .map(|(k, [m, f])| {
+                let count = |list: Option<&Vec<Vec<u8>>>, saved: u32| list.map(Vec::len).filter(|&n| n > 0).map_or(saved as i32, |n| n as i32);
+                let firsts = |sex: usize| names.and_then(|a| a.first_names.get(k)).map(|g| &g[sex]);
+                FaceSlot {
+                    cols: [count(firsts(0), m.firsts), count(firsts(1), f.firsts)],
+                    rows: count(names.and_then(|a| a.surnames.get(k)), m.lasts),
+                    used: [grid_of(m), grid_of(f)],
+                }
             })
             .collect()
     }
@@ -395,4 +410,27 @@ impl World {
 
 fn latin1(s: &str) -> Vec<u8> {
     s.chars().map(|c| c as u32 as u8).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tutorials hold a smaller used grid for one group than Names.dat has names: the counts are the file's own.
+    #[test]
+    fn the_name_pool_counts_names_dat() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let (Ok(tables), Ok(raw), Ok((names, _))) = (formats::tables::Tables::load(&g), g.read("Tutorials/Tutorial1.dat"), formats::names::load(&g)) else { return };
+        let (Ok(loc), Ok(heads)) = (formats::locations::load_locations(&g), formats::heads::load(&g, "Graphics/Interface/640/Heads.dat")) else { return };
+        let w = World::from_save(formats::save::parse(&raw).unwrap(), tables);
+        let saved = w.name_pool();
+        let w = w.with_assets(GameAssets::from_files(&loc, &heads, &[], &names));
+        let pool = w.name_pool();
+        let count = |k: usize, l: usize| names.groups[k].lists[l].len() as i32;
+        for (k, s) in pool.iter().enumerate() {
+            assert_eq!((s.cols, s.rows), ([count(k, 0), count(k, 1)], count(k, 2)), "group {k}");
+            assert_eq!(s.used, saved[k].used, "the grids stay as saved");
+        }
+        assert!(pool.iter().zip(&saved).any(|(a, b)| a.cols != b.cols), "one group is smaller in the file");
+    }
 }

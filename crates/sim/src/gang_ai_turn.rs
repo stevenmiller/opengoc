@@ -439,6 +439,10 @@ impl WorldHandlers<'_> {
     }
 
     fn run_handler_inner(&mut self, tree: &mut GoalTree, node: &mut GoalNode) -> u8 {
+        if self.w.city_rules.expansion.defer(node.kind, self.w.week()) {
+            // Keep this goal for next week. Failure (0) deletes its siblings too.
+            return 1;
+        }
         self.ran.push(node.kind);
         crate::draw_probe::note(|| format!("N kind={} id={} data={:02x?} seed={:x}", node.kind, node.id, &node.data[..2], self.w.rng.seed));
         match node.kind {
@@ -992,8 +996,9 @@ impl WorldHandlers<'_> {
             let law = self.w.obj(self.w.gangs[self.gi].boss).child_list("t1b").first().copied();
             match law {
                 Some(law) => {
-                    crate::gang_ai_recruit::take_serials(self.w, 1);
-                    let job = crate::order_issue::lawyer_give(self.w, law, &mut head, Some(ObjId(tag)));
+                    let mut next = self.w.order_serial;
+                    let job = crate::order_issue::lawyer_give(self.w, law, &mut head, Some(ObjId(tag)), &mut next);
+                    self.w.order_serial = next;
                     if crate::order_issue::lawyer_check(self.w, self.gi, law) < 0 {
                         crate::order_issue::lawyer_job_remove(self.w, law, job.handle);
                     }
@@ -1063,8 +1068,8 @@ impl WorldHandlers<'_> {
                 crate::gang_ai_handlers4::BizOrder::Picked { kind, x, y } => {
                     let k = self.new_order(node, kind);
                     self.orders[k].pos = Pos { x: x as i16, y: y as i16, ..crate::path::NONE };
-                    // 0x73C3B0 / 0x73DEE0: `+0x10 |= 4` after GangPlan_new_order (the plan's repeat flag)
-                    self.h3.order_flags.push((k, crate::plans::flag::REPEAT));
+                    // 0x73C3B0 / 0x73DEE0: `+0x10 |= 4` after GangPlan_new_order (the plan's private flag)
+                    self.h3.order_flags.push((k, crate::plans::flag::PRIVATE));
                 }
                 crate::gang_ai_handlers4::BizOrder::Explore(blocks) => {
                     // GA26: 0x73C3B0 / 0x73DEE0 strategy 2 allocate the grid (BitGrid_alloc 0x4124E0) with
@@ -1851,7 +1856,7 @@ pub fn ai_plan_with(w: &mut World, gi: usize, fixes: AiPlanFixes) -> AiPlan {
     crate::week::gang_data_mut(w, gi).ai_wants_car = 0;
     let mut orders = std::mem::take(&mut out.tree.orders);
     let plan_orders: Vec<PlanOrder> = orders.iter().map(|o| PlanOrder { node: o.node, kind: o.kind, men: o.men, bonus: o.bonus }).collect();
-    let prio: Vec<u8> = w.tables.crimes.iter().map(|c| c.ai_priority).collect();
+    let prio: Vec<u8> = w.tables.crimes.iter().enumerate().map(|(kind, c)| w.city_rules.expansion.priority(kind as u8, c.ai_priority)).collect();
     let mut jobs = crate::timing::phase("ai: group + sort jobs", || {
         group_jobs_with(&plan_orders, &|t| prio.get(usize::from(t)).copied().unwrap_or(0), fixes.ga12)
     });

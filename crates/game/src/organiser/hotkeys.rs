@@ -607,6 +607,7 @@ mod r79k {
         let mut t = super::super::targets::TargetLists::build(&s.world, s.player());
         t.lists[2].clear();
         t.grids[2] = super::super::targets::tile_grid(&s.world);
+        t.verbs = t.compute_verb_states();
         assert_eq!(t.verb_states()[2][1..3], [2, 0]);
         o.targets = Some(std::rc::Rc::new(t));
         o.draw(&mut f, &art, &s);

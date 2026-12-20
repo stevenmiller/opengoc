@@ -216,15 +216,22 @@ class Figure:
                 oval(head, band, (.012, 0, .2), .05, .04, .06)
 
     def pose(self, action, f, direction):
-        walk, shoot, fall = action == 'walk', action == 'shoot', action == 'fall'
-        stride = (1, 0, -1, 0)[f] if walk else 0
-        # Lift the trailing leg, not the foot that has just touched down.
-        passing = (0, -1, 0, 1)[f] if walk else 0
-        arc = layout.walk_swing(direction, studio.layout.SCALE) if walk else 0
+        run = action in layout.RUN
+        walk, shoot, fall = action in layout.WALK, action == 'shoot', action == 'fall'
+        stride, passing, swing_angle = 0, 0, 0
+        if walk:
+            stride, passing, swing_angle = layout.walk_phase(action, f, direction, studio.layout.SCALE)
+        elif run:
+            hip, gait = layout.run_phase(action, f)
+            # Twist the shoulders against the leading leg, between -1 and 1.
+            stride = max(-1, min(1, (gait[-1][0] - gait[1][0]) / radians(70)))
         lean = (5, 6, 5, 4)[f] if shoot else 2
         angle = (8, 35, 64, 90)[f] if fall else 0
         self.hip.rotation_euler.y = radians(-angle)
-        self.hip.location.z = (.89, .74, .46, .164)[f] if fall else .91 - 2*layout.LEG*(1-cos(arc*stride))
+        self.hip.location.z = (.89, .74, .46, .164)[f] if fall else .91 - 2*layout.LEG*(1-cos(swing_angle))
+        if run:
+            self.hip.location.z = hip
+            lean = 15
         self.spine.rotation_euler.y = radians(0 if fall else lean)
         self.spine.rotation_euler.z = radians(10 * stride)
         self.head.rotation_euler.y = radians(-8)
@@ -233,7 +240,7 @@ class Figure:
         for s, (leg, knee, foot, arm, elbow) in self.limbs.items():
             lift = max(0, passing * s)
             swing = stride * s
-            leg.rotation_euler.y = -arc * swing - radians(19 * lift + (s * 9 if shoot else 0))
+            leg.rotation_euler.y = -s * swing_angle - radians(19 * lift + (s * 9 if shoot else 0))
             knee.rotation_euler.y = radians(44 * lift)
             if fall:
                 # Fold the near knee on the way down, then let the legs settle apart.
@@ -242,8 +249,15 @@ class Figure:
                 knee.rotation_euler.y = radians(2 * bend)
             foot.rotation_euler.y = -(leg.rotation_euler.y + knee.rotation_euler.y) * (1 if walk else .75)
             arm.rotation_euler.x = radians(s * ((18, 37, 58, 42)[f] if fall else 6))
-            arm.rotation_euler.y = arc * swing + radians(8)
+            arm.rotation_euler.y = .72 * s * swing_angle + radians(8)
             elbow.rotation_euler.y = radians(-17 - 9 * abs(swing))
+            if run:
+                # One stride over twelve frames: planted, pushed off, tucked, reached forward.
+                thigh, bend, ankle = gait[s]
+                leg.rotation_euler.y, knee.rotation_euler.y, foot.rotation_euler.y = thigh, bend, ankle
+                # The arm swings against its own side's leg.
+                arm.rotation_euler.y = -.85 * thigh + radians(10)
+                elbow.rotation_euler.y = radians(-79)
             if shoot and s == -1:
                 arm.rotation_euler.y = radians((-78, -88, -83, -78)[f])
                 elbow.rotation_euler.y = radians(-15)
@@ -261,13 +275,19 @@ def main(output):
         look = outfit(model, k)
         paints = wardrobe(look)
         figure = Figure(model, look, paints, name)
-        for pose in layout.POSES:
+        poses = (*layout.POSES, 'run', *layout.WALK[1:], *layout.RUN[1:])
+        if '--run-only' in sys.argv:
+            poses = layout.RUN
+        elif '--walk-only' in sys.argv:
+            poses = layout.WALK
+        for pose in poses:
             for f in range(layout.FRAMES):
                 for d in range(layout.DIRECTIONS):
                     figure.pose(pose, f, d)
                     figure.root.rotation_euler.z = layout.yaw(d)
                     scene.render.filepath = str(output / layout.filename(name, pose, d, f))
                     bpy.ops.render.render(write_still=True)
+                    studio.remove_stamps(Path(scene.render.filepath))
         for obj in list(figure.root.children_recursive) + [figure.root]:
             bpy.data.objects.remove(obj, do_unlink=True)
         for paint in {id(p): p for p in paints.values()}.values():

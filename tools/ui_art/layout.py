@@ -15,6 +15,27 @@ SETS = ('800', '640')
 SCALE = {'800': 1.0, '640': 0.8}
 BOOK = {'800': (800, 600), '640': (640, 480)}
 DESK = (1024, 768)
+DESK_WIDE = (1792, 768)
+# Each source cell is a twice-size studio exposure. Use one measured
+# model span (before rotation) to set the physical scale; take centred
+# crops in *book* pixels including space for the shadows. See org_art.rs.
+# (width, height, studio units, centimetres)
+DESK_PROPS = (
+    (408, 408, 140, 15),     # saucer
+    (108, 320, 168, 14),     # pen, cap to nib
+    (188, 248, 64, 5),       # watch case
+    (404, 312, 150, 15.6),   # banknote
+    (368, 344, 124, 12),     # tray
+)
+DESK_CLUTTER = (
+    (448, 456, 110, 13),          # spectacle frame
+    (704, 536, 165, 30),          # folded paper
+    (192, 192, 43, 4),            # matchbook
+    (132, 192, 22, 2.4),          # coin
+    (268, 336, .77 * 98, 8),      # glass, not coaster
+    (500, 472, .92 * 131, 15),    # telephone base
+    (332, 388, 147, 15),          # pad, long side
+)
 DESK_AT = (112, 84)
 
 # Organiser bank files by their index in the loader's file table (org_art.rs FILES).
@@ -52,8 +73,11 @@ RIGHT_PAGE = 409
 # The front end: a 640 x 480 background per page and one button bank drawn through that page's palette.
 MENU_SIZE = (640, 480)
 MAIN_MENU = 'Main Menu.bmp'
+# Two pack-only notices (not video or networking replacements).
+NOTICES = {'KitNetwork.bmp': 'network', 'KitCredits.bmp': 'credits'}
 # Separate framed backdrops, optional for kits that only supply page.png.
 MENU_PAGES = {
+    **NOTICES,
     'New Game Menu.bmp': 'new', 'Change Details.bmp': 'details', 'Game Options.bmp': 'gameoptions',
     'Load Game.bmp': 'load', 'Tutorial.bmp': 'lessons', 'Scenarios.bmp': 'missions',
     'Short Game.bmp': 'short', 'Advanced Options.bmp': 'advanced',
@@ -127,6 +151,9 @@ def book_name(res):
 
 
 DESK_NAME = '800/desk.png'
+DESK_WIDE_NAME = '800/desk-wide.png'
+DESK_PROPS_NAME = '800/desk-props.png'
+DESK_CLUTTER_NAME = '800/desk-clutter.png'
 MENU_MAIN_NAME = 'menu/main.png'
 MENU_PAGE_NAME = 'menu/page.png'
 
@@ -137,6 +164,39 @@ def menu_page_name(page):
 
 def menu_button_name(index):
     return f'menu/button-{index}.png'
+
+
+# Optional city extension. Strips are a multiple of 32 for winframe::draw_strip;
+# the controls within them are on a 24-pixel pitch. The order column uses 22.
+WINDOW = [(24, 24)] * 88
+WINDOW[:9] = [(288, 24), (480, 24), (480, 24), (128, 24), (30, 140),
+              (96, 24), (96, 24), (96, 24), (32, 24)]
+WINDOW[38:49] = [(22, 22)] * 11
+WINDOW[79:82] = [(32, 32), (32, 32), (256, 24)]
+# The clock composites everything at the panel origin. Only the two speed
+# switches use an offset: the same rectangle positions their pixel hit tests.
+TOOLBAR = 'Graphics/WindowIcons.spr'
+SHOP = 'Graphics/BuildingWindow.spr'
+DIAL = 'Graphics/Clock.spr'
+SWITCHES = 'Graphics/ClockButtons.spr'
+LOG = 'Graphics/MessageButtons.spr'
+TAGS = 'Graphics/TagButtons.spr'
+ARROWS = 'Graphics/Arrows.spr'
+CITY = {
+    TOOLBAR: WINDOW,
+    SHOP: [(26, 25)] * 9 + [(64, 64), (16, 14), (8, 14)] + [(36, 36)] * 3,
+    DIAL: [(67, 88)] * 50,
+    SWITCHES: [(19, 16, 3, 4)] * 3 + [(20, 16, 47, 3)] * 3 + [(67, 88)] * 4,
+    LOG: [(48, 24), (96, 24)] + [(24, 24)] * 12,
+    TAGS: [(40, 20)] * 16,
+    ARROWS: [(12, 10)] * 6,
+}
+# No generic bank is generated for these. Clear them when rebuilding without the kit.
+CITY_ONLY = (DIAL, SWITCHES, LOG, TAGS, ARROWS)
+
+
+def city_name(bank, frame):
+    return f'city/{bank.split("/")[-1].removesuffix(".spr")}-{frame}.png'
 
 
 def all_names():
@@ -151,7 +211,16 @@ def all_names():
 
 def size_of(name):
     """The pixel size a PNG must have."""
-    if name in (DESK_NAME,):
+    if name.startswith('city/'):
+        bank, frame = name[5:-4].split('-')
+        return CITY[f'Graphics/{bank}.spr'][int(frame)][:2]
+    if name == DESK_WIDE_NAME:
+        return DESK_WIDE
+    if name == DESK_PROPS_NAME:
+        return 416 * len(DESK_PROPS), 416
+    if name == DESK_CLUTTER_NAME:
+        return 416 * len(DESK_CLUTTER), 416
+    if name == DESK_NAME:
         return DESK
     if name in (MENU_MAIN_NAME, MENU_PAGE_NAME) or name in map(menu_page_name, MENU_PAGES.values()):
         return MENU_SIZE

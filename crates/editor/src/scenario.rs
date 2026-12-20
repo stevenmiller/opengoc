@@ -78,12 +78,26 @@ pub fn to_scenario_layout(w: &mut World) -> Result<(), String> {
     Ok(())
 }
 
-/// The scenario file of a state file (any layout): a scenario-layout file is returned unchanged, anything else is
-/// converted ([`to_scenario_layout`]) and written with the pure encoder in the file's chunk order.
+/// The Fan records of the port's Game Rules (`sim::city_rules::CityRules`: 0x25 detectives / expansion, 0x26
+/// witnesses). A scenario gets its rules on the Game Rules page when it is started, never from its file, and the
+/// 1998 game cannot read them, so an exported scenario carries none (editor health check, docs/map_editor.md
+/// section 21).
+pub const GAME_RULES_TAGS: [u8; 2] = [0x25, 0x26];
+
+/// The scenario file of a state file (any layout): a scenario-layout file is returned unchanged (without Game Rules
+/// records, [`GAME_RULES_TAGS`]), anything else is converted ([`to_scenario_layout`]) and written with the pure
+/// encoder in the file's chunk order, without any Fan record.
 pub fn scenario_bytes(g: &GameDir, file: &[u8]) -> Result<Vec<u8>, String> {
-    let save = formats::save::parse(file).map_err(|e| format!("reading the city: {e}"))?;
+    let (save, fan) = formats::save::parse_fan(file).map_err(|e| format!("reading the city: {e}"))?;
     if save.game.layout == Layout::Scenario {
-        return Ok(file.to_vec());
+        let Some(block) = fan else { return Ok(file.to_vec()) };
+        let mut drop = GAME_RULES_TAGS.to_vec();
+        drop.push(formats::save::FanFormat::TAG);
+        if editor_core::fan_records_without(&block, &GAME_RULES_TAGS) == block {
+            return Ok(file.to_vec());
+        }
+        let rest = editor_core::fan_records_without(&block, &drop);
+        return formats::save::write::save_file(&save, (!rest.is_empty()).then_some(rest.as_slice())).map_err(|e| format!("writing the scenario: {e}"));
     }
     let raw = save.raw.clone();
     let tables = formats::tables::Tables::load(g).map_err(|e| format!("the game's tables: {e}"))?;

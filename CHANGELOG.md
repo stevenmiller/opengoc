@@ -1,9 +1,25 @@
 # Changelog
 
+## 0.2.14
+
+- GU33: every clipboard list and the business picker page by the 10 visible rows, with a count and wheel scrolling (public issue #17). GU34: held job-card level arrows stop at the ends. GU35: the Won't Pay Protection list shows last week's refusals. GU31: order hover help names the skills that count.
+- Auto UI scale (GU32) uses the largest quarter step that fits the book with a margin: x1.5 at 1920x1080, x2 at 2560x1440, x3 at 3840x2160.
+- Contributor PRs #107-#148 (exactness): new-city attack choices and clocks, week-end clock, organiser opening, scenario train row, week-start car speed, rival short names, left-edge block lookup, successor gang counter, new hood flag word, dying member at the map edge, lieutenant order serials, City Plan place, drag and press rules, given order targets, goods store buy report, dock group lead, book tabs, Vehicles button on the Accountant and Lawyer pages, planning-screen click boxes, building window height and stock table, recruit ring order, Go to pavement, detective tile lists, staff order numbers, street-group leaders, new-hood attack counts, black-market picks, right-drag scrolling at every speed, New City counters; City Plan shown when the pool list empties.
+- Interface behaviour matching the original: sliders keep the grab, buy screens switch items with the billfold open, pay and job-card buttons step once per click and repeat when held.
+- Discussion 15 rounds 4-6: team name editing, boss name in diplomacy, mayor election after a death, single death report (GE6).
+- Map editor (not shipped): edits on tutorial cities work again, five-city health test, a game test that fails when the editor stops building.
+- Game Rules page (New Game → Game Options → Game Rules): Detectives, Witnesses (GL9, now a per-game rule: Rare = 1998, Standard, Common) and AI expansion with the presets Classic, Standard, Easier, Harder and Custom; Advanced Options is back to its original check boxes. Bug fixes stay with the launcher's Use original behavior, which now starts a new game with Classic.
+- Contributor organiser fixes (PR batch): empty recruitment page after hiring all and after one hire, last page kept filled, active recruit cleared while a hire awaits confirmation, current leader saved on a hire or team transfer, pay raise on a squad promotion asks first, portrait selection limited to the portrait, new map windows aligned before centring, order category cleared after acceptance, first automatic business front chosen as the original chooses it.
+- PR #76: offline record and replay of player decisions (developer tool, no game change).
+- Installed-test fixes (tests only): organiser records initialised first, terminal-week check in the player soak, raid test starts from its own fixture.
+- Asset pack (experimental, off by default, not shipped): interface restyle with matching fonts, a new title sign, joined overhead landmarks with signs, map symbols and top-down traffic art kept apart from the traffic rules, natural grass, a lighter organiser map view, an optional damage, fire and ruins kit (`--damage-pngs`), street facade dressings, starting props, train and running figures, optional pointers, map dots and loading pictures (`--cursor-pngs`), fitted window fonts (`--font-metrics`), local traffic layout metrics (`--traffic-layout`), and an audit of what the pack still lacks (`docs/status/art-audit.md`).
+- Stage 5 data pack (experimental): street names, crime and illegal-business tables, market share, land value reductions, the crime rule, constants, and the economy block (businesses, running costs, empty-land cost) now come from the pack; relative playtests over ten seeds. The install-only mode is unchanged.
+
 ## 0.2.13
 
 - GL10 (gameplay improvement, on by default): the arrest of a person-played gang's hood named by an open police case brings that case to court (a trial), instead of the hood being let go at the week's end.
 - GL11 (gameplay improvement, on by default): the lawyer's Bribe Officials list also offers the detectives working on a police case that names a hood of the player's gang (a click on one gives the normal confirm); the bribe itself follows the original's rules.
+- GU30 (improvement, on by default): the Kill person card's picker names a rival hood's role (lieutenant, gangster or hood) after his name, with the game's own descriptor text.
 - Exactness: police chief replacement and prohibition events (two port fixes), week-end newspaper (GE5), a killed civilian's saved flee flag, order change parks the old vehicle (contributor), player raids and bombings checked against the original.
 - The main menu no longer shows the original's version label.
 - Asset pack (experimental, off by default, not shipped): portraits, interface kit and organiser pages, lighter overhead views, station, church, quay and street fixes; videos are left out. Stage 5: independent mode and pack-supplied rule tables.

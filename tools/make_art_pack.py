@@ -20,6 +20,8 @@ LOOK_COUNT = 65536
 LOOK_VARIANTS = 4
 LOOK_GROUPS = 8
 LOOK_GROUP_MEMBERS = 256
+DIGITIZED = ('light', 'medium', 'strong')
+CITY_SATURATION = .80  # Street masonry and the summer tree kit; 1 keeps the full colour.
 
 # Plan categories supplied as IDs and class names; these contain no image data.
 PLAN_CLASSES = {
@@ -100,9 +102,10 @@ def vehicle(kind, direction):
 
 
 def description():
-    # The parser expands this versioned procedural rule into the same actor metadata
-    # as the former JSON tree. Repeating every vehicle frame dominated the old file.
-    return {'generated': 'procedural-v1'}
+    # The parser expands this versioned procedural rule into the actor metadata. Repeating every
+    # vehicle frame dominated the old JSON tree. v2 = the pictures of v1 plus our own timing rules
+    # for the simulation (animation lengths and steps, door parts, manoeuvres): docs/status/stage5-step10.md.
+    return {'generated': 'procedural-v2'}
 
 
 def patterned_tile(number, size=SIZE):
@@ -240,12 +243,58 @@ def roof_tile(number):
     return bytes(p)
 
 
-def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead_pngs=None, portrait_pngs=None, ui_pngs=None):
+def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead_pngs=None, portrait_pngs=None,
+         ui_pngs=None, damage_pngs=None, cursor_pngs=None, traffic_layout=None, font_metrics=None, shopfront_pngs=None,
+         tree_pngs=None, illustrated_trio=False, painted_trio=None, tailored_trio=None, tailored_accountant=None,
+         tailored_counsel=None, tailored_rivals=None, tailored_newspaper=None, tailored_options=None,
+         tailored_stats=None, tailored_map=False, pixel_tabs=False, digitized_tabs=None):
+    if digitized_tabs is not None:
+        if ui_pngs is None:
+            raise ValueError('--digitized-tabs requires --ui-pngs')
+        if pixel_tabs:
+            raise ValueError('choose only one tab treatment')
+        if digitized_tabs not in DIGITIZED:
+            raise ValueError('unknown digitized tab strength')
+    if pixel_tabs and ui_pngs is None:
+        raise ValueError('--pixel-tabs requires --ui-pngs')
+    if tree_pngs is not None and vehicle_pngs is None:
+        raise ValueError('--tree-pngs requires --vehicle-pngs')
+    if sum((illustrated_trio, painted_trio is not None, tailored_trio is not None)) > 1:
+        raise ValueError('choose only one trio')
+    if tailored_map and ui_pngs is None:
+        raise ValueError('--tailored-map requires --ui-pngs')
+    if tailored_stats is not None and ui_pngs is None:
+        raise ValueError('--tailored-stats requires --ui-pngs')
+    if tailored_options is not None and ui_pngs is None:
+        raise ValueError('--tailored-options requires --ui-pngs')
+    if tailored_newspaper is not None and ui_pngs is None:
+        raise ValueError('--tailored-newspaper requires --ui-pngs')
+    if tailored_rivals is not None and ui_pngs is None:
+        raise ValueError('--tailored-rivals requires --ui-pngs')
+    if tailored_counsel is not None and ui_pngs is None:
+        raise ValueError('--tailored-counsel requires --ui-pngs')
+    if tailored_accountant is not None and ui_pngs is None:
+        raise ValueError('--tailored-accountant requires --ui-pngs')
+    if tailored_trio is not None and ui_pngs is None:
+        raise ValueError('--tailored-trio requires --ui-pngs')
+    if painted_trio is not None and ui_pngs is None:
+        raise ValueError('--painted-trio requires --ui-pngs')
+    if illustrated_trio and ui_pngs is None:
+        raise ValueError('--illustrated-trio requires --ui-pngs')
+    if shopfront_pngs is not None and building_pngs is None:
+        raise ValueError('--shopfront-pngs requires --building-pngs')
+    if damage_pngs is not None and building_pngs is None:
+        raise ValueError('--damage-pngs needs the street palette from --building-pngs')
     root = pathlib.Path(root)
     graphics = root / 'Graphics'
     graphics.mkdir(parents=True, exist_ok=True)
     cars = [vehicle(t, d) for t in range(VEHICLE_TYPES) for d in range(VEHICLE_DIRECTIONS)]
-    (root / 'actors.json').write_text(json.dumps(description()), encoding='utf-8')
+    actors = description()
+    if traffic_layout is not None:
+        if overhead_pngs is None or not any(overhead_pngs.glob('traffic-*.png')):
+            raise ValueError('--traffic-layout requires overhead traffic renders')
+        actors['simulation'] = 'install'
+    (root / 'actors.json').write_text(json.dumps(actors), encoding='utf-8')
     tiles = graphics / ('Map' + ' Graphics')
     tiles.mkdir(parents=True, exist_ok=True)
     (tiles / 'maptiles.tyl').write_bytes(b''.join(plan_tile(i) for i in range(80)))
@@ -267,7 +316,20 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
         from blender.people import convert
         people = convert.bodies(people_pngs, colours, LOOK_VARIANTS, DIRECTIONS, FRAMES)
         (graphics / 'shadow.spr').write_bytes(framed_bank([convert.shadow()]))
-        poses.write_text(' '.join(convert.layout.POSES) + '\n', encoding='ascii')
+        order = convert.layout.POSES
+        if any(people_pngs.glob('*-run-*.png')):
+            order += ('run',)
+            people.extend(convert.runners(people_pngs, colours))
+            if any(people_pngs.glob('*-walk[12]-*.png')):
+                order += convert.layout.WALK[1:]
+                for pose in convert.layout.WALK[1:]:
+                    people.extend(convert.runners(people_pngs, colours, pose))
+                # Two more blocks give the run its own twelve-picture stride.
+                if any(people_pngs.glob('*-run[12]-*.png')):
+                    order += convert.layout.RUN[1:]
+                    for pose in convert.layout.RUN[1:]:
+                        people.extend(convert.runners(people_pngs, colours, pose))
+        poses.write_text(' '.join(order) + '\n', encoding='ascii')
     else:
         poses.unlink(missing_ok=True)
         (graphics / 'shadow.spr').write_bytes(make_placeholder_pack.art_bank())
@@ -276,13 +338,42 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
     (graphics / 'PlaceholderPeople.spr').write_bytes(framed_bank(people))
     records = [square(image) for image in cars]
     shadows = graphics / 'vehicle-shadows.tsv'
+    masonry = []
     if building_pngs is not None:
+        from blender import extras
         from blender.buildings import convert as buildings
-        buildings.replace(tiles, colours, building_pngs, street_shapes())
+        buildings.replace(tiles, colours, building_pngs, street_shapes(), damage_pngs, shopfront_pngs)
+    damage = graphics / 'Damage.dat'
+    if damage_pngs is not None:
+        from blender.buildings import damage_convert
+        pile = damage_convert.pile(damage_pngs, colours)
+        records[31*VEHICLE_DIRECTIONS:32*VEHICLE_DIRECTIONS] = [pile] * VEHICLE_DIRECTIONS
+        damage.write_bytes(damage_convert.overlays(colours))
+    else:
+        damage.unlink(missing_ok=True)
+    if building_pngs is not None:
+        # Grade the finished inks, not each roof and wall. Leave the separate
+        # lawn ramp alone so the park keeps its contrast against the crowns.
+        masonry = buildings.INKS[:-8] if buildings.varied_lawn(building_pngs) else buildings.INKS
+        extras.grade(colours, masonry + buildings.ACCENTS, CITY_SATURATION)
     if vehicle_pngs is not None:
         from blender.vehicles import convert as vehicles
         inks = vehicles.INKS if building_pngs is None else buildings.VEHICLE_INKS
-        table, variants = vehicles.replace(records, colours, vehicle_pngs, VEHICLE_DIRECTIONS, inks)
+        from blender.vehicles import flock, furniture
+        if tree_pngs is None and furniture.has_tree_renders(vehicle_pngs):
+            tree_pngs = vehicle_pngs
+        summer = tree_pngs is not None
+        other = inks[:-len(furniture.GREENS)] if summer else inks
+        table, variants = vehicles.replace(records, colours, vehicle_pngs, VEHICLE_DIRECTIONS, other, summer)
+        table += furniture.replace(records, vehicle_pngs, colours, other, VEHICLE_DIRECTIONS, summer)
+        if summer:
+            shade, forms = furniture.summer_trees(records, tree_pngs, colours, inks, VEHICLE_DIRECTIONS,
+                                                  saturation=CITY_SATURATION, masonry=masonry)
+            table += shade
+            variants += forms
+        bird_shadows, poses = flock.replace(records, vehicle_pngs, colours, other, VEHICLE_DIRECTIONS)
+        table += bird_shadows
+        variants += poses
         shadows.write_text(table, encoding='ascii')
         (graphics / 'vehicle-variants.tsv').write_text(variants, encoding='ascii')
     else:
@@ -292,14 +383,17 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
     def write_palette(path, palette):
         path.write_text('JASC-PAL\n0100\n256\n' + ''.join(f'{r} {g} {b}\n' for r, g, b in palette), encoding='ascii')
 
-    # Only the street canvas needs the new inks. Keep the clock and both map views unchanged.
+    # Keep street inks independent of the panel, including actor-only builds with city controls.
     street_palette = tiles / 'street.pal'
-    if building_pngs is not None:
+    city = ui_pngs is not None and (pathlib.Path(ui_pngs) / 'city').is_dir()
+    if building_pngs is not None or city:
         write_palette(street_palette, colours)
         colours = panel
     else:
         street_palette.unlink(missing_ok=True)
+    if building_pngs is None:
         (tiles / 'street-variants.tsv').unlink(missing_ok=True)
+        (tiles / 'shopfront-variants.tsv').unlink(missing_ok=True)
     write_palette(graphics / 'game.pal', colours)
     # The rooftop and plan pictures (roof, plan and border tiles) have their own 256 colours: only those
     # pictures use them, so the panel, the clock and the street keep theirs.
@@ -309,9 +403,13 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
         from blender.buildings import overhead_convert as overhead
         map_colours = panel.copy()
         overhead.replace(tiles, map_colours, overhead_pngs)
+        from blender.buildings import landmark_convert
+        landmark_convert.replace(tiles, map_colours, overhead_pngs, framed_bank)
         write_palette(map_palette, map_colours)
     else:
         map_palette.unlink(missing_ok=True)
+        for name in ('landmarks.spr', 'landmarks.tsv', 'plan-courts.tyl'):
+            (tiles / name).unlink(missing_ok=True)
     portraits = graphics / 'Portraits'
     portrait_palette = portraits / 'portraits.pal'
     if portrait_pngs is not None:
@@ -332,9 +430,65 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
             portraits.rmdir()
     # The interface (organiser frame and toolbar, main menu) replaces entries of the generated placeholder
     # banks and bitmaps, which the placeholder step writes afresh on every run.
+    # These optional notices have no placeholder counterparts to overwrite a previous build.
+    from ui_art import layout as ui_layout
+    print_ui = graphics / 'Interface' / 'print-ui'
+    if city:
+        print_ui.write_bytes(b'')
+    else:
+        print_ui.unlink(missing_ok=True)
+        for name in ui_layout.CITY_ONLY:
+            (root / name).unlink(missing_ok=True)
+    for name in ui_layout.NOTICES:
+        (graphics / 'Menu' / name).unlink(missing_ok=True)
+    for name in ('office-credits.md', 'weapon-credits.md'):
+        if ui_pngs is not None and (pathlib.Path(ui_pngs) / name).is_file():
+            (root / name).write_bytes((pathlib.Path(ui_pngs) / name).read_bytes())
+        else:
+            (root / name).unlink(missing_ok=True)
+    pay_layout = graphics / 'Interface' / 'boxed-pay'
+    if ui_pngs is not None and (pathlib.Path(ui_pngs) / 'boxed-pay').is_file():
+        pay_layout.write_bytes(b'')
+    else:
+        pay_layout.unlink(missing_ok=True)
     if ui_pngs is not None:
         from ui_art import convert as ui_art
-        ui_art.replace(root, ui_pngs, framed_bank)
+        ui_art.replace(root, ui_pngs, framed_bank, portrait_pngs, building_pngs, font_metrics,
+                       illustrated_trio=illustrated_trio, painted_trio=painted_trio, tailored_trio=tailored_trio,
+                       tailored_accountant=tailored_accountant, tailored_counsel=tailored_counsel,
+                       tailored_rivals=tailored_rivals, tailored_newspaper=tailored_newspaper,
+                       tailored_options=tailored_options, tailored_stats=tailored_stats, tailored_map=tailored_map,
+                       pixel_tabs=pixel_tabs, digitized_tabs=digitized_tabs)
+    else:
+        for name in ('Desk.bmp', 'DeskProps.rgba', 'DeskClutter.rgba'):
+            (graphics / 'Interface' / '800' / name).unlink(missing_ok=True)
+        for res in ui_layout.SETS:
+            for name in ('MemberBoard.spr', 'DealerBar.spr', 'StarOutline.spr', 'JailShadow.spr'):
+                (graphics / 'Interface' / res / name).unlink(missing_ok=True)
+        compact = graphics / 'Interface' / '640' / 'Font.spr'
+        if compact.is_file():
+            from ui_art import typecase
+            from ui_art import window_type
+            # Remove our own compact cuts (old or new), not an unrelated font.
+            try:
+                ours = window_type.book_bank(framed_bank, '640', root)
+            except ValueError:
+                ours = None
+            if compact.read_bytes() in (ours, typecase.bank(framed_bank, compact=True)):
+                compact.unlink()
+    cursor_palette = graphics / 'cursor.pal'
+    if cursor_pngs is not None:
+        from ui_art import cursor_convert
+        write_palette(cursor_palette, cursor_convert.replace(graphics, cursor_pngs, framed_bank))
+    else:
+        cursor_palette.unlink(missing_ok=True)
+    symbol_palette = graphics / 'map-symbols.pal'
+    (graphics / 'map-traffic.spr').unlink(missing_ok=True)
+    if overhead_pngs is not None and any(overhead_pngs.glob('traffic-*.png')):
+        from blender.vehicles import map_symbols
+        write_palette(symbol_palette, map_symbols.replace(graphics, overhead_pngs, framed_bank, traffic_layout))
+    else:
+        symbol_palette.unlink(missing_ok=True)
     manifest = root / 'manifest.toml'
     if manifest.exists():
         with manifest.open('a', encoding='utf-8') as out:
@@ -344,25 +498,121 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=pathlib.Path)
+    parser.add_argument('--sound', action='store_true', help='synthesize the sound bank and six music tracks (NumPy and FFmpeg)')
+    parser.add_argument('--explosion', choices=('a', 'b'), help='with --sound: b = juskiddink (CC BY 4.0, default, owner choice 2026-12-18), a = florianreichelt (CC0)')
+    parser.add_argument('--no-music', action='store_true', help='with --sound: build effects only, without FFmpeg')
+    parser.add_argument('--ffmpeg', default='ffmpeg', help='FFmpeg executable with libmp3lame for --sound')
     parser.add_argument('--blender-pngs', type=pathlib.Path, help='optional directory of pre-rendered pilot PNGs')
+    parser.add_argument('--tree-pngs', type=pathlib.Path, help='override the trees supplied with --vehicle-pngs')
     parser.add_argument('--vehicle-pngs', type=pathlib.Path, help='optional directory of rendered vehicle directions')
     parser.add_argument('--people-pngs', type=pathlib.Path, help='optional directory of rendered people poses')
     parser.add_argument('--building-pngs', type=pathlib.Path, help='optional directory of rendered street modules')
+    parser.add_argument('--shopfront-pngs', type=pathlib.Path, help='optional trade kit for styled buildings (render.py --shopfronts)')
+    parser.add_argument('--damage-pngs', type=pathlib.Path, help='optional damage kit for --building-pngs (render.py --damage)')
     parser.add_argument('--overhead-pngs', type=pathlib.Path,
                         help='optional directory of straight-down renders: rooftop roofs and borders, plan blocks')
+    parser.add_argument('--traffic-layout', type=pathlib.Path,
+                        help='local MEDMAP_VEHICLES.spr for frame metrics only; use install actor rules with strict art')
     parser.add_argument('--portrait-pngs', type=pathlib.Path, help='optional directory of rendered bust and costume strips')
+    parser.add_argument('--cursor-pngs', type=pathlib.Path,
+                        help='optional pointers, map dots and loading pictures (tools/ui_art/cursors.py)')
     parser.add_argument('--ui-pngs', type=pathlib.Path,
                         help='optional directory of interface kit pictures (tools/ui_art/render.py): organiser frame, toolbar, main menu')
+    trio = parser.add_mutually_exclusive_group()
+    trio.add_argument('--illustrated-trio', action='store_true',
+                      help='with --ui-pngs: draw three lookouts on the first organiser tab in both states')
+    trio.add_argument('--painted-trio', type=pathlib.Path, metavar='PNG',
+                      help='with --ui-pngs: brush-finish the plate from portraits/painted_trio.py for the first tab')
+    trio.add_argument('--tailored-trio', choices=('A', 'B', 'C'),
+                      help='with --ui-pngs: use the soft illustration, A shoulders, B chest, C waist')
+    parser.add_argument('--tailored-accountant', choices=('A', 'B', 'C'),
+                        help='with --ui-pngs: illustrate the second tab, A portrait, B desk, C wide')
+    parser.add_argument('--tailored-counsel', choices=('A', 'B', 'C', 'P1', 'P2'),
+                        help='with --ui-pngs: third tab, A portrait and scales, B case, C wide, P1 scales and book, P2 close')
+    parser.add_argument('--tailored-rivals', choices=('A', 'B', 'C', 'P1', 'P2'),
+                        help='with --ui-pngs: fourth tab, A handshake, B chest, C wide, P1 dagger and dove, P2 close')
+    parser.add_argument('--tailored-newspaper', choices=('A', 'B'),
+                        help='with --ui-pngs and NEWS_FONT: newspaper tab, A stack, B headline')
+    parser.add_argument('--tailored-stats', choices=('A', 'B'),
+                        help='with --ui-pngs: statistics tab, A full chart, B bars and arrow')
+    treatment = parser.add_mutually_exclusive_group()
+    treatment.add_argument('--digitized-tabs', choices=DIGITIZED,
+                           help='with --ui-pngs: reduce detail in the chosen paintings and Help')
+    treatment.add_argument('--pixel-tabs', action='store_true',
+                           help='with --ui-pngs: use native pixel art instead of all eight tab pictures and Help')
+    parser.add_argument('--tailored-map', action='store_true',
+                        help='with --ui-pngs: warm the existing City Plan tab on aged paper')
+    parser.add_argument('--tailored-options', choices=('A', 'B'),
+                        help='with --ui-pngs: options tab, A open safe, B close on the dial and papers')
+    parser.add_argument('--font-metrics', type=pathlib.Path,
+                        help='with --ui-pngs: fit our lettering to book, window and tip cell sizes from a private game directory')
     args = parser.parse_args()
+    if args.digitized_tabs and args.ui_pngs is None:
+        parser.error('--digitized-tabs requires --ui-pngs')
+    if args.pixel_tabs and args.ui_pngs is None:
+        parser.error('--pixel-tabs requires --ui-pngs')
+    if args.tailored_map and args.ui_pngs is None:
+        parser.error('--tailored-map requires --ui-pngs')
+    if args.tailored_stats is not None and args.ui_pngs is None:
+        parser.error('--tailored-stats requires --ui-pngs')
+    if args.tailored_options is not None and args.ui_pngs is None:
+        parser.error('--tailored-options requires --ui-pngs')
+    if args.tailored_newspaper is not None and args.ui_pngs is None:
+        parser.error('--tailored-newspaper requires --ui-pngs')
+    if args.tailored_rivals is not None and args.ui_pngs is None:
+        parser.error('--tailored-rivals requires --ui-pngs')
+    if args.tailored_counsel is not None and args.ui_pngs is None:
+        parser.error('--tailored-counsel requires --ui-pngs')
+    if args.tailored_accountant is not None and args.ui_pngs is None:
+        parser.error('--tailored-accountant requires --ui-pngs')
+    if args.tailored_trio is not None and args.ui_pngs is None:
+        parser.error('--tailored-trio requires --ui-pngs')
+    if args.painted_trio is not None and args.ui_pngs is None:
+        parser.error('--painted-trio requires --ui-pngs')
+    if args.illustrated_trio and args.ui_pngs is None:
+        parser.error('--illustrated-trio requires --ui-pngs')
+    if args.font_metrics is not None:
+        if args.ui_pngs is None:
+            parser.error('--font-metrics requires --ui-pngs')
+        if args.output.resolve().is_relative_to(args.font_metrics.resolve()):
+            parser.error('keep generated packs outside the reference directory')
     if args.blender_pngs is not None and args.building_pngs is not None:
         parser.error('the pilot and modular building options both replace street pieces')
+    if args.shopfront_pngs is not None and args.building_pngs is None:
+        parser.error('--shopfront-pngs requires --building-pngs')
+    if args.damage_pngs is not None and args.building_pngs is None:
+        parser.error('--damage-pngs requires --building-pngs')
     import sys
+    import shutil
+    from sound_samples import build as audio
+    if args.explosion and not args.sound:
+        parser.error('--explosion requires --sound')
+    if args.no_music and not args.sound:
+        parser.error('--no-music requires --sound')
+    if args.sound and not args.no_music and not shutil.which(args.ffmpeg):
+        parser.error('--sound requires FFmpeg on PATH or --ffmpeg EXE')
+    audio.check_destination(args.output, args.sound)
     sys.argv = [sys.argv[0], str(args.output)]
-    make_placeholder_pack.main()
-    make(args.output, args.vehicle_pngs, args.people_pngs, args.building_pngs, args.overhead_pngs, args.portrait_pngs, args.ui_pngs)
+    explosion = (args.explosion or 'b') if args.sound else None
+    licence = 'CC0-1.0'
+    if explosion is not None:
+        licence += ' AND CC-BY-3.0 AND CC-BY-4.0'
+    make_placeholder_pack.main(voice_placeholders=not args.sound, licence=licence)
+    make(args.output, args.vehicle_pngs, args.people_pngs, args.building_pngs, args.overhead_pngs,
+         args.portrait_pngs, args.ui_pngs, args.damage_pngs, args.cursor_pngs, args.traffic_layout, args.font_metrics,
+         args.shopfront_pngs, args.tree_pngs, illustrated_trio=args.illustrated_trio, painted_trio=args.painted_trio,
+         tailored_trio=args.tailored_trio, tailored_accountant=args.tailored_accountant,
+         tailored_counsel=args.tailored_counsel, tailored_rivals=args.tailored_rivals,
+         tailored_newspaper=args.tailored_newspaper, tailored_options=args.tailored_options,
+         tailored_stats=args.tailored_stats, tailored_map=args.tailored_map,
+         pixel_tabs=args.pixel_tabs, digitized_tabs=args.digitized_tabs)
     if args.blender_pngs is not None:
         from blender.convert import apply
         apply(args.output, args.blender_pngs)
+    if args.sound:
+        audio.generate(args.output, None if args.no_music else args.ffmpeg, explosion)
+    else:
+        audio.reset(args.output)
 
 
 if __name__ == '__main__':

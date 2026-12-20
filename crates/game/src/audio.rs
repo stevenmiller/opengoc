@@ -135,7 +135,7 @@ use platform::audio::{AudioOut, Music, Pcm, VoiceId};
 use sim::rng::CrtRng;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The music options (read by the CD player constructor 0x514D40; the defaults are what it writes when the
 /// values are missing; OpenGOC keeps them in prefs.rs, the CD panel
@@ -445,7 +445,14 @@ impl Audio {
 
     fn open_backend(g: &GameDir, recorder: Option<Recorder>) -> Result<Audio, String> {
         let raw = |p: &str| g.read_cat(formats::AssetCategory::Sound, p).map(|d| Pcm::from_le_bytes(&d, formats::sound::SAMPLE_RATE)).map_err(|e| e.to_string());
-        let log = LogTable::parse(&g.read("Data/Log.dat").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        // A strict art-only pack can also supply its own mixer curve.
+        // Preserve the default, mixed and install sources for other starts.
+        let curve = if g.is_independent() || (!g.has_mixed_pack() && g.pack_has("synth-audio.sha256")) {
+            g.pack_file("Data/Log.dat").map_err(|e| e.to_string())?.ok_or("this pack has no sound curve")?
+        } else {
+            g.read("Data/Log.dat").map_err(|e| e.to_string())?
+        };
+        let log = LogTable::parse(&curve).map_err(|e| e.to_string())?;
         let (click, not_valid, incoming) = (raw("Sound/Click.raw")?, raw("Sound/NotValid.raw")?, raw("Sound/IncommingMessage.raw")?);
         let out = match recorder {
             Some(rec) => Backend::Record(rec),
@@ -847,6 +854,16 @@ impl Tracks {
     }
 }
 
+const SILENT_BYTES: usize = 40 * 417;
+
+/// Only the exact silent MP3 emitted by tools/make_placeholder_pack.py. A real track,
+/// even one of the same size, must still go through MCI.
+fn placeholder_music(bytes: &[u8]) -> bool {
+    bytes.len() == SILENT_BYTES && bytes.chunks_exact(417).all(|frame| {
+        frame.starts_with(&[0xff, 0xfb, 0x90, 0]) && frame[4..].iter().all(|&b| b == 0)
+    })
+}
+
 /// The CD player (`0x7C48AC`, docs/systems/audio.md section 6) on the store release's `Music\N.mp3` files: the music of
 /// the main menu, the game and the organiser. It needs no sound device: the original's CD player is its own MCI
 /// device, made by `App_init` 0x729EF0 when Advanced Options' "Enable CD" is on, whatever the sound toggle says.
@@ -861,7 +878,10 @@ pub struct MusicPlayer {
     /// A start was asked for ("Enable CD" on) and the files play.
     started: bool,
     /// Paused by the focus loss ([`MusicPlayer::focus`]): no track change until it plays on.
-    paused: bool,
+    paused: Option<Instant>,
+    /// The pack's one-second silent tracks need a clock, not a blocking MCI reopen every second.
+    silent_tracks: std::collections::HashSet<u32>,
+    silent_until: Option<Instant>,
     /// The recording backend: a track plays whether the file exists (tests use a fake install directory).
     recording: bool,
 }
@@ -869,7 +889,10 @@ pub struct MusicPlayer {
 impl MusicPlayer {
     /// A stopped player in window layer `layer`.
     pub fn new(g: &GameDir, layer: u8) -> MusicPlayer {
-        MusicPlayer { music: Tracks::Mci(Music::new()), level: crate::prefs::get().music_level(), layer, game: g.clone(), started: false, paused: false, recording: false }
+        MusicPlayer {
+            music: Tracks::Mci(Music::new()), level: crate::prefs::get().music_level(), layer, game: g.clone(),
+            started: false, paused: None, silent_tracks: Default::default(), silent_until: None, recording: false,
+        }
     }
 
     /// A **recording** player ([`Tracks::Rec`]): no MCI device and no files needed; every call is logged
@@ -877,7 +900,10 @@ impl MusicPlayer {
     #[cfg(test)]
     pub fn new_recording(g: &GameDir, layer: u8) -> MusicPlayer {
         let rec = Tracks::Rec { log: std::cell::RefCell::new(Vec::new()), playing: std::cell::Cell::new(false) };
-        MusicPlayer { music: rec, level: crate::prefs::get().music_level(), layer, game: g.clone(), started: false, paused: false, recording: true }
+        MusicPlayer {
+            music: rec, level: crate::prefs::get().music_level(), layer, game: g.clone(),
+            started: false, paused: None, silent_tracks: Default::default(), silent_until: None, recording: true,
+        }
     }
 
     /// The recording player's log ([`Tracks::Rec`]; empty on the MCI one).
@@ -906,12 +932,39 @@ impl MusicPlayer {
     }
 
     fn play_track(&mut self, track: u32) {
-        let f = music_file(&self.game, track);
-        if self.recording || f.is_file() {
-            if let Err(e) = self.music.play(&f, self.level) {
-                eprintln!("music: {e}");
+        if !self.silent_tracks.contains(&track) {
+            let path = music_file(&self.game, track);
+            let silent = if self.recording {
+                false
+            } else {
+                let Ok(meta) = path.metadata() else { return };
+                if !meta.is_file() {
+                    return;
+                }
+                self.game.has_pack() && meta.len() == SILENT_BYTES as u64
+                    && std::fs::read(&path).is_ok_and(|data| placeholder_music(&data))
+            };
+            if !silent {
+                self.silent_until = None;
+                if let Err(e) = self.music.play(&path, self.level) {
+                    eprintln!("music: {e}");
+                }
+                return;
             }
+            self.silent_tracks.insert(track);
         }
+        // A mixed pack can switch from a real track to silence.
+        match &mut self.music {
+            Tracks::Mci(m) => m.stop(),
+            #[cfg(test)]
+            Tracks::Rec { .. } => unreachable!(),
+        }
+        // MPEG-1 Layer III: 40 frames of 1152 samples at 44.1 kHz.
+        self.silent_until = Some(Instant::now() + Duration::from_secs_f64(40.0 * 1152.0 / 44100.0));
+    }
+
+    fn playing(&mut self) -> bool {
+        self.silent_until.map_or_else(|| self.music.is_playing(), |end| Instant::now() < end)
     }
 
     /// Entering the game (`App_start_game` 0x72BA90 -> 0x515CD0): play the current track. Not with Advanced Options'
@@ -928,7 +981,7 @@ impl MusicPlayer {
     /// The main menu (`MainMenu_init` 0x634B20): with a CD player (`DAT_007C001C`) and nothing playing (0x515C30),
     /// `CD_next_track(0)`: the next track for the city layer (an ambient track with Ambient in City on).
     pub fn start_menu(&mut self) {
-        if !crate::prefs::get().advanced[1] || self.music.is_playing() {
+        if !crate::prefs::get().advanced[1] || self.playing() {
             return;
         }
         self.started = true;
@@ -962,13 +1015,16 @@ impl MusicPlayer {
     /// (`CD_resume` 0x515240 at the end of 0x72D4E0 in the game, in 0x641F90 in the front end): the track holds its
     /// place meanwhile.
     pub fn focus(&mut self, on: bool) {
-        if on == !self.paused {
+        if on == self.paused.is_none() {
             return;
         }
-        self.paused = !on;
         if on {
+            if let (Some(start), Some(end)) = (self.paused.take(), &mut self.silent_until) {
+                *end += start.elapsed();
+            }
             self.music.resume();
         } else {
+            self.paused = Some(Instant::now());
             self.music.pause();
         }
     }
@@ -985,7 +1041,7 @@ impl MusicPlayer {
     /// the organiser re-picks the music (0x738AA0 / 0x738C50); when the track has ended, the next one for `layer` (0
     /// the city or the main menu, 1 the organiser; 0x704E10 with `Window_current_layer`).
     pub fn update(&mut self, layer: u8) {
-        if self.paused {
+        if self.paused.is_some() {
             return;
         }
         self.apply_volume();
@@ -993,9 +1049,9 @@ impl MusicPlayer {
         let entered = std::mem::replace(&mut self.layer, layer) != layer;
         if self.started && entered && m.game_ambient != m.interface_ambient {
             self.next(layer, false);
-        } else if self.started && !self.music.is_playing() {
+        } else if self.started && !self.playing() {
             self.next(layer, true);
-            if !self.music.is_playing() {
+            if !self.playing() {
                 self.started = false; // no music files: stop asking
             }
         }
@@ -1081,6 +1137,41 @@ mod tests {
     }
 
     #[test]
+    fn placeholder_tracks_keep_time_without_reopening_music() {
+        let mut frame = [0; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
+        let mut bytes = frame.repeat(40);
+        assert!(placeholder_music(&bytes));
+        assert!(!placeholder_music(&bytes[417..]));
+        bytes[416] = 1;
+        assert!(!placeholder_music(&bytes));
+        bytes[416] = 0;
+
+        let root = std::env::temp_dir().join(format!("silent-track-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let dir = root.join("Music");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("1.mp3");
+        std::fs::write(&path, bytes).unwrap();
+        let g = GameDir::new(&root).with_pack(&root, true);
+        let mut player = MusicPlayer::new(&g, 0);
+        player.play_track(2);
+        let end = player.silent_until.unwrap();
+        assert!(player.playing());
+        player.focus(false);
+        player.paused = Some(Instant::now() - Duration::from_secs(2));
+        player.focus(true);
+        assert!(player.silent_until.unwrap() >= end + Duration::from_secs(2));
+        player.silent_until = Some(Instant::now());
+        assert!(!player.playing());
+        std::fs::remove_file(path).unwrap();
+        player.play_track(2);
+        assert!(player.playing(), "a repeat uses the cached track");
+        std::fs::remove_dir(dir).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn generated_sound_pack_opens_without_installed_sound() {
         let Some(pack) = std::env::var_os("OPENGOC_TEST_SOUND_PACK") else { return };
         let root = std::env::temp_dir().join(format!("opengoc-sound-pack-test-{}", std::process::id()));
@@ -1090,6 +1181,73 @@ mod tests {
         let audio = Audio::open_recording(&game).expect("sound pack should open without installed sound");
         assert!(audio.test.is_some());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Run against make_art_pack.py --sound plus make_data_pack.py,
+    /// with no installed assets or device.
+    #[test]
+    #[ignore = "set OPENGOC_TEST_FULL_SOUND_PACK to a generated sound pack"]
+    fn strict_synthesized_pack_plays() {
+        let pack = std::path::PathBuf::from(std::env::var_os("OPENGOC_TEST_FULL_SOUND_PACK").expect("sound pack"));
+        let absent = pack.join("no-install-here");
+        assert!(!absent.exists());
+        let strict = GameDir::without_executable(absent).with_pack(&pack, true);
+        let mut a = Audio::open_recording(&strict).unwrap();
+        let g = strict.with_independent(vec![]);
+        g.check_independent().unwrap();
+        a.click();
+        a.not_valid();
+        a.incoming_message();
+        a.test_sound(true);
+        assert_eq!(a.recorded().iter().map(|p| p.sound.clone()).collect::<Vec<_>>(),
+                   [Sound::Click, Sound::NotValid, Sound::Incoming, Sound::Test]);
+        assert!(a.recorded().last().unwrap().looping);
+        for name in CONSTRUCTION_FILES {
+            let bytes = g.read_cat(formats::AssetCategory::Sound, &format!("Sound/{name}.raw")).unwrap();
+            assert!(bytes.iter().any(|&v| v != 0));
+        }
+        let (bank, samples) = a.bank.clone().expect("generated bank");
+        assert_eq!(samples.len(), 75);
+        let unused = [0x0f, 0x13, 0x14, 0x1b, 0x26, 0x2f, 0x3b, 0x3f, 0x49];
+        for (i, sample) in samples.iter().enumerate() {
+            if unused.contains(&i) {
+                continue;
+            }
+            let s = &bank.samples[i];
+            let voice = crate::ambient::Voice {
+                key: crate::ambient::Key::Queued(i as u64), sample: i, prio: s.priority(),
+                loudness: s.loudness() as u16, pan: 0, looping: s.looping(), start: true,
+                frequency_hz: formats::sound::SAMPLE_RATE,
+            };
+            a.apply_voices(&[voice], &samples);
+            let plays = a.recorded();
+            let p = plays.last().unwrap();
+            assert_eq!(p.sound, Sound::Sample(i));
+            assert_eq!(p.looping, s.looping());
+            let mut mixer = platform::audio::Mixer::new();
+            mixer.play(sample, p.volume_cb, p.pan_cb, p.looping);
+            let mut out = vec![0; sample.samples.len()*2];
+            mixer.mix(&mut out);
+            assert!(out.iter().any(|&v| v != 0), "silent slot {i:x}");
+        }
+        // Also take a real request through the scan, not just the bank reader.
+        let mut session = crate::session::Session::new_game(&g, "Harbour.dat").unwrap();
+        session.world.sound_on = true;
+        sim::tick::sounds::queue_sample(&mut session.world, 240, 240, 0x27, 0);
+        let (sx, sy) = crate::street::StreetView::scroll_for(240, 240, 792, 551, false);
+        let view = crate::street::StreetView { sx, sy, w: 792, h: 551, flip: false };
+        let mut independent = Audio::open_recording(&g).unwrap();
+        independent.street_ambient(&session.world, &view, &session.world.sound_events);
+        assert!(independent.recorded().iter().any(|p| p.sound == Sound::Sample(0x27) && p.volume_cb > -10000));
+        let mut music = MusicPlayer::new_recording(&g, 0);
+        for track in 2..=7 {
+            let path = music_file(&g, track);
+            assert!(path.starts_with(&pack));
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(bytes.len() > SILENT_BYTES && !placeholder_music(&bytes));
+            music.play_track(track);
+            assert!(matches!(music.recorded().last(), Some(TrackCmd::Play(p, _)) if *p == path.display().to_string()));
+        }
     }
 
     /// The slot logic of `Speech_say` / `Speech_tick` (0x6ABEA0 / 0x6AC400).

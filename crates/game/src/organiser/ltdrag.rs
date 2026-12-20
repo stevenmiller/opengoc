@@ -190,7 +190,7 @@ impl Organiser {
             // run 78 h: `act_on` keeps the Recruit page's selected candidate (items 2 / 3 drag there too)
             DropOp::Demote => self.act_on(s, Act::Demote, id),
             DropOp::ToPool => self.act_on(s, Act::ToPool, id),
-            DropOp::PromoteSquad => self.act_on(s, Act::Promote, id),
+            DropOp::PromoteSquad => self.promote_hood_ask(s, id),
         }
     }
 
@@ -276,6 +276,60 @@ mod tests {
         assert_eq!(recruit_drop(Left, 3, true, true), Some(Team));
         assert_eq!(recruit_drop(Right, 3, false, false), None);
         assert_eq!(recruit_drop(Other, 3, false, false), None);
+    }
+
+    /// #81. A squad promotion goes through the same pay check by button or drop.
+    #[test]
+    #[ignore = "requires installed scenario data"]
+    fn squad_promotion_confirmation() {
+        use sim::actions;
+        let g = formats::test_game_dir().expect("select installed game");
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        for drag in [false, true] {
+            for extra in [false, true] {
+                let mut s = Session::new_game(&g, &tables.scenarios[1].file).unwrap();
+                let gang = player_gang(&s);
+                let leaders = s.world.obj(gang).child_list("t1f_a").to_vec();
+                let lt = leaders[0];
+                let hood = s.world.obj(lt).child_list("hoods_a")[0];
+                let person = s.world.obj(hood).game_id.unwrap();
+                let price = actions::demand_kept(&s.world, hood, sim::hoods::HoodClass::Lieutenant);
+                let current = if extra { price - 30 } else { price };
+                actions::hood_part_mut(&mut s.world.obj_mut(hood).data).unwrap().base.wage_demanded = current as u16;
+                let bill = sim::hoods::wage_bill(&s.world, gang);
+                let mut o = Organiser::new();
+                o.small = false;
+                o.buttons.push((100, 100, 40, 20, Btn::Act(Act::Promote)));
+                o.card_tgt.push((100, 100, 40, 20, hood));
+                o.lt_tab_boxes.push((100, 100, 40, 20));
+                let request = |o: &mut Organiser, s: &mut Session| {
+                    if drag {
+                        o.lt_drag = Some((3, hood));
+                        o.lt_drop(s, 110, 110);
+                    } else {
+                        o.click(s, 110, 110);
+                        o.release(s, 110, 110);
+                    }
+                };
+                request(&mut o, &mut s);
+                assert_eq!(o.box_open(), extra);
+                if extra {
+                    assert_eq!(s.world.obj(gang).child_list("t1f_a"), leaders);
+                    o.top_answer(&mut s, 3);
+                    assert!(!o.box_open());
+                    assert_eq!(sim::hoods::wage_bill(&s.world, gang), bill);
+                    assert!(s.world.obj(lt).child_list("hoods_a").contains(&hood));
+                    request(&mut o, &mut s);
+                    assert!(o.box_open());
+                    o.top_answer(&mut s, 2);
+                }
+                assert!(!o.box_open());
+                assert_eq!(s.world.obj(gang).child_list("t1f_a").len(), leaders.len() + 1);
+                assert!(!s.world.obj(lt).child_list("hoods_a").contains(&hood));
+                let promoted = *s.world.obj(gang).child_list("t1f_a").last().unwrap();
+                assert_eq!(s.world.obj(promoted).game_id, Some(person));
+            }
+        }
     }
 
     fn setup() -> Option<(crate::gfx::Art, Session)> {
@@ -511,6 +565,49 @@ mod tests {
         o.buttons.iter().find(|b| b.4 == Btn::Rep(r)).map(mid)
     }
 
+    /// A leader hire keeps its target for Yes but releases the candidate controls (0x5EDC40).
+    #[test]
+    #[ignore = "requires installed scenario data"]
+    fn recruit_confirmation_releases_the_selection() {
+        let g = formats::test_game_dir().expect("select installed game");
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let art = crate::gfx::Art::load(&g).unwrap();
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let mut s = Session::new_game(&g, &tables.scenarios[1].file).unwrap();
+        let gang = player_gang(&s);
+        let offered = candidates(&mut s, 2, false);
+        assert_eq!(offered.len(), 2);
+        let mut o = Organiser::new();
+        o.page = Page::Recruit;
+        o.rec_cat = 2;
+        let mut f = Frame::new(800, 600);
+        let button = |o: &Organiser, btn| mid(o.buttons.iter().find(|b| b.4 == btn).unwrap());
+        o.draw(&mut f, &art, &s);
+        let card = button(&o, Btn::Person(offered[0]));
+        press(&mut o, &mut f, &art, &mut s, card);
+        let pool = button(&o, Btn::Act(Act::Hire(Hire::Pool)));
+        let leader = button(&o, Btn::Act(Act::Hire(Hire::Lieutenant)));
+        press(&mut o, &mut f, &art, &mut s, leader);
+        assert!(o.box_open());
+        assert_eq!(o.sel, None);
+        o.top_answer(&mut s, 3);
+        o.draw(&mut f, &art, &s);
+        assert!(!o.buttons.iter().any(|b| matches!(b.4, Btn::Act(Act::Hire(_)))));
+        press(&mut o, &mut f, &art, &mut s, pool);
+        assert_eq!(s.world.obj(gang).child_list("any"), offered);
+        // The drop path asks the same question. Yes still acts on that person.
+        press(&mut o, &mut f, &art, &mut s, card);
+        let count = s.world.obj(gang).child_list("t1f_a").len();
+        o.hire_go(&mut s, Hire::Lieutenant);
+        assert!(o.box_open());
+        assert_eq!(o.sel, None);
+        o.top_answer(&mut s, 2);
+        assert_eq!(s.world.obj(gang).child_list("any"), &[offered[1]]);
+        assert_eq!(s.world.obj(gang).child_list("t1f_a").len(), count + 1);
+    }
+
     /// Run 78 h: the Recruit page (left page 3 with right page 6) keeps the Lieutenants left page's controls: the squad
     /// rows are clickable (0x58F810 rows `+0x4DA`, 0x5E5E70 zones 0x79..0x81 -> 0x417AF0(1)), the squad hood card is
     /// drawn (0x46FD00) with its buttons acting on its hood and its portrait as drag item 3; the row's 0x416EB0 on
@@ -626,6 +723,43 @@ mod tests {
         press(&mut o, &mut f, &art, &mut s, mid(&cb));
         assert!(o.buttons.iter().any(|b| b.4 == Btn::Act(Act::Hire(Hire::Pool))));
         assert!(!o.buttons.iter().any(|b| matches!(b.4, Btn::Act(Act::Hire(Hire::Lieutenant | Hire::Team(_)) | Act::HireAll))));
+    }
+
+    /// After a hire on the last page the same screen point can name a different person.
+    #[test]
+    #[ignore = "requires installed scenario data"]
+    fn hire_refills_the_last_recruit_page() {
+        let g = formats::test_game_dir().expect("select installed game");
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let art = crate::gfx::Art::load(&g).unwrap();
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let mut s = Session::new_game(&g, &tables.scenarios[1].file).unwrap();
+        let gang = player_gang(&s);
+        assert_eq!(candidates(&mut s, 6, false).len(), 6);
+        let ids = super::super::rec_lists(&s)[2].clone();
+        assert_eq!(ids.len(), 6);
+        let mut o = Organiser::new();
+        o.page = Page::Recruit;
+        o.rec_cat = 2;
+        let mut f = Frame::new(800, 600);
+        let button = |o: &Organiser, btn| mid(o.buttons.iter().find(|b| b.4 == btn).unwrap());
+        o.draw(&mut f, &art, &s);
+        let down = button(&o, Btn::RecScroll(4));
+        press(&mut o, &mut f, &art, &mut s, down);
+        assert_eq!(o.rec_scroll, 2);
+        let first = button(&o, Btn::Person(ids[2]));
+        let third = button(&o, Btn::Person(ids[4]));
+        press(&mut o, &mut f, &art, &mut s, third);
+        let pool = button(&o, Btn::Act(Act::Hire(Hire::Pool)));
+        press(&mut o, &mut f, &art, &mut s, pool);
+        assert_eq!(o.rec_scroll, 1);
+        assert_eq!(o.hit(first.0, first.1), Some(Btn::Person(ids[1])));
+        press(&mut o, &mut f, &art, &mut s, first);
+        press(&mut o, &mut f, &art, &mut s, pool);
+        assert_eq!(o.rec_scroll, 0);
+        assert!(s.world.obj(gang).child_list("hoods_a").ends_with(&[ids[4], ids[1]]));
     }
 
     /// Run 78 h: the Recruit page's scroll (0x5E8140 cases 0xE7 / 0xE8, 0x601760): Down by 4 but to the count - 4

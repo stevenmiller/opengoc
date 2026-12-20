@@ -81,6 +81,9 @@ pub struct TargetLists {
     pub grids: Vec<BitGrid>,
     /// Our empty lots by the business sizes of Set up business (bizcard.rs).
     pub lots: Lots,
+    /// The order verbs' states as 0x5AB220 stored them when the lists were built (organiser `+0x3118`): fixed for
+    /// the visit, so a given order that takes tiles out of a grid (orders.rs `drop_given_tiles`) does not grey a verb.
+    pub verbs: [[u8; 8]; 4],
 }
 
 /// Our empty lots (group 2, vt `+0x5C`) at the end of 0x5AB500 and in 0x5AF9B0, the job card part's grids
@@ -100,6 +103,8 @@ pub struct Lots {
     pub ring: BitGrid,
     /// `+0x2EF8`: the whole inner 3 × 3 when the ring is there and the centre is in `centre`.
     pub nine: BitGrid,
+    /// 0x5AB220's `+0x3148` / `+0x314C` as stored when the lists were built ([`Self::max_size`]).
+    pub sizes: (i32, bool),
 }
 
 impl Lots {
@@ -163,12 +168,20 @@ impl Lots {
             }
             y += 5;
         }
-        Lots { centre, single, three, ring, nine }
+        let mut l = Lots { centre, single, three, ring, nine, sizes: (0, false) };
+        l.sizes = l.compute_max_size();
+        l
     }
 
     /// 0x5AB220's business sizes: `+0x3148` = the largest of 1 / 3 / 8 / 9 whose grid has a tile (0 none), `+0x314C`
     /// = a centre lot exists (illegal businesses may be offered).
     pub fn max_size(&self) -> (i32, bool) {
+        self.sizes
+    }
+
+    /// [`Self::max_size`]'s rule on the grids as they are now (stored once when the lists are built: a given order
+    /// that takes a lot out, orders.rs `drop_given_tiles`, leaves the type panel as the visit began).
+    pub fn compute_max_size(&self) -> (i32, bool) {
         let mut m = 0;
         for (g, v) in [(&self.single, 1), (&self.three, 3), (&self.ring, 8), (&self.nine, 9)] {
             if plans::gcount(g) != 0 {
@@ -282,6 +295,37 @@ pub fn obj_pos(w: &World, o: ObjId) -> Option<(i32, i32)> {
         return None;
     }
     w.obj(o).data.entity().map(|e| (i32::from(e.pos.x), i32::from(e.pos.y)))
+}
+
+/// `BitGrid` 0x412480: the set cells of `sel` leave `grid`.
+pub fn subtract(grid: &mut BitGrid, sel: &BitGrid) {
+    for (i, b) in grid.data.iter_mut().enumerate() {
+        *b &= !sel.data.get(i).copied().unwrap_or(0);
+    }
+}
+
+impl TargetLists {
+    /// A given Set up business order's lots are gone for the rest of the visit (0x5BA1E0..0x5BA28B): a selected block
+    /// centre leaves the centre lots, the rest the single lots, and 0x5AF9B0 makes the larger sizes from what is left.
+    /// The largest size stays as stored for the visit.
+    pub fn drop_lots(&mut self, sel: &BitGrid) {
+        let (mut centre, mut single) = (self.lots.centre.clone(), self.lots.single.clone());
+        let mut rest = sel.clone();
+        let cells = cells(sel);
+        let n = cells.len() as i32;
+        if n == 0 {
+            return;
+        }
+        let (x, y) = cells.iter().fold((0, 0), |(a, b), &(x, y)| (a + x, b + y));
+        let (x, y) = (x / n, y / n);
+        if x % 5 == 2 && y % 5 == 2 && gbit(sel, x, y) {
+            plans::gclear(&mut centre, x, y);
+            plans::gclear(&mut rest, x, y);
+        }
+        subtract(&mut single, &rest);
+        let sizes = self.lots.sizes;
+        self.lots = Lots { sizes, ..Lots::build(centre, single, &self.grids[0x17]) };
+    }
 }
 
 /// The builder's state: the World's tile virtuals (the clipboard's [`Ctx`]), the working grid `+0x2E08` and the
@@ -668,6 +712,11 @@ impl TargetLists {
     /// Patrol list 6, Explore list 0, Recruit / Go to 0; Bribe list 0xD, the second verb (Intimidate) **list 2**
     /// (Extort's), the third and fourth 0, the fifth (Kidnap) 2 in a network game; the violent crimes 0.
     pub fn verb_states(&self) -> [[u8; 8]; 4] {
+        self.verbs
+    }
+
+    /// 0x5AB220's rule on the lists and grids as they are now (see [`Self::verb_states`]).
+    pub fn compute_verb_states(&self) -> [[u8; 8]; 4] {
         let off = |n: usize| -> u8 { if plans::gcount(&self.grids[n]) == 0 && self.lists[n].is_empty() { 2 } else { 0 } };
         let mut v = [[0u8; 8]; 4];
         v[0][0] = off(4);
@@ -739,7 +788,9 @@ impl TargetLists {
         }
         let (centre, other) = lots.unwrap_or_else(|| (tile_grid(w), tile_grid(w)));
         let lots = Lots::build(centre, other, &grids[0x17]);
-        TargetLists { lists, grids, lots }
+        let mut t = TargetLists { lists, grids, lots, verbs: [[0; 8]; 4] };
+        t.verbs = t.compute_verb_states();
+        t
     }
 
     /// The lists of part `part` ([`PART_OF`]; with the lot grids for the part of list 0x17).

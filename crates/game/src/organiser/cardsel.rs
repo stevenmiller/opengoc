@@ -116,12 +116,23 @@ pub(super) enum PlanPress {
 }
 
 /// The job card's selection state (organiser `+0x2DF8`.., see the module header).
+/// The target grid a job card's selectable grid came from (targets.rs): a class list n, or Set up business's lot
+/// grid of a business size (0 = the block centres).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GridFrom {
+    List(usize),
+    Lot(u8),
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct CardSel {
     /// `+0x2DD0`.
     pub class: u8,
     /// The class's list (targets.rs), if any.
     pub list: Option<usize>,
+    /// Which of the visit's target grids the selectable grid `layer1` was taken from (a given Buy premises or Set up
+    /// business order takes its tiles out of that grid, orders.rs `drop_given_tiles`); `None` when it is not one.
+    pub grid_from: Option<GridFrom>,
     /// `+0x2E08`, layer 1.
     pub layer1: BitGrid,
     /// `+0x2DF8`, layer 4.
@@ -185,6 +196,7 @@ impl CardSel {
         let mut c = CardSel {
             class,
             list,
+            grid_from: Some(GridFrom::List(n)),
             layer1,
             sel: targets::tile_grid(w),
             table,
@@ -589,6 +601,7 @@ impl CardSel {
         let Some(n) = targets::class_list(0xB, ty) else { return false };
         self.recruit = ty;
         self.list = Some(n);
+        self.grid_from = Some(GridFrom::List(n));
         self.layer1 = t.grids[n].clone();
         self.table = targets::target_table(w, &t.lists[n], &self.layer1);
         self.sel = targets::tile_grid(w);
@@ -970,6 +983,22 @@ impl super::Organiser {
         // has it (`DAT_007B3B80`: an open clipboard's box, the team name box; run 73 n)
         let other = self.edit_focus_but_biz();
         self.ord.sel = CardSel::open(&s.world, &t, class, lt, plan);
+        // 0x5B1D70 does not clear the price `+0x3144` either: the new card keeps the last card's until a pick. Set up
+        // business also keeps the selectable grid `+0x2E08` (the other classes rebuild it, 0x5AB150) and the front bit
+        // `+0x34CA` until a business type or front is chosen (emulated original, edge tape 7037)
+        if let Some(c) = self.ord.sel.as_mut() {
+            c.price = self.card_price;
+            if c.class != 0xB {
+                // 0x5B1D70 writes the recruit type `+0x3169` only for a Recruit card
+                c.recruit = self.card_recruit;
+            }
+            if let Some(b) = c.biz.as_mut() {
+                if let Some(g) = &self.card_grid {
+                    c.layer1 = g.clone();
+                }
+                b.front_bit = self.biz_front_bit;
+            }
+        }
         // 0x5B1D70 does not reset the front `+0x3158` / `+0x315C`: the last card's stays (run 49 f6)
         if let Some(b) = self.ord.sel.as_mut().and_then(|c| c.biz.as_mut()) {
             b.front = self.biz_front;
@@ -1269,6 +1298,10 @@ impl super::Organiser {
         }
         self.clip_hold();
         self.clip.open_card(s, kind, list, &grid, mask.as_ref(), mode);
+        if n == 0x14 && self.kill_roles {
+            // BUGS.md GU30: the Kill card's rows say whether a rival hood is a lieutenant or a gangster
+            self.clip.note_cases(&super::clipboard::kill_roles(&s.world, list));
+        }
         true
     }
 }

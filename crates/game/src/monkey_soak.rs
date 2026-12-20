@@ -562,21 +562,24 @@ mod tests {
                 s.tick(),
                 "seed {seed} week {week}: week-end tick did not end the week"
             );
-            assert!(
-                s.week_box.is_some(),
-                "seed {seed} week {week}: no week-end box"
-            );
-            s.close_week_box();
-            assert!(
-                s.hit_the_streets(),
-                "seed {seed} week {week}: week processing did not run"
-            );
+            // A terminal week leaves the game at 0x729B22 instead of starting another turn.
+            if s.game_over.is_some() {
+                assert!(s.week_box.is_none() && !s.processing_due, "seed {seed} week {week}: terminal week re-armed");
+            } else {
+                assert!(s.week_box.is_some(), "seed {seed} week {week}: no week-end box");
+                s.close_week_box();
+                assert!(s.hit_the_streets(), "seed {seed} week {week}: week processing did not run");
+            }
             invariant(&s.world, seed, week);
             let cash = s.cash();
             assert!(
                 cash > -10_000_000,
                 "seed {seed} week {week}: player cash underflowed plausible game bounds: {cash}"
             );
+            if let Some(ending) = &s.game_over {
+                eprintln!("monkey seed={seed} week={week}/{weeks} ending={}", ending.code);
+                break;
+            }
             if week % 5 == 0 {
                 roundtrip(g, &mut s, seed, week, &temp);
                 // A UI reload replaces every world-owned window and selection in the real app (`new_world_ui`).
@@ -586,9 +589,6 @@ mod tests {
                 "monkey seed={seed} week={week}/{weeks} cash={cash} objects={}",
                 s.world.objects.len()
             );
-            if s.game_over.is_some() {
-                break;
-            }
         }
         if label.starts_with("scenario-") && weeks > 0 {
             assert!(

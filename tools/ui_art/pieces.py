@@ -5,12 +5,23 @@ cards, paper, photo frames, clips, digits, gauges, bars, arrows, vignettes, side
 Every recipe takes the sprite's width and height and returns an RGBA picture of exactly that size, with alpha
 0 or 255. `catalog.py` says which recipe draws which sprite.
 """
+from functools import cache
 import math
+import os
+from pathlib import Path
+from string import digits
 
 import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+import catalog
+import enamel
+from corners import soften
 import illustrations
 import kit
+import marks
+import paintings
+import verbs
 import vault
 from kit import Glyph
 
@@ -21,9 +32,15 @@ GANG = [(176, 40, 44), (40, 128, 60), (52, 92, 168), (210, 150, 40)]
 # Pictograms beyond the toolbar set (100-unit grid, one ink and one accent) ----------------------------------------
 
 def icon(pic, name, x, y, size, ink=kit.INK, accent=kit.LACQUER_RED, paper=kit.CARD):
-    if not name:
+    if name is None:
+        return
+    if ink == kit.INK and enamel.stamp(pic, name, x, y, size):
         return
     g = Glyph(pic, x, y, size)
+    if name in marks.NAMES:
+        return marks.draw(g, name, ink, accent, paper)
+    if isinstance(name, int):
+        return verbs.draw(g, name, ink, accent, paper)
     p = pic
     P = lambda m, c: p.paint(m, c)  # noqa: E731
     if name in ('trend','compare'):
@@ -32,6 +49,27 @@ def icon(pic, name, x, y, size, ink=kit.INK, accent=kit.LACQUER_RED, paper=kit.C
         if name == 'compare':
             P(g.line([(9,19),(39,66),(62,50),(75,63),(92,12)],4),GANG[2])
             P(g.line([(9,70),(29,62),(48,78),(76,39),(92,50)],4),GANG[1])
+    elif name == 'priority':
+        P(g.rect(21, 6, 30, 95), ink)
+        P(g.poly([(30, 10), (96, 10), (77, 30), (96, 54), (30, 54)]), accent)
+        P(g.rect(9, 86, 45, 95), ink)
+    elif name == 'repeat':
+        P(g.arc(13, 13, 87, 87, 32, 191, 11), ink)
+        P(g.arc(13, 13, 87, 87, 212, 371, 11), ink)
+        for x, y, d in ((13, 22, 1), (87, 78, -1)):
+            P(g.poly([(x, y), (x - 17*d, y + 32*d), (x + 18*d, y + 32*d)]), accent)
+    elif name == 'wait':
+        P(g.poly([(10, 10), (90, 10), (56, 50), (86, 88), (14, 88), (44, 50)]), ink)
+        P(g.poly([(20, 22), (80, 22), (50, 56)]), accent)
+        for v in (4, 85):
+            P(g.rect(8, v, 92, v+11), ink)
+    elif name == 'calendar':
+        P(g.rect(4, 14, 96, 93, 5), ink)
+        P(g.rect(11, 37, 89, 86), paper)
+        for u in (24, 65):
+            P(g.rect(u, 2, u+11, 25), accent)
+        P(g.stroke([(27, 61), (73, 61)], 9), ink)
+        P(g.poly([(53, 41), (79, 61), (53, 81)]), accent)
     elif name == 'boot':
         P(g.poly([(30, 10), (54, 10), (56, 58), (88, 66), (92, 82), (24, 84), (26, 58)]), ink)
         P(g.rect(22, 84, 94, 92, 2), accent)
@@ -82,7 +120,17 @@ def icon(pic, name, x, y, size, ink=kit.INK, accent=kit.LACQUER_RED, paper=kit.C
             P(g.stroke([(u + 6, 30), (u + 6, 44)], 1.6), paper)
         P(g.rect(34, 62, 72, 94, 4), ink)
         P(g.rect(30, 86, 76, 94), accent)
-    elif name in ('pistol', 'tommy', 'knife'):
+    elif name == 'pistol':
+        P(g.rect(2, 18, 67, 38, 3), ink)
+        P(g.rect(8, 12, 16, 21), ink)
+        P(g.ring(51, 49, 15, 9), ink)
+        P(g.stroke([(58, 23), (73, 10)], 7), ink)
+        P(g.stroke([(64, 30), (74, 48), (76, 65), (87, 80)], 24), ink)
+        P(g.stroke([(69, 41), (77, 64), (86, 77)], 15), accent)
+        P(g.rect(32, 14, 63, 44, 5), paper)
+        for v in (19, 28, 37):
+            P(g.rect(34, v, 54, v+4), ink)
+    elif name in ('tommy', 'knife'):
         side_view(pic, name, x, y + size * 0.2, size, size * 0.6, ink)
     elif name == 'bomb':
         P(g.ellipse(12, 26, 80, 94), ink)
@@ -129,9 +177,10 @@ def icon(pic, name, x, y, size, ink=kit.INK, accent=kit.LACQUER_RED, paper=kit.C
             pts.append((50 + r * math.cos(a), 52 + r * math.sin(a)))
         P(g.poly(pts), accent)
     elif name == 'badge':
-        P(g.poly([(50, 4), (88, 18), (82, 66), (50, 96), (18, 66), (12, 18)]), ink)
-        P(g.poly([(50, 14), (78, 25), (73, 62), (50, 86), (27, 62), (22, 25)]), accent)
-        icon(pic, 'star', x + size * 0.3, y + size * 0.28, size * 0.4, ink, kit.BRASS_LIGHT, paper)
+        P(g.poly([(50, 3), (94, 15), (86, 66), (50, 97), (14, 66), (6, 15)]), paper)
+        P(g.poly([(50, 11), (85, 21), (78, 62), (50, 87), (22, 62), (15, 21)]), accent)
+        P(g.ellipse(23, 20, 77, 74), ink)
+        icon(pic, 'star', x + size * .23, y + size * .19, size * .54, ink, paper, paper)
     elif name == 'bowl':
         P(g.poly([(8, 50), (92, 50), (80, 80), (20, 80)]), ink)
         P(g.rect(30, 80, 70, 90, 2), ink)
@@ -164,15 +213,49 @@ def icon(pic, name, x, y, size, ink=kit.INK, accent=kit.LACQUER_RED, paper=kit.C
         P(g.ellipse(12, 12, 88, 88), kit.BRASS)
         P(g.ring(50, 50, 30, 26), kit.BRASS_DARK)
     elif name in ('zoom', 'zoom_in'):
-        P(g.ring(40, 40, 33, 22), ink)
-        P(g.ellipse(17, 17, 63, 63), (187, 219, 231))
-        P(g.stroke([(25, 40), (55, 40)], 6), ink)
+        P(g.stroke([(63, 63), (91, 91)], 16), accent)
+        P(g.ellipse(4, 4, 77, 77), ink)
+        P(g.ellipse(13, 13, 68, 68), (217, 236, 235))
+        P(g.rect(21, 35, 60, 46), ink)
         if name == 'zoom_in':
-            P(g.stroke([(40, 25), (40, 55)], 6), ink)
-        P(g.stroke([(62, 62), (88, 88)], 12), accent)
-    elif name == 'home_pin':
-        icon(pic, 'house', x, y, size, ink, (24, 97, 130), paper)
-        P(g.poly([(60, 45), (96, 58), (83, 64), (96, 82), (86, 91), (72, 72), (65, 85)]), accent)
+            P(g.rect(35, 21, 46, 60), ink)
+    elif name == 'flag_roof':
+        P(g.rect(41, 3, 48, 42), ink)
+        P(g.poly([(48, 3), (94, 3), (85, 15), (94, 28), (48, 28)]), accent)
+        P(g.rect(14, 55, 86, 94), accent)
+        P(g.poly([(2, 59), (47, 32), (98, 59)]), ink)
+        P(g.rect(42, 66, 58, 94), paper)
+        for u in (22, 66):
+            P(g.rect(u, 65, u+12, 77), paper)
+    elif name == 'split_bolt':
+        # Two sides in conflict, separated by a flash.
+        P(g.poly([(4, 24), (32, 24), (24, 46), (32, 58), (14, 83), (4, 83)]), ink)
+        P(g.poly([(96, 17), (81, 17), (68, 43), (76, 54), (66, 78), (96, 78)]), ink)
+        P(g.poly([(50, 4), (77, 4), (52, 43), (70, 43), (24, 97), (45, 55), (30, 55)]), accent)
+    elif name == 'portico':
+        P(g.rect(11, 32, 89, 82), ink)
+        P(g.poly([(1, 32), (50, 4), (99, 32)]), paper)
+        P(g.poly([(21, 27), (50, 11), (79, 27)]), accent)
+        P(g.rect(6, 33, 94, 39), accent)
+        for u in (13, 34, 56, 77):
+            P(g.rect(u, 39, u+10, 81), paper)
+            P(g.rect(u-3, 39, u+13, 45), paper)
+            P(g.rect(u-3, 75, u+13, 81), paper)
+        for step, colour in enumerate((paper, accent, paper)):
+            edge = 10 - 4*step
+            P(g.rect(edge, 81+5*step, 100-edge, 86+5*step), colour)
+    elif name == 'skyline':
+        for u, v, c in ((4, 47, ink), (36, 7, accent), (68, 32, ink)):
+            P(g.rect(u, v, u+27, 93), c)
+            for row in range(v+7, 83, 17):
+                P(g.rect(u+7, row, u+20, row+9), paper)
+    elif name == 'hotspots':
+        # A domino mask over a cluster of red incident marks.
+        P(g.poly([(3, 20), (50, 29), (97, 20), (88, 61), (66, 68), (50, 55), (34, 68), (12, 61)]), ink)
+        for u in (28, 72):
+            P(g.ellipse(u-10, 36, u+10, 49), paper)
+        for u in (29, 50, 71):
+            P(g.ellipse(u-7, 76, u+7, 90), accent)
     elif name == 'clear_map':
         icon(pic, 'plan', x, y, size, ink, ink, paper)
         P(g.stroke([(14, 14), (86, 86)], 10), accent)
@@ -303,7 +386,66 @@ def _pic(w, h):
     return kit.Pic(w, h)
 
 
+def strip_tile(w, h, seed, name, state):
+    """Cover the printed socket, but keep the same square face in each state."""
+    side = 28 if w < 40 else 36
+    x, y = (w-side)//2, (h-side)//2
+    if name is not None:
+        image = Image.new('RGBA', (w,h))
+        image.paste(tile(side,side,seed,name,state), (x,y))
+        return image
+    image = Image.new('RGBA', (w, h), kit.SECTION)
+    image.paste(paintings.office('square-empty', side == 28), (x, y))
+    return image
+
+
+def mixer_grip(w, h):
+    """Matching fluted faders inside two differently shaped hit records."""
+    face = enamel.plaque(20, 24, 'plate') if 'blank' in enamel.ART else Image.new('RGBA', (20, 24), '#dfd4ba')
+    d = ImageDraw.Draw(face)
+    d.rectangle((0, 0, 19, 23), outline='#483628')
+    d.line([(1, 22), (1, 1), (18, 1)], '#fff1c5')
+    d.line([(1, 22), (18, 22), (18, 1)], '#986734')
+    for y in (4, 7, 15, 18):
+        d.line((4, y, 15, y), '#887659')
+        d.line((4, y+1, 15, y+1), '#ffefc9')
+    d.rectangle((1, 10, 18, 12), '#6f2419')
+    d.line((1, 11, 18, 11), '#d74a21')
+    tile = Image.new('RGBA', (w, h))
+    tile.paste(soften(face), ((w-20)//2, (h-24)//2))
+    return tile
+
+
 def tile(w, h, seed, icon_name=None, state='n'):
+    if seed in (22044, 22045):
+        return mixer_grip(w, h)
+    return soften(_tile(w, h, seed, icon_name, state))
+
+
+def _tile(w, h, seed, icon_name, state):
+    if 18 <= seed <= 20 or 13014 <= seed <= 13016 or 16055 <= seed <= 16057 or 16067 <= seed <= 16069:
+        if icon_name == 'car':
+            car = enamel.motor_badge(19 if w < 30 else 27)
+            if car is not None:
+                key = paintings.card_key(w, h, None, state == 'p')
+                key.alpha_composite(car, ((w-car.width)//2, (h-car.height)//2))
+                return key
+        return paintings.card_key(w, h, icon_name, state == 'p')
+    if 16076 <= seed <= 16079:
+        return paintings.market(w, h, seed % 2)
+    if (41 <= seed <= 60 or 82 <= seed <= 88 or 13000 <= seed <= 13006) and icon_name in ('chart', 'document', 'dollar'):
+        return paintings.office('square-' + icon_name, w < 32, state == 'p')
+    if 24017 <= seed <= 24021:
+        return paintings.key(('agreement', 'truce', 'cancel', 'punch', 'charge')[seed-24017], w, h)
+    if seed in (24032, 24033):
+        return paintings.key('crew', w, h, pressed=seed == 24033)
+    if seed == 26248:
+        return paintings.members(w, h, 'members-in' if state == 'p' else 'members')
+    if seed == 26250:
+        return paintings.members(w, h, 'members-off')
+    picture = enamel.button(icon_name, w, h, state)
+    if picture is not None:
+        return picture
     p = _pic(w, h)
     body = p.rect(0, 0, w, h, max(1, min(w, h) * 0.08))
     p.paint(body, kit.brushed(w, h, seed, *kit.NICKEL))
@@ -320,13 +462,73 @@ def tile(w, h, seed, icon_name=None, state='n'):
         subject = {'shop':'house','crowd':'trio'}.get(icon_name,icon_name)
         image.paste(illustrations.snapshot(w-border*2,h-border*2,seed,subject),(border,border))
         return image
-    if icon_name:
+    if icon_name is not None:
         m = min(w, h) - 2 * rim
         s = m * 0.98
         faded = state == 'b'
         icon(p, icon_name, (w - s) / 2, (h - s) / 2, s, (128, 120, 108) if faded else kit.INK,
              (150, 132, 120) if faded else kit.LACQUER_RED, (196, 188, 170) if faded else kit.IVORY if state == 'p' else kit.CARD)
     return p.image(threshold=0.5)
+
+
+def press_mark(p, name, cx, cy, r, ink):
+    """Two large single-ink cuts for the circular newspaper seals, including the faded state."""
+    g = Glyph(p, cx-r*.76, cy-r*.76, r*1.52)
+    paper = (224, 221, 210)
+    if name == 'cuffs':
+        # Stagger the bows, with two open links and a cross pin above the gap.
+        for x, y in ((25, 49), (74, 61)):
+            p.paint(g.ring(x, y, 21, 14), ink)
+            p.paint(g.rect(x-9, y-26, x+9, y-16, 3), ink)
+            p.paint(g.ellipse(x-2, y-23, x+2, y-19), paper)
+        p.paint(g.stroke([(25,26),(34,19)], 5), ink)
+        p.paint(g.stroke([(74,38),(69,30)], 5), ink)
+        for x, y in ((39, 18), (63, 25)):
+            p.paint(g.rect(x-10,y-7,x+10,y+7,7), ink)
+            p.paint(g.rect(x-6,y-3,x+6,y+3,3), paper)
+        p.paint(g.stroke([(45,18),(57,25)], 4), ink)
+    else:
+        # Long sight rib, fluted cylinder, exposed hammer, guard and a short swept stock.
+        p.paint(g.rect(6,29,44,43,2), ink)
+        p.paint(g.poly([(11,29),(13,23),(20,23),(22,29)]), ink)
+        p.paint(g.rect(12,34,41,37), paper)
+        p.paint(g.rect(16,44,45,48), ink)
+        p.paint(g.stroke([(67,33),(77,23),(82,22)], 6), ink)
+        p.paint(g.rect(36,24,75,54,6), ink)
+        p.paint(g.rect(40,28,64,50,4), paper)
+        for v in (32,39,46):
+            p.paint(g.stroke([(43,v),(56,v)], 4), ink)
+        p.paint(g.ring(56,58,12,8), ink)
+        p.paint(g.stroke([(58,53),(55,60)], 4), ink)
+        p.paint(g.poly([(66,42),(77,39),(83,48),(84,58),(93,71),(92,75),
+                        (77,80),(72,75),(69,60),(62,52)]), ink)
+        p.paint(g.stroke([(73,49),(77,61),(83,70)], 3), paper)
+
+
+def strip_button(w, h, seed, name, state):
+    """Fit each painted circle inside the unequal margins of its own hit rectangle."""
+    if seed in (99, 100):
+        side, x, y = (32,3,6) if w < 50 else (40,4,7)
+    elif w < 32:
+        side, x, y = 23, 3, (3 if h == 29 else 2)
+    else:
+        side, x, y = 29, (w-29)//2, (h-29)//2
+    image = Image.new('RGBA', (w,h))
+    subject = 'clip' if seed in (99, 100) else 'notice-' + (name or 'empty')
+    face = paintings.office(subject, side in (23, 32), state == 'p')
+    image.paste(face, (x,y))
+    return image
+
+
+def resource_button(side, name, state='n'):
+    """The three mode keys, both the row built into the paper and its overlays."""
+    if name == 'car':
+        car = enamel.motor_badge(round(side*.68))
+        if car is not None:
+            face = paintings.office('mode-empty', side < 32, state == 'p')
+            face.alpha_composite(car, ((side-car.width)//2, (side-car.height)//2))
+            return face
+    return paintings.office('mode-' + (name or 'empty'), side < 32, state == 'p')
 
 
 def round_button(w, h, seed, icon_name=None, state='n'):
@@ -336,12 +538,19 @@ def round_button(w, h, seed, icon_name=None, state='n'):
     if 18000 <= seed < 18021:
         r *= .87
         seal = p.circle(cx,cy,r)
-        p.paint(seal,(208,205,197))
-        ink = (156,151,141) if state == 'b' else (38,36,32)
-        p.paint(p.ring(cx,cy,r,r-2),kit.LACQUER_RED if state == 'p' else ink)
-        p.paint(p.ring(cx,cy,r-4,r-5),ink)
-        icon(p,icon_name,cx-r*.69,cy-r*.69,r*1.38,ink,ink,kit.PAPER)
+        p.paint(seal, kit.paper(w, h, seed, (224,221,210), (167,159,142)))
+        ink = (176,170,156) if state == 'b' else (38,36,32)
+        p.paint(p.ring(cx,cy,r,r-1),ink)
+        p.paint(p.ring(cx,cy,r-1,r-4),kit.LACQUER_RED if state == 'p' else ink, 1 if state == 'p' else .18)
+        p.paint(p.ring(cx,cy,r-5,r-6),ink)
+        if icon_name in ('cuffs', 'pistol'):
+            press_mark(p, icon_name, cx, cy, r, ink)
+        else:
+            icon(p,icon_name,cx-r*.64,cy-r*.64,r*1.28,ink,ink,kit.PAPER)
         return p.image(threshold=.5)
+    picture = enamel.button(icon_name, w, h, state, circular=True)
+    if picture is not None:
+        return picture
     bezel = p.circle(cx, cy, r)
     p.paint(bezel, kit.brushed(w, h, seed) if state != 'b' else kit.flat(w, h, (150, 144, 132)))
     p.bevel(bezel, max(1, r * 0.12), 0.6)
@@ -362,7 +571,7 @@ def number_badge(w, h, seed, n, state='n'):
     p = _pic(w, h)
     r = min(w, h) / 2 - 0.5
     face = p.circle(w / 2, h / 2, r)
-    p.paint(face, kit.leather(w, h, seed, (110, 34, 28), (60, 16, 12)))
+    p.paint(face, kit.leather(w, h, seed, (122,37,30), (43,20,15)))
     p.paint(p.ring(w / 2, h / 2, r, r * 0.82), kit.brushed(w, h, seed + 1))
     p.bevel(face, max(1, r * 0.12), 0.5)
     text(p, str(n), w * 0.2, h * 0.24, w * 0.6, h * 0.52, kit.IVORY, kit.INK)
@@ -372,15 +581,24 @@ def number_badge(w, h, seed, n, state='n'):
 def stack(w, h, seed, names, right=False):
     """Normal group items live in the background; disabled and selected states cover them."""
     p = _pic(w,h)
-    x = w*(.66 if right else .47)
-    step = h/12 if h > 300 else h/6.5
-    size = round(step*.92)
-    body = p.rect(x-step*.55,1,x+step*.55,h-1,5)
-    p.paint(body,kit.brushed(w,h,seed,(193,191,175),kit.PAPER,(159,163,156)))
+    staff = seed in (82,83,9000,9001,13000,13001)
+    if staff:
+        # Match the report group's pitch, not a fraction of the full strip height.
+        x, top, step, size = (40,71,43,36) if w > 80 else (w-38,57,34,28)
+        body = p.rect(x-step*.55,1,x+step*.55,h-1,5)
+        p.paint(body,kit.SECTION)
+    else:
+        x = w*(.66 if right else .47)
+        step = h/12 if h > 300 else h/6.5
+        size = round(step*.92)
+        top = step*(.24 if right else 1.2)+size/2
+        body = p.rect(x-step*.55,1,x+step*.55,h-1,5)
+        p.paint(body,kit.brushed(w,h,seed,(183,171,148),kit.SECTION,(157,147,131)))
+    p.paint(body - p.shrink(body, 1), kit.RULE)
     p.bevel(body,1.5,.55)
     image = p.image(threshold=.5)
     for j, name in enumerate(names):
-        y = step*((.24 if right else 1.2)+j)
+        y = top + step*j - size/2
         patch = tile(size,size,seed+j,name)
         image.paste(patch,(round(x-size/2),round(y)),patch)
     return image
@@ -389,35 +607,53 @@ def stack(w, h, seed, names, right=False):
 def rail(w, h, seed, slots=0):
     """A tall ivory rail with brass caps: the frames that hold the order verbs and tab columns."""
     p = _pic(w, h)
-    body = p.rect(0, 0, w, h, min(w, 12) * 0.5)
-    p.paint(body, kit.paper(w, h, seed, (222, 222, 209), (182, 186, 181)))
+    # The compact resource strip has a wide transparent overhang across
+    # the binding. Keep it clear or it hides half of the bottom two rings.
+    end = (40 if h > 150 else 44) if seed == 16000 else w
+    body = p.rect(0, 0, end, h, min(w, 12) * 0.5)
+    p.paint(body, kit.RULE)
+    p.paint(p.rect(1, 1, end-1, h-1, 5), kit.paper(w, h, seed, kit.SECTION, (163, 150, 128)))
     p.bevel(body, max(1.5, w * 0.06), 0.5)
     if seed == 22033:
         for x in (.33,.63):
             groove = p.rect(w*x-3,h*.07,w*x+3,h*.75,2)
             p.paint(groove,kit.INK_SOFT,.6)
             p.bevel(1-groove,1,.5,inside=groove)
+            for i in range(11):
+                y = h*(.10 + .06*i)
+                length = 8 if i % 5 == 0 else 4
+                start = w*x - 7 - length if x < .5 else w*x + 7
+                p.paint(p.rect(start, y, start+length, y+1, 0), kit.INK_SOFT)
         return p.image(threshold=.5)
-    if seed in (30,24000,24035,24036,24037,24038):
-        count = 8 if seed == 30 else 5 if seed == 24000 else 3
+    if 24035 <= seed <= 24038:
+        # Seat the idle art on the pitch of the pressed frames, not thirds
+        # of the taller backing. Otherwise a second lip shows below each tab.
+        import layout
         image = p.image(threshold=.5)
-        step = round(h/(count+.2))
-        for i in range(count):
-            thumb = side_tab(w-4,step-1,seed+i+1,True,selected=False)
-            image.paste(thumb,(4,3+i*step),thumb)
+        res = '800' if w >= 40 else '640'
+        tw, th = layout.SIZES[res, 24, 39][:2]
+        thumb = paintings.profile(tw, th, 5, False, False)
+        gap = int(res == '800')
+        for i in range(3):
+            image.alpha_composite(thumb, (w-tw if gap else 0, gap + i*(th+gap)))
+        return image
+    if seed in (30,24000):
+        image = p.image(threshold=.5)
+        for i, (x, y, tw, th) in enumerate(rail_slots(w, h, seed)):
+            thumb = side_tab(tw, th, seed+1+i, True, selected=False)
+            image.alpha_composite(thumb, (x, y))
         return image
     if seed == 16000:
         compact = h > 150
+        # The compact resource layer is drawn over the live clipboard button.
+        # Leave the entire socket clear, including its pressed state.
         if compact:
-            # The small strip includes the clipboard socket above the three resource selectors.
-            p.paint(p.circle(21,30,16), kit.PAPER_SHADE)
-            icon(p,'document',9,18,24)
+            p.a *= p.rect(0,39,end,h)
+        image = p.image(threshold=.5)
         for j, name in enumerate(('bust_hat', 'car', 'pistol')):
-            x, y, s = (21,63+32*j,28) if compact else (22,28+41*j,37)
-            p.paint(p.circle(x,y,s/2), (151,144,110))
-            p.paint(p.circle(x,y,s*.42), kit.PAPER)
-            icon(p,name,x-s*.4,y-s*.4,s*.8)
-        return p.image(threshold=.5)
+            x, y, side = (6,49+32*j,28) if compact else (3,9+41*j,39)
+            image.alpha_composite(resource_button(side, name), (x,y))
+        return image
     groove = p.rect(w * 0.22, w * 0.5, w * 0.78, h - w * 0.5, w * 0.2)
     p.tone(groove, -0.08)
     p.bevel(1 - groove, max(1, w * 0.04), 0.35, inside=groove)
@@ -428,75 +664,124 @@ def rail(w, h, seed, slots=0):
     return p.image(threshold=0.5)
 
 
+def rail_slots(w, h, seed):
+    count = 8 if seed == 30 else 5
+    step = round(h/(count+.2)) if seed == 30 else round(h/count)
+    for i in range(count):
+        yield 4, 3+i*step, w-4, step-1
+
+
+def side_socket(w, h):
+    rim = max(2, w * 0.12)
+    n = int(min(w - rim * 2, h - rim * 2) * 0.95)
+    return rim, (w-n)//2, n
+
+
 def side_tab(w, h, seed, active, selected=True):
-    """A lieutenant's tab on the binder's left edge: a card with a round left end; active ones show a hatted bust."""
+    """A card with a round left end on the binder's edge."""
+    if 24001 <= seed <= 24010:
+        return paintings.profile(w, h, (seed-24001)%5, selected and active, not active)
+    if 24039 <= seed <= 24062:
+        # +0x370 is a list of informers, not gang indices. Keep its tabs neutral.
+        return paintings.profile(w, h, 5, selected and active, not active)
     p = _pic(w, h)
     r = min(w, h) * 0.35
     body = p.rect(0, 0, w + r, h, r)
     colors = ((194, 35, 18), (98, 16, 14)) if active and selected else ((150, 140, 120), (110, 100, 84))
     p.paint(body, kit.leather(w, h, seed, *colors))
     p.bevel(body, max(1, w * 0.06), 0.5)
-    rim = max(2, w * 0.12)
+    rim, left, n = side_socket(w, h)
     face = p.rect(rim, rim, w, h - rim, r * 0.6)
-    p.paint(face, kit.paper(w, h, seed + 1, kit.IVORY if active else (206, 198, 178)))
+    p.paint(face, kit.paper(w, h, seed + 1, kit.SECTION if active else (193, 182, 160)))
+    p.paint(face - p.shrink(face, 1), kit.RULE)
     p.bevel(1 - face, max(1, rim * 0.5), 0.3, inside=face)
-    s = min(w - rim * 2, h - rim * 2) * 0.95
-    if active and s >= 6:
-        n = int(s)
+    if active and n >= 6:
         image = p.image(threshold=.5)
-        top = (h-n)//2 if seed >= 24000 else int(rim)
-        image.paste(illustrations.snapshot(n,n,seed,'hat'), ((w-n)//2,top))
-        if seed >= 24000:
-            image.paste(GANG[(seed-1)%4],(w-5,top,w,top+n))
+        top = int(rim)
+        face = enamel.button('hat', n, n) or illustrations.snapshot(n,n,seed,'hat')
+        image.paste(face, (left,top))
         return image
     return p.image(threshold=0.5)
 
 
-def paper(w, h, seed, lines=False, clip=None, curl=False, tone=kit.PAPER):
+def tax_paper(w, h, seed, backing):
+    """Two overlaid sheets under the fixed text runs of 0x4747C0."""
     p = _pic(w, h)
-    sheet = p.rect(0, 0, w, h)
+    compact = w < 225
+    p.paint(p.rect(0, 0, w, h, 3), kit.stock(w, h, seed, (235, 221, 191)))
+    if backing:
+        # Keep the total together above the inset. Its red margin continues
+        # down the outer sheet, entirely to the left of the writing area.
+        inset, depth = (9, 42) if compact else (12, 52)
+        p.paint(p.rect(inset, 6, w-inset, depth, 2), (207, 170, 110), .32)
+        p.paint(p.rect(inset-3, 6, inset-2, h-8), kit.LACQUER_RED, .62)
+        p.paint(p.rect(inset, depth-2, w-inset, depth-1), kit.INK_SOFT, .58)
+    else:
+        # One band per week, not generic notebook lines. The upper edge
+        # of the inset is already inside the first row.
+        step, middle = (26, 8) if compact else (34, 10)
+        divider = round(w*.43)
+        for j in range(8):
+            y = middle + step*j
+            top, end = max(0, y-step//2), h if j == 7 else y+step//2
+            if not j % 2:
+                p.paint(p.rect(0, top, w, end), (149, 147, 131), .32)
+            p.paint(p.rect(0, end-1, w, end), (84, 98, 100), .58)
+        p.paint(p.rect(divider, 0, divider+1, h), kit.INK_SOFT, .38)
+    return p.image(threshold=.5)
+
+
+def paper(w, h, seed, lines=False, clip=None, tone=kit.SECTION):
+    p = _pic(w, h)
+    sheet = p.rect(0, 0, w, h, min(5, min(w,h)*.09))
     if seed == 22026:
-        p.paint(sheet,kit.paper(w,h,seed,(233,214,150)))
+        p.paint(sheet,kit.stock(w,h,seed,(233,214,150)))
         step = 26 if w > 280 else 22
         top = 52 if w > 280 else 35
         for j in range(13):
             y = top + j*step
+            if j < 12 and j % 2:
+                p.paint(p.rect(6,y,w-5,y+step), (159, 120, 74), .16)
             p.paint(p.rect(6,y,w-5,y+1),kit.INK_SOFT)
             if j < 12:
                 text(p,str(j+1),w*.07,y+5,w*.08,step-10,kit.INK,None)
-        for x in (6,w*.2,w*.715,w-6):
+        for x in (6,w*.2,w*.715,w-3):
             p.paint(p.rect(x,top,x+1,top+step*12),kit.INK_SOFT)
-        icon(p,'ledger',w*.42,1,top-2)
+        for a, b in ((9, w*.38), (w*.62, w-9)):
+            for y in (top*.53, top*.61):
+                p.paint(p.rect(a,y,b,y+1), kit.LACQUER_RED, .7)
+        icon(p,'ledger',(w-top)/2,1,top-2)
         return p.image(threshold=.5)
     if seed in (7046,8003,8025):
         # Rounded ruled job slip. The button row sits below the writing area.
         p.paint(p.rect(0,1,w,h,10), kit.brushed(w,h,seed,kit.CARD,kit.INK_SOFT,kit.INK))
         slip = p.rect(4,4,w-4,h-5,8)
-        p.paint(slip,kit.paper(w,h,seed,(252,235,184)))
+        p.paint(slip,kit.stock(w,h,seed,(252,235,184)))
         p.bevel(slip,3,.3)
-        for y in (.27,.41,.55,.69):
-            p.paint(p.rect(8,h*y,w-8,h*y+1),(129,125,122),.55)
+        p.paint(p.rect(5, h*.70, w-5, h-7, 4), (200, 149, 83), .24)
+        p.paint(p.rect(w*.062, 5, w*.062+1, h*.7), kit.LACQUER_RED, .38)
+        for y in (.26,.4,.54,.68):
+            p.paint(p.rect(8,h*y,w-8,h*y+1),(76,100,128),.43)
         return p.image(threshold=.5)
     if seed == 1002:
+        # The squad card paints this sheet last. Leave room for both pay
+        # lines and the keys, then follow the eleven rating rows (0x417390).
+        top, first, pitch = (14, 33, 16) if w > 230 else (11, 28, 13)
+        sheet = p.rect(0, top, w, h, 5)
         tone = (217,216,208)
-    p.paint(sheet, kit.paper(w, h, seed, tone))
+    p.paint(sheet, kit.stock(w, h, seed, tone))
     if lines:
         step = max(6, min(18, h / 12))
         y = step * 1.6
+        if seed == 1002:
+            y, step = first, pitch
         while y < h - 3:
             p.paint(p.rect(3, y, w - 3, y + 1), (150, 160, 176), 0.5)
             y += step
-        if seed == 1002:
-            p.paint(p.circle(w*.08,h*.36,w*.031),kit.INK_SOFT,.5)
-            p.paint(p.circle(w*.081,h*.365,w*.027),kit.IVORY)
-        else:
-            p.paint(p.rect(w * 0.12, 0, w * 0.12 + 1, h), kit.LACQUER_RED, 0.35)
-    p.paint(np.clip(sheet - p.shrink(sheet, 1), 0, 1), kit.PAPER_SHADE, 0.9)
-    if curl:
-        c = min(w, h) * 0.12
-        p.paint(p.poly([(w - c, h), (w, h - c), (w, h)]), kit.LEATHER_DARK)
-        fold = p.poly([(w - c, h), (w, h - c), (w - c, h - c)])
-        p.paint(fold, kit.paper(w, h, seed + 3, kit.PAPER_SHADE))
+        if seed != 1002:
+            margin = 7 if seed == 25003 else w * 0.12
+            p.paint(p.rect(margin, 0, margin + 1, h), kit.LACQUER_RED, 0.35)
+    p.paint(np.clip(sheet - p.shrink(sheet, 1), 0, 1), kit.RULE, 0.8)
     if clip:
         s = min(w, h, 90) * 0.32
         cx = s * 0.2 if clip == 'left' else w - s * 1.1
@@ -505,56 +790,38 @@ def paper(w, h, seed, lines=False, clip=None, curl=False, tone=kit.PAPER):
 
 
 def ledger(w,h,seed):
-    """Banded double-entry sheet. The small set crops the paper down to the table itself."""
+    """Rule the sheet under the fixed finance text runs (accountant.rs, 0x474F80)."""
     p = _pic(w,h)
-    p.paint(p.rect(0,0,w,h),kit.paper(w,h,seed))
+    p.paint(p.rect(0,0,w,h),kit.stock(w,h,seed))
     if h < 30:
         p.tone(p.a.copy(),-.12)
         return p.image(threshold=.5)
     compact = w < 300
-    start, step = (0,14) if compact else (29,17)
-    x0, x1 = (0,w) if compact else (9,w-7)
-    for j in range(27):
-        y = start+j*step
-        shade = (188,155,124) if j >= 21 else (157,153,133) if j%2 == 0 else (205,196,163)
-        p.paint(p.rect(x0,y,x1,y+step), shade, .55)
-        p.paint(p.rect(x0,y,x1,y+.8),kit.INK_SOFT,.4)
-    for x in (x0,w*.486,x1-1):
-        p.paint(p.rect(x,start,x+1,start+27*step),kit.INK_SOFT,.4)
+    # The compact sheet begins at the lettering, not at the top of the page.
+    # Use fractional pitch to keep the bottom totals centred after 25 intervals.
+    start, step = (1,14.1) if compact else (35,17.32)
+    x0, x1 = (0,w) if compact else (4,w-7)
+    for j in range(26):
+        y, end = round(start+j*step), round(start+(j+1)*step)
+        shade = (193,156,125) if j >= 21 and j%2 else (157,153,133) if j%2 == 0 else (205,196,163)
+        p.paint(p.rect(x0,y,x1,end), shade, .48)
+        p.paint(p.rect(x0,end-1,x1,end),kit.INK_SOFT,.38)
+        # Receipts and payments have their own amounts. Below the totals only
+        # one amount column remains. Never run a rule through the total heading.
+        rules = [x1-1]
+        if not compact:
+            rules.append(x0)
+        if j < 9:
+            rules.append(round(w*.45))
+            if j in (2,4):
+                rules.append(round(w*(.15 if compact else .154)))
+            if j in (1,3,5,7):
+                rules.append(round(w*(.755 if compact else .75)))
+        elif j >= 10:
+            rules.append(round(w*(.49 if j == 10 else .52)))
+        for x in rules:
+            p.paint(p.rect(x,y,x+1,end),kit.INK_SOFT,.45)
     return p.image(threshold=.5)
-
-
-def newsprint(w, h, seed):
-    """A column of type suggested by grey rules (no letters)."""
-    p = _pic(w, h)
-    sheet = p.rect(0, 0, w, h)
-    p.paint(sheet, kit.paper(w, h, seed, (222, 223, 227), (193, 197, 201)))
-    if h <= 25:
-        for y in (1,h-2):
-            p.paint(p.rect(0,y,w,y+.85),kit.INK_SOFT)
-        return p.image(threshold=.5)
-    if w < 60:
-        p.tone(sheet,-.08)
-        p.bevel(sheet,4,.25)
-        return p.image(threshold=.5)
-    cols = max(1, round(w / 89))
-    cw = w / cols
-    boxes = []
-    rng = seed
-    for c in range(cols):
-        y = 6
-        while y < h - 6:
-            rng = (rng * 1103515245 + 12345) & 0x7FFFFFFF
-            end = (c+1)*cw-4 - (rng%5)*3
-            x = c*cw+4
-            while x < end-2:
-                rng = (rng * 1103515245 + 12345) & 0x7fffffff
-                width = 2+rng%8
-                boxes.append((x,y,min(x+width,end),y+1+(rng>>8)%2))
-                x += width+1
-            y += 4 if w > 480 else 3
-    p.paint(p.rects(boxes), (74, 71, 67), 0.73)
-    return p.image(threshold=0.5)
 
 
 def paperclip(p, x, y, w, h, flip=False):
@@ -585,8 +852,8 @@ def clip_sprite(w, h, seed, flip=False):
 def photo(w, h, seed, clip=False, colour=kit.IVORY):
     p = _pic(w, h)
     b = max(4, min(w, h) * 0.07)
-    frame = np.clip(p.rect(0, 0, w, h) - p.rect(b, b, w - b, h - b), 0, 1)
-    p.paint(frame, kit.paper(w, h, seed, colour))
+    frame = np.clip(p.rect(0, 0, w, h, 5) - p.rect(b, b, w - b, h - b, 2), 0, 1)
+    p.paint(frame, kit.stock(w, h, seed, colour))
     p.bevel(frame, 1.5, 0.4)
     if clip:
         s = min(w, h) * 0.3
@@ -602,40 +869,83 @@ def outline(w, h, seed, colour=kit.BRASS, width=2):
 
 def card(w, h, seed, header=True, window=False):
     p = _pic(w, h)
-    body = p.rect(0, 0, w, h, min(6, min(w, h) * 0.05))
+    # The next member's rating starts inside the preceding card cell.
+    bottom = h - 5 if seed == 3004 else h
+    body = p.rect(0, 0, w, bottom, min(6, min(w, h) * 0.05))
     p.paint(body, kit.brushed(w, h, seed, *kit.NICKEL))
     rim = max(2, min(w, h) * 0.03)
-    face = p.rect(rim, rim, w - rim, h - rim, 2)
-    p.paint(face, kit.paper(w, h, seed + 1, kit.IVORY))
+    face = p.rect(rim, rim, w - rim, bottom - rim, 2)
+    p.paint(face, kit.stock(w, h, seed + 1, kit.SECTION))
+    p.paint(face - p.shrink(face, 1), kit.RULE)
     p.bevel(body, 1.5, 0.45)
     p.bevel(1 - face, 1.5, 0.3, inside=face)
+    car_centre = None
     if seed == 22046:
         p.paint(p.rect(w*.05,h*.26,w*.94,h*.74), (255,249,232))
     elif seed in (1029, 1085):
-        # The three lines start below the action strip. Keep the counter digits clear on their right.
-        for j in range(4):
-            y = (24+18*j)*h/158
-            p.paint(p.rect(w*.33,y,w*.94,y+1), kit.INK_SOFT, .65)
+        # Frame the name, gauge strip and action band as a unit.
+        # The small set has its own card size and text baselines.
+        def field(x0, top, x1, bottom, tone):
+            x, y = round(x0*w/260), round(top*h/158)
+            right, end = round(x1*w/260), round(bottom*h/158)
+            p.paint(p.rect(x,y,right,end,3), kit.RULE)
+            p.paint(p.rect(x+1,y+1,right-1,end-1,2), tone)
+        # Tall caps and descenders leave no room for rules between names.
+        field(85, 25, 236, 86, kit.CARD)
+        field(85, 86, 246, 114, (180, 170, 147))
+        field(4, 113, 249, 154, kit.CARD)
         for j, name in enumerate(('fedora','pistol','car')):
             if seed == 1085 and j != 2:
                 continue
             x, y = w*(100+49*j)/260, h*99/158
+            if seed == 1085:
+                # The staff card shares this band with five rating slots, unlike the lieutenant card.
+                x += 6 if w < 240 else 4
             r = h*.083
             p.paint(p.rect(x-r,y-r,x+2.45*r,y+r,3),(114,107,89))
             p.paint(p.circle(x,y,r),kit.INK)
             p.paint(p.circle(x,y,r-1),kit.CARD)
-            icon(p,name,x-r,y-r,r*2,kit.INK,kit.LACQUER_RED)
+            if name == 'car':
+                car_centre = x, y
+            else:
+                icon(p,name,x-r,y-r,r*2,kit.INK,kit.LACQUER_RED)
     elif seed == 3004:
-        for y in (.18,.4,.62,.84):
-            p.paint(p.rect(w*.36,h*y,w-6,h*y+1),kit.INK_SOFT,.55)
+        # Underline the baselines rather than running a rule through each surname.
+        for y in (.295, .54, .79):
+            p.paint(p.rect(w*.385,h*y,w-6,h*y+1),kit.INK_SOFT,.32)
     elif seed == 1065:
-        p.paint(p.rect(2,h*.43,w-2,h*.43+1),kit.INK_SOFT,.6)
+        # The sprite cell includes clearance below the actual button row.
+        # Draw only inside the bottom band, not over the outer frame.
+        p = _pic(w, h)
+        # Equal native-pixel interiors; card_text anchors to the same slip, not the label records.
+        row = 14 if w < 50 else 18
+        p.paint(p.rect(1,1,w-1,2*row+4), kit.RULE)
+        p.paint(p.rect(2,2,w-2,2+row), (220, 192, 162))
+        p.paint(p.rect(2,3+row,w-2,3+2*row), kit.CARD)
     elif header and h > 40:
         p.paint(p.rect(rim + 4, rim + h * 0.16, w - rim - 4, rim + h * 0.16 + 1.2), kit.LACQUER_RED, 0.7)
     if window:
         s = min(h - 2 * rim - 8, w * 0.35)
         p.paint(p.rect(rim + 4, rim + 4, rim + 4 + s, rim + 4 + s, 2), (200, 190, 166))
-    return p.image(threshold=0.5)
+    image = p.image(threshold=0.5)
+    if car_centre:
+        x, y = car_centre
+        car = enamel.motor_badge(17 if w < 240 else 22) or paintings.office('bonnet', w < 240)
+        image.alpha_composite(car, (round(x-car.width/2), round(y-car.height/2)))
+    return image
+
+
+def clip_back(w, h, seed):
+    """The two live buttons sit at the ends of a raised brass arch."""
+    p = _pic(w, h)
+    pad = h * .12
+    body = p.rect(pad, 1, w-pad, h+8, h*.5)
+    inner = p.rect(2*pad, 4, w-2*pad, h+8, h*.42)
+    p.paint(body, kit.BRASS_DARK)
+    p.paint(inner, kit.brushed(w, h, seed))
+    p.bevel(body, 3, .6)
+    p.bevel(inner, 3, .5)
+    return p.image(threshold=.5)
 
 
 def panel(w, h, seed):
@@ -676,32 +986,29 @@ def selection(w, h, seed):
     return outline(w, h, seed, kit.LACQUER_RED, max(2, min(w, h) * 0.03))
 
 
-def star(w, h, seed, half=False):
-    p = _pic(w, h)
-    s = min(w, h)
-    icon(p, 'star', (w - s) / 2, (h - s) / 2, s, kit.INK, kit.BRASS)
+def star(w, h, seed, half=False, empty=False):
+    # Half frames are narrower cuts of the same shape, not half of a smaller star.
+    width = (19 if h == 17 else 15) if half else w
+    p = _pic(width, h)
+    cx, cy = width/2, h*.54
+    def shape(r):
+        points = []
+        for j in range(10):
+            a = j*math.pi/5
+            length = r if j % 2 == 0 else r*.46
+            points.append((cx+length*math.sin(a), cy-length*math.cos(a)))
+        return p.poly(points)
+    radius = min(width*.52, h*.42)
+    p.paint(shape(radius), (55, 33, 21))
+    face = shape(radius-1.85)
+    if empty:
+        p.paint(face, kit.CARD)
+    else:
+        p.paint(face, kit.brushed(width,h,seed-int(half),(255,249,173),(255,195,30),(184,83,13)))
+        p.paint(face*p.poly([(0,0),(width,0),(cx,cy),(0,h)]), (255,244,132), .65)
     if half:
-        p.a *= p.rect(0, 0, w / 2, h)
-    p.bevel(p.a.copy(), 1, 0.5)
-    return p.image(threshold=0.5)
-
-
-def pie(w, h, seed, k, n, small=False):
-    """A round gauge: an ivory face with a red wedge for k of n, clockwise from the top."""
-    p = _pic(w, h)
-    r = min(w, h) / 2 - 0.5
-    cx, cy = w / 2, h / 2
-    bezel = p.circle(cx, cy, r)
-    p.paint(bezel, kit.brushed(w, h, seed) if not small else kit.leather(w, h, seed))
-    p.bevel(bezel, max(1, r * 0.1), 0.6)
-    face = p.circle(cx, cy, r * 0.8)
-    p.paint(face, kit.paper(w, h, seed + 1, kit.IVORY))
-    if k:
-        a = 2 * math.pi * k / n
-        pts = [(cx, cy)] + [(cx + r * 0.8 * math.sin(a * t / 40), cy - r * 0.8 * math.cos(a * t / 40)) for t in range(41)]
-        p.paint(p.poly(pts) * face, kit.LACQUER_RED)
-    p.bevel(1 - face, max(1, r * 0.08), 0.35, inside=face)
-    return p.image(threshold=0.5)
+        p.a *= p.rect(0,0,math.ceil(cx),h)
+    return p.image(threshold=.5).crop((0,0,w,h))
 
 
 def bar(w, h, seed, k=None, n=1):
@@ -720,41 +1027,45 @@ def bar(w, h, seed, k=None, n=1):
 
 def arrow(w, h, seed, d, state='n'):
     p = _pic(w, h)
-    colour = {'n': kit.LACQUER_RED, 'p': (200, 70, 50), 'b': (170, 150, 140)}[state]
+    colour = {'n': kit.LACQUER_RED, 'p': (234, 174, 70), 'b': (170, 150, 140)}[state]
+    if d in enamel.ART:
+        from PIL import Image, ImageOps
+        mark = enamel.ART[d].resize((w,h), Image.Resampling.LANCZOS)
+        dark = kit.INK_SOFT if state == 'b' else (93, 19, 12)
+        coloured = ImageOps.colorize(mark.convert('L'), dark, colour)
+        coloured.putalpha(mark.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
+        return coloured
     arrow_shape(p, d, 1, 1, w - 2, h - 2, colour, kit.INK)
-    return p.image(threshold=0.5)
-
-
-def money_roll(w, h, seed):
-    p = _pic(w, h)
-    roll = p.rect(w * 0.08, h * 0.02, w * 0.92, h * 0.98, w * 0.08)
-    p.paint(roll, kit.paper(w, h, seed, (186, 198, 170), (140, 156, 128)))
-    p.bevel(roll, max(1, w * 0.03), 0.5)
-    p.paint(np.clip(roll - p.shrink(roll, max(2, w * 0.05)), 0, 1), (96, 118, 92), 0.8)
-    band = p.rect(0, h * 0.4, w, h * 0.6, h * 0.05)
-    p.paint(band, kit.brushed(w, h, seed + 1))
-    p.bevel(band, max(1, h * 0.03), 0.6)
-    for cx in (h * 0.1, w - h * 0.1):
-        knob = p.circle(cx, h * 0.5, h * 0.1)
-        p.paint(knob, kit.brushed(w, h, seed + 2))
-        p.bevel(knob, 1.5, 0.6)
     return p.image(threshold=0.5)
 
 
 def clipboard(w, h, seed):
     p = _pic(w,h)
     board = p.rect(0,h*.105,w,h,10)
-    p.paint(board,kit.wood(w,h,seed,(162,86,39),(74,32,15)))
+    p.paint(board,kit.wood(w,h,seed,(152,100,51),(73,45,24)))
     p.bevel(board,3,.5)
     for i, c in enumerate((kit.PAPER_SHADE, kit.IVORY)):
         sheet = p.rect(w*(.09+i*.09),h*(.14+i*.01),w-6,h-5)
         p.shadow(sheet,1,2,2,.45)
-        p.paint(sheet,kit.paper(w,h,seed+i,c))
+        p.paint(sheet,kit.stock(w,h,seed+i,c))
+    for y in range(round(.32*h), h-8, 18 if w > 300 else 14):
+        p.paint(p.rect(.25*w, y, .95*w, y+1), kit.INK_SOFT, .052)
+    # Perforated left edge and a faint writing margin. Names are drawn live, not part of the stock.
+    for j in range(11):
+        cy = h*(.21 + j*.071)
+        p.paint(p.circle(w*.189, cy, 1.7), (124, 105, 80), .52)
+        p.paint(p.circle(w*.189, cy+.5, 1.1), kit.PAPER_SHADE)
+    p.paint(p.rect(.20*w, .16*h, .20*w+1, h-6), kit.LACQUER_RED, .29)
+    p.paint(p.rect(.25*w, .244*h, .89*w, .244*h+1), kit.INK_SOFT, .35)
     jaw = p.rect(.45*w,.10*h,.66*w,.18*h,2)
     p.shadow(jaw,2,4,4,.6)
     p.paint(jaw,kit.brushed(w,h,seed,(128,142,151),(23,25,34),(55,59,62)))
     p.paint(p.rect(.45*w,.164*h,.66*w,.174*h),kit.NICKEL[0],.85)
     p.bevel(jaw,2,.4)
+    for x in (.477*w, .632*w):
+        p.paint(p.circle(x,.135*h,3.4), kit.INK)
+        p.paint(p.circle(x,.135*h,2.5), kit.NICKEL[0])
+        p.paint(p.line([(x-1.8,.135*h+1),(x+1.8,.135*h-1)],1), kit.INK_SOFT)
     return p.image(threshold=.5)
 
 
@@ -770,21 +1081,17 @@ def clasp(w,h,seed):
 
 def filters(w,h,seed,names):
     # The primary rail leaves its right half for the secondary group.
-    switch = seed == 26247
-    step = (43 if w==50 else 36) if switch else h/8.25
-    n = round(step*.91)
-    x = (w-n)//2 if switch or w<45 else 3
-    top = (78 if w==44 else 6) if switch else 3
+    slots = catalog.sockets(w, h, seed, len(names))
     p = _pic(w,h)
     strip = p.rect(0,0,w,h,4)
-    if switch:
-        strip *= p.rect(0,top-4,w,h)
-    p.paint(strip,kit.wood(w,h,seed,(151,110,68),(66,42,29),True))
+    if seed in (26247, 5195):
+        strip *= p.rect(0,slots[0][1]-4,w,h)
+    p.paint(strip,kit.brushed(w,h,seed,(189,155,98),(137,105,60),(83,61,39)))
     p.bevel(strip,1.5,.5)
     image = p.image(threshold=.5)
-    for i,name in enumerate(names):
-        patch = tile(n,n,seed+i+1,name)
-        image.paste(patch,(x,top+round(i*step)),patch)
+    for i,(x,y,n) in enumerate(slots):
+        patch = tile(n,n,seed+i+1,names[i])
+        image.paste(patch,(x,y),patch)
     return image
 
 
@@ -792,7 +1099,7 @@ def spread(w, h, seed, legend=False):
     """Two facing pages for the full-spread pages; the graphs spread carries a legend of the four gang inks."""
     p = _pic(w, h)
     sheet = p.rect(0, 0, w, h, 4)
-    p.paint(sheet, kit.paper(w, h, seed))
+    p.paint(sheet, kit.stock(w, h, seed))
     xs = (np.arange(w * p.ss, dtype=np.float32) / p.ss)[None, :]
     p.tone(np.exp(-((xs - w / 2) / (w * 0.03)) ** 2) * np.ones((h * p.ss, 1), np.float32) * sheet, -0.08)
     p.paint(np.clip(sheet - p.shrink(sheet, 2), 0, 1), kit.PAPER_SHADE)
@@ -802,21 +1109,29 @@ def spread(w, h, seed, legend=False):
             p.paint(frame,kit.IVORY,.85)
             p.bevel(frame,3,.42)
         kit.deco_corners(p,10,12,w-10,h*.785,18,kit.INK_SOFT,1)
-        # The legend has live dark labels; use light tints of the four inks, not solid dark swatches.
-        for k,c in enumerate([(249,122,116),(111,188,133),(122,171,237),(247,189,74)]):
+        # Live series swatches flank the dark names on pale stock.
+        for k in range(4):
             chip = p.rect(w*(.018+.241*k),h*.928,w*(.25+.241*k),h*.988,4)
-            p.paint(chip,c)
+            p.paint(chip,kit.CARD)
             p.bevel(chip,2,.5)
     return p.image(threshold=0.5)
 
 
-def marker(w, h, seed, colour):
+def pilaster(w, h, seed, mirror):
+    """A fluted stone jamb and a narrow ribbon either side of the ballot."""
     p = _pic(w, h)
-    p.paint(p.stroke([(1, 1), (1, h * 0.6), (w - 1, h * 0.6), (w - 1, 1)], max(2, h * 0.12)), (220, 216, 206))
-    tri = p.poly([(w * 0.3, h * 0.95), (w * 0.7, h * 0.95), (w * 0.5, h * 0.35)])
-    p.paint(tri, colour)
-    p.bevel(tri, 1, 0.5)
-    return p.image(threshold=0.5)
+    stone = kit.stock(w, h, seed, (215, 202, 171))
+    for l, t, r, b in ((.27, .18, 1, .96), (.16, .21, 1, .27), (.08, .15, 1, .22),
+                       (.18, .85, 1, .93), (.08, .91, 1, 1)):
+        block = p.rect(w*l, h*t, w*r, h*b, 1)
+        p.paint(block, stone)
+        p.bevel(block, 2, .48)
+    for j in range(5):
+        x = w*(.35 + j*.13)
+        p.paint(p.rect(x, h*.30, x+w*.055, h*.82, 2), kit.INK_SOFT, .29)
+    p.paint(p.rect(w*.09, h*.18, w, h*.18+2), kit.LACQUER_RED)
+    out = p.image(threshold=.5)
+    return out.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if mirror else out
 
 
 def flag(w, h, seed, colour, hanging, mirror):
@@ -855,24 +1170,74 @@ GLYPHS = {
 }
 
 
+@cache
+def digit_font():
+    """Private build input (see THIRD_PARTY.md), never a run-time dependency."""
+    path = os.environ.get('OPENGOC_DIGIT_FONT')
+    default = Path.home() / '.cache' / 'opengoc' / 'CourierPrime-Regular.ttf'
+    if not path and not default.is_file():
+        return None  # the small, no-font kit still has the stroke alphabet
+    return ImageFont.truetype(path or str(default), 128)
+
+
+def typeset(p, s, x, y, w, h, fill, edge, font):
+    # Use one baseline and cap height, not the ink bounds of each numeral.
+    _, top, _, bottom = font.getbbox(digits)
+    strip = Image.new('L', (round(font.getlength(s)), bottom-top))
+    ImageDraw.Draw(strip).text((0, -top), s, font=font, fill=255)
+    # The cells have unequal widths, even within a row. Don't let the narrow
+    # one change the height of a 1 or 9 in a multi-digit count.
+    height = min(round(h), 14)
+    if not p.a.any() and edge:
+        height = min(height, 9)
+    elif h > 16:
+        height = min(height, round(h*.6))
+    width = min(round(w+1), round(height*.94*len(s)))
+    mask = Image.new('L', (p.w, p.h))
+    mask.paste(strip.resize((width, height), Image.Resampling.LANCZOS),
+               (round(x+(w-width)/2), round(y+(h-height)/2)))
+
+    def coverage(image):
+        return np.asarray(image).repeat(p.ss, axis=0).repeat(p.ss, axis=1)
+
+    # Badges and plates already have a ground. Pre-blend the loose digits
+    # against their paper or dark surround before reducing to a binary key.
+    ink = coverage(mask)
+    if edge:
+        p.paint(coverage(mask.filter(ImageFilter.MaxFilter(3))) >= 96, edge)
+    elif not p.a.any():
+        p.paint(ink >= 24, kit.SECTION)
+    p.paint(ink.astype(np.float32)/255, fill)
+
+
 def text(p, s, x, y, w, h, fill, edge):
+    if any(ch.isdigit() for ch in s) and (font := digit_font()) is not None:
+        typeset(p, s, x, y, w, h, fill, edge, font)
+        return
     n = len(s)
     gw = min(w / n, h * 10 / 16)
     k = gw / 10
     ox = x + (w - gw * n) / 2
     oy = y + (h - 16 * k) / 2
-    lw = max(1.2, k * 2.2)
-    for layer, (colour, width) in enumerate(((edge, lw * 1.9), (fill, lw))):
+    lw = max(1.8, k * 2.55)
+    for colour, width in ((edge, lw + 1.7), (fill, lw)):
         if colour is None:
             continue
         for i, ch in enumerate(s):
             for path in GLYPHS.get(ch, []):
-                p.paint(p.stroke([(ox + i * gw + u * k, oy + v * k) for u, v in path], width), colour)
+                mask = p.stroke([(ox + i * gw + u * k, oy + v * k) for u, v in path], width)
+                # Print each dot solidly, including the tiny cash and priority numerals.
+                dots = mask.reshape(p.h, p.ss, p.w, p.ss).mean(axis=(1, 3)) >= .45
+                p.paint(dots.repeat(p.ss, axis=0).repeat(p.ss, axis=1), colour)
 
 
 def digit(w, h, seed, ch, style='gold'):
     p = _pic(w, h)
     fill, edge = {'gold': (kit.BRASS_LIGHT, kit.BRASS_DARK), 'white': (kit.IVORY, (60, 50, 40)),
                   'ink': (kit.INK, None), 'green': ((60, 96, 60), (24, 40, 24))}[style]
-    text(p, ch, 0.5, 0.5, w - 1, h - 1, fill, edge)
+    if style == 'green':
+        # Ballot shares sit between the previous plate and the next hat.
+        text(p, ch, .5, 3, w-1, h-8, kit.INK, None)
+    else:
+        text(p, ch, 0.5, 0.5, w - 1, h - 1, fill, edge)
     return p.image(threshold=0.5)

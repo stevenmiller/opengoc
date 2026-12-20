@@ -8,6 +8,11 @@ from . import overhead_layout as layout
 # and of the raised railway. The remaining slots keep the pack's panel colours.
 INKS = list(range(64, 192))
 
+# The organiser zoom needs brighter whites, not brighter roads. Set levels
+# about the asphalt midtones after shrinking. Use one curve across mixed
+# tiles, edges and variants; the fourth channel keeps its original alpha.
+ROOF_LEVELS = [max(0, min(255, round(85 + (i - 85) * 1.21))) for i in range(256)] * 3 + list(range(256))
+
 
 def read(source, name, size, contrast=1):
     path = source / name
@@ -16,9 +21,10 @@ def read(source, name, size, contrast=1):
         if raw.mode != 'RGBA' or raw.size != (want, want):
             raise ValueError(f'expected a {want} px RGBA render: {path}')
         image = raw.resize((size, size), Image.Resampling.LANCZOS)
-        # Restore the skylights and parapet shadows lost to shrinking. Work
-        # about each roof's own mean; leave open ground and water smooth.
-        return ImageEnhance.Contrast(image).enhance(contrast) if contrast != 1 else image
+        # Restore the skylights and parapet shadows lost to shrinking.
+        if contrast != 1:
+            image = ImageEnhance.Contrast(image).enhance(contrast)
+        return image.point(ROOF_LEVELS) if size == layout.ROOF_SIZE else image
 
 
 def solid(image, name, transparent):
@@ -74,7 +80,7 @@ def pieces(source):
         if not all((source / layout.roof_name(n)).is_file() for n in numbers):
             continue
         for n in numbers:
-            image = read(source, layout.roof_name(n), layout.ROOF_SIZE, 1.45)
+            image = read(source, layout.roof_name(n), layout.ROOF_SIZE, 1 if base in layout.LAWNS else 1.45)
             yield 'roof', n, image, solid(image, layout.roof_name(n), False), roof_key(base)
     for n in range(layout.BORDERS):
         image = read(source, layout.border_name(n), layout.ROOF_SIZE)
@@ -133,9 +139,31 @@ def tiles(source, colours):
     return out
 
 
+def courts(tiles_dir, colours, source):
+    """Alternate inner courts. Never train on them or change the base palette."""
+    bank = tiles_dir / 'plan-courts.tyl'
+    if not any(source.glob('court-*.png')):
+        bank.unlink(missing_ok=True)
+        return
+    palette = Image.new('P', (1, 1))
+    slots = INKS * 2
+    palette.putpalette([channel for slot in slots for channel in colours[slot]])
+    data = bytearray()
+    for n in layout.COURTS:
+        for v in range(1, 4):
+            name = f'court-{n:02d}-{v}.png'
+            image = read(source, name, layout.PLAN_SIZE, 1.75)
+            solid(image, name, False)
+            inner = image.crop((4, 4, 28, 28)).convert('RGB')
+            indices = inner.quantize(palette=palette, dither=Image.Dither.NONE)
+            data.extend(indices.point(slots, 'L').tobytes())
+    bank.write_bytes(data)
+
+
 def replace(tiles_dir, colours, source):
     """Overwrite the generated pieces in the map files and fill `colours` with the map palette."""
     new = tiles(source, colours)
+    courts(tiles_dir, colours, source)
 
     def patch(name, size, header, kind, count, pick):
         path = tiles_dir / name

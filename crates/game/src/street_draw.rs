@@ -7,7 +7,7 @@
 //! touched are cleared to colour 0 at the end (0x5C5B00). The same picture comes from drawing the items back to
 //! front with colour 0 transparent on a buffer cleared to 0, which is done here.
 
-use crate::street::{collect, collect_rect, objects_by_tile, objects_in_rect, Drawable, Item, ItemKind, Objects, StreetArt, StreetView, Thing, TileIndex};
+use crate::street::{collect, collect_rect, objects_by_tile, objects_in_rect, Drawable, Item, ItemKind, Objects, PieceSeed, StreetArt, StreetView, Thing, TileIndex};
 use formats::spr::Sprite;
 use sim::map::Map;
 use sim::world::World;
@@ -425,6 +425,7 @@ impl Canvas {
     /// A `sw`×`sh` block of indices at (x, y); 0 is transparent. Run 81 a: kept and drawn at the drawing's end
     /// ([`Canvas::flush`], in the same order).
     fn blit(&mut self, pix: &[u8], sw: i32, sh: i32, x: i32, y: i32, src: Src) {
+        crate::placeholder_trace::note(pix, sw, sh);
         let anchor = self.anchor.take();
         let (x0, x1) = (x.max(0), (x + sw).min(self.w));
         let (y0, y1) = (y.max(0), (y + sh).min(self.h));
@@ -771,7 +772,7 @@ fn draw_item(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, objs: &
             // 0x5C35D0 case 7: location list `+0x828`[tile `+6`], first grid, no level offset
             let Some(t) = sm.tiles.get(w, x.into(), y.into()) else { return };
             if let Some(&l) = art.loc.lists[2].get(t.b6 as u8 as usize) {
-                draw_location(c, art, l.into(), usize::from(g.flip), it.col, it.row, 0, g, (x.into(), y.into()));
+                draw_location(c, art, l.into(), usize::from(g.flip), it.col, it.row, 0, g, Site::tile(x.into(), y.into()));
             }
         }
         _ => {
@@ -825,7 +826,7 @@ fn pack_tram_facing(dx: i8, dy: i8) -> Option<(u8, u8)> {
 /// Column c of the grid holds `n − 1` pieces when c is even, `n` when odd; the pieces of a column are stacked
 /// top to bottom (0x5C7430 / 0x5C35D0 case 7).
 #[allow(clippy::too_many_arguments)]
-fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: i32, row: i32, level: i32, g: &Geo, tile: (i32, i32)) {
+fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: i32, row: i32, level: i32, g: &Geo, site: Site) {
     let Some(l) = art.loc.locations.get(loc) else { return };
     let gr = &l.grids[grid.min(3)];
     let ncols = gr.rows as i32;
@@ -847,7 +848,7 @@ fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: 
             }
             if r > -2 {
                 if let Some(&p) = cells.get(j as usize) {
-                    let p = pack_piece(&art.piece_variants, p as usize, tile);
+                    let p = street_piece(&art.piece_variants, art.shopfronts.as_ref(), p as usize, site);
                     draw_piece(c, art, p, sc * 32 - g.ox, r * 32 - (sc & 1) * 16 - g.oy);
                 }
             }
@@ -855,20 +856,79 @@ fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: 
     }
 }
 
+#[derive(Clone, Copy)]
+struct Site {
+    tile: (i32, i32),
+    wall: Option<(i32, i32)>,
+    /// The shopfront render of the building's ground floor (`crate::shopfront`); `None` = the ordinary choice.
+    shop: Option<u16>,
+}
+
+impl Site {
+    fn tile(x: i32, y: i32) -> Self {
+        Self { tile: (x, y), wall: Some((x, y)), shop: None }
+    }
+
+    /// Use the actual anchor slot, not its possibly moved position bytes.
+    /// The street map has no door table: for the grouped kinds use the
+    /// first matching part in the block, independent of the camera.
+    /// An illegal business (kind 2 / 4) keeps its own address, never its front's (`+0x56`): the original keeps the
+    /// look of the building it replaced (`Building_construct` 0x556110) and gives it back when the business goes
+    /// (`Building_remove_destroyed` 0x557AF0), so the pack's choice must not change at either moment.
+    fn building(map: &Map, x: i32, y: i32) -> Self {
+        let mut address = (x, y);
+        if let Some(t) = map.tile(x, y) {
+            if let Some((ax, ay)) = t.anchor {
+                address = (ax.into(), ay.into());
+            } else if matches!(t.kind, 6..=8) {
+                let (bx, by) = (x / 5 * 5, y / 5 * 5);
+                address = (0..9).map(|i| (bx + 1 + i % 3, by + 1 + i / 3)).find(|&(u, v)| {
+                    map.tile(u, v).is_some_and(|p| p.kind == t.kind && p.sub44 == t.sub44)
+                }).unwrap_or(address);
+            }
+        }
+        Self { tile: (x, y), wall: Some(address), shop: None }
+    }
+}
+
 /// Seed from map coordinates, not screen cells: water must not swim when the camera scrolls.
-fn pack_piece(variants: &[crate::street::PieceVariants], piece: usize, (x, y): (i32, i32)) -> usize {
+fn pack_piece(variants: &[crate::street::PieceVariants], piece: usize, site: Site) -> usize {
     let Some(group) = variants.get(piece).filter(|v| !v.ids.is_empty()) else { return piece };
+    group.ids[pack_choice(group, piece, site)]
+}
+
+/// [`pack_piece`], then a shopfront picture of the same choice when the site's building shows a business the pack
+/// covers ([`crate::shopfront::ShopFronts::pick`]). Without shopfronts, or without a business, it is [`pack_piece`].
+fn street_piece(variants: &[crate::street::PieceVariants], shops: Option<&crate::shopfront::ShopFronts>, piece: usize, site: Site) -> usize {
+    if let (Some(s), Some(render)) = (shops, site.shop) {
+        let group = variants.get(piece).filter(|v| !v.ids.is_empty());
+        let (choice, n) = group.map_or((0, 1), |g| (pack_choice(g, piece, site), g.ids.len()));
+        if let Some(p) = s.pick(piece, render, choice, n) {
+            return p;
+        }
+    }
+    pack_piece(variants, piece, site)
+}
+
+/// The index [`pack_piece`] takes in `group`.
+fn pack_choice(group: &crate::street::PieceVariants, piece: usize, site: Site) -> usize {
+    let (x, y) = if group.seed == PieceSeed::Building {
+        let Some(address) = site.wall else { return 0 };
+        address
+    } else {
+        site.tile
+    };
     let n = group.ids.len();
     let mut h = ((x as u32) << 16 | y as u32).wrapping_mul(0x9E37_79B1);
-    if !group.whole_tile { h ^= piece as u32; }
+    if group.seed == PieceSeed::Cell { h ^= piece as u32; }
     h = (h ^ (h >> 15)).wrapping_mul(0x85EB_CA6B);
     let mut choice = (h >> 11) as usize % n;
     // With an even number of complete renders, adjacent tiles always
     // choose different ones. Keep the high bits for less regular runs.
-    if group.whole_tile && n % 2 == 0 {
+    if group.seed != PieceSeed::Cell && n % 2 == 0 {
         choice = (choice & !1) | ((x ^ y) & 1) as usize;
     }
-    group.ids[choice]
+    choice
 }
 
 /// `Kind8_subtype` 0x6FD860: the kind-8 tile's byte `+0x44` (0 for other tiles).
@@ -961,8 +1021,8 @@ fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32,
         None => (n, t.pieces.to_vec(), false),
     };
     let words = art.loc.words;
-    // front to back, as the original draws them
-    let mut list: Vec<(usize, usize, i32)> = Vec::new();
+    // front to back, as the original draws them; the flag marks the ground floor's own location (level 0)
+    let mut list: Vec<(usize, usize, i32, bool)> = Vec::new();
     let mut state_grid = false;
     for level in (0..n).rev() {
         if level >= keep {
@@ -980,7 +1040,7 @@ fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32,
                 None
             };
             if let Some(s) = special {
-                list.push((usize::from(s), 0, h));
+                list.push((usize::from(s), 0, h, false));
             }
         }
         let mut grid = usize::from(g.flip);
@@ -988,13 +1048,13 @@ fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32,
             grid = 1 + usize::from(t.state);
             state_grid = true;
         }
-        list.push((usize::from(pieces[level]), grid, h));
+        list.push((usize::from(pieces[level]), grid, h, level == 0));
     }
     if state_grid && !(cutting && keep == 1) {
         // behind the building (0x5C7430, drawn under it): location `+0x812` and, in state 2 (burning), in front of
         // that the tile's type-4 objects with `+0x28` clear (the fire of a map marker, `sim::map_markers`; the tile
         // list is newest first and drawn under, so here oldest first, each over the last)
-        draw_location(c, art, usize::from(words[3]), 0, col, row, 0, g, (x, y));
+        draw_location(c, art, usize::from(words[3]), 0, col, row, 0, g, Site::tile(x, y));
         if t.state == 2 {
             for (k, e) in w.map_markers.effects.iter().enumerate() {
                 if (i32::from(e.x), i32::from(e.y)) == (x, y) && e.b_28 == 0 {
@@ -1004,9 +1064,35 @@ fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32,
             }
         }
     }
-    for &(l, grid, h) in list.iter().rev() {
-        draw_location(c, art, l, grid, col, row, h, g, (x, y));
+    let site = tile_site(art, w, sm, x, y, &t, state_grid);
+    for &(l, grid, h, ground) in list.iter().rev() {
+        let site = Site { shop: if ground { site.shop } else { None }, ..site };
+        draw_location(c, art, l, grid, col, row, h, g, site);
     }
+}
+
+/// The pack's choice inputs for the locations of tile (x, y) ([`draw_tile`]; `state_grid`: its level 0 is drawn from
+/// a damage grid). `shop` is the render of the ground floor; the caller gives it to level 0 only.
+#[allow(clippy::too_many_arguments)]
+fn tile_site(art: &StreetArt, w: &World, sm: &StreetMap, x: i32, y: i32, t: &crate::street::TileLook, state_grid: bool) -> Site {
+    let mut site = Site::tile(x, y);
+    if (!art.piece_variants.is_empty() || art.shopfronts.is_some()) && (1..=10).contains(&t.kind) {
+        site = Site::building(&sm.map, x, y);
+        // The separate damage kit is modelled against the plain walls.
+        // Keep even intact cells and the floors above in that same style.
+        let damaged = site.wall.is_some_and(|(u, v)| (u, v) != (x, y)
+            && sm.tiles.get(w, u, v).is_some_and(|a| matches!(a.state, 1..=3)));
+        if state_grid || t.state == 3 || damaged {
+            site.wall = None;
+        }
+    }
+    // The business the building shows picks its ground floor; damaged and burning stacks keep the plain kit.
+    if let (Some(s), Some(address)) = (&art.shopfronts, site.wall) {
+        if t.state == 0 {
+            site.shop = s.render_at(w, t.kind, address);
+        }
+    }
+    site
 }
 
 /// A type-4 object (0x5C8F80): frame `+0xF` of the `Damage.dat` overlay bank `+0xC` (game `+0x7F0`), x = anchor +
@@ -1123,7 +1209,7 @@ fn draw_shadow(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it
 /// share one layer sequence, and body_reroll shifts looks left by two (so look % 4
 /// alone would keep picking the suit). Select a representative slot without changing the look.
 /// A pack with several variant rounds per pose block adds a stable choice of round, [`pack_round`].
-fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, frame: usize, round: usize, rounds: usize) -> (usize, usize, usize) {
+fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, frame: usize, round: usize, rounds: usize, running: bool) -> (usize, usize, usize) {
     use sim::behaviour::action;
     let look = match class {
         0x11 | 0x12 => 1,
@@ -1134,6 +1220,7 @@ fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, fr
     let (pose, frame) = match action {
         _ if flat || action == 0xD => (3, 3),
         0x17..=0x1A | 0x1C..=0x1F => (3, frame),
+        action::RUN | action::FLEE if running => (4, frame),
         action::WALK | action::RUN | action::FLEE => (0, frame),
         action::USE if shooting => (2, frame),
         8 if shooting => (2, 0),
@@ -1141,6 +1228,22 @@ fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, fr
     };
     let size = crate::street::PEOPLE_POSE_SIZE;
     (look, (pose * rounds + round % rounds.max(1)) * size, frame)
+}
+
+/// Interleave two extra picture blocks with the first four walk pictures.
+/// Preserve the outfit round and the actor's own rate, direction and step tags.
+fn walk_picture(round: usize, rounds: usize, frame: usize) -> (usize, usize) {
+    cycle_picture([0, 5, 6], round, rounds, frame)
+}
+
+/// The same for running: the run block and the two after the walk's, so one stride lasts the run's twelve frames
+/// instead of four pictures looping three times (the legs moved three times too fast).
+fn run_picture(round: usize, rounds: usize, frame: usize) -> (usize, usize) {
+    cycle_picture([4, 7, 8], round, rounds, frame)
+}
+
+fn cycle_picture(blocks: [usize; 3], round: usize, rounds: usize, frame: usize) -> (usize, usize) {
+    ((blocks[frame % 3] * rounds + round) * crate::street::PEOPLE_POSE_SIZE, frame / 3 % 4)
 }
 
 /// Which variant round of a posed pack one person wears: a fixed mix of the look and the class, so the same look
@@ -1154,23 +1257,37 @@ fn pack_round(look: u16, class: u8, rounds: usize) -> usize {
 /// body, 1..=n the further ones. A fixed mix of the object's slot and its sprite type, so a car keeps its paint and
 /// body in every direction, tick and camera, and its shadow (shared by all of them) never disagrees. No random
 /// numbers, no state.
-fn pack_variant(id: u32, ty: u16, count: usize) -> usize {
+pub(crate) fn pack_variant(id: u32, ty: u16, count: usize) -> usize {
     let mut h = (id ^ (u32::from(ty) << 24)).wrapping_mul(0x9E37_79B1);
     h ^= h >> 15;
     h = h.wrapping_mul(0x85EB_CA6B);
     ((h >> 11) as usize) % (count + 1)
 }
 
+/// Planted objects have no game id. Use the world tile and slot, not camera coordinates.
+/// Across a four-crown set, each of the eight neighbouring tiles has a different choice.
+fn tree_form(x: i16, y: i16, slot: u16, count: usize) -> usize {
+    (i32::from(x) + 2 * i32::from(y) + i32::from(slot)).rem_euclid((count + 1) as i32) as usize
+}
+
 /// The body sprite to draw: `sprite` of the plain bank, or the same direction of the vehicle's chosen turntable.
-fn vehicle_body(art: &StreetArt, d: &Drawable, sprite: u16) -> u16 {
+fn vehicle_body(variants: &[(usize, usize)], d: &Drawable, sprite: u16) -> u16 {
     let ty = usize::from(d.f0c);
-    let Some(&(count, first)) = art.vehicle_variants.get(ty) else { return sprite };
+    let Some(&(count, first)) = variants.get(ty) else { return sprite };
     let dirs = crate::street::VEHICLE_DIRECTIONS;
     let id = match d.thing {
         Thing::Obj(id) => id.0,
         _ => d.f40 as u32,
     };
-    let k = pack_variant(id, d.f0c, count);
+    // A flock's extra views are wing poses, not vehicle repaints. Use the
+    // existing animation frame: followers have no independent game id.
+    let k = if d.class == 6 && ty == 20 {
+        usize::from(d.frame) % (count + 1)
+    } else if let (1, Thing::Sub(x, y, slot)) = (d.class, d.thing) {
+        tree_form(x, y, slot, count)
+    } else {
+        pack_variant(id, d.f0c, count)
+    };
     if count == 0 || k == 0 || usize::from(sprite) / dirs != ty {
         return sprite;
     }
@@ -1199,7 +1316,7 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
         // TODO: the door / light parts (0x6151F0) and the passengers of cars and trucks (0x618D60)
         if let Some(f) = veh_frame(art, usize::from(d.f0c), usize::from(d.f11), facing(d, g), usize::from(d.frame)) {
             for &i in f {
-                let i = vehicle_body(art, d, i);
+                let i = vehicle_body(&art.vehicle_variants, d, i);
                 if let Some(s) = art.veh.sprites.get(usize::from(i)) {
                     put(c, s, Src::Veh(i.into()), ax, ay);
                 }
@@ -1228,9 +1345,17 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
                 // Action 7 is also used for non-shooting goals.
                 let shooting = matches!(d.f11, 7 | 8) && matches!(sim::tick::people::head_goal(w, id), Some((3, _, _)));
                 pack_pose(d.class, female, d.f11, shooting, it.kind == ItemKind::Flat, fr,
-                    pack_round(d.f0c, d.class, art.people_variants), art.people_variants)
+                    pack_round(d.f0c, d.class, art.people_variants), art.people_variants, art.running_people)
             } else {
                 (usize::from(d.f0c), 0, fr)
+            };
+            let (size, rounds) = (crate::street::PEOPLE_POSE_SIZE, art.people_variants);
+            let (offset, fr) = if art.extended_walk && offset < rounds * size {
+                walk_picture(offset / size, rounds, usize::from(d.frame))
+            } else if art.extended_run && (4 * rounds * size..5 * rounds * size).contains(&offset) {
+                run_picture(offset / size - 4 * rounds, rounds, usize::from(d.frame))
+            } else {
+                (offset, fr)
             };
             if let Some(f) = frames.get(fr) {
                 for &(n, layer) in &f.layers {
@@ -1378,10 +1503,39 @@ mod marker_tests {
     use formats::save::city::TileBody;
 
     #[test]
+    fn pack_run_interleaves_twelve_frames_without_changing_outfits() {
+        for r in 0..4 {
+            let mut seen = std::collections::HashSet::new();
+            for f in 0..12 {
+                let (offset, picture) = run_picture(r, 4, f);
+                let slot = offset / crate::street::PEOPLE_POSE_SIZE;
+                assert_eq!(slot % 4, r);
+                assert_eq!(slot / 4, [4, 7, 8][f % 3]);
+                assert_eq!(picture, f / 3);
+                assert!(seen.insert((offset, picture)));
+            }
+        }
+    }
+
+    #[test]
+    fn pack_walk_interleaves_twelve_frames_without_changing_outfits() {
+        for r in 0..4 {
+            let mut seen = std::collections::HashSet::new();
+            for f in 0..12 {
+                let (offset, picture) = walk_picture(r, 4, f);
+                let slot = offset / crate::street::PEOPLE_POSE_SIZE;
+                assert_eq!(slot % 4, r);
+                assert_eq!(slot / 4, [0, 5, 6][f % 3]);
+                assert!(picture < 4 && seen.insert((offset, picture)));
+            }
+        }
+    }
+
+    #[test]
     fn pack_pose_uses_the_action_and_holds_the_final_fall() {
         let p = formats::actor_desc::ActorDescription::parse(r#"{"generated":"procedural-v1"}"#).unwrap();
         let index = |class, female, action, shooting, flat| {
-            let (look, offset, fr) = pack_pose(class, female, action, shooting, flat, 1, 0, 1);
+            let (look, offset, fr) = pack_pose(class, female, action, shooting, flat, 1, 0, 1, false);
             let (n, layer) = p.anims[0].dirs[7][fr].layers[0];
             offset + p.sprite_index(look, layer, n, crate::street::PEOPLE_POSE_SIZE).unwrap()
         };
@@ -1406,7 +1560,7 @@ mod marker_tests {
                 assert_eq!(r, pack_round(look, 0x10, rounds));
                 seen.insert(r);
                 for pose_action in [0u8, 7, 0x17, 0xD] {
-                    let (slot, offset, _) = pack_pose(0x10, look % 2 == 0, pose_action, false, false, 0, r, rounds);
+                    let (slot, offset, _) = pack_pose(0x10, look % 2 == 0, pose_action, false, false, 0, r, rounds, false);
                     assert!(slot < 4 && offset % size == 0);
                     assert!(offset + size <= 4 * rounds * size);
                 }
@@ -1414,9 +1568,15 @@ mod marker_tests {
             assert_eq!(seen.len(), rounds);
         }
         // the first round of a one-round pack is the plain pose layout
-        assert_eq!(pack_pose(0x10, true, 0, false, false, 2, 0, 1), (3, 0, 2));
+        assert_eq!(pack_pose(0x10, true, 0, false, false, 2, 0, 1, true), (3, 0, 2));
         // slots by class, as before; the fall pose block sits after all rounds of the others
-        assert_eq!(pack_pose(0x1C, false, 0x17, false, false, 1, 2, 4), (0, (3 * 4 + 2) * size, 1));
+        assert_eq!(pack_pose(0x1C, false, 0x17, false, false, 1, 2, 4, true), (0, (3 * 4 + 2) * size, 1));
+        for action in [sim::behaviour::action::RUN, sim::behaviour::action::FLEE] {
+            let pose = |flat, running| pack_pose(0x10, true, action, false, flat, 2, 2, 4, running);
+            assert_eq!(pose(false, true), (3, 18 * size, 2));
+            assert_eq!(pose(false, false), (3, 2 * size, 2));
+            assert_eq!(pose(true, true), (3, 14 * size, 3));
+        }
     }
 
     #[test]
@@ -1428,11 +1588,8 @@ mod marker_tests {
         assert_eq!(pack_tram_facing(0, 0), None);
     }
 
-    /// Install art: a tram with both facings still 0 (tick 0) keeps them; only the pack's art takes the first
-    /// way-point's direction. The original draws the facing byte as it is (docs/status/tram-start.md).
-    #[test]
-    fn install_tram_keeps_its_own_facing_at_tick_0() {
-        let tram = crate::street::Drawable {
+    fn test_tram() -> Drawable {
+        Drawable {
             thing: Thing::Tile(0, 0),
             class: 8,
             x: 0,
@@ -1460,7 +1617,14 @@ mod marker_tests {
             fight_health: None,
             fight_stance: 0,
             addr: 0,
-        };
+        }
+    }
+
+    /// Install art: a tram with both facings still 0 (tick 0) keeps them; only the pack's art takes the first
+    /// way-point's direction. The original draws the facing byte as it is (docs/status/tram-start.md).
+    #[test]
+    fn install_tram_keeps_its_own_facing_at_tick_0() {
+        let tram = test_tram();
         assert!(!pack_tram_needs_start_facing(false, &tram));
         assert!(pack_tram_needs_start_facing(true, &tram));
         // once the tram's tick has set a facing, the pack leaves it alone too
@@ -1469,31 +1633,87 @@ mod marker_tests {
 
     #[test]
     fn pack_water_varies_along_both_axes() {
-        let table = [Default::default(), crate::street::PieceVariants { ids: vec![1, 2, 3], whole_tile: false }];
+        let table = [Default::default(), crate::street::PieceVariants { ids: [1, 2, 3].into(), seed: PieceSeed::Cell }];
         for i in 0..32 {
-            assert_eq!(pack_piece(&table, 0, (i, 0)), 0);
-            assert_eq!(pack_piece(&[], 1, (0, i)), 1);
+            assert_eq!(pack_piece(&table, 0, Site::tile(i, 0)), 0);
+            assert_eq!(pack_piece(&[], 1, Site::tile(0, i)), 1);
         }
         for axis in [(1, 0), (0, 1)] {
-            let used: std::collections::BTreeSet<_> = (0..32).map(|i| pack_piece(&table, 1, (axis.0 * i, axis.1 * i))).collect();
+            let used: std::collections::BTreeSet<_> = (0..32).map(|i| pack_piece(&table, 1, Site::tile(axis.0 * i, axis.1 * i))).collect();
             assert_eq!(used, [1, 2, 3].into());
         }
     }
 
     #[test]
     fn pack_tile_variants_keep_cells_together_and_neighbours_distinct() {
-        let table = [0, 1].map(|i| crate::street::PieceVariants { ids: vec![i, i+2, i+4, i+6], whole_tile: true });
+        let table = [0, 1].map(|i| crate::street::PieceVariants { ids: [i, i+2, i+4, i+6].into(), seed: PieceSeed::Tile });
         let mut seen = std::collections::BTreeSet::new();
         for x in 0..12 {
             for y in 0..12 {
-                let first = pack_piece(&table, 0, (x, y));
+                let first = pack_piece(&table, 0, Site::tile(x, y));
                 seen.insert(first);
-                assert_eq!(pack_piece(&table, 1, (x, y)), first + 1);
-                assert_ne!(pack_piece(&table, 0, (x+1, y)), first);
-                assert_ne!(pack_piece(&table, 0, (x, y+1)), first);
+                assert_eq!(pack_piece(&table, 1, Site::tile(x, y)), first + 1);
+                assert_ne!(pack_piece(&table, 0, Site::tile(x+1, y)), first);
+                assert_ne!(pack_piece(&table, 0, Site::tile(x, y+1)), first);
             }
         }
         assert_eq!(seen.len(), 4);
+    }
+
+    #[test]
+    fn pack_walls_follow_the_anchor_not_the_roof_or_camera() {
+        let mut map = Map::from_spec("size 1 1\nanchor 2 1 1 1\nown 1 1 3 3");
+        let a = Site::building(&map, 1, 1);
+        let mut b = Site::building(&map, 2, 1);
+        assert_eq!(a.wall, Some((1, 1)));
+        assert_eq!(a.wall, b.wall);
+        let walls = [0, 1].map(|i| crate::street::PieceVariants {
+            ids: (0..48).map(|k| k * 2 + i).collect(), seed: PieceSeed::Building,
+        });
+        assert_eq!(pack_piece(&walls, 0, a) + 1, pack_piece(&walls, 1, b));
+        let roof = [crate::street::PieceVariants { ids: [0, 1, 2, 3].into(), seed: PieceSeed::Tile }];
+        assert_ne!(pack_piece(&roof, 0, a), pack_piece(&roof, 0, b));
+        b.wall = None;
+        assert_eq!(pack_piece(&walls, 1, b), 1);
+        for x in 1..=3 {
+            map.tile_mut(x, 2).unwrap().kind = 8;
+        }
+        assert_eq!(Site::building(&map, 3, 2).wall, Some((1, 2)));
+        let choices: std::collections::BTreeSet<_> = (0..1024).map(|i| {
+            pack_piece(&walls, 0, Site::tile(i % 32, i / 32)) / 2
+        }).collect();
+        assert_eq!(choices, (0..48).collect());
+    }
+
+    #[test]
+    fn street_and_park_trees_keep_their_form_when_flipped() {
+        for ty in [4, 30, 38, 39, 40] {
+            let mut variants = vec![(0, 0); 41];
+            variants[ty as usize] = (3, 800);
+            let mut tree = Drawable { class: 1, f0c: ty, dir2: 2, ..test_tram() };
+            let mut seen = std::collections::BTreeSet::new();
+            for x in 0..4 {
+                tree.thing = Thing::Sub(x, 1, 0);
+                let body = vehicle_body(&variants, &tree, ty * 16);
+                seen.insert(body);
+                tree.frame += 1;
+                assert_eq!(vehicle_body(&variants, &tree, ty * 16 + 2), body + 2);
+                assert_eq!(vehicle_body(&[], &tree, ty * 16), ty * 16);
+            }
+            assert_eq!(seen, [ty * 16, 800, 816, 832].into());
+        }
+    }
+
+    #[test]
+    fn planted_crowns_use_world_tiles_and_slots() {
+        assert_eq!(tree_form(8, 9, 1, 0), 0);
+        let here = tree_form(8, 9, 1, 3);
+        assert_ne!(here, tree_form(8, 9, 2, 3));
+        for x in 7..=9 {
+            for y in 8..=10 {
+                assert_eq!(tree_form(x, y, 1, 3) == here, (x, y) == (8, 9));
+            }
+        }
     }
 
     /// A vehicle keeps one body choice for good; every choice of a type is used; no choice lies outside the table.
@@ -2266,4 +2486,373 @@ mod sparse_owner_tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod shopfront_draw_tests {
+    use super::*;
+    use crate::shopfront::{built_in, shown_type, ShopFronts, ShopRow};
+    use formats::save::city::TileBody;
+
+    /// A palette entry no street art of a game of up to four gangs draws (`street::FAN_MARK_INDEX`).
+    const MARK: u8 = crate::street::FAN_MARK_INDEX[0];
+
+    /// Every category its own render (1..=17), no pictures.
+    fn all_renders() -> ShopFronts {
+        ShopFronts { render: std::array::from_fn(|i| i as u16 + 1), ..Default::default() }
+    }
+
+    fn session(g: &formats::GameDir) -> Option<crate::session::Session> {
+        ["Week 11.011", "Week 12.012", "Week 25.011"].iter().find_map(|n| crate::session::Session::load(g, n).ok())
+    }
+
+    /// The site [`draw_tile`] gives tile (x, y)'s ground floor (its level 0 drawn from a damage grid as there).
+    fn site_of(art: &StreetArt, w: &World, sm: &StreetMap, x: i32, y: i32) -> Option<Site> {
+        let t = sm.tiles.get(w, x, y)?;
+        let state_grid = !t.pieces.is_empty() && (1..=10).contains(&t.kind) && t.bit14 && matches!(t.state, 1 | 2);
+        Some(tile_site(art, w, sm, x, y, &t, state_grid))
+    }
+
+    fn sites(art: &StreetArt, w: &World) -> std::collections::BTreeMap<(i32, i32), (u8, Option<(i32, i32)>, Option<u16>)> {
+        let sm = StreetMap::new(w);
+        let mut out = std::collections::BTreeMap::new();
+        for y in 0..sm.map.tiles_h() {
+            for x in 0..sm.map.tiles_w() {
+                if let (Some(t), Some(s)) = (sm.tiles.get(w, x, y), site_of(art, w, &sm, x, y)) {
+                    out.insert((x, y), (t.kind, s.wall, s.shop));
+                }
+            }
+        }
+        out
+    }
+
+    fn body_mut(w: &mut World, (x, y): (i32, i32)) -> &mut TileBody {
+        let bw = w.game.city.blocks_w as i32;
+        &mut w.game.city.blocks[((y / 5) * bw + x / 5) as usize].tiles[((y % 5) * 5 + x % 5) as usize].body
+    }
+
+    /// On a shipped save: only open legal businesses (kind 3) show a trade, with the built-in category of their type;
+    /// every cell of one building shows the same; the illegal businesses (kind 2 / 4) show nothing, and changing their
+    /// type changes no picture; a new type changes the building's picture, closing it falls back, and restoring it
+    /// gives the same picture again; the choice stays while the businesses stay over 200 ticks.
+    #[test]
+    fn shopfront_sites_follow_the_shown_business() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Ok(mut art) = StreetArt::load(&g) else { return };
+        let Some(mut s) = session(&g) else { return };
+        art.shopfronts = Some(all_renders());
+        let before = sites(&art, &s.world);
+        let (mut shown, mut illegal) = (0, 0);
+        let mut by_address: std::collections::HashMap<(i32, i32), Option<u16>> = Default::default();
+        for (&at, &(kind, wall, shop)) in &before {
+            if matches!(kind, 2 | 4) {
+                illegal += 1;
+            }
+            let Some(r) = shop else { continue };
+            assert_eq!(kind, 3, "{at:?}");
+            let address = wall.unwrap();
+            let t = crate::shopfront::tests_support::tile_at(&s.world, address).unwrap();
+            assert_eq!(built_in(shown_type(t).unwrap()).map(|c| c as u16 + 1), Some(r), "{at:?}");
+            shown += 1;
+        }
+        for (&at, &(kind, wall, shop)) in &before {
+            if kind == 3 {
+                if let Some(a) = wall {
+                    assert_eq!(*by_address.entry(a).or_insert(shop), shop, "{at:?}: one building, one picture");
+                }
+            }
+        }
+        assert!(shown > 0, "no open business on the save");
+        assert!(illegal > 0, "no illegal business on the save");
+        eprintln!("shopfront sites: {shown} tiles show a trade, {illegal} illegal-business tiles show none");
+        // an illegal business's type is never read
+        let illegal_at: Vec<(i32, i32)> = before.iter().filter(|(_, v)| matches!(v.0, 2 | 4)).map(|(&k, _)| k).collect();
+        let mut w2 = s.world.clone();
+        for &at in &illegal_at {
+            if let TileBody::Kind2 { k2, .. } | TileBody::Kind4 { k2, .. } = body_mut(&mut w2, at) {
+                k2.b_54 = (k2.b_54 + 7) % 15;
+            }
+        }
+        assert_eq!(sites(&art, &w2), before, "an illegal business's type changes a picture");
+        // a new business, a closed one
+        let (&at, &(_, wall, shop)) = before.iter().find(|(_, v)| v.2.is_some()).unwrap();
+        let address = wall.unwrap();
+        let TileBody::Kind3 { k3, .. } = body_mut(&mut w2, address) else { panic!() };
+        let old = k3.b_44;
+        k3.b_44 = (0..117).find(|&t| built_in(t) != built_in(old)).unwrap();
+        let changed = sites(&art, &w2);
+        assert_ne!(changed[&at].2, shop);
+        assert!(changed.values().all(|v| v.1 != Some(address) || v.0 != 3 || v.2 == changed[&at].2));
+        let TileBody::Kind3 { building, k3 } = body_mut(&mut w2, address) else { panic!() };
+        k3.b_44 = old;
+        building.bits_38_b |= sim::buildings::CLOSED;
+        assert_eq!(sites(&art, &w2)[&at].2, None);
+        let TileBody::Kind3 { building, .. } = body_mut(&mut w2, address) else { panic!() };
+        building.bits_38_b &= !sim::buildings::CLOSED;
+        assert_eq!(sites(&art, &w2)[&at].2, shop);
+        // stable while the business stays
+        let shown_at = |w: &World| -> std::collections::BTreeMap<(i32, i32), Option<u8>> {
+            before.iter().filter_map(|(_, v)| v.1).map(|a| (a, crate::shopfront::tests_support::tile_at(w, a).and_then(shown_type))).collect()
+        };
+        let types = shown_at(&s.world);
+        for _ in 0..200 {
+            if s.tick() {
+                break;
+            }
+        }
+        let after = sites(&art, &s.world);
+        let types_after = shown_at(&s.world);
+        let mut kept = 0;
+        for (at, v) in &before {
+            let Some(a) = v.1 else { continue };
+            if after.get(at).map(|n| (n.0, n.1)) == Some((v.0, v.1)) && types.get(&a) == types_after.get(&a) {
+                assert_eq!(after[at].2, v.2, "{at:?} changed while its business stayed");
+                kept += 1;
+            }
+        }
+        assert!(kept > 0);
+    }
+
+    /// Both views: a pack that covers every ground-floor piece of the open businesses on screen with a marked copy
+    /// shows the mark in the normal and the flipped view, and every pixel that differs from the plain frame is the
+    /// mark; a file that covers nothing (and no file) draws the plain frame byte for byte.
+    #[test]
+    fn shopfronts_draw_in_both_views_and_nothing_else_changes() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Ok(plain) = StreetArt::load(&g) else { return };
+        let Some(s) = session(&g) else { return };
+        let w = &s.world;
+        let sm = StreetMap::new(w);
+        let mut probe = StreetArt::load(&g).unwrap();
+        probe.shopfronts = Some(all_renders());
+        // the ground-floor pieces of every open business
+        let mut pieces = std::collections::BTreeSet::new();
+        let mut targets = Vec::new();
+        for y in 0..sm.map.tiles_h() {
+            for x in 0..sm.map.tiles_w() {
+                let Some(site) = site_of(&probe, w, &sm, x, y) else { continue };
+                if site.shop.is_none() {
+                    continue;
+                }
+                let t = sm.tiles.get(w, x, y).unwrap();
+                if let Some(l) = t.pieces.first().and_then(|&l| plain.loc.locations.get(usize::from(l))) {
+                    for grid in &l.grids[..2] {
+                        pieces.extend(grid.cells.iter().flatten().map(|&p| p as usize).filter(|&p| p != 0 && p < plain.pieces.len()));
+                    }
+                }
+                targets.push((x, y));
+            }
+        }
+        assert!(!targets.is_empty());
+        let mut marked = StreetArt::load(&g).unwrap();
+        let mut fronts = all_renders();
+        for &p in &pieces {
+            let mut copy = marked.pieces[p].clone();
+            copy.pixels.iter_mut().filter(|v| **v != 0).for_each(|v| *v = MARK);
+            marked.pieces.push(copy);
+            if fronts.rows.len() <= p {
+                fronts.rows.resize(p + 1, Vec::new());
+            }
+            let q = marked.pieces.len() - 1;
+            fronts.rows[p] = (1..=17).map(|r| ShopRow { render: r, ids: [q].into() }).collect();
+        }
+        marked.shopfronts = Some(fronts);
+        let mut empty = StreetArt::load(&g).unwrap();
+        empty.shopfronts = Some(ShopFronts::default());
+        let opts = DrawOpts::default();
+        let mut views = 0;
+        for &(x, y) in targets.iter().step_by((targets.len() / 6).max(1)) {
+            for flip in [false, true] {
+                let (vw, vh) = (640, 480);
+                let (sx, sy) = StreetView::scroll_for(x * 0x60 + 0x30, y * 0x60 + 0x30, vw, vh, flip);
+                let view = StreetView { sx, sy, w: vw, h: vh, flip };
+                let frame = |art: &StreetArt| {
+                    let mut c = Canvas::new(vw, vh);
+                    draw(&mut c, art, w, &sm, &view, &opts);
+                    c.px
+                };
+                let (a, b, c) = (frame(&plain), frame(&empty), frame(&marked));
+                assert!(a == b, "({x}, {y}) flip {flip}: a file without pictures changed the frame");
+                assert!(!a.contains(&MARK));
+                let diff: Vec<u8> = a.iter().zip(&c).filter(|(p, q)| p != q).map(|(_, &q)| q).collect();
+                assert!(diff.iter().all(|&q| q == MARK), "({x}, {y}) flip {flip}: a pixel other than the shopfront changed");
+                assert!(!diff.is_empty(), "({x}, {y}) flip {flip}: no shopfront drawn");
+                views += 1;
+            }
+        }
+        eprintln!("shopfronts in both views: {views} frames, {} pieces marked", pieces.len());
+    }
+}
+
+#[cfg(test)]
+mod illegal_wall_tests {
+    use super::*;
+    use formats::save::city::TileBody;
+    use sim::building_construct::{construct, Built};
+    use sim::building_remove::{remove_destroyed, Removed};
+
+    fn group(ids: Vec<usize>) -> crate::street::PieceVariants {
+        crate::street::PieceVariants { ids: ids.into(), seed: PieceSeed::Building }
+    }
+
+    /// The install art plus, for every piece of `locations` (both view grids), 47 more wall pictures in one
+    /// 48-choice building group: picture k paints every opaque pixel with ink 16 + k.
+    fn test_pack(g: &formats::GameDir, plain: &StreetArt, locations: &[u16]) -> StreetArt {
+        let mut art = StreetArt::load(g).unwrap();
+        let mut pieces = std::collections::BTreeSet::new();
+        for &l in locations {
+            if let Some(loc) = plain.loc.locations.get(usize::from(l)) {
+                for grid in &loc.grids[..2] {
+                    pieces.extend(grid.cells.iter().flatten().map(|&p| p as usize).filter(|&p| p != 0 && p < plain.pieces.len()));
+                }
+            }
+        }
+        let mut table = vec![crate::street::PieceVariants::default(); art.pieces.len()];
+        for &p in &pieces {
+            let mut ids = vec![p];
+            for k in 1..48 {
+                let mut copy = art.pieces[p].clone();
+                copy.pixels.iter_mut().filter(|v| **v != 0).for_each(|v| *v = 16 + k as u8);
+                art.pieces.push(copy);
+                ids.push(art.pieces.len() - 1);
+            }
+            table[p] = group(ids);
+        }
+        art.piece_variants = table;
+        art
+    }
+
+    /// Street frames centred on tile (x, y): both views, whole and cut away; per frame the install-only and the
+    /// test-pack pictures.
+    fn frames(plain: &StreetArt, art: &StreetArt, w: &World, (x, y): (i32, i32)) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let sm = StreetMap::new(w);
+        let mut out = Vec::new();
+        for flip in [false, true] {
+            for cut in [false, true] {
+                let (vw, vh) = (640, 480);
+                let (sx, sy) = StreetView::scroll_for(x * 0x60 + 0x30, y * 0x60 + 0x30, vw, vh, flip);
+                let view = StreetView { sx, sy, w: vw, h: vh, flip };
+                let opts = DrawOpts { cut, ..DrawOpts::default() };
+                let one = |a: &StreetArt| {
+                    let mut c = Canvas::new(vw, vh);
+                    draw(&mut c, a, w, &sm, &view, &opts);
+                    c.px
+                };
+                out.push((one(plain), one(art)));
+            }
+        }
+        out
+    }
+
+    /// Setting up an illegal business on a plain building and removing it again changes no picture of the pack's
+    /// choice. The test pack gives every piece of that building (all floors and the roof, both grids) 48 different
+    /// wall pictures and is visible in all four frames (both views, whole and cut away). The illegal tile's front is
+    /// set to a legal business of the block whose own choice differs (and so does map tile (0, 0), the front a new
+    /// business starts with), so the old rule (the front's address) would have changed the picture. The original's
+    /// own setting-up mark (look `+0x12`) is put back after each stage: it is the same with or without a pack.
+    #[test]
+    fn illegal_business_setup_and_removal_keep_the_wall_choice() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Ok(plain) = StreetArt::load(&g) else { return };
+        let Some(s) = ["Week 11.011", "Week 12.012", "Week 25.011"].iter().find_map(|n| crate::session::Session::load(&g, n).ok()) else { return };
+        let mut w = s.world.clone();
+        let sm = StreetMap::new(&w);
+        let probe = group((0..48).collect());
+        let choice = |site: Site| pack_choice(&probe, 0, site);
+        let (tw, th) = (sm.map.tiles_w(), sm.map.tiles_h());
+        // a plain building (often a block centre, mostly hidden behind the buildings around it) and a legal business of its block that would choose differently; of the first 200, the one whose
+        // test pictures show most
+        let mut tried = 0;
+        let mut best: Option<(usize, (i32, i32), (i32, i32), u8, Vec<u16>)> = None;
+        for (x, y) in (0..th).flat_map(|v| (0..tw).map(move |u| (u, v))) {
+            let Some(t) = sm.tiles.get(&w, x, y).filter(|t| t.kind == 1 && !t.pieces.is_empty()) else { continue };
+            // picture 0 is the install piece itself: the building must take another one to be seen
+            let own = choice(Site::building(&sm.map, x, y));
+            if own == 0 || choice(Site::building(&sm.map, 0, 0)) == own {
+                continue;
+            }
+            let Some(front) = (0..25).map(|i| (x - x % 5 + i % 5, y - y % 5 + i / 5)).find(|&(u, v)| {
+                sm.map.tile(u, v).is_some_and(|f| f.kind == 3 && f.anchor.is_none()) && choice(Site::building(&sm.map, u, v)) != own
+            }) else { continue };
+            let art = test_pack(&g, &plain, t.pieces);
+            let shown: usize = frames(&plain, &art, &w, (x, y)).iter().map(|(a, b)| a.iter().zip(b).filter(|(p, q)| p != q).count()).sum();
+            if best.as_ref().is_none_or(|b| shown > b.0) {
+                best = Some((shown, (x, y), front, t.mask, t.pieces.to_vec()));
+            }
+            tried += 1;
+            if tried == 200 {
+                break;
+            }
+        }
+        let Some((shown, (x, y), front, mask, locations)) = best.filter(|b| b.0 > 0) else { panic!("no visible plain building with a front ({tried} tried)") };
+        let art = test_pack(&g, &plain, &locations);
+        let before = frames(&plain, &art, &w, (x, y));
+        let bw = w.game.city.blocks_w as usize;
+        let (bi, k) = ((y as usize / 5) * bw + x as usize / 5, (y as usize % 5) * 5 + x as usize % 5);
+        let keep_mark = |w: &mut World| w.game.city.blocks[bi].tiles[k].base.path_12 = mask;
+        assert_eq!(construct(&mut w, x, y, 2, 12), Built::Tile(bi, k));
+        keep_mark(&mut w);
+        assert_eq!(w.game.city.blocks[bi].tiles[k].kind, 2);
+        assert!(frames(&plain, &art, &w, (x, y)) == before, "setting up the business changed a picture");
+        if let TileBody::Kind2 { k2, .. } = &mut w.game.city.blocks[bi].tiles[k].body {
+            (k2.rec_56.a, k2.rec_56.b) = (front.0 as u16, front.1 as u16);
+        }
+        assert_eq!(StreetMap::new(&w).map.tile(x, y).unwrap().main, (front.0 as i16, front.1 as i16));
+        assert!(frames(&plain, &art, &w, (x, y)) == before, "naming a front changed a picture");
+        assert!(matches!(remove_destroyed(&mut w, bi, k), Removed::Done(_)));
+        keep_mark(&mut w);
+        assert_eq!(w.game.city.blocks[bi].tiles[k].kind, 1);
+        assert!(frames(&plain, &art, &w, (x, y)) == before, "removing the business changed a picture");
+        eprintln!("illegal business at ({x}, {y}), front ({}, {}): {shown} test-pack pixels in 4 frames; {tried} candidates", front.0, front.1);
+    }
+
+    /// The address rule before this change (its code as it was), for comparison: a kind-2 / 4 tile took its
+    /// front's (`+0x56`) address.
+    fn old_address(map: &Map, x: i32, y: i32) -> (i32, i32) {
+        let mut address = (x, y);
+        if let Some(tile) = map.tile(x, y) {
+            if matches!(tile.kind, 2 | 4) {
+                address = (tile.main.0.into(), tile.main.1.into());
+            }
+            if let Some(t) = map.tile(address.0, address.1) {
+                if let Some((ax, ay)) = t.anchor {
+                    address = (ax.into(), ay.into());
+                } else if matches!(t.kind, 6..=8) {
+                    let (bx, by) = (address.0 / 5 * 5, address.1 / 5 * 5);
+                    address = (0..9).map(|i| (bx + 1 + i % 3, by + 1 + i / 3)).find(|&(u, v)| {
+                        map.tile(u, v).is_some_and(|p| p.kind == t.kind && p.sub44 == t.sub44)
+                    }).unwrap_or(address);
+                }
+            }
+        }
+        address
+    }
+
+    /// Only illegal-business tiles move: every other tile of the shipped saves keeps its address (and so its wall,
+    /// paint and roof choice); an illegal-business tile now uses its own.
+    #[test]
+    fn only_illegal_business_tiles_change_address() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let (mut same, mut moved, mut illegal) = (0, 0, 0);
+        for n in ["Week 11.011", "Week 12.012", "Week 25.011", "Week 26.012"] {
+            let Ok(s) = crate::session::Session::load(&g, n) else { continue };
+            let map = Map::from_game(&s.world.game);
+            for y in 0..map.tiles_h() {
+                for x in 0..map.tiles_w() {
+                    let Some(t) = map.tile(x, y) else { continue };
+                    let now = Site::building(&map, x, y).wall;
+                    if matches!(t.kind, 2 | 4) {
+                        illegal += 1;
+                        assert_eq!(now, Some((x, y)));
+                        moved += usize::from(Some(old_address(&map, x, y)) != now);
+                    } else {
+                        assert_eq!(Some(old_address(&map, x, y)), now, "{n} ({x}, {y})");
+                        same += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("wall addresses: {same} other tiles unchanged; {moved} of {illegal} illegal-business tiles moved to their own");
+    }
+
 }

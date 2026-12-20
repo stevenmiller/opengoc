@@ -269,7 +269,10 @@ pub fn maybe_act(b: &mut Body, goals: &mut GoalQueue, has_order: bool, map: &Map
                 }
             }
             4..=6 | 0xE..=0x10 | 0x1B..=0x1F => {
-                let kind = map.block_of(b.pos.x, b.pos.y).map_or(0, |bl| bl.kind);
+                // 0x5DDEB5..0x5DDEE4 does not check the map's edge: someone walking out of the city on the left is
+                // tested against a block at the end of the row above
+                let i = i32::from(b.pos.y / 5) * map.blocks_w as i32 + i32::from(b.pos.x / 5);
+                let kind = usize::try_from(i).ok().and_then(|i| map.blocks.get(i)).map_or(0, |bl| bl.kind);
                 if !act7_block(kind) {
                     return;
                 }
@@ -385,6 +388,54 @@ mod tests {
     use crate::rng::GameRng;
     use crate::tick::goals::Other;
     use std::collections::HashMap;
+
+    /// `Civilian_maybe_act` 0x5DDEB5..0x5DDEE4 makes the block index without an edge check, so someone who walks out of
+    /// the city on the left is tested against a block at the end of the row above.
+    #[test]
+    fn someone_left_of_the_map_acts_by_the_block_at_the_end_of_the_row_above() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut map = Map::from_world(&crate::world::World::from_save(save, formats::tables::Tables::load(&dir).unwrap()));
+        let row = 3;
+        let wrapped = row * map.blocks_w as usize - 1;
+        // how many of 4000 tries end in the act that needs the block's type
+        let acts = |map: &Map| {
+            (0..4000u32)
+                .filter(|&seed| {
+                    let mut b = Body {
+                        me: 1,
+                        class: 0x10,
+                        pos: Pos { x: -6, y: row as i16 * 5 + 2, sx: 40, sy: 48 },
+                        dir: 0,
+                        frame: 0,
+                        dir2: 8,
+                        action: 1,
+                        life: 0,
+                        id: 1,
+                        counter: 0,
+                        body: 0,
+                        anim: 3,
+                        seen: [0; 8],
+                        flags: 0,
+                        tile_kind: 0,
+                        variant: 0,
+                        f_84: 0,
+                        f_c5: 0,
+                    };
+                    let mut goals: GoalQueue = [Goal::new(2)].into_iter().collect();
+                    let mut ctx = MapCtx { map, rng: GameRng::new(seed.wrapping_mul(0x9E37_79B1)), sin: crate::trig::Tables::build().sine_rows[7].to_vec() };
+                    maybe_act(&mut b, &mut goals, true, map, &mut ctx);
+                    goals.iter().any(|g| g.kind() == 14 && g.b[8] == 7)
+                })
+                .count()
+        };
+        for b in &mut map.blocks {
+            b.kind = 0;
+        }
+        assert_eq!(acts(&map), 0);
+        map.blocks[wrapped].kind = 0xF;
+        assert!(acts(&map) > 0);
+    }
 
     /// A goal context on a fabricated map: 16 directions × 8 frames, `Sprite_anim_index` = 3 (as the emulator
     /// image of tools/walkcases.py).

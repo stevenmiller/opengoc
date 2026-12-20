@@ -29,20 +29,19 @@ pub mod world;
 pub mod flag {
     /// "Priority" (page `+0x2DB5`): scheduled first.
     pub const PRIORITY: u16 = 1 << 1;
-    /// Page `+0x2DB6` (the "Repeat" record `+0x28` of the job card): enabled only on the Smash up / Torch / Bomb cards
+    /// Private approach (page `+0x2DB6`, record `+0x28`, help 314): go inside for Smash up, Torch or Bomb
     /// (`Org_jobcard_open` 0x5B1D70, classes 0x12 / 0x14 / 0x15; run 50 c3 decompile).
-    pub const REPEAT: u16 = 1 << 2;
+    pub const PRIVATE: u16 = 1 << 2;
     /// Walking pace of goto-like travel: 24 instead of 48 ticks per tile (cleared by every job card).
     pub const PACE: u16 = 1 << 4;
     /// Report the result in the weekly report (set by 0x48F860).
     pub const REPORT: u16 = 1 << 5;
     /// "Wait" (page `+0x2DB8`): the hoods wait for the player's go-ahead.
     pub const WAIT: u16 = 1 << 8;
-    /// Page `+0x2DB7` (the "Public / Private" record `+0x44`): enabled only on the Collect protection / Guard
+    /// Weekly repeat (page `+0x2DB7`, record `+0x44`, help 320): enabled only on Collect protection / Guard
     /// business / Patrol cards (0x5B1D70 classes 4, 8, 9; run 50 c3 decompile). A plan with this bit stays in `+0x200`
-    /// at the week start (0x48FF60), i.e. it repeats every week. The record's caption is the game's own
-    /// The public/private tooltip (Help/Tooltips.dat id 314; the `+0x28` record's is the repeat-order tooltip, id 320; run 51 d).
-    pub const PUBLIC: u16 = 1 << 9;
+    /// at the week start (0x48FF60).
+    pub const REPEAT: u16 = 1 << 9;
 }
 
 /// Week length in order-time units (game `+0x86E8`).

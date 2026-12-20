@@ -68,6 +68,9 @@ pub fn ledger_step(w: &mut World, gi: usize) -> LedgerRun {
     for v in w.gangs[gi].stats.iter_mut() {
         *v = 0;
     }
+    // the gang goes to `+0x88` (0x41FA6A): after a succession the ledger belongs to the new gang
+    let boss = w.gangs[gi].boss;
+    w.gangs[gi].stats_88 = crate::world::Ref::To(boss);
     recalc(w, gi)
 }
 
@@ -1121,6 +1124,41 @@ fn legal_stolen_space(w: &World, at: At) -> i32 {
         used = used.wrapping_add(up(t.w_64[1]) as u32);
         (cap as u32 * 10).wrapping_sub(used) as i32
     })
+}
+
+/// One good of the building window's stock table: crates, space left in crates, value in dollars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stock {
+    pub crates: i32,
+    pub space: i32,
+    pub value: i32,
+}
+
+/// The stock table of the building window (0x6B51C0) for liquor, stolen goods and counterfeit: a business lists the
+/// goods it has or has room for, a store all three. `None` when there is nothing to list or the place has no stock.
+/// Crates are rounded up; a hundredth of a crate is worth 1 (liquor 0x6285B0), 2 (stolen 0x628870) or 10
+/// (counterfeit 0x628B40). The space of a kind-2 place does not ask for the consumer flag here (0x6EE570, 0x6EE5E0,
+/// 0x6EE660).
+pub fn window_stock(w: &World, at: (usize, usize)) -> Option<[Option<Stock>; 3]> {
+    let (flags, cap, raw, is_store) = if let Some(t) = k3(w, at) {
+        let (f, cap) = legal(w, t);
+        ([f[0], f[1], f[2]], cap, t.w_64, false)
+    } else if let Some(t) = k2(w, at) {
+        let (f, cap) = illegal(w, t);
+        ([f[0], f[1], f[2]], cap, [t.w_62[3], t.w_62[4], t.w_62[5]], false)
+    } else {
+        ([1; 3], store_cap(w), *store(w, at)?, true)
+    };
+    let crates = |g: usize| if flags[g] != 0 { up(raw[g]) } else { 0 };
+    let table = [0usize, 1, 2].map(|g| {
+        let space = match (flags[g], g) {
+            (0, _) => 0,
+            (_, 2) => cap - crates(2),
+            _ => cap * 10 - crates(0) - crates(1),
+        };
+        (is_store || crates(g) != 0 || space != 0).then(|| Stock { crates: crates(g), space, value: if flags[g] != 0 { i32::from(raw[g]) * [1, 2, 10][g] } else { 0 } })
+    });
+    table.iter().any(Option::is_some).then_some(table)
 }
 
 /// 0x628B80: counterfeit space of a legal business in crates (counterfeit flag): capacity − crates(counterfeit).

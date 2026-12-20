@@ -4,7 +4,7 @@
 //! - **The Audit job card** (class 0x18, card mode `+0x3170` = 2). The Orders panel's Audit order (zone 0x2D9,
 //!   0x5E84B0) sets `+0x14D8` = 0x18, turns the order placement on (0x5B1B60(1)) and opens the card (0x5B1D70):
 //!   the job card overlay of the Lieutenants page with the same records (member `+0x13E4` `+0x00..`, left page
-//!   7), Repeat / Public `+0x2DB6` / `+0x2DB7` = 2 (the Public / Private record drawn off), Priority / Wait off,
+//!   7), Private / Repeat `+0x2DB6` / `+0x2DB7` = 2 (the Repeat record drawn off), Priority / Wait off,
 //!   Confirm 2 until a target is chosen, the Manpower count 1 (0x5B6900 for mode 2), row 1 `"%s" %s` of the
 //!   accountant (`+0x371C`, vt +0x74 / +0x12C), row 2 the class name (0x5AA9B0(0x18) "Audit"), row 3 "Select
 //!   person" (0x5B6FB0, `+0x3161` = 1, `+0x3168` = 1) and the clipboard in mode 2 with the filter 4 (0x50B600 /
@@ -320,18 +320,18 @@ impl Organiser {
             }
         };
         if let Some(i) = c.view.map(|_| card_index) {
-            // viewing mode (0x4735E0 with `+0x2E34` = 0): Edit, Priority / Public / Wait shown only, Next, Previous
+            // viewing mode (0x4735E0 with `+0x2E34` = 0): Edit, Priority / Repeat / Wait shown only, Next, Previous
             let n = oi::accountant_queue(w, c.acc).len();
             btn(self, f, r.edit, 0, AccBtn::CardEdit);
             btn(self, f, r.priority, u8::from(c.flags & flag::PRIORITY != 0), AccBtn::Card);
-            btn(self, f, r.public, 2, AccBtn::Card);
+            btn(self, f, r.repeat, 2, AccBtn::Card);
             btn(self, f, r.wait, u8::from(c.flags & flag::WAIT != 0), AccBtn::Card);
             btn(self, f, r.next, if i + 1 >= n { 2 } else { 0 }, AccBtn::CardView(1));
             btn(self, f, r.prev, if i == 0 { 2 } else { 0 }, AccBtn::CardView(-1));
         } else {
             btn(self, f, r.cancel, 0, AccBtn::CardCancel);
             btn(self, f, r.priority, u8::from(c.flags & flag::PRIORITY != 0), AccBtn::CardOption(flag::PRIORITY));
-            btn(self, f, r.public, 2, AccBtn::Card);
+            btn(self, f, r.repeat, 2, AccBtn::Card);
             btn(self, f, r.wait, u8::from(c.flags & flag::WAIT != 0), AccBtn::CardOption(flag::WAIT));
             btn(self, f, r.confirm, if c.target.is_some() { 0 } else { 2 }, AccBtn::CardConfirm);
         }
@@ -347,6 +347,7 @@ impl Organiser {
             String::new(),
         ];
         let prev = art.ink.get();
+        if self.skill_tips { crate::order_skills::Topic::Order(36).label(f, r.rows[1], ox, oy); }
         for (i, (rec, t)) in r.rows.iter().zip(rows).enumerate() {
             art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
             let (x, y) = rec.at(f, ox, oy);
@@ -729,7 +730,7 @@ mod tests {
         assert_eq!((o.page, o.rep.panel, o.law.card.is_some()), (Page::Lawyer, Panel::Orders, had));
         // a job given (0x760A70): away and back, the card views it
         let mut h = oi::lawyer_head(&s.world, 0x1E, 0, None, 0, &mut s.tick.next_order_id);
-        let r = oi::lawyer_give(&mut s.world, law, &mut h, None);
+        let r = oi::lawyer_give(&mut s.world, law, &mut h, None, &mut s.tick.next_order_id);
         o.law_card_close();
         o.card_index = 9;
         away_back(&mut o, &mut s, &mut f);

@@ -469,7 +469,7 @@ fn church_priest(w: &mut World, x: u16, y: u16, g: u8) {
 ///   written to the report's order head `+0x4A` (`i16`; the write reaches the head the report copies, not the saved
 ///   route: the ticked loop's saved routes keep `-1` on both sides), the tile on gang list `+0x1DC`, controller = `p` (vt `+0xAC`), `p`'s
 ///   `+0x150` bit 0 and home `+0x3E/+0x3F` = the tile;
-/// - kind 6: the price paid **and written to the route `+0x4A`**, list `+0x23C`, controller `p`, `+0x150`, home;
+/// - kind 6: the price paid, list `+0x23C`, controller `p`, `+0x150`, home;
 /// - kind 7: only a soup kitchen (`Charity_type` 0): as kind 6, list `+0x25C` last;
 /// - other kinds: nothing. Then 1.
 fn buy_result(w: &mut World, _stubs: &mut Stubs, p: &Person, o: &mut RouteHead) -> u32 {
@@ -529,11 +529,8 @@ fn buy_result(w: &mut World, _stubs: &mut Stubs, p: &Person, o: &mut RouteHead) 
             take(w);
         }
         6 => {
+            // 0x4CCDD9: unlike kinds 3 / 9, this branch does not write the price into the order's `+0x4A`
             pay(w, gang, price);
-            // the price into the order's `+0x4A` as on the kind 3 / 9 path: the original does it here too (the
-            // ticked loop's week 3: a type-6 report entry's `rec_46.a` = 0 = its price, where the port kept the
-            // order's `-1` initial value; the port's old note said kinds 3 / 9 only).
-            o.pos_4a.x = price as i16;
             list_add(w, gang, 6, crate::tile_controller::list_pos(w, bi, k));
             take(w);
         }
@@ -1064,6 +1061,50 @@ mod tests {
     use formats::save::city::TileBody;
     use formats::save::objects::Pos;
     use formats::GameDir;
+
+    /// `Order_buy_finish` 0x4CC8F0 writes the price into the reported order's `+0x4A` for a business of kind 3 / 9 only
+    /// (0x4CCB60): the branches of a goods store or dock (0x4CCDD9) and of a soup kitchen (0x4CCE42) leave it alone.
+    #[test]
+    fn only_a_legal_business_puts_its_price_into_the_report() {
+        use super::*;
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let bytes = dir.read("Scenarios/Scene1.dat").unwrap();
+        for kind in [3, 6] {
+            let mut w = World::from_save(formats::save::parse(&bytes).unwrap(), tables.clone());
+            let (bw, p) = (w.game.city.blocks_w as usize, w.obj(w.gangs[0].boss).child_list("t1f_a")[0]);
+            let p = Person::load(&w, p).unwrap();
+            let mut o = crate::tick::people::new_order(&mut 0);
+            o.f_10 = 6;
+            o.f_20.0 = 1234;
+            // an open business of the kind, with nobody running it
+            let found = (0..w.game.city.blocks.len()).flat_map(|b| (0..25).map(move |k| (b, k))).any(|(b, k)| {
+                if w.game.city.blocks[b].tiles.get(k).is_none_or(|t| t.kind != kind) {
+                    return false;
+                }
+                let (x, y) = ((b % bw * 5 + k % 5) as i32, (b / bw * 5 + k / 5) as i32);
+                let at = crate::gang_intel::tile_anchor_world(&w, x, y);
+                let Some((ab, ak)) = tile_idx(&w, at.0, at.1) else { return false };
+                crate::tile_controller::set_controller(&mut w, ab, ak, None);
+                let Some(t) = tile_info(&w, ab, ak) else { return false };
+                (o.pos_14.x, o.pos_14.y) = (x as i16, y as i16);
+                if let TileBody::Kind3 { building, .. } | TileBody::Kind6 { building, .. } = &mut w.game.city.blocks[ab].tiles[ak].body {
+                    building.bits_28 &= !0x10; // not closed
+                }
+                t.kind as i32 == kind as i32 && t.ctrl.is_none()
+            });
+            assert!(found, "a tile of kind {kind}");
+            let (gang, before) = (link_obj(&w, p.id, "+0x74"), o.pos_4a.x);
+            let cash = |w: &World| match gang.map(|g| &w.obj(g).data) {
+                Some(ObjData::Gang(d)) => d.cash,
+                _ => panic!("no gang"),
+            };
+            let had = cash(&w);
+            assert_eq!(buy_result(&mut w, &mut Stubs::default(), &p, &mut o), 1);
+            assert_eq!(cash(&w), had.wrapping_sub(1234), "kind {kind} is paid for");
+            assert_eq!(o.pos_4a.x, if kind == 3 { 1234 } else { before }, "kind {kind}");
+        }
+    }
 
     fn world() -> Option<crate::world::World> {
         let dir = std::env::var_os("GANGSTERS_DIR")

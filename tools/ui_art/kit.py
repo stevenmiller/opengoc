@@ -12,19 +12,21 @@ from PIL import Image, ImageDraw
 
 SUPERSAMPLE = 3
 
-# Keep warm accents on leather, walnut and brass; paperwork takes blue-black ink.
-LEATHER = (38, 74, 52)
-LEATHER_DARK = (20, 40, 29)
-WALNUT = (92, 58, 34)
-WALNUT_DARK = (48, 29, 17)
-BRASS_LIGHT = (240, 214, 140)
-BRASS = (190, 148, 72)
-BRASS_DARK = (112, 78, 34)
-NICKEL = ((248, 249, 246), (155, 161, 165), (59, 65, 76))
-PAPER = (240, 237, 224)
-PAPER_SHADE = (192, 196, 192)
-IVORY = (248, 246, 237)
-CARD = (226, 228, 219)
+# Olive hide, smoked timber, satin brass and dark ink.
+LEATHER = (95, 89, 66)
+LEATHER_DARK = (37, 34, 28)
+WALNUT = (98, 78, 53)
+WALNUT_DARK = (46, 38, 30)
+BRASS_LIGHT = (237, 218, 159)
+BRASS = (179, 153, 95)
+BRASS_DARK = (100, 80, 47)
+NICKEL = ((247, 245, 232), (167, 163, 148), (69, 66, 60))
+PAPER = (246, 239, 207)
+PAPER_SHADE = (192, 188, 167)
+IVORY = (250, 245, 221)
+CARD = (229, 227, 209)
+SECTION = (213, 205, 184)
+RULE = (115, 99, 78)
 INK = (25, 31, 43)
 INK_SOFT = (69, 79, 88)
 LACQUER = (17, 24, 33)
@@ -83,16 +85,43 @@ def leather(w, h, seed, base=LEATHER, dark=LEATHER_DARK):
     broad = fbm(w, h, 48, seed, 4)
     pores = value_noise(w, h, 1.7, 1.7, seed + 7)
     crease = fbm(w, h, 14, seed + 3, 3)
-    t = np.clip(0.55 - 0.55 * (broad - 0.5) * 2.2 + 0.25 * (pores > 0.72) + 0.2 * (np.abs(crease - 0.5) < 0.02), 0, 1)
+    # Smooth tooth rather than thresholded pinholes: high-contrast flecks survive indexing.
+    t = np.clip(.62 - .56*(broad-.5) + .055*(pores-.5) + .085*(crease-.5), 0, 1)
     return _mix(base, dark, t * 0.8)
 
 
 def paper(w, h, seed, base=PAPER, shade=PAPER_SHADE):
     mottle = fbm(w, h, 90, seed, 4)
     fibre = value_noise(w, h, 5, 1.3, seed + 11)
-    speck = value_noise(w, h, 1.3, 1.3, seed + 5)
-    t = np.clip((mottle - 0.35) * 0.9 + 0.16 * (fibre > 0.86) + 0.35 * (speck > 0.94), 0, 1)
+    t = np.clip(.13 + .28*(mottle-.5) + .025*(fibre-.5), 0, 1)
     return _mix(base, shade, t * 0.55)
+
+
+def stock(w, h, seed, base=PAPER, shade=PAPER_SHADE):
+    """Pressed pulp. Fine bent fibres sit proud of the sheet under a shallow top light."""
+    sheet = paper(w, h, seed, base, shade)
+    rng = np.random.default_rng(seed)
+    relief = Image.new('L', (3*w, 3*h), 128)
+    draw = ImageDraw.Draw(relief)
+    count = w*h//11
+    # Most fibres follow the felt. The short ones run across it.
+    angle = rng.normal(0, .52, count)
+    angle[::3] = rng.uniform(0, math.pi, len(angle[::3]))
+    length = rng.uniform(5, 27, count)
+    for x, y, dx, dy, bend, tone, width in zip(
+            rng.integers(3*w, size=count), rng.integers(3*h, size=count),
+            (length*np.cos(angle)).astype(int), (length*np.sin(angle)).astype(int),
+            rng.integers(-4, 5, count), rng.integers(47, 220, count), rng.integers(1, 4, count)):
+        draw.line((x,y, x+dx//2-bend//2,y+dy//2+bend, x+dx,y+dy), fill=int(tone), width=int(width))
+    fibres = (np.asarray(relief.resize((w,h), Image.Resampling.LANCZOS), np.float32)-128)/10
+    nap = 3*(value_noise(w,h,2.6,1.3,seed+87)-.5)
+    height = fibres + .85*nap
+    grain = .79*(height-np.roll(height,1,axis=0)) + .49*fibres + .41*nap
+    # A slight ochre cast along the worn outside edges; no speckle on the ink.
+    x, y = np.arange(w), np.arange(h)[:,None]
+    edge = np.minimum(np.minimum(x,w-1-x), np.minimum(y,h-1-y))
+    wear = np.exp(-np.maximum(0,edge+nap)/4.8).astype(np.float32)
+    return np.clip(sheet + grain[...,None]/255 - wear[...,None]*_rgb((6,9,13)), 0, 1)
 
 
 def wood(w, h, seed, base=WALNUT, dark=WALNUT_DARK, vertical=False):
@@ -102,7 +131,7 @@ def wood(w, h, seed, base=WALNUT, dark=WALNUT_DARK, vertical=False):
     y = np.arange(h, dtype=np.float32)[:, None]
     rings = 0.5 + 0.5 * np.sin((y / 9.0 + warp * 14.0) * math.pi)
     pores = value_noise(w, h, 22, 1.0, seed + 9)
-    t = np.clip(0.25 + 0.5 * rings ** 3 + 0.25 * (pores > 0.78), 0, 1)
+    t = .39 + .24*rings**2 + .034*(pores-.5)
     return _mix(base, dark, t)
 
 
@@ -110,7 +139,7 @@ def brushed(w, h, seed, light=BRASS_LIGHT, mid=BRASS, dark=BRASS_DARK):
     """Brass: a top-to-bottom sheen with brushed streaks."""
     y = np.linspace(0, 1, h, dtype=np.float32)[:, None] * np.ones((1, w), np.float32)
     streak = value_noise(w, h, 40, 1.0, seed)
-    t = np.clip(y * 0.9 + (streak - 0.5) * 0.25, 0, 1)
+    t = np.clip(y * 0.9 + (streak - 0.5) * 0.055, 0, 1)
     top = _mix(light, mid, np.clip(t * 2, 0, 1))
     return np.where((t < 0.5)[..., None], top, _mix(mid, dark, np.clip(t * 2 - 1, 0, 1)))
 
@@ -425,6 +454,12 @@ def pictogram(pic, name, x, y, size, ink=INK, accent=LACQUER_RED, paper=CARD):
         p.paint(g.poly([(52, 58), (70, 58), (61, 82)]), accent)
         p.paint(g.ellipse(50, 38, 72, 60), accent)
         p.paint(g.ellipse(57, 45, 65, 53), paper)
+    elif name == 'files':
+        for j in range(3):
+            p.paint(g.rect(12+25*j, 8+14*j, 35+25*j, 21+14*j), accent)
+            p.paint(g.rect(8, 18+14*j, 92, 25+14*j), ink)
+        p.paint(g.rect(4, 57, 96, 94), ink)
+        p.paint(g.rect(30, 67, 70, 82), paper)
     elif name == 'dial':
         # a safe dial
         p.paint(g.ellipse(8, 8, 92, 92), ink)

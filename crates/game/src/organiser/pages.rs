@@ -303,7 +303,14 @@ fn launch_path(g: &formats::GameDir, file: &str) -> String {
 fn launch_scenario(g: &formats::GameDir, s: &Session) -> Result<Session, String> {
     let l = &s.launch;
     let file = l.file.as_deref().ok_or("no launch file")?;
+    if g.is_independent() {
+        let mut ns = Session::new_game_with(g, file, &l.leader)?;
+        ns.world.city_rules = s.world.city_rules;
+        ns.world.crt = s.world.crt;
+        return Ok(ns);
+    }
     let mut ns = Session::load(g, &launch_path(g, file))?;
+    ns.world.city_rules = s.world.city_rules;
     if let Some(t) = &l.text {
         ns.world.game.settings.objective = Some(t.bytes().chain([0]).collect());
     }
@@ -363,6 +370,7 @@ pub(super) fn restart(g: &formats::GameDir, s: &Session) -> Result<Session, Stri
     if l.text.is_some() && l.file.is_some() {
         if s.world.tutorial {
             let mut ns = Session::start_tutorial(g, &s.source.to_string_lossy(), &l.leader)?;
+            ns.world.city_rules = s.world.city_rules;
             ns.launch_leader = s.launch_leader.clone().or(ns.launch_leader);
             ns.world.crt = s.world.crt.clone();
             return Ok(ns);
@@ -388,6 +396,7 @@ pub(super) fn load_fallback(g: &formats::GameDir, s: &Session, cleared: bool) ->
     if l.text.is_some() && l.file.is_some() {
         if s.world.tutorial && !cleared {
             let mut ns = Session::start_tutorial(g, &s.source.to_string_lossy(), &l.leader)?;
+            ns.world.city_rules = s.world.city_rules;
             ns.launch_leader = s.launch_leader.clone().or(ns.launch_leader);
             ns.world.crt = s.world.crt.clone();
             return Ok(ns);
@@ -780,7 +789,7 @@ fn slot_text(f: &mut Frame, art: &Art, oa: &org_art::OrgArt, rec: org_rec::Pair<
 
 /// The zone of a text record (0x62A800: x .. x + w and y .. y + h inclusive, at the organiser origin), in the
 /// frame's button coordinates (virtual on the 640 frame).
-fn slot_zone(small: bool, t: org_rec::Pair<org_rec::TextRec>, ox: i32, oy: i32) -> (i32, i32, i32, i32) {
+pub(super) fn slot_zone(small: bool, t: org_rec::Pair<org_rec::TextRec>, ox: i32, oy: i32) -> (i32, i32, i32, i32) {
     if small {
         let r = t.r640;
         let v = org_rec::virt_640;
@@ -886,7 +895,7 @@ fn load_button_state(own: &std::path::Path, install: Option<&std::path::Path>, s
 }
 
 pub(super) fn slot_files(slot: usize) -> Vec<PathBuf> {
-    let install = org_art::game_dir().map(|g| g.path("Saved Games"));
+    let install = org_art::game_dir().filter(|g| !g.is_independent()).map(|g| g.path("Saved Games"));
     slot_files_in(slot, &crate::session::user_data_path("Saved Games"), install.as_deref())
 }
 
@@ -1230,7 +1239,11 @@ impl Organiser {
             for g in 0..w.gang_count() {
                 let gi = usize::from(sim::week::gang_data(w, g).gang_index).min(7);
                 let x = ox + 70 + 167 * (gi / 2) as i32 + 82 * (gi % 2) as i32;
-                f.fill(x, oy + 538, 80, 27, super::slot_ink_rgb(oa, crate::gang_colour::slot(w, gi)));
+                if art.print_ui {
+                    f.fill(x, oy + 538, 80, 4, oa.ink(super::gang_ink_index(w, gi)));
+                } else {
+                    f.fill(x, oy + 538, 80, 27, super::slot_ink_rgb(oa, crate::gang_colour::slot(w, gi)));
+                }
                 let name = super::gang_header(&sim::week::gang_data(w, g).f_2bc);
                 let name = fit_text(art, &name, 76);
                 f.text(art, x + (80 - Frame::text_width(art, &name)) / 2, oy + 546, &name);
@@ -1240,6 +1253,10 @@ impl Organiser {
         for g in 0..legend4 {
             let c = usize::from(sim::week::gang_data(w, g).gang_index).min(3);
             let x = ox + [74, 241, 408, 575][c];
+            if art.print_ui {
+                // Use the same runtime index as the plotted bar or line.
+                f.fill(x, oy + 540, 153, 5, oa.ink(super::gang_ink_index(w, c)));
+            }
             // The gang's name: its short name `+0x2BC` ("F. Surname", as the Gangs page header 0x750E00; run 34,
             // before the boss's full name).
             let name = super::gang_header(&sim::week::gang_data(w, g).f_2bc);
@@ -1282,14 +1299,7 @@ impl Organiser {
         let (ox, oy) = (self.ox, self.oy);
         let w = &s.world;
         // the window opens on the organiser's map point (the HQ at first; set_pages' slot 29, ltmap.rs)
-        let centre = self.map_point_px(s);
-        let v = self.map.view.get_or_insert_with(|| {
-            let mut v = plan::View { x: ox + 56, y: oy + 51, w: 689, h: 523, sx: 0, sy: 0 };
-            v.centre(centre.0, centre.1, w);
-            v
-        });
-        (v.x, v.y) = (ox + 56, oy + 51);
-        let v = *v;
+        let v = self.plan_window(s, true, (ox + 56, oy + 51, 689, 523));
         // the organiser's layers (the job card's selection, the map marks; ltmap.rs `map_layers`)
         let layers = self.map_layers(w);
         if f.small {
@@ -1456,7 +1466,7 @@ impl Organiser {
         // (`rec_btn_rec`).
         let load_state = load_button_state(
             &crate::session::user_data_path("Saved Games"),
-            org_art::game_dir().map(|g| g.path("Saved Games")).as_deref(),
+            org_art::game_dir().filter(|g| !g.is_independent()).map(|g| g.path("Saved Games")).as_deref(),
             p == OptPanel::Load,
         );
         self.rec_btn_rec(f, oa, SAVE, [19, 20, 21], 655, 287, load_state, Some(PgBtn::OptPanel(OptPanel::Load)));

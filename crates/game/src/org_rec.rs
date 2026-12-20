@@ -276,6 +276,11 @@ thread_local! {
 /// Fan (run 82 ao): a tooltip zone with its own text (the Fan parts of the original's records: the clipboard's
 /// sub-tabs and the informer ticks of colour slots 4..7), at `at` (frame pixels), while collecting.
 pub fn tip_push_text(r: (i32, i32, i32, i32), at: (i32, i32), text: String) {
+    tip_push_guide(r, at, text, 0);
+}
+
+/// A text tooltip with an optional context-help topic.
+pub fn tip_push_guide(r: (i32, i32, i32, i32), at: (i32, i32), text: String, help: u16) {
     if TIPS.with(|v| v.borrow().is_none()) {
         return;
     }
@@ -284,7 +289,7 @@ pub fn tip_push_text(r: (i32, i32, i32, i32), at: (i32, i32), text: String) {
         t.push(text);
         t.len() - 1
     });
-    tip_push(RecTip { r, id: FAN_TIP + i as u16, at, help: 0 });
+    tip_push(RecTip { r, id: FAN_TIP + i as u16, at, help });
 }
 
 /// The texts of the Fan text tooltips of the last collection ([`tip_push_text`]).
@@ -461,6 +466,9 @@ pub struct LtCard {
 
 /// The C string at the pointer in the text record `va + 0x14` (0x629FC0 variant).
 fn rec_string(exe: &[u8], va: u32) -> Option<String> {
+    if let Some(s) = formats::tables::ui_text::independent_word(va) {
+        return Some(s.into());
+    }
     let p = pe_slice(exe, va + 0x14, 4)?;
     let ptr = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
     let b = pe_slice(exe, ptr, 40)?;
@@ -854,8 +862,53 @@ impl Group {
     }
 }
 
+/// The click boxes of a group's items (`Org_group_hit` 0x62ACA0), relative to the group's position: item i takes
+/// x ..= x + w, y ..= y + h from its place in the coordinate list, with (w, h) the size of the group's first pressed
+/// sprite (0x6A08C0 / 0x6A08D0). The sprites' own offsets do not count there. The first item that holds the mouse
+/// wins, so a later one loses the line it shares with an earlier one. Before that the mouse must be on a painted pixel
+/// of the background (0x6A1420): its unpainted edge lines are taken off the boxes (what is left inside them is at most
+/// five corner pixels of a whole clipboard group).
+fn group_boxes(bg: &formats::spr::Sprite, (w, h): Xy, items: &[Xy]) -> Vec<(i32, i32, i32, i32)> {
+    let painted = |x: i32, y: i32| {
+        let (cx, cy) = (x - i32::from(bg.x), y - i32::from(bg.y));
+        cx >= 0 && cy >= 0 && cx < i32::from(bg.w) && cy < i32::from(bg.h) && bg.pixels[(cy * i32::from(bg.w) + cx) as usize] != 0
+    };
+    let mut out: Vec<(i32, i32, i32, i32)> = Vec::new();
+    for (i, &(x, y)) in items.iter().enumerate() {
+        let (mut x0, mut y0, mut x1, mut y1) = (x, y, x + w, y + h);
+        for &(ex, ey) in &items[..i] {
+            if (x - ex).abs() <= w && (y - ey).abs() <= h {
+                // a neighbour below or above, or beside
+                if (x - ex).abs() <= (y - ey).abs() {
+                    if ey <= y { y0 = y0.max(ey + h + 1) } else { y1 = y1.min(ey - 1) }
+                } else if ex <= x {
+                    x0 = x0.max(ex + w + 1);
+                } else {
+                    x1 = x1.min(ex - 1);
+                }
+            }
+        }
+        let col = |x: i32, y0: i32, y1: i32| (y0..=y1).any(|y| painted(x, y));
+        let row = |y: i32, x0: i32, x1: i32| (x0..=x1).any(|x| painted(x, y));
+        while x0 <= x1 && !col(x0, y0, y1) {
+            x0 += 1;
+        }
+        while x0 <= x1 && !col(x1, y0, y1) {
+            x1 -= 1;
+        }
+        while y0 <= y1 && !row(y0, x0, x1) {
+            y0 += 1;
+        }
+        while y0 <= y1 && !row(y1, x0, x1) {
+            y1 -= 1;
+        }
+        out.push((x0, y0, (x1 + 1 - x0).max(0), (y1 + 1 - y0).max(0)));
+    }
+    out
+}
+
 /// Draws a group (`Org_draw_group_rec` 0x629B10) with the item `states` (0 normal, 1 pressed, 2 disabled) like
-/// [`draw_spr`]; returns each item's box (from its pressed sprite, drawn or not) in virtual coordinates.
+/// [`draw_spr`]; returns each item's click box ([`group_boxes`]) in virtual coordinates.
 pub fn draw_group(f: &mut Frame, oa: &org_art::OrgArt, g: &Group, states: &[u8], ox: i32, oy: i32) -> Vec<(i32, i32, i32, i32)> {
     let small = f.small;
     let (r, items) = if small { (g.rec.r640, &g.items.r640) } else { (g.rec.r800, &g.items.r800) };
@@ -865,27 +918,23 @@ pub fn draw_group(f: &mut Frame, oa: &org_art::OrgArt, g: &Group, states: &[u8],
         eprintln!("GRP file {} bg {} count {} at {},{} states {:?}", r.file, r.bg, r.count, bx, by, states);
     }
     oa.draw(f, r.file, u16::from(r.bg), bx, by);
-    let mut boxes = Vec::new();
     for (i, &(dx, dy)) in items.iter().enumerate() {
-        let (x, y) = (r.x + dx, r.y + dy);
-        let st = states.get(i).copied().unwrap_or(0);
-        let (vx, vy) = at(x, y);
-        if let Some(sp) = r.item_sprite(i, st) {
-            boxes.push(oa.draw(f, r.file, u16::from(sp), vx, vy));
-            continue;
+        let (vx, vy) = at(r.x + dx, r.y + dy);
+        if let Some(sp) = r.item_sprite(i, states.get(i).copied().unwrap_or(0)) {
+            oa.draw(f, r.file, u16::from(sp), vx, vy);
         }
-        // Not drawn: the box of the pressed sprite.
-        let b = oa.sprite(r.file, u16::from(r.pressed.wrapping_add(i as u8))).map_or((vx, vy, 0, 0), |s| {
-            let (x0, y0) = (x + i32::from(s.x), y + i32::from(s.y));
-            let (x1, y1) = (x0 + i32::from(s.w), y0 + i32::from(s.h));
-            if small {
-                (virt_640(x0), virt_640(y0), virt_640(x1) - virt_640(x0), virt_640(y1) - virt_640(y0))
-            } else {
-                (ox + x0, oy + y0, x1 - x0, y1 - y0)
-            }
-        });
-        boxes.push(b);
     }
+    let boxes = match (oa.sprite(r.file, u16::from(r.bg)), oa.sprite(r.file, u16::from(r.pressed))) {
+        (Some(bg), Some(p)) => group_boxes(bg, (i32::from(p.w), i32::from(p.h)), items),
+        _ => items.iter().map(|&(x, y)| (x, y, 0, 0)).collect(),
+    };
+    let boxes: Vec<_> = boxes
+        .into_iter()
+        .map(|(x, y, w, h)| {
+            let ((x0, y0), (x1, y1)) = (at(r.x + x, r.y + y), at(r.x + x + w, r.y + y + h));
+            (x0, y0, x1 - x0, y1 - y0)
+        })
+        .collect();
     tip_group(f, oa, g, &boxes, ox, oy);
     boxes
 }
@@ -966,6 +1015,36 @@ mod tests {
         assert_eq!(t, TextRec { x: 146, y: 78, w: 115, h: 21, ink: [(21, 0), (176, 0), (176, 0)], help: 0, tip: 0 });
         assert_eq!(SprRec::parse(&[0x38, 0, 0x30, 0, 1, 29]), Some(SprRec { x: 56, y: 48, file: 1, sprite: 29 }));
         assert_eq!(TextRec::parse(&b[..13]), None);
+    }
+
+    /// 0x62ACA0: an item takes its own place in the list and w + 1 by h + 1 pixels, whatever the offsets of its sprite;
+    /// the first item keeps the line two of them share; unpainted edges of the background take no click.
+    #[test]
+    fn group_click_boxes() {
+        // 40 x 80, the right column and the two lowest rows not painted
+        let (w, h) = (40, 80);
+        let pixels = (0..w * h).map(|i| u8::from(i % w < w - 1 && i / w < h - 2)).collect();
+        let bg = formats::spr::Sprite { w: w as i16, h: h as i16, x: 0, y: 0, frame_w: w as i16, frame_h: h as i16, pixels };
+        let b = group_boxes(&bg, (31, 31), &[(2, 4), (2, 36), (2, 67)]);
+        assert_eq!(b, [(2, 4, 32, 32), (2, 36, 32, 32), (2, 68, 32, 10)]);
+        // beside each other
+        assert_eq!(group_boxes(&bg, (19, 9), &[(0, 0), (19, 0)]), [(0, 0, 20, 10), (20, 0, 19, 10)]);
+    }
+
+    /// The clipboard's sub-tabs: the click on the first row of a cell counts (the original's zone starts there; the
+    /// port's started a row lower with the sprite's offset).
+    #[test]
+    fn a_clipboard_sub_tab_starts_at_its_record() {
+        let Ok(game) = formats::GameDir::locate(&[]) else { return };
+        if !game.has_executable() {
+            return;
+        }
+        org_art::init(&game);
+        let (Some(oa), Some(r)) = (org_art::get(), crate::organiser::clipboard::recs()) else { return };
+        let g = &r.subs[0][0];
+        let boxes = draw_group(&mut Frame::new(800, 600), oa, g, &vec![0; g.items.r800.len()], 0, 0);
+        assert_eq!(boxes[5].1, g.rec.r800.y + g.items.r800[5].1);
+        assert!(boxes[5].1 <= 496 && boxes[5].0 <= 100);
     }
 
     #[test]

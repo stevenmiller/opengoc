@@ -9,8 +9,10 @@ ROOF = {'slate', 'lead', 'zinc'}
 
 
 def weather(material, distant=False):
-    name = material.name
-    if name not in WALL | GROUND | ROOF | {'river', 'wash'}:
+    name = material.name.removeprefix('sign_')
+    painted = name.startswith('siding_')
+    wall = painted or name.startswith('brick_') or name in WALL
+    if not wall and name not in GROUND | ROOF | {'river', 'wash'}:
         return
     nodes = material.node_tree.nodes
     link = material.node_tree.links.new
@@ -76,7 +78,7 @@ def weather(material, distant=False):
         link(ramp.outputs['Color'], base)
         return
     broad = noise(1.8, 0, 'Grime')
-    if name in WALL:
+    if wall:
         fine = noise(11, -440, 'Rain streaks', 0.12)
     else:
         fine = noise(15, -440, 'Worn surface')
@@ -92,7 +94,7 @@ def weather(material, distant=False):
     link(mean.outputs[0], ramp.inputs['Fac'])
     low, high = ramp.color_ramp.elements
     # Moderate contrast on repeated road diamonds; stronger runoff on stone.
-    dark = 0.49 if name in GROUND else 0.26
+    dark = 0.64 if painted else 0.49 if name in GROUND else 0.26
     low.position, high.position = 0.35, 0.65
     low.color = (*(c*dark for c in rgb), 1)
     high.color = (*(c*1.19 for c in rgb), 1)

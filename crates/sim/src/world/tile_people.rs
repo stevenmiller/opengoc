@@ -1358,16 +1358,17 @@ impl World {
     }
 
     fn sync_tile_now(&mut self, id: ObjId) -> u64 {
-        if self.tile_people.stale_riders.contains_key(&id) {
-            let pos = self.load_tile(id);
-            if self.tile_people.sync_stale_rider(id, pos) {
-                return 0;
-            }
-        }
+        // first: an old entry on another tile does not keep someone off the map once he has moved on
         if let Some(&t) = self.tile_people.off_walk.get(&id) {
             if self.load_tile(id).is_some_and(|now| now != t) {
                 self.tile_people.off_walk.remove(&id);
                 self.tile_people.off.remove(&id);
+            }
+        }
+        if self.tile_people.stale_riders.contains_key(&id) {
+            let pos = self.load_tile(id);
+            if self.tile_people.sync_stale_rider(id, pos) {
+                return 0;
             }
         }
         let want = self.wanted_tile(id);

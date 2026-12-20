@@ -571,37 +571,15 @@ fn recruit_tile_test(w: &mut World, r: &PeopleRun, p: &Person, x: i16, y: i16) -
     }
 }
 
-/// `Order_pick_tile` 0x4D8950 with the recruit test (the ring order of `order_business::pick_tile`); the
-/// gangster's own position when a whole ring is off the map.
+/// `Order_pick_tile` 0x4D8950 with the recruit test, in the one ring order all order types share
+/// ([`super::order_business::ring_pick`]); the gangster's own position when a whole ring is off the map.
 fn recruit_pick(w: &mut World, r: &PeopleRun, p: &Person) -> Pos {
-    let (px, py) = (p.body.pos.x, p.body.pos.y);
-    let (mw, mh) = (w.game.city.blocks_w as i32 * 5, w.game.city.blocks_h as i32 * 5);
-    for rad in 1i32.. {
-        let rr = rad as i16;
-        if i32::from(px) - rad < 0 && mw <= i32::from(px) + rad && mh <= i32::from(py) + rad && i32::from(py) - rad < 0 {
-            return p.body.pos;
-        }
-        let mut cand: Vec<(i16, i16)> = vec![(px, py + rr), (px, py - rr), (px + rr, py), (px - rr, py)];
-        for i in 1..rr {
-            cand.extend([
-                (px + i, py + rr),
-                (px + i, py - rr),
-                (px - i, py + rr),
-                (px - i, py - rr),
-                (px + rr, py + i),
-                (px - rr, py + i),
-                (px + rr, py - i),
-                (px - rr, py - i),
-            ]);
-        }
-        cand.extend([(px + rr, py + rr), (px + rr, py - rr), (px - rr, py + rr), (px - rr, py - rr)]);
-        for (x, y) in cand {
-            if recruit_tile_test(w, r, p, x, y) {
-                return Pos { x, y, sx: 0x30, sy: 0x30 };
-            }
-        }
+    let at = (p.body.pos.x, p.body.pos.y);
+    let size = (w.game.city.blocks_w as i32 * 5, w.game.city.blocks_h as i32 * 5);
+    match super::order_business::ring_pick(at, size, None, |x, y| recruit_tile_test(w, r, p, x, y)) {
+        Some((x, y)) => Pos { x, y, sx: 0x30, sy: 0x30 },
+        None => p.body.pos,
     }
-    unreachable!()
 }
 
 /// `BitGrid_clear_bit` on the order's grid `+0x28` at the order's tile, and phase 0 (`& 0xFFFF83FF`).
@@ -1679,6 +1657,56 @@ fn kidnap_phase5(p: &mut Person, w: &mut World, r: &mut PeopleRun, t: ObjId, f: 
 
 #[cfg(test)]
 mod tests {
+    /// Of two buildings on the same ring the recruiter takes the one on his right: (x + r, y - i) comes before
+    /// (x - r, y + i) (0x4D8950). Recruit had its own copy of the search with those two the other way round.
+    #[test]
+    fn a_recruiter_takes_the_building_on_his_right_first() {
+        use super::*;
+        use crate::tick::TickState;
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        // the doors of the buildings come from the data files
+        let loc = formats::locations::parse_locations(&dir.read("Graphics/Map Graphics/locations.dat").unwrap()).unwrap();
+        let heads = formats::heads::parse(&dir.read("Graphics/Interface/640/Heads.dat").unwrap()).unwrap();
+        let names = formats::names::parse(&formats::pack::unpack(&dir.read("Data/Names/Names.dat").unwrap()).unwrap()).unwrap();
+        let assets = crate::world::GameAssets::from_files(&loc, &heads, &[], &names);
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load().with_assets(assets);
+        let id = (0..w.gangs.len()).find_map(|g| w.obj(w.gangs[g].boss).child_list("t1f_a").first().copied()).unwrap();
+        let mut state = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+        let data = super::super::people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        let size = (w.game.city.blocks_w as i16 * 5, w.game.city.blocks_h as i16 * 5);
+        let mut shops = Vec::new();
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                if matches!(tile_kind(&w, x, y), Some(3 | 9)) && enterable(&mut w, &r, x, y) {
+                    shops.push((x, y));
+                }
+            }
+        }
+        // a place between two of them: one at (+r, -i), the other at (-r, +i), 0 < i < r
+        let (a, b) = shops
+            .iter()
+            .flat_map(|&a| shops.iter().map(move |&b| (a, b)))
+            .find(|&(a, b)| {
+                let (dx, dy) = (a.0 - b.0, b.1 - a.1);
+                dx % 2 == 0 && dy % 2 == 0 && 0 < dy && dy < dx
+            })
+            .expect("two shops on one ring");
+        let mut p = r.load(&w, id).unwrap();
+        p.body.pos = Pos { x: (a.0 + b.0) / 2, y: (a.1 + b.1) / 2, sx: 0x30, sy: 0x30 };
+        let mut o = super::super::people::new_order(r.next_order_id);
+        o.f_10 = 0xF;
+        o.grid_28 = w.rule_size().tile_grid();
+        for (x, y) in [a, b] {
+            crate::plans::gset(&mut o.grid_28, x.into(), y.into());
+        }
+        p.order = Some(o);
+        let got = recruit_pick(&mut w, &r, &p);
+        assert_eq!((got.x, got.y), a, "the other one is at {b:?}");
+    }
+
     #[test]
     fn phase_masks() {
         // 0x97FF | 0x1400 = phase 5 from phase 0; 0x93FF | 0x1000 = phase 4 from phase 3; 0x8BFF | 0x800 = phase 2

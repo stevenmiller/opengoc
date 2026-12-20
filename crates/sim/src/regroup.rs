@@ -211,5 +211,7 @@ pub fn regroup_home(w: &mut World, leader: ObjId) -> bool {
         a.f_3f = crate::map_size::coord_of(home.y);
     }
     w.order_serial = serial;
+    // the init gave him his id: from now on he is found by it
+    w.sync_game_id(leader);
     fill_members(w, leader).is_some()
 }

@@ -306,7 +306,8 @@ impl Organiser {
             self.tip_btn(f, b, r.tip_btn[3 + k], bx);
         }
         // 0x6C8350 wraps to the row record's width (`+0x1FA`)
-        let (rows, panel) = self.legal_rows(art, s, r.rows[0].r800.w);
+        let width = if f.small && art.print_ui { r.rows[0].r640.w } else { r.rows[0].r800.w };
+        let (rows, panel) = self.legal_rows(art, s, width);
         for (rec, t) in r.rows.iter().zip(rows.iter()) {
             super::lawyer::text(f, art, oa, *rec, 0, ox, oy, t);
         }

@@ -67,8 +67,9 @@ def indexed_sprites(paths, columns, colours, inks):
         yield crop(image)
 
 
-def bodies(source, colours, inks=INKS):
-    keys = [(model, d) for model in layout.MODELS for d in range(layout.DIRECTIONS)]
+def bodies(source, colours, inks=INKS, summer=False):
+    models = layout.CURRENT_MODELS if summer else layout.MODELS
+    keys = [(model, d) for model in models for d in range(layout.DIRECTIONS)]
     paths = [source / layout.filename(*key) for key in keys]
     return zip(keys, indexed_sprites(paths, layout.DIRECTIONS, colours, inks))
 
@@ -77,7 +78,7 @@ def shadow(d, tram=False):
     # A short, stippled footprint, projected like the ground plane. The shadow
     # pass anchors below the body (street_draw::anchor), so lift it back up.
     angle = layout.tram_yaw(d) if tram else layout.yaw(d)
-    lift = 1 if tram else 6
+    lift = 1 + layout.GROUND - layout.TRAM_GROUND if tram else 6
     outline = []
     for x, y in ((-2, -0.83), (2, -0.83), (2.3, -0.54), (2.3, 0.54),
                  (2, 0.83), (-2, 0.83), (-2.3, 0.54), (-2.3, -0.54)):
@@ -98,7 +99,7 @@ def stipple(image):
     return crop(image)
 
 
-def prop_shadow(model):
+def prop_shadow(model, soft=False):
     (x, y), (rx, ry) = layout.PROPS[model]
     image = Image.new('L', FRAME)
     # Fade from half coverage under the foot to scattered dots at the edge.
@@ -106,26 +107,43 @@ def prop_shadow(model):
     for v in range(-ry, ry + 1):
         for u in range(-rx, rx + 1):
             distance = (u / rx) ** 2 + (v / ry) ** 2
-            if (u + v) % 2 and distance < 1 - ((u * 3 + v * 5) % 7) / 10:
+            if soft:
+                # A light, irregular shadow rather than a dense square at the grate.
+                if (3*u + v*7 + 2*u*v) % 17 < 5*(1-distance):
+                    image.putpixel((x + 2 + u, y + v), 24)
+            elif (u + v) % 2 and distance < 1 - ((u * 3 + v * 5) % 7) / 10:
                 image.putpixel((x + 2 + u, y + v), 24)
     return crop(image)
 
 
-def replace(records, colours, source, directions, inks=INKS):
+def crowns(records, source, colours, inks):
+    """Four views per tree, like the original furniture turntable."""
+    from ..extras import sprite
+    row = f'30\t{len(layout.CROWNS)}\t{len(records)}\n'
+    for model in layout.CROWNS:
+        views = [sprite(source / layout.filename(model, d), colours, inks, FRAME, FRAME) for d in range(4)]
+        records.extend(views * (layout.DIRECTIONS // 4))
+    return row
+
+
+def replace(records, colours, source, directions, inks=INKS, summer=False):
     if directions != layout.DIRECTIONS:
         raise ValueError('vehicle direction count differs from turntable')
-    sprites = dict(bodies(source, colours, inks))
+    trees = not summer and any(source.glob('tree-round-v*.png'))
+    sprites = dict(bodies(source, colours, inks, summer))
     start = len(records)
     records.extend(shadow(d) for d in range(directions))
     table = []
     for kind, model in TYPES.items():
+        if summer and model not in layout.CURRENT_MODELS:
+            continue
         first = start
         if model == 'tram':
             first = len(records)
             records.extend(shadow(d, tram=True) for d in range(directions))
         elif model in layout.PROPS:
             first = len(records)
-            records.extend([prop_shadow(model)] * directions)
+            records.extend([prop_shadow(model, trees and kind == 30)] * directions)
         table.append(f'{kind}\t{first}\n')
         for d in range(directions):
             records[kind * directions + d] = sprites[model, d]
@@ -134,4 +152,6 @@ def replace(records, colours, source, directions, inks=INKS):
     for kind, models in VARIANTS.items():
         variants.append(f'{kind}\t{len(models)}\t{len(records)}\n')
         records.extend(sprites[model, d] for model in models for d in range(directions))
+    if trees:
+        variants.append(crowns(records, source, colours, inks))
     return ''.join(table), ''.join(variants)

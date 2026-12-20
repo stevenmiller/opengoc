@@ -257,14 +257,14 @@ mod tests {
         rows
     }
 
-    /// `PT_SAVE` = a saved game (a name or a path), `PT_TICKS` (default: the whole week): the crime events of the save,
+    /// `PT_SAVE` = a saved game (defaults to the pre-raid fixture), `PT_TICKS` (default: the whole week): the crime events of the save,
     /// and of the port after the week, one row each, `PT_ROWS=1` lists them. With `PT_NATIVE` = a save written by the
     /// original (native oracle) the same listing of that save, and the rows that differ.
     #[test]
     #[ignore]
     fn raid_save() {
         let Ok(g) = GameDir::locate(&[]) else { return };
-        let name = std::env::var("PT_SAVE").expect("PT_SAVE");
+        let name = std::env::var("PT_SAVE").unwrap_or_else(|_| "raidbefore.02".into());
         let load = |n: &str| Session::load(&g, n).expect("load");
         let summary = |tag: &str, rows: &[String]| {
             let mut by: BTreeMap<String, u32> = BTreeMap::new();

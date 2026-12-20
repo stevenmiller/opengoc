@@ -395,16 +395,27 @@ pub fn fbi_arrest_at_tile(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: 
 /// 0x116F tailing gangster 0x1C riding car 0x1E6F; emulator tile lists and X probes at 0x5DF5BF / 0x5DF5C9).
 pub(crate) fn find_near(p: &Person, w: &mut World, r: &mut PeopleRun, t: ObjId) -> bool {
     let Some(v) = officer::view(w, t) else { return false };
-    let Some((tx, ty)) = w.tile_people.tile_of(t) else { return false };
-    let (dx, dy) = (i32::from(tx) - i32::from(p.body.pos.x), i32::from(ty) - i32::from(p.body.pos.y));
-    if !is_hood(v.class) || v.life != 0 || dx.abs() > 9 || dy.abs() > 9 {
+    if !is_hood(v.class) || v.life != 0 {
         return false;
     }
-    if r.d.map.tile(tx.into(), ty.into()).is_none_or(|x| x.kind != 0) {
+    if !listed_near(&w.tile_people, r.d.map, (p.body.pos.x, p.body.pos.y), t) {
         return false;
     }
     let ctx = r.ctx(w);
     crate::tick::goals::line_of_sight(&ctx, p.body.pos, v.pos, false)
+}
+
+/// Whether the entity list of a street tile within 9 tiles of `at` holds `t`. The lists themselves are read: a
+/// person whose list was cut off before him ([`crate::world::tile_people::TilePeople::join_off_pos`]: a link shared
+/// by two lists) still has a tile to leave, and the original does not find him there.
+fn listed_near(lists: &crate::world::TilePeople, map: &crate::map::Map, at: (i16, i16), t: ObjId) -> bool {
+    let on = |x: i16, y: i16| lists.at(x, y).contains(&t) && map.tile(x.into(), y.into()).is_some_and(|k| k.kind == 0);
+    let near = |(x, y): (i16, i16)| (x - at.0).abs() <= 9 && (y - at.1).abs() <= 9;
+    // nearly always on the tile he leaves next
+    if lists.tile_of(t).is_some_and(|(x, y)| near((x, y)) && on(x, y)) {
+        return true;
+    }
+    (at.0 - 9..=at.0 + 9).any(|x| (at.1 - 9..=at.1 + 9).any(|y| on(x, y)))
 }
 
 //// What the chase step does (0x747B30 / 0x584C30, verified in 13 emulator runs, `tools/patrolcase.py chase`).
@@ -984,6 +995,34 @@ pub fn leader_investigate_step(p: &mut Person, w: &mut World, r: &mut PeopleRun,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A person whose list was cut off before him still has a tile to leave, but a detective does not find him; one
+    /// whose entry was left on another street tile is found there.
+    #[test]
+    fn a_person_cut_off_his_tile_list_is_not_found() {
+        let mut map = crate::map::Map::from_spec("size 4 4");
+        for (x, y) in [(5, 5), (7, 7), (9, 9)] {
+            map.tile_mut(x, y).unwrap().kind = 0;
+        }
+        let (walker, target, other) = (ObjId(1), ObjId(2), ObjId(3));
+        let mut lists = crate::world::TilePeople::default();
+        lists.join_off_pos(walker, (5, 5), (9, 9));
+        lists.join(target, 7, 7);
+        assert!(listed_near(&lists, &map, (6, 6), target));
+        assert!(!listed_near(&lists, &map, (17, 6), target), "10 tiles away");
+        // the walker's entry left on (5, 5) shares his link with the list he joins: leaving it cuts that list at him
+        lists.join(walker, 5, 5);
+        lists.join(other, 5, 5);
+        assert!(listed_near(&lists, &map, (6, 6), other));
+        // listed on one tile, leaving another next
+        let mut lists = crate::world::TilePeople::default();
+        lists.join_off_pos(target, (5, 5), (19, 19));
+        assert_eq!(lists.tile_of(target), Some((19, 19)));
+        assert!(listed_near(&lists, &map, (6, 6), target));
+        assert!(!listed_near(&lists, &map, (19, 19), target));
+        map.tile_mut(5, 5).unwrap().kind = 1;
+        assert!(!listed_near(&lists, &map, (6, 6), target), "not a street tile");
+    }
 
     /// The chase order's shoot phase hands the squad the order as type 3 and leaves the leader on 0x1A.
     #[test]

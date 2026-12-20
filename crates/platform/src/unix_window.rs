@@ -111,6 +111,20 @@ impl Window {
     pub fn set_title(&self, title: &str) { self.state.borrow().window.set_title(title); }
     pub fn present(&self, bgra: Vec<u32>, w: u32, h: u32) { self.state.borrow_mut().present(&bgra, w, h); }
     pub fn present_px(&self, px: &[u32], w: u32, h: u32) -> bool { self.state.borrow_mut().present(px, w, h) }
+    /// The Unix presenter crops first, then applies the regular layout to the view.
+    pub fn screenshot_png(&self) -> Option<Vec<u8>> {
+        let state = self.state.borrow();
+        let size = state.window.inner_size();
+        let (w, h) = (size.width as usize, size.height as usize);
+        if w == 0 || h == 0 { return None; }
+        let (x, y, vw, vh) = state.current_view(state.frame_w as i32, state.frame_h as i32);
+        let src: Vec<_> = (y..y + vh).flat_map(|row| {
+            let i = row as usize * state.frame_w as usize + x as usize;
+            state.frame[i..i + vw as usize].iter().copied()
+        }).collect();
+        let px = display::shown(&src, vw as usize, vh as usize, w, h, &state.settings, false);
+        Some(crate::png::encode(&px, w, h))
+    }
     pub fn set_view(&self, view: Option<(i32, i32, i32, i32)>) { self.state.borrow_mut().view = view; }
     pub fn set_frame_size(&self, w: u32, h: u32) {
         let mut state = self.state.borrow_mut();
@@ -338,4 +352,20 @@ pub fn init_display(key: &'static str, args: &[String]) -> Settings {
     s
 }
 pub fn tick_count() -> u32 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u32 }
+/// The date and time (UTC here: no time-zone database is linked): (year, month, day, hour, minute, second).
+pub fn local_time() -> (u32, u32, u32, u32, u32, u32) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let (days, rem) = ((secs / 86_400) as i64, (secs % 86_400) as u32);
+    // civil-from-days (proleptic Gregorian)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = (yoe + era * 400 + i64::from(m <= 2)) as u32;
+    (y, m, d, rem / 3600, rem / 60 % 60, rem % 60)
+}
 pub fn sleep_ms(ms: u32) { std::thread::sleep(Duration::from_millis(ms as u64)); }

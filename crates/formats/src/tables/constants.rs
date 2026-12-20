@@ -720,9 +720,142 @@ impl Constants {
     }
 }
 
+/// The smallest supported city in blocks (the original size); the pack's count limits are set for it, because a
+/// larger city scales the counts up together with its size.
+pub const PACK_CITY_BLOCKS: i32 = 40 * 32;
+
+impl Constants {
+    /// The limit of one pack-supplied number, by field name (the names of [`GLOBALS`]): `(min, max)`. These are the
+    /// pack's own limits for an invented table, judgment-free: ranges and divisors at least 1, counts that the
+    /// weekly rules and the new-city builder need (a jury of 12 civilians, a judge and an attorney), counts that fit
+    /// the smallest supported city, attitude bases and ranges that fit the byte they are stored in, prices that
+    /// cannot overflow the 32-bit price arithmetic. No limit says what a good value is.
+    pub fn pack_limit(name: &str) -> (i32, i32) {
+        const MONEY: i32 = 1_000_000;
+        match name {
+            // a jury needs 12 civilians; the cap is 8 per block of the smallest city
+            "civilians" => (12, 8 * PACK_CITY_BLOCKS),
+            "judges" | "attorneys" => (1, 32),
+            "police" => (1, PACK_CITY_BLOCKS / 4),
+            "fbi_agents" => (0, 255),
+            // the menu clamps the starting hoods to 2..=50 and the businesses to 1..=50
+            "start_hoods" => (2, 50),
+            "start_businesses" => (1, 50),
+            "start_explosives" => (0, 255),
+            "start_vehicles" => (0, 64),
+            "start_money" => (0, 10 * MONEY),
+            "election_min_blocks" => (1, PACK_CITY_BLOCKS),
+            "election_cost_divisor" | "police_patrol_divisor" | "suspicion_accountant_divisor" => (1, MONEY),
+            "order_time_location" | "order_time_block" | "order_time_block_visit_location" => (1, 12000),
+            "split_loyalty_threshold" | "split_hostility_fear_threshold" => (0, 255),
+            "recruit_intelligence_add" | "recruit_gang_size_add_average" | "recruit_gang_size_add_highest" => (0, 255),
+            "court_investigator_squeal_add" | "court_loyalty_add" => (0, 255),
+            n if n.ends_with("_range") => (1, 256),
+            // the other `_base` fields are the attitude and loyalty bases (the bribe bases end in `_bribe_base`)
+            n if n.ends_with("_bribe_base") => (0, MONEY),
+            n if n.ends_with("_base") => (0, 255),
+            n if n.contains("bribe") && n.ends_with("_multiplier") => (0, 100_000),
+            // the remaining numbers (court multipliers, suspicion rates): no reader in this port, a generic limit
+            _ => (0, 100_000),
+        }
+    }
+
+    /// Strict parse of a pack-supplied `CONSTANTS`: exactly 138 numbers in the order of [`GLOBALS`], nothing after
+    /// the last, each inside [`Constants::pack_limit`] (no wrapping), and for every attitude pair (`<type>_range`
+    /// with `<type>_base`, and loyalty) `base + range` at most 256, so that `base + draw % range` fits its byte
+    /// without wrapping. Errors name the field and its limits.
+    pub fn parse_pack(data: &[u8]) -> Result<Constants> {
+        let mut r = TextReader::new(data);
+        let mut vals = Vec::with_capacity(GLOBALS.len());
+        for (name, _) in GLOBALS.iter() {
+            let v = r.int()?;
+            let (lo, hi) = Self::pack_limit(name);
+            if !(lo..=hi).contains(&v) {
+                return Err(crate::Error::Invalid(format!("constants: {name} is {v}, expected {lo} to {hi}")));
+            }
+            vals.push(v);
+        }
+        if !r.only_blanks_left() {
+            return Err(crate::Error::Invalid("constants has data after its 138th number".into()));
+        }
+        let at = |n: &str| GLOBALS.iter().position(|(g, _)| *g == n).map(|i| vals[i]);
+        for (name, _) in GLOBALS.iter().filter(|(n, _)| n.ends_with("_range")) {
+            let stem = &name[..name.len() - "_range".len()];
+            if let (Some(range), Some(base)) = (at(name), at(&format!("{stem}_base"))) {
+                if base + range > 256 {
+                    return Err(crate::Error::Invalid(format!("constants: {stem} base {base} plus range {range} is above 256 (the stored byte would wrap)")));
+                }
+            }
+        }
+        Constants::parse(data)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pack text of 138 numbers: `f(name)` for each field, one per line with its name as a comment.
+    fn pack_text(f: &dyn Fn(&str) -> i32) -> String {
+        GLOBALS.iter().map(|(n, _)| format!("# {n}\n{}\n", f(n))).collect()
+    }
+
+    /// A valid value for every field: the middle of its attitude pair, the lower limit elsewhere plus one step.
+    fn valid(n: &str) -> i32 {
+        let (lo, hi) = Constants::pack_limit(n);
+        if n.ends_with("_range") { 32.min(hi) } else if n.ends_with("_base") && hi == 255 { 64 } else { lo.max(1).min(hi) }
+    }
+
+    #[test]
+    fn pack_constants_accept_a_valid_table_and_reject_each_fault() {
+        let good = pack_text(&valid);
+        let c = Constants::parse_pack(good.as_bytes()).unwrap();
+        assert_eq!((c.values().len(), c.civilians, c.owner_fear_range, c.owner_fear_base), (138, 12, 32, 64));
+        assert_eq!(Constants::parse(good.as_bytes()).unwrap(), c);
+        let err = |s: &str| Constants::parse_pack(s.as_bytes()).unwrap_err().to_string();
+        let with = |name: &'static str, v: i32| pack_text(&move |n| if n == name { v } else { valid(n) });
+        // ranges and divisors are at least 1
+        assert!(err(&with("hood_fear_range", 0)).contains("hood_fear_range is 0, expected 1 to 256"));
+        assert!(err(&with("loyalty_range", 0)).contains("loyalty_range is 0"));
+        for d in ["election_cost_divisor", "police_patrol_divisor", "suspicion_accountant_divisor"] {
+            assert!(err(&with(d, 0)).contains(&format!("{d} is 0, expected 1 to")), "{d}");
+        }
+        // counts: a jury, a judge and an attorney, and the city's size
+        assert!(err(&with("civilians", 11)).contains("civilians is 11, expected 12 to 10240"));
+        assert!(err(&with("civilians", 10241)).contains("civilians is 10241"));
+        assert!(err(&with("judges", 0)).contains("judges is 0"));
+        assert!(err(&with("attorneys", 33)).contains("attorneys is 33"));
+        assert!(err(&with("police", 321)).contains("police is 321, expected 1 to 320"));
+        assert!(err(&with("start_hoods", 1)).contains("start_hoods is 1, expected 2 to 50"));
+        // no negative number, no wrapping
+        assert!(err(&with("owner_fear_base", -1)).contains("owner_fear_base is -1"));
+        assert!(err(&with("people_bribe_base", -5)).contains("people_bribe_base is -5"));
+        assert!(err(&with("police_chief_bribe_multiplier", 100_001)).contains("police_chief_bribe_multiplier is 100001"));
+        assert!(err(&with("start_money", i32::MAX)).contains("start_money"));
+        // an attitude pair must fit its byte
+        let pair = pack_text(&|n| match n {
+            "judge_hostility_base" => 200,
+            "judge_hostility_range" => 57,
+            _ => valid(n),
+        });
+        assert!(err(&pair).contains("judge_hostility base 200 plus range 57 is above 256"));
+        assert!(Constants::parse_pack(pack_text(&|n| match n { "judge_hostility_base" => 200, "judge_hostility_range" => 56, _ => valid(n) }).as_bytes()).is_ok());
+        // exactly 138 numbers
+        assert!(err(&good.lines().take(2 * 137).collect::<Vec<_>>().join("\n")).contains("expected a number"));
+        assert!(err(&(good.clone() + "1\n")).contains("after its 138th number"));
+        assert!(err("").contains("expected a number"));
+    }
+
+    #[test]
+    fn every_field_has_a_limit_and_the_pairs_exist() {
+        for (n, _) in GLOBALS.iter() {
+            let (lo, hi) = Constants::pack_limit(n);
+            assert!(lo <= hi && lo >= 0, "{n}");
+            if let Some(stem) = n.strip_suffix("_range") {
+                assert!(GLOBALS.iter().any(|(g, _)| *g == format!("{stem}_base")), "{n} has no base");
+            }
+        }
+    }
 
     #[test]
     fn constants() {

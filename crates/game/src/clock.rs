@@ -86,7 +86,7 @@ impl ClockPanel {
     /// 0x74DD30 + 0x74DE10 for a screen of `sw` x `sh`; the art is empty when the files are missing (then
     /// nothing is drawn or hit).
     pub fn new(g: &formats::GameDir, sw: i32, sh: i32) -> ClockPanel {
-        let load = |p: &str| g.read(p).ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
+        let load = |p: &str| g.read_cat(formats::AssetCategory::UiArt, p).ok().and_then(|d| formats::spr::parse(&d).ok()).unwrap_or_default();
         ClockPanel::with_art(load("Graphics/Clock.spr"), load("Graphics/ClockButtons.spr"), sw, sh)
     }
 
@@ -218,6 +218,33 @@ impl ClockPanel {
 mod tests {
     use super::*;
     use crate::gfx::Art;
+
+    #[test]
+    fn clock_art_follows_pack_policy() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("clock-art-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let pack = root.join("pack");
+        for (folder, ink) in [(&root, 1), (&pack, 2)] {
+            fs::create_dir_all(folder.join("Graphics")).unwrap();
+            let sp = Sprite { w: 1, h: 1, x: 0, y: 0, frame_w: 1, frame_h: 1, pixels: vec![ink] };
+            let data = formats::spr::write(&[sp]).unwrap();
+            fs::write(folder.join("Graphics/Clock.spr"), &data).unwrap();
+            if folder == &root {
+                fs::write(folder.join("Graphics/ClockButtons.spr"), &data).unwrap();
+            }
+        }
+        let game = formats::GameDir::new(&root);
+        let inks = |g: &formats::GameDir| {
+            let panel = ClockPanel::new(g, 640, 480);
+            (panel.face[0].pixels[0], panel.buttons.first().map(|s| s.pixels[0]))
+        };
+        assert_eq!(inks(&game), (1, Some(1)));
+        assert_eq!(inks(&game.clone().with_pack(&pack, false)), (2, Some(1)));
+        let strict = game.with_pack(&pack, true);
+        assert_eq!(inks(&strict), (2, None));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn hands_split_the_week() {

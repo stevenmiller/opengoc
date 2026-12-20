@@ -64,8 +64,11 @@ impl ActorDescription {
     pub fn parse(text: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(text)
             .map_err(|e| Error::Invalid(format!("actor description: {e}")))?;
-        if value.get("generated").and_then(serde_json::Value::as_str) == Some("procedural-v1") {
-            return Ok(Self::generated_procedural_v1());
+        match value.get("generated").and_then(serde_json::Value::as_str) {
+            Some("procedural-v1") => return Ok(Self::generated_procedural_v1()),
+            Some("procedural-v2") => return Ok(Self::generated_procedural_v2()),
+            Some(other) => return Err(Error::Invalid(format!("actor description: unknown generated rule {other:?}"))),
+            None => {},
         }
         serde_json::from_value(value).map_err(|e| Error::Invalid(format!("actor description: {e}")))
     }
@@ -106,10 +109,103 @@ impl ActorDescription {
         }).collect();
         Self { looks, look_groups, anims, layer_bases, vehicles: VehicleDescription { types }, scripts: Vec::new() }
     }
+    /// Whether `header` (a parsed `actors.json`) names one of the generated rules.
+    pub fn is_generated(header: &serde_json::Value) -> bool {
+        matches!(header["generated"].as_str(), Some("procedural-v1" | "procedural-v2"))
+    }
+
+    /// `procedural-v2`: the pictures of `procedural-v1` (same layers, bases and sprite numbers, so the same art fits)
+    /// plus timing rules of our own for the simulation (docs/status/stage5-step10.md, section 1):
+    /// - people animation `n` is the animation of action column `n` (the generated `ACTIONS` table maps every body set's
+    ///   action `n` to animation `n`). All have 8 directions. A step byte is the distance moved per frame in sub-units,
+    ///   signed: walking 2 (the generated art's stride is two map units per pose frame), running and fleeing 4 (twice
+    ///   the walking pace), falling slides back 1 per frame for the first [`FALL_SLIDE`] frames. Standing is one frame,
+    ///   walking and running [`CYCLE_FRAMES`], every other action [`ACTION_FRAMES`] (a one-shot or a short loop; the
+    ///   action ends when the frame passes the count).
+    /// - vehicles: the uniform picture layout of `procedural-v1`; sprite types 8, 9, 13, 14, 16 and 17 get two door
+    ///   parts (left and right of the driver) and type 18 three (a rear door too): the code reads a door's offset from the
+    ///   vehicle centre by facing and its frame count. Offsets are `lateral * right(h) + forward * ahead(h)` on 16 headings.
+    /// - the 14 manoeuvres are arcs of whole headings (one heading = 22.5 degrees): see [`maneuvers_v2`].
+    fn generated_procedural_v2() -> Self {
+        let mut d = Self::generated_procedural_v1();
+        for (n, anim) in d.anims.iter_mut().enumerate() {
+            let (frames, step): (usize, fn(usize) -> u8) = match n {
+                0 => (CYCLE_FRAMES, |_| WALK_STEP),
+                1 | 3 => (CYCLE_FRAMES, |_| 2 * WALK_STEP),
+                2 => (1, |_| 0),
+                FALL_ACTION => (ACTION_FRAMES, |f| if f < FALL_SLIDE { 0xFF } else { 0 }),
+                _ => (ACTION_FRAMES, |_| 0),
+            };
+            for (dir, frames_of_dir) in anim.dirs.iter_mut().enumerate() {
+                *frames_of_dir = (0..frames).map(|f| PeopleFrame { layers: vec![((dir * 4 + f % 4) as u16, 0)], tag: step(f) }).collect();
+            }
+        }
+        for (kind, t) in d.vehicles.types.iter_mut().enumerate() {
+            let doors: &[(i32, i32)] = match kind {
+                8 | 9 | 13 | 14 | 16 | 17 => &[(-DOOR_SIDE, DOOR_AHEAD), (DOOR_SIDE, DOOR_AHEAD)],
+                18 => &[(-DOOR_SIDE, DOOR_AHEAD), (DOOR_SIDE, DOOR_AHEAD), (0, -DOOR_REAR)],
+                _ => &[],
+            };
+            t.parts = doors.iter().map(|&(lateral, ahead)| VehiclePart {
+                dirs: (0..16).map(|h| {
+                    let a = f64::from(h) * std::f64::consts::TAU / 16.0;
+                    let (right, fwd) = ((a.cos(), a.sin()), (a.sin(), -a.cos()));
+                    let dx = f64::from(lateral) * right.0 + f64::from(ahead) * fwd.0;
+                    let dy = f64::from(lateral) * right.1 + f64::from(ahead) * fwd.1;
+                    VehiclePartDir { dx: dx.round() as i8, dy: dy.round() as i8, frames: vec![Vec::new(); DOOR_FRAMES] }
+                }).collect(),
+            }).collect();
+        }
+        d.scripts = maneuvers_v2();
+        d
+    }
     pub fn write(&self) -> Result<String> {
         serde_json::to_string_pretty(self).map_err(|e| Error::Invalid(format!("actor description: {e}")))
     }
 }
+/// Frames of a walking or running cycle, of an action animation, and the first frames of a fall that slide back.
+const CYCLE_FRAMES: usize = 12;
+const ACTION_FRAMES: usize = 12;
+/// Sub-units a walker moves per frame (a runner moves twice as far).
+const WALK_STEP: u8 = 2;
+const FALL_SLIDE: usize = 6;
+/// The action column that lays a person down (`sim::patrol::officer::die`).
+const FALL_ACTION: usize = 13;
+/// A door part: sideways from the vehicle centre, forward (a door), backward (a rear door), frames to open.
+const DOOR_SIDE: i32 = 6;
+const DOOR_AHEAD: i32 = 4;
+const DOOR_REAR: i32 = 10;
+const DOOR_FRAMES: usize = 4;
+
+/// The 14 vehicle manoeuvres (`sim::tick::vehicle_move::Maneuvers`): 0 turn right (slow), 1 turn left (slow), 2 park,
+/// 3 pull out, 4 U-turn, 5 drive around, 6 / 7 skid right / left, 8 / 9 pull in / out (two-stage), 10 / 11 change to the
+/// left / right lane, 12 / 13 pull out from / in from parked. A step turns the heading by `a` whole headings (one
+/// sixteenth of a turn, negative = left) and then drives `b` sub-units. The drive snaps the vehicle onto the next
+/// way-point's lane when a manoeuvre ends, so only the sketch of the path matters: a right turn is a quarter circle of
+/// four steps with a radius of about a quarter tile (a chord of 9 for 22.5 degrees at radius 24), a left turn the
+/// same with the radius three times as large (it crosses the other lane); a U-turn is eight steps, a lane change an
+/// S of two steps. No step sets a speed: the vehicle keeps the speed it has.
+fn maneuvers_v2() -> Vec<Vec<ScriptStep>> {
+    let steps = |v: &[(i8, u16)]| -> Vec<ScriptStep> { v.iter().map(|&(a, b)| ScriptStep { a: a as u8, b, items: Vec::new() }).collect() };
+    let arc = |n: usize, turn: i8, chord: u16| steps(&vec![(turn, chord); n]);
+    vec![
+        arc(4, 1, 9),
+        arc(4, -1, 27),
+        steps(&[(1, 8), (-1, 8), (0, 6)]),
+        steps(&[(-1, 8), (1, 8)]),
+        arc(8, -1, 12),
+        steps(&[(-1, 10), (1, 10), (1, 10), (-1, 10)]),
+        arc(4, 1, 14),
+        arc(4, -1, 34),
+        steps(&[(1, 8), (-1, 8), (1, 8), (-1, 8)]),
+        steps(&[(-1, 8), (1, 8), (-1, 8), (1, 8)]),
+        steps(&[(-1, 10), (1, 10)]),
+        steps(&[(1, 10), (-1, 10)]),
+        steps(&[(-1, 6), (1, 6), (0, 8)]),
+        steps(&[(1, 6), (-1, 6), (0, 4)]),
+    ]
+}
+
 impl LookGroup {
     pub fn from_install(groups: &[people::LookGroup]) -> Vec<Self> {
         groups.iter().map(|g| LookGroup { looks: g.looks.clone(), extra: g.extra.clone() }).collect()
@@ -198,6 +294,46 @@ mod tests {
         assert_eq!(d.vehicles.types[63].anims[0].dirs[15].len(), 8);
         assert_eq!(d.vehicles.types[63].anims[0].dirs[15][7].sprites, vec![1_023]);
     }
+    #[test]
+    fn procedural_v2_keeps_the_pictures_and_sets_its_own_timing() {
+        let v1 = ActorDescription::parse(r#"{"generated":"procedural-v1"}"#).unwrap();
+        let d = ActorDescription::parse(r#"{"generated":"procedural-v2"}"#).unwrap();
+        // the same picture layout: looks, groups, layer bases and every picture number of every direction
+        assert_eq!((&d.looks, &d.look_groups, &d.layer_bases), (&v1.looks, &v1.look_groups, &v1.layer_bases));
+        assert_eq!(d.anims.len(), 256);
+        for a in &d.anims {
+            assert_eq!(a.dirs.len(), 8);
+            for (dir, frames) in a.dirs.iter().enumerate() {
+                assert!(frames.iter().enumerate().all(|(f, fr)| fr.layers == vec![((dir * 4 + f % 4) as u16, 0)]));
+            }
+        }
+        let tags = |n: usize| d.anims[n].dirs[0].iter().map(|f| f.tag).collect::<Vec<_>>();
+        assert_eq!((tags(0), tags(1), tags(3)), (vec![2; 12], vec![4; 12], vec![4; 12])); // walk, run, flee
+        assert_eq!(tags(2), vec![0]); // stand: one frame
+        assert_eq!(tags(13), [vec![0xFF; 6], vec![0; 6]].concat()); // the fall slides back, then lies
+        assert_eq!(tags(7), vec![0; 12]);
+        // door parts: two on the doored cars and trucks, three on the van, none elsewhere; offsets turn with the facing
+        let counts: Vec<usize> = d.vehicles.types.iter().map(|t| t.parts.len()).collect();
+        for (kind, n) in counts.iter().enumerate() {
+            assert_eq!(*n, match kind { 8 | 9 | 13 | 14 | 16 | 17 => 2, 18 => 3, _ => 0 }, "type {kind}");
+        }
+        let car = &d.vehicles.types[9].parts;
+        assert!(car.iter().all(|p| p.dirs.len() == 16 && p.dirs.iter().all(|x| x.frames.len() == 4)));
+        // facing north (0): left door at -x, right door at +x; facing east (4): left door at -y, right at +y
+        let at = |part: usize, dir: usize| (car[part].dirs[dir].dx.signum(), car[part].dirs[dir].dy.signum());
+        assert_eq!((at(0, 0).0, at(1, 0).0, at(0, 4).1, at(1, 4).1), (-1, 1, -1, 1));
+        // 14 manoeuvres of whole-heading arcs: a right turn is four steps of +1 heading, a U-turn eight of -1
+        assert_eq!(d.scripts.len(), 14);
+        assert_eq!(d.scripts[0].iter().map(|s| s.a as i8).sum::<i8>(), 4);
+        assert_eq!(d.scripts[1].iter().map(|s| s.a as i8).sum::<i8>(), -4);
+        assert_eq!(d.scripts[4].iter().map(|s| s.a as i8).sum::<i8>(), -8);
+        for (n, script) in d.scripts.iter().enumerate().filter(|(n, _)| *n != 4 && *n != 0 && *n != 1 && *n != 6 && *n != 7) {
+            assert_eq!(script.iter().map(|s| s.a as i8).sum::<i8>(), 0, "manoeuvre {n} ends on its first heading");
+        }
+        assert!(d.scripts.iter().flatten().all(|s| s.b > 0 && s.items.is_empty()));
+        assert!(ActorDescription::parse(r#"{"generated":"procedural-v3"}"#).is_err());
+    }
+
     #[test]
     fn invented_roundtrip() {
         let d = ActorDescription {

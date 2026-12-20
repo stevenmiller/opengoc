@@ -58,6 +58,19 @@ impl Save {
     }
 }
 
+/// Independent scenario seeds are uncompressed chunk containers, not packed saves.
+pub fn parse_template(file: &[u8]) -> Result<Save> {
+    let raw = crate::chunks::parse(file)?;
+    if raw.len() != 25 || !(0..26).filter(|&id| id != 17).all(|id| raw.iter().any(|c| c.id == id)) {
+        return Err(Error::Invalid("scenario template needs chunks 0–16 and 18–25".into()));
+    }
+    let s = with_gangs(objects::ORIGINAL_GANGS, || with_wide(false, || parse_chunks(raw)))?;
+    if s.game.layout != header::Layout::Scenario || (s.game.city.blocks_w, s.game.city.blocks_h) != (40, 32) {
+        return Err(Error::Invalid("expected a 40 by 32 scenario template".into()));
+    }
+    Ok(s)
+}
+
 /// Parses a save/scenario/tutorial file as stored on disk.
 pub fn parse(file: &[u8]) -> Result<Save> {
     parse_fan(file).map(|(s, _)| s)

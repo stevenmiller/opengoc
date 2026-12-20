@@ -1485,8 +1485,12 @@ pub struct PeopleOptions {
     pub fix_gq4: bool,
     /// BUGS.md GL9 (a gameplay improvement, not a confirmed original defect): a civilian in sight of a crime becomes
     /// a witness when his hostility minus fear toward the criminal's gang is above this value; `None` = the
-    /// original's 64 (`crime_commit::WITNESS_MIN`).
+    /// original's 64 (`crime_commit::WITNESS_MIN`) unless `witness_by_rule`. Set only by test tools.
     pub witness_min: Option<i32>,
+    /// The witness bar follows the game's rule (`World::city_rules.witnesses`, the Game Rules page) instead of the
+    /// original's 64. The game binary sets it unless `--keep-bug GL9` asks for the original bar; the sim harnesses
+    /// leave it off.
+    pub witness_by_rule: bool,
 }
 
 /// Everything the class ticks need besides the world.

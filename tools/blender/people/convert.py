@@ -19,6 +19,16 @@ def bodies(source, colours, variants, directions, frames):
     return list(street.indexed_sprites(paths, directions * frames, colours, INKS))
 
 
+def runners(source, colours, pose='run'):
+    # Preserve the original four pose blocks, order and palette byte for byte.
+    from ..extras import sprite
+    for model in layout.OUTFITS:
+        for d in range(layout.DIRECTIONS):
+            for f in range(layout.FRAMES):
+                path = source / layout.filename(model, pose, d, f)
+                yield sprite(path, colours, INKS, street.FRAME, street.FRAME)
+
+
 def shadow():
     # The renderer already gives living people one shared shadow at the body anchor.
     image = Image.new('L', street.FRAME)

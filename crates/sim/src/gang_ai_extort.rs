@@ -67,7 +67,7 @@ pub fn extort_tiles(w: &mut World, gi: usize, planned: &mut BitGrid) -> ExtortTi
     crate::gang_ai_recruit::take_serials(w, 1);
     let map = w.place_map_shared();
     let times: Vec<i32> = w.tables.crimes.iter().map(|c| c.order_time).collect();
-    let budget = extort_budget(order_budget(&map, &times, EXTORT));
+    let budget = w.city_rules.expansion.search_budget(extort_budget(order_budget(&map, &times, EXTORT)));
     let g = crate::week::gang_data(w, gi);
     let hq = (i32::from(g.pos_2d0.x), i32::from(g.pos_2d0.y));
     let (mw, mh) = (w.game.city.blocks_w as i32 * 5, w.game.city.blocks_h as i32 * 5);

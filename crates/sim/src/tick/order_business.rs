@@ -426,7 +426,7 @@ pub(super) fn pick_tile(w: &mut World, r: &PeopleRun, p: &Person, ty: u8) -> Pos
 /// `test`, `None` (the start position) once a whole ring is off the city. `skip` = (the set cells' bounds of the
 /// grid, whether a cell is a block): the tiles outside them are not tested, the rings that miss them are skipped
 /// and the search ends past the farthest of them (`test` must be false without side effects there).
-fn ring_pick(
+pub(super) fn ring_pick(
     (px, py): (i16, i16),
     (mw, mh): (i32, i32),
     skip: Option<(((i32, i32), (i32, i32)), bool)>,

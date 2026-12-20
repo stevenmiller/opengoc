@@ -595,7 +595,9 @@ fn build_snapshot(s: &Session, ui: &Ui, mouse: (i32, i32), hud: bool, minimap: b
         snap.events = recent_events(s);
     }
     if let Some(st) = &ui.street {
-        fill_street(&mut snap, s, st, mouse, view == ViewKind::Street, minimap);
+        // the snapshot's mouse is a UI-layer point (the mods draw there, [`crate::uiscale`]); the street's client is
+        // in frame pixels
+        fill_street(&mut snap, s, st, crate::uiscale::to_physical(mouse), view == ViewKind::Street, minimap);
     }
     if hud && matches!(view, ViewKind::Street | ViewKind::Plan) {
         snap.reserved_bottom = mods::HUD_HEIGHT;

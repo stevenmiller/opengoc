@@ -152,6 +152,7 @@ fn random_setup(rng: &mut Rng) -> Setup {
         money: rng.range(30, 100) * 100,
         hoods: rng.range(6, 10),
         businesses: rng.range(1, 10),
+        rules: Default::default(),
     }
 }
 
@@ -675,7 +676,7 @@ impl Run<'_> {
         let men = self.rng.below(9) as u8;
         let money = self.rng.range(0, 40) * oi::MONEY_STEP;
         let radius = self.rng.range(0, 8) as u8;
-        let flags = if self.rng.chance(30) { self.rng.next() as u16 & (sim::plans::flag::PRIORITY | sim::plans::flag::WAIT | sim::plans::flag::REPEAT) } else { 0 };
+        let flags = if self.rng.chance(30) { self.rng.next() as u16 & (sim::plans::flag::PRIORITY | sim::plans::flag::WAIT | sim::plans::flag::PRIVATE) } else { 0 };
         note(format!("order kind {kind} lt {lt:?} target {target:?} men {men} money {money} radius {radius} flags {flags:#x}"));
         let card = oi::card(kind, Some(target), radius, money, men, flags);
         let _ = self.s.with_serial(|w, n| oi::issue(w, gang, lt, &card, n));

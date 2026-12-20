@@ -11,6 +11,10 @@
 //! - `exists`: a presence probe;
 //! - `root` (path `.`): a caller took the install folder itself and builds paths from it.
 //!
+//! - `pack-miss`: a pack-only read (or path) of a presentation file the pack does not have, so the picture is simply
+//!   absent. Recorded only while `OPENGOC_TRACE_PACK_MISS` is set (a measuring aid for the art audit,
+//!   docs/status/art-audit.md); the path is the name the loader asked for.
+//!
 //! What it does not see: a caller that takes `GameDir::root` and builds a path itself through the public `root` field (listed in the step 3
 //! document), and reads of files outside the install. Reads that go to the pack are not recorded.
 
@@ -48,6 +52,16 @@ pub(crate) fn record(root: &Path, path: &Path, kind: &'static str) {
         return;
     }
     SEEN.lock().unwrap_or_else(|e| e.into_inner()).entry(key(root, path)).or_default().insert(kind);
+}
+
+/// A pack-only presentation read that found no file in the pack (kind `pack-miss`). Does nothing unless tracing is on
+/// and `OPENGOC_TRACE_PACK_MISS` is set, so the normal report keeps its entries.
+pub(crate) fn record_pack_miss(rel: &str) {
+    if !enabled() || std::env::var_os("OPENGOC_TRACE_PACK_MISS").is_none() {
+        return;
+    }
+    let k = rel.replace('\\', "/").to_ascii_lowercase();
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).entry(k).or_default().insert("pack-miss");
 }
 
 /// The sorted list, one line per path: `<path>\t<kinds, comma separated>`.
@@ -131,6 +145,35 @@ mod tests {
         finish_to(Some(&file));
         let written = std::fs::read_to_string(&file).unwrap();
         assert!(written.starts_with("install read trace: ") && written.contains("data/traceread.txt\tread\n"), "{written}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A pack-only read of a presentation file the pack lacks is a `pack-miss` entry, but only with the variable set;
+    /// a mixed pack, which falls back to the install, records the install read instead.
+    #[test]
+    fn pack_only_misses_are_recorded_on_request() {
+        let root = std::env::temp_dir().join(format!("opengoc-trace-miss-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("pack/Graphics")).unwrap();
+        std::fs::write(root.join("pack/Graphics/HavePic.dat"), b"x").unwrap();
+        let g = GameDir::new(&root).with_pack(root.join("pack"), true);
+        enable();
+        g.read_cat(AssetCategory::UiArt, "Graphics/MissOff.dat").unwrap_err();
+        let _ = g.path_cat(AssetCategory::MapTiles, "Graphics/MissOffPath.tyl");
+        assert!(!lines().iter().any(|l| l.contains("missoff")), "{:?}", lines());
+        std::env::set_var("OPENGOC_TRACE_PACK_MISS", "1");
+        g.read_cat(AssetCategory::UiArt, "Graphics\\MissOn.dat").unwrap_err();
+        let _ = g.path_cat(AssetCategory::MapTiles, "Graphics/MissOnPath.tyl");
+        g.read_cat(AssetCategory::UiArt, "Graphics/HavePic.dat").unwrap();
+        let _ = g.path_cat(AssetCategory::MapTiles, "Graphics/HavePic.dat");
+        let mixed = GameDir::new(&root).with_pack(root.join("pack"), false);
+        mixed.read_cat(AssetCategory::UiArt, "Graphics/MissMixed.dat").unwrap_err();
+        std::env::remove_var("OPENGOC_TRACE_PACK_MISS");
+        let lines = lines();
+        assert!(lines.contains(&"graphics/misson.dat\tpack-miss".to_string()), "{lines:?}");
+        assert!(lines.contains(&"graphics/missonpath.tyl\tpack-miss".to_string()), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("havepic")), "{lines:?}");
+        assert!(lines.contains(&"graphics/missmixed.dat\tread".to_string()), "{lines:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

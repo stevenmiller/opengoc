@@ -2586,7 +2586,7 @@ pub fn run_week_processing_step(world: &mut World, opts: &WeekOptions, step: u32
     (run.rep, go)
 }
 
-/// Step `step` of 0x7669D0: 0 the set-up (`Players_assign_ai` 0x46AB20 (not modelled), 0x6686C0, the FBI 0x4F4C60,
+/// Step `step` of 0x7669D0: 0 the set-up (`Players_assign_ai` 0x46AB20, 0x6686C0, the FBI 0x4F4C60,
 /// the police 0x57A260), then 0..3 `Gang_human_turn` of gang `step` when it is human (`GangIsAi` 0x6CBB30 at the
 /// step), 4..7 `Gang_ai_turn` of gang `step - 4` when it is a computer gang; the AI-turn hook's end call after 7.
 fn week_processing_step(run: &mut Run, opts: &WeekOptions, step: u32) -> bool {
@@ -2630,6 +2630,19 @@ fn goods_ledgers_step(run: &mut Run) {
 }
 
 fn week_processing_setup(run: &mut Run) {
+    // `Players_assign_ai` 0x46AB20: every gang but the local player's is the computer's (`GangIsAi`, not stored here)
+    // and gets its short name again from its leader's first name and surname. A scenario file can still hold the name
+    // of an earlier leader.
+    run.step(0x46AB20, "week-processing: 0x46AB20(players): the rival gangs' short names", None, |w, _| {
+        let own = usize::from(w.values.g_505);
+        for i in (0..w.gangs.len()).filter(|&i| i != own) {
+            let boss = w.gangs[i].boss;
+            if let ObjData::Gang(d) = &mut w.obj_mut(boss).data {
+                crate::succession::gang_set_name(d);
+            }
+        }
+        Status::Done
+    });
     run.step(0x6686C0, "week-processing: 0x6686C0(game): news text records kept only at crime events", None, |w, _| {
         crate::police_week::prune_event_texts(w);
         Status::Done

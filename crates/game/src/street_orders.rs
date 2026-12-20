@@ -53,6 +53,8 @@ use sim::world::{ObjId, World};
 
 /// Zones of the buttons (`StreetView_hit_test` 0x70BC00).
 pub const ZONE_KILL: i32 = 0x19D;
+/// Flee, the last of the five modes.
+pub const ZONE_FLEE: i32 = 0x1A1;
 pub const ZONE_CANCEL: i32 = 0x1A2;
 /// The zone of a disabled button.
 pub const ZONE_DISABLED: i32 = 0xB;
@@ -145,16 +147,18 @@ impl Column {
 
     /// Open from the physical street view. The map keeps frame pixels at 2x, but the buttons, clock and
     /// column bounds all belong to the UI layer. Return the logical client for the clock-avoidance clamp.
-    pub fn open_on_street(&mut self, mx: i32, my: i32, view: (i32, i32, i32, i32), scale: i32) -> (i32, i32, i32, i32) {
-        let (l, t, r, b) = view;
-        let view = (l.div_euclid(scale), t.div_euclid(scale), r.div_euclid(scale), b.div_euclid(scale));
-        self.open_at(mx.div_euclid(scale), my.div_euclid(scale), view);
+    pub fn open_on_street(&mut self, mx: i32, my: i32, view: (i32, i32, i32, i32), scale: crate::uiscale::Scale) -> (i32, i32, i32, i32) {
+        // the client's edges back on the UI layer (rounded inwards: the client was rounded outwards from them)
+        let view = scale.edges_inner(view);
+        let (x, y) = scale.to_logical((mx, my));
+        self.open_at(x, y, view);
         view
     }
 
     /// Hit the UI-layer column from a physical map point (the street's input path).
-    pub fn hit_frame(&self, x: i32, y: i32, scale: i32) -> Option<i32> {
-        self.hit(x.div_euclid(scale), y.div_euclid(scale))
+    pub fn hit_frame(&self, x: i32, y: i32, scale: crate::uiscale::Scale) -> Option<i32> {
+        let (x, y) = scale.to_logical((x, y));
+        self.hit(x, y)
     }
 
     /// The clock avoidance in 0x70DA90: touching rectangles count as overlap. Put the column beside the
@@ -569,18 +573,19 @@ mod tests {
     fn scaled_column_placement_and_all_button_hits() {
         for k in [1, 2] {
             let mut c = Column { x: -1, y: 0, w: 30, h: 140, state: [0; 6], mode: None };
-            let view = c.open_on_street(710 * k, 510 * k, (4 * k, 45 * k, 796 * k, 596 * k), k);
+            let sc = crate::uiscale::Scale::whole((800 * k, 600 * k), k);
+            let view = c.open_on_street(710 * k, 510 * k, (4 * k, 45 * k, 796 * k, 596 * k), sc);
             c.avoid_clock((700, 500, 67, 88), 800, view);
             assert_eq!((c.x, c.y), (669, 456));
             for i in 0..6 {
                 let p = (c.x + 10, c.y + 5 + STEP * i);
                 for dx in 0..k {
                     for dy in 0..k {
-                        assert_eq!(c.hit_frame(p.0 * k + dx, p.1 * k + dy, k), Some(ZONE_KILL + i));
+                        assert_eq!(c.hit_frame(p.0 * k + dx, p.1 * k + dy, sc), Some(ZONE_KILL + i));
                     }
                 }
             }
-            assert!(c.hit_frame(710 * k, 510 * k, k).is_none(), "the clock cannot hit the moved column");
+            assert!(c.hit_frame(710 * k, 510 * k, sc).is_none(), "the clock cannot hit the moved column");
         }
     }
 

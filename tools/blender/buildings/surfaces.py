@@ -256,16 +256,22 @@ def track(m, axes):
                 m.box(ink, *dims[:2], -19, *dims[2:], h+axis*0.04)
 
 
-def lawn(m):
-    # Carry the turf through the overscan behind the railings too. A
-    # second, bare slab there left plain green squares against buildings.
-    m.box('grass', -80, -80, -20, 256, 256, 4)
-    rng = Random(15)
-    for i in range(1450):
-        m.box('moss' if i % 3 else 'leaf', rng.uniform(-56, 152), rng.uniform(-56, 152), -16, 2, 1, 0.3)
-    # The western tip of the lawn mask runs past the sloping verge.
-    # Continue the paving under that corner rather than extending the turf.
-    m.box('paver', -12, -24, -16, 48, 20, 0.5)
+def lawn(m, sides=()):
+    # Only shade actual verges. Adjacent stretches of grass must not
+    # have dark outlines, raised blades or a repeated mowing stripe.
+    edges = ''.join({'nw': 'l', 'ne': 't', 'sw': 'b', 'se': 'r'}[s] for s in sides)
+    m.lawn = (m.variant + sum(ord(e) for e in edges), edges, [])
+    # Stop the turf at the two far rails. The pavement behind them is
+    # already drawn, including its pedestrians and street furniture.
+    if sides:
+        # Let the lawn run a little under adjoining grass and recessed
+        # walls (notably the nave), and past the two near edges so
+        # the vertical face of the grass slab never shows at a gate.
+        left = 0 if 'nw' in sides else -6
+        far = 96 if 'ne' in sides else 102
+        m.box('turf', left, -6, -20, 102-left, far+6, 4)
+    else:
+        m.box('turf', -80, -80, -20, 256, 256, 4)
 
 
 def base(name):
@@ -302,59 +308,38 @@ def hedge(m, side, start, end):
             d = depth + rng.uniform(-1, 1)
             strip(m, side, 'moss', i, i+2.2, d, 5, -16, h)
             strip(m, side, rng.choice(('grass', 'leaf')), i, i+1.6, d, 2, h-16, 0.5)
-        strip(m, side, 'moss', i, i+2, 21, rng.uniform(1, 5), -16, rng.uniform(0.2, 2))
-
-
-def topiary(m, x, y):
-    # A narrow crown clears the stepped mask over a gate. Layer tufts
-    # rather than extruding one vertical face from the turf to the crown.
-    rng = Random(29)
-    for tier, radius in enumerate((9, 10, 10, 10, 10, 9, 7)):
-        z = -16 + 5*tier
-        disc(m, 'moss' if tier < 5 else 'grass', x, y, radius, z, 5.1, rng)
-        for i in range(28):
-            u = x + (radius-0.8)*cos(i*0.9)
-            v = y + (radius-0.8)*sin(i*0.9)
-            m.box('grass' if i % 3 else 'leaf', u-1, v-1, z+1, 2, 2, rng.uniform(2, 5))
+        strip(m, side, 'turf', i, i+2, 21, rng.uniform(1, 5), -16, rng.uniform(0.1, 0.4))
 
 
 def fence(m, direction):
-    lawn(m)
-    # Stone plinth and a pair of continuous wrought iron rails. Put each
-    # upright inside a bay rather than splitting it across two modules.
-    for side in SIDES.get(direction, (direction,)):
-        start, end = -48, 144
-        if direction in SIDES:
-            # Stop at the corner post instead of crossing the other rail.
-            high = direction in ('n', 'e') if side in ('nw', 'se') else direction in ('s', 'e')
-            start, end = (-48, 96) if high else (0, 144)
-
+    sides = SIDES.get(direction, (direction,))
+    lawn(m, sides)
+    for side in sides:
+        # Each bay can open onto a lawn, not just another bay. Return
+        # the coping at both ends and leave the privet inside the piers.
         def rail(ink, depth, width, z, h):
-            strip(m, side, ink, start, end, depth, width, z, h)
+            strip(m, side, ink, 0, 96, depth, width, z, h)
 
-        hedge(m, side, start, end)
-        if side == 'sw' and start < 0:
-            topiary(m, -2, 18)
-        if side == 'se' and end > 96:
-            topiary(m, 78, 98)
-        rail('paver', -64, 64, -16, 1)
+        hedge(m, side, 22, 72)
+        if side in ('sw', 'se'):
+            rail('paver', -6, 6, -16, 1)
         rail('mortar', 0, 9, -16, 15)
         for z in (-14, -8):
-            for i in range(start, end, 16):
+            for i in range(0, 96, 16):
                 strip(m, side, 'quay_stone', i, i+15.6, 0, 9.3, z, 5.6)
         rail('granite', 0, 10, -2, 2)
         rail('stone', 1, 8, 0, 1.4)
-        for z in (6, 16):
-            rail('lead', 4, 1, z, 1)
-        for i in range(start+4, end, 8):
-            strip(m, side, 'lead', i, i+1, 4, 1, 1, 19)
-            strip(m, side, 'zinc', i, i+1, 4, 1, 20, 1)
-    if direction in SIDES:
-        x, y = corner(direction, -32, -32)
-        m.box('paver', x-32, y-32, -16, 64, 64, 1)
-        x, y = corner(direction, 5, 5)
-        m.box('stone', x-5.1, y-5.1, 0, 10.2, 10.2, 1.7)
-        m.box('iron', x-1, y-1, 1.7, 2, 2, 20)
+        for z in (5, 13):
+            strip(m, side, 'lead', 5, 91, 4, 1, z, 1)
+        for i in range(12, 91, 8):
+            strip(m, side, 'lead', i, i+1, 4, 1, 1, 15)
+            strip(m, side, 'zinc', i, i+1, 4, 1, 16, 1)
+    # One pier per corner, even where two runs meet.
+    for end in dict.fromkeys(''.join(sides)):
+        x, y = corner(end, 5, 5)
+        m.box('quay_stone', x-5, y-5, 0, 10, 10, 13)
+        m.box('stone', x-5, y-5, 13, 10, 10, 2)
+        m.box('granite', x-4, y-4, 15, 8, 8, 1)
 
 
 def water(m):

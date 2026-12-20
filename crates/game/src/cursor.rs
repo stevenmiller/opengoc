@@ -90,7 +90,7 @@ pub fn organiser(on_button: bool) -> i32 {
 pub fn draw(f: &mut Frame, art: &Art, id: i32, x: i32, y: i32) {
     let Some(sp) = usize::try_from(id).ok().and_then(|i| art.sprites.get(i)) else { return };
     let small = std::mem::replace(&mut f.small, false);
-    f.sprite(&art.rgb, sp, x, y);
+    f.sprite(&art.cursor_rgb, sp, x, y);
     f.small = small;
 }
 

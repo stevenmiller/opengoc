@@ -31,6 +31,9 @@ pub mod file {
     pub const SP_RES1: u8 = 17;
 }
 
+/// Optional pack-only compact type. Install mode uses the common font at this size.
+pub const COMPACT_TYPE: &str = "Graphics/Interface/640/Font.spr";
+
 const FILES: [&str; 30] = [
     "LieutenantsLeftScreen.spr",
     "LieutenantsLeftScreen1.spr",
@@ -64,17 +67,197 @@ const FILES: [&str; 30] = [
     "ClipboardC.spr",
 ];
 
+const DESK_W: i32 = 1792;
+const DESK_H: i32 = 768;
+
+// The open book measures 40 by 30 cm. At 20 logical pixels/cm these
+// cutouts need no scaling here: the UI scales them along with the pages.
+// (centre from adjacent book edge, centre below book top, width, height)
+// Dimensions include the contact shadows. See tools/ui_art/layout.py.
+type Cutout = (i32, i32, i32, i32);
+const OBJECTS: [Cutout; 5] = [
+    (-290, 9, 408, 408),    // coffee
+    (-55, 149, 108, 320),   // pen
+    (-143, 266, 188, 248),  // watch
+    (228, 335, 404, 312),   // notes
+    (340, 592, 368, 344),   // ashtray
+];
+const PAPERS: [Cutout; 7] = [
+    (-217, 554, 448, 456),  // folder with glasses
+    (80, 271, 704, 536),    // folded broadsheet under the book
+    (110, 552, 192, 192),   // matches
+    (67, 414, 132, 192),    // coins
+    (116, 118, 268, 336),   // drink
+    (550, 39, 500, 472),    // telephone
+    (-509, 286, 332, 388),  // pad and pencil
+];
+
+// Legacy strips contained 208-square cells in a single row.
+// Their original anchors give the available half-width in each cell.
+const PROP_SIZE: i32 = 208;
+const PROPS: [(i32, i32, i32); 5] = [
+    (-108, 132, 96), // coffee
+    (-46, 302, 32),  // pen
+    (-131, 336, 68), // watch
+    (107, 255, 98),  // notes
+    (98, 418, 96),   // ashtray
+];
+
+// A second, optional layer below the first. Paper can slip under the book;
+// the glass overlaps the newspaper and the bundle lies on top of it.
+const CLUTTER: [(i32, i32, i32); 7] = [
+    (-69, 482, 100), // folder, typescript and glasses
+    (78, 147, 100),  // folded broadsheet
+    (136, 516, 66),  // matches
+    (42, 339, 36),   // loose change
+    (184, 100, 63),  // whisky
+    (340, 320, 101), // telephone
+    (-299, 286, 90), // pad and pencil
+];
+
+struct Desk {
+    fitted: bool,
+    props: Option<Vec<u8>>,
+    clutter: Option<Vec<u8>>,
+    pixels: Vec<u8>,
+    rgb: [u32; 256],
+}
+
+impl Desk {
+    fn parse(bytes: &[u8], fitted: bool) -> Option<Self> {
+        let d = bmp::parse(bytes).ok()?;
+        let width = if fitted { DESK_W } else { 1024 };
+        if (d.w, d.h) != (width as usize, DESK_H as usize) {
+            return None;
+        }
+        let rgb = std::array::from_fn(|i| {
+            let p = d.palette.get(i as u8);
+            (p.r as u32) << 16 | (p.g as u32) << 8 | p.b as u32
+        });
+        Some(Self { fitted, props: None, clutter: None, pixels: d.pixels, rgb })
+    }
+
+    fn draw_props(&self, f: &mut Frame, ox: i32, oy: i32) {
+        Self::draw_layer(f, ox, oy, self.clutter.as_deref(), &PAPERS, &CLUTTER);
+        Self::draw_layer(f, ox, oy, self.props.as_deref(), &OBJECTS, &PROPS);
+    }
+
+    fn draw_layer<const N: usize>(
+        f: &mut Frame, ox: i32, oy: i32, data: Option<&[u8]>,
+        frames: &[Cutout; N], legacy: &[(i32, i32, i32); N],
+    ) {
+        let Some(mut sheet) = data else { return };
+        let size = PROP_SIZE as usize;
+        if sheet.len() == N * size * size * 4 {
+            for (i, &(dx, dy, half)) in legacy.iter().enumerate() {
+                let offset = (i * size + size / 2 - half as usize) * 4;
+                Self::draw_cutout(f, ox, oy, (dx, dy, 2 * half, PROP_SIZE), &sheet[offset..], N * size * 4, 0);
+            }
+        } else if sheet.len() == frames.iter().map(|&(_, _, w, h)| (w * h * 4) as usize).sum::<usize>() {
+            for &frame @ (_, _, w, h) in frames {
+                let (tile, rest) = sheet.split_at((w * h * 4) as usize);
+                Self::draw_cutout(f, ox, oy, frame, tile, w as usize * 4, 32);
+                sheet = rest;
+            }
+        }
+    }
+
+    fn draw_cutout(
+        f: &mut Frame, ox: i32, oy: i32, (dx, dy, w, h): Cutout,
+        sheet: &[u8], stride: usize, vertical_trim: i32,
+    ) {
+        // Fit the entire cutout against the frame, never the repaint clip.
+        let left = ox + dx + if dx > 0 { 800 } else { 0 } - w / 2;
+        let top = oy + dy - h / 2;
+        if left < 32 || left + w > f.w - 32 || top < vertical_trim || top + h > f.h - vertical_trim {
+            return;
+        }
+        // A tucked edge stops at the book even if the paper has holes.
+        let (x0, y0, x1, y1) = f.clip;
+        let (x0, x1) = if dx < 0 { (x0, x1.min(ox)) } else { (x0.max(ox + 800), x1) };
+        for y in top.max(y0)..(top + h).min(y1) {
+            let row = (y - top) as usize * stride;
+            for x in left.max(x0)..(left + w).min(x1) {
+                let src = row + (x - left) as usize * 4;
+                let a = u32::from(sheet[src + 3]);
+                if a == 0 {
+                    continue;
+                }
+                let pixel = &mut f.px[(y * f.w + x) as usize];
+                let blend = |c: usize, shift: u32| {
+                    let bg = (*pixel >> shift) & 255;
+                    (u32::from(sheet[src + c]) * a + bg * (255 - a) + 127) / 255
+                };
+                *pixel = (blend(0, 16) << 16) | (blend(1, 8) << 8) | blend(2, 0);
+            }
+        }
+    }
+
+    /// Keep 40 pixels of trim and the binding's 32-pixel contact shadow at 1:1.
+    /// Fit the leather between them. Below the native desk size, crop about
+    /// the same integer origin as the book (including odd frame widths).
+    fn sample(pos: i32, frame: i32, native: i32, source: i32, book: i32) -> usize {
+        let size = frame.max(native);
+        let pos = pos + (size - book) / 2 - (frame - book) / 2;
+        let left = (size - book) / 2 - 32;
+        let right = left + book + 64;
+        let field = (source - book) / 2 - 32 - 40;
+        let src = if pos < 40 {
+            pos
+        } else if pos < left {
+            40 + (pos - 40) * field / (left - 40)
+        } else if pos < right {
+            40 + field + pos - left
+        } else if pos < size - 40 {
+            source - 40 - field + (pos - right) * field / (size - 40 - right)
+        } else {
+            source - size + pos
+        };
+        src as usize
+    }
+
+    fn margins(&self, f: &mut Frame) {
+        let (x0, y0, x1, y1) = f.clip;
+        let cols: Vec<_> = (x0..x1).map(|x| Self::sample(x, f.w, 1024, DESK_W, 800)).collect();
+        let (ox, oy) = ((f.w - 800) / 2, (f.h - 600) / 2);
+        for y in y0..y1 {
+            let row = Self::sample(y, f.h, 768, DESK_H, 600) * DESK_W as usize;
+            let mut draw = |first, end| {
+                for x in first..end {
+                    let index = self.pixels[row + cols[(x - x0) as usize]];
+                    f.px[(y * f.w + x) as usize] = self.rgb[index as usize];
+                }
+            };
+            if (oy..oy + 600).contains(&y) {
+                draw(x0, x1.min(ox));
+                draw(x0.max(ox + 800), x1);
+            } else {
+                draw(x0, x1);
+            }
+        }
+        self.draw_props(f, ox, oy);
+    }
+}
+
 pub struct OrgArt {
+    /// Opt-in layout of the generated two-row pay slip; never set by install art.
+    pub boxed_pay: bool,
+    /// Optional, narrower read-only list for the Gangs page. The interactive clipboard stays full size.
+    pub member_board: Option<spr::Sprite>,
+    /// Optional market arch cut to the printed bills, positioned from the roll.
+    pub dealer_bar: Option<spr::Sprite>,
+    /// The optional kit supplies an outline under missing and half-filled rating stars.
+    pub star_outline: Option<spr::Sprite>,
+    /// Optional pack-only shadow density, not palette indices. The actual bars are file 0, frame 28.
+    jail_shadow: Option<spr::Sprite>,
     /// The book's palette (`Newspaper.bmp`), used for all organiser art.
     pub rgb: [u32; 256],
     pub book: Vec<u8>,
     /// Book size: 800×600 or 640×480.
     pub bw: i32,
     pub bh: i32,
-    /// The desk picture of the 1024×768 mode (`Newspaper1024.bmp`, `+0x45FC/+0x4600` = 112, 84 of the 800×600
-    /// book inside it): pixels and its own palette. The original loads it instead of `Newspaper.bmp` when the game
-    /// runs at 1024×768; `None` in the 640 set and when the file is missing.
-    pub desk: Option<(Vec<u8>, [u32; 256])>,
+    /// A fitted pack surface, or the legacy 1024×768 composite with the book at (112, 84).
+    desk: Option<Desk>,
     pub files: Vec<Vec<spr::Sprite>>,
     /// The 640 set only: the sprite positions of the 640 records.
     pub rec640: Option<Records640>,
@@ -188,8 +371,50 @@ pub fn map_edge_640(recs: Option<([i16; 4], [i16; 4])>, axis: usize, v: i32) -> 
     (v * 4).div_euclid(5)
 }
 
-/// `len` bytes at virtual address `va` of a PE image (from its section table).
+// The pack has only the two book record sets and the unpaired payment panel.
+// IDs stay stable so every typed page reader can share the same bounds check.
+const BOOK_MAGIC: &[u8] = b"OGBOOK1\n";
+// The same address as `org_rec::MEMBER_13F8`, written out because the editor includes this file without
+// `org_rec`; `book_base_matches_member_table` keeps the two equal.
+const BOOK_BASE: u32 = 0x7A5A68;
+
+#[cfg(test)]
+#[test]
+fn book_base_matches_member_table() {
+    assert_eq!(BOOK_BASE, crate::org_rec::MEMBER_13F8);
+}
+static BOOK: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
+
+fn read_book(g: &GameDir) -> Result<Vec<u8>, String> {
+    let path = formats::independent::BOOK_FILE;
+    let book = g.pack_file(path).map_err(|e| e.to_string())?.ok_or_else(|| format!("missing {path}"))?;
+    let size = BOOK_MAGIC.len() + (SET800 + SET_LEN - BOOK_BASE) as usize;
+    if book.len() != size || !book.starts_with(BOOK_MAGIC) {
+        return Err(format!("{path}: expected a version 1 organiser layout ({size} bytes)"));
+    }
+    let (large, small) = map_records(&book).ok_or_else(|| format!("{path}: missing map panels"))?;
+    for ([x, y, w, h], width, height) in [(large, 800, 600), (small, 640, 480)] {
+        if x < 0 || y < 0 || w <= 0 || h <= 0 || i32::from(x) + i32::from(w) > width || i32::from(y) + i32::from(h) > height {
+            return Err(format!("{path}: map outside {width} x {height} book"));
+        }
+    }
+    Ok(book)
+}
+
+/// Fail before showing a partial organiser or starting the record warm-up.
+pub fn prepare_layout(g: &GameDir) -> Result<(), String> {
+    if g.is_independent() {
+        BOOK.get_or_init(|| read_book(g)).as_ref().map_err(Clone::clone)?;
+    }
+    Ok(())
+}
+
+/// Read a record by ID from a packed book, or by virtual address from a PE.
 pub fn pe_slice(exe: &[u8], va: u32, len: u32) -> Option<&[u8]> {
+    if let Some(records) = exe.strip_prefix(BOOK_MAGIC) {
+        let start = va.checked_sub(BOOK_BASE)? as usize;
+        return records.get(start..start.checked_add(len as usize)?);
+    }
     let u16at = |o: usize| exe.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
     let u32at = |o: usize| exe.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let pe = u32at(0x3C)? as usize;
@@ -223,15 +448,22 @@ pub fn game_dir() -> Option<&'static GameDir> {
     DIR.get()
 }
 
-/// `selected executable` of [`game_dir`], read once (run 80 b: the organiser's record tables were each read from a new copy
-/// of the 4 MB file the first time a page drew them: 10-30 ms on the first visit of a page).
+/// Shared backing bytes for organiser records. An independent book is
+/// never treated as a program and never falls back to one.
 pub fn exe() -> Option<&'static [u8]> {
+    let g = game_dir()?;
+    if g.is_independent() {
+        return BOOK.get_or_init(|| read_book(g)).as_deref().ok();
+    }
     static EXE: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    EXE.get_or_init(|| game_dir()?.read_executable().ok()).as_deref()
+    EXE.get_or_init(|| g.read_executable().ok()).as_deref()
 }
 
 /// Reads a bounded, NUL-terminated ASCII string from the installed executable by virtual address.
 pub fn exe_text_at(va: u32, max_len: usize) -> Option<&'static str> {
+    if let Some(s) = formats::tables::ui_text::independent_word(va) {
+        return (s.len() < max_len).then_some(s);
+    }
     static TEXT: OnceLock<std::sync::Mutex<std::collections::HashMap<(u32, usize), Option<&'static str>>>> = OnceLock::new();
     let cache = TEXT.get_or_init(Default::default);
     let mut cache = cache.lock().ok()?;
@@ -317,36 +549,61 @@ impl OrgArt {
             }
         }
         let rec640 = match small {
-            true => Some(g.read_executable().ok().and_then(|e| Records640::load(&e)).ok_or("selected executable: no 640 records")?),
+            true => Some(exe().and_then(Records640::load).ok_or("organiser: no 640 records")?),
             false => None,
         };
         let map_rec = match small {
-            true => g.read_executable().ok().and_then(|e| map_records(&e)),
+            true => exe().and_then(map_records),
             false => None,
         };
-        // The 1024×768 desk (optional: the 800 book alone is still drawn when it is missing or of another size).
-        let desk = match small {
-            true => None,
-            false => read("Newspaper1024.bmp").ok().and_then(|d| bmp::parse(&d).ok()).filter(|d| (d.w, d.h) == (1024, 768)).map(|d| {
-                let mut rgb = [0u32; 256];
-                for (i, c) in rgb.iter_mut().enumerate() {
-                    let p = d.palette.get(i as u8);
-                    *c = (p.r as u32) << 16 | (p.g as u32) << 8 | p.b as u32;
-                }
-                (d.pixels, rgb)
-            }),
+        let desk = if small {
+            None
+        } else {
+            g.pack_file(&format!("{dir}Desk.bmp")).ok().flatten()
+                .and_then(|data| {
+                    let mut desk = Desk::parse(&data, true)?;
+                    desk.props = g.pack_file(&format!("{dir}DeskProps.rgba")).ok().flatten();
+                    desk.clutter = g.pack_file(&format!("{dir}DeskClutter.rgba")).ok().flatten();
+                    Some(desk)
+                })
+                .or_else(|| Desk::parse(&read("Newspaper1024.bmp").ok()?, false))
         };
-        Ok(OrgArt { rgb, book: b.pixels, bw, bh, desk, files, rec640, map_rec })
+        let boxed_pay = g.pack_has("Graphics/Interface/boxed-pay");
+        let optional = |name: &str| g.pack_has(&format!("{dir}{name}"))
+            .then(|| read(name).ok()).flatten()
+            .and_then(|d| spr::parse(&d).ok()).and_then(|v| v.into_iter().next());
+        let member_board = optional("MemberBoard.spr");
+        let dealer_bar = optional("DealerBar.spr");
+        let star_outline = optional("StarOutline.spr");
+        let jail_shadow = optional("JailShadow.spr").filter(|mask| {
+            files[0].get(28).is_some_and(|bars| (bars.w, bars.h) == (mask.w, mask.h))
+        });
+        Ok(OrgArt { rgb, book: b.pixels, bw, bh, desk, files, rec640, map_rec, boxed_pay, member_board, dealer_bar, star_outline, jail_shadow })
     }
 
-    /// The 1024×768 desk picture over the whole frame (the original's `Newspaper1024.bmp`, which holds the book at
-    /// (112, 84)). Only at exactly 1024×768; returns false (nothing drawn) otherwise.
+    /// Returns true if the picture already contains the book. The legacy composite
+    /// includes it at (112, 84); keep the original 1024 and GU32 centring rules.
     pub fn desk(&self, f: &mut Frame) -> bool {
-        let Some((px, rgb)) = self.desk.as_ref().filter(|_| (f.w, f.h) == (1024, 768) && !f.small) else { return false };
+        let Some(desk) = self.desk.as_ref().filter(|_| !f.small) else { return false };
+        if desk.fitted {
+            desk.margins(f);
+            return false;
+        }
+        let wide = (f.w, f.h) != (1024, 768)
+            && f.w >= 1024
+            && f.h >= 768
+            && crate::uiscale::runtime().active()
+            && crate::uiscale::runtime().logical == (f.w, f.h)
+            && crate::fixes::global().has("GU32");
+        if (f.w, f.h) != (1024, 768) && !wide {
+            return false;
+        }
+        let (px, rgb) = (&desk.pixels, &desk.rgb);
+        let (dx, dy) = ((f.w - 1024) / 2, (f.h - 768) / 2);
         let (x0, y0, x1, y1) = f.clip;
-        for y in y0.max(0)..y1.min(768) {
-            for x in x0.max(0)..x1.min(1024) {
-                f.px[(y * f.w + x) as usize] = rgb[px[(y * 1024 + x) as usize] as usize];
+        for y in y0.max(dy)..y1.min(dy + 768) {
+            for x in x0.max(dx)..x1.min(dx + 1024) {
+                f.px[(y * f.w + x) as usize] = rgb[px[((y - dy) * 1024 + x - dx) as usize] as usize];
             }
         }
         true
@@ -387,6 +644,15 @@ impl OrgArt {
         self.draw_keyed(f, file, idx, idx, x, y, rgb)
     }
 
+    fn blit(&self, f: &mut Frame, rgb: &[u32; 256], key: (u8, u16), s: &spr::Sprite, x: i32, y: i32) {
+        if key == (0, 28) {
+            if let Some(mask) = &self.jail_shadow {
+                shade_portrait(f, mask, x + i32::from(s.x), y + i32::from(s.y));
+            }
+        }
+        f.sprite(rgb, s, x, y);
+    }
+
     /// [`OrgArt::draw_pal`] where the 640 position is looked up under the record of `key` instead of the sprite drawn:
     /// a button record holds one position and three faces, so its pressed / disabled faces are drawn at the record's
     /// own 640 position (0x629870 reads the position, not the face, and `Records640` is keyed by the first faces).
@@ -399,7 +665,7 @@ impl OrgArt {
                 .and_then(|r| r.get(file, key, x, y).or_else(|| r.get(file, idx, x, y)))
                 .unwrap_or_else(|| f.map(x, y));
             f.small = false;
-            f.sprite(rgb, s, sx, sy);
+            self.blit(f, rgb, (file, idx), s, sx, sy);
             f.small = true;
             let (bx, by) = (sx + i32::from(s.x), sy + i32::from(s.y));
             let (vx, vy) = Frame::unmap(bx, by);
@@ -408,10 +674,27 @@ impl OrgArt {
         }
         match self.sprite(file, idx) {
             Some(s) => {
-                f.sprite(rgb, s, x, y);
+                self.blit(f, rgb, (file, idx), s, x, y);
                 (x + i32::from(s.x), y + i32::from(s.y), i32::from(s.w), i32::from(s.h))
             }
             None => (x, y, 0, 0),
+        }
+    }
+}
+
+/// Both callers have already mapped the record to physical book pixels. Darken the
+/// existing photograph before drawing the keyed ironwork, without changing its palette.
+fn shade_portrait(f: &mut Frame, mask: &spr::Sprite, x: i32, y: i32) {
+    let (left, top, right, bottom) = f.clip;
+    let w = i32::from(mask.w);
+    for py in y.max(top)..(y + i32::from(mask.h)).min(bottom) {
+        for px in x.max(left)..(x + w).min(right) {
+            let alpha = mask.pixels[((py - y) * w + px - x) as usize];
+            if alpha != 0 {
+                let pixel = &mut f.px[(py * f.w + px) as usize];
+                let channel = |shift: u32| (((*pixel >> shift) & 255) * (255 - u32::from(alpha)) + 127) / 255;
+                *pixel = channel(16) << 16 | channel(8) << 8 | channel(0);
+            }
         }
     }
 }
@@ -464,6 +747,145 @@ impl OrgArt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_book_supplies_both_sets_without_a_program() {
+        let Some(root) = crate::pack_table_tests::generated_pack("book") else { return };
+        let g = GameDir::without_executable(&root).with_pack(&root, false).with_independent(vec![]);
+        let book = read_book(&g).unwrap();
+        let common = crate::org_rec::Common::load(&book).unwrap();
+        let tabs = crate::org_rec::LtTabs::load(&book).unwrap();
+        assert_eq!(tabs.heads.len(), 8);
+        assert_eq!(common.nav_left.items.r640.len(), 4);
+        assert!(common.nav_right.rec.r800.x > common.nav_right.rec.r640.x);
+        assert!(Records640::load(&book).is_some());
+        assert!(pe_slice(&book, BOOK_BASE - 1, 1).is_none());
+        assert!(pe_slice(&book, SET800 + SET_LEN, 1).is_none());
+        let path = root.join(formats::independent::BOOK_FILE);
+        std::fs::write(&path, &book[..book.len() - 1]).unwrap();
+        assert!(read_book(&g).unwrap_err().contains("book.bin"));
+        std::fs::write(path, vec![0; book.len()]).unwrap();
+        assert!(read_book(&g).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn desk_props_fit_logical_margins_and_respect_repaint_clips() {
+        let mut desk = Desk { fitted: true, pixels: vec![], rgb: [0; 256], props: Some(vec![255; 8]), clutter: None };
+        let mut f = Frame::new(1280, 720);
+        desk.draw_props(&mut f, 240, 60);
+        assert!(f.px.iter().all(|&p| p == 0)); // incomplete strip
+        let sheet = [100, 50, 20, 128].repeat(PROPS.len() * (PROP_SIZE * PROP_SIZE) as usize);
+        desk.props = Some(sheet);
+        for (w, h, count) in [(800, 600, 0), (1024, 768, 1), (1280, 720, 5), (1365, 768, 5), (2560, 1440, 5)] {
+            let mut f = Frame::new(w, h);
+            let (ox, oy) = ((w - 800) / 2, (h - 600) / 2);
+            desk.draw_props(&mut f, ox, oy);
+            let mut shown = 0;
+            for (dx, dy, _) in PROPS {
+                let x = ox + dx + if dx > 0 { 800 } else { 0 };
+                if (0..w).contains(&x) && f.px[((oy + dy) * w + x) as usize] != 0 {
+                    shown += 1;
+                }
+            }
+            assert_eq!(shown, count);
+            for row in f.px.chunks_exact(w as usize) {
+                assert!(row[ox as usize..ox as usize + 800].iter().all(|&p| p == 0));
+            }
+        }
+        f.clip = (190, 350, 200, 360);
+        desk.draw_props(&mut f, 240, 60);
+        assert_eq!(f.px.iter().filter(|&&p| p != 0).count(), 100);
+        assert_eq!(f.px[350 * 1280 + 190], 0x32190a);
+    }
+
+    #[test]
+    fn desk_clutter_tucks_under_the_book_and_drops_whole_objects() {
+        let sheet = [70, 80, 90, 255].repeat(CLUTTER.len() * (PROP_SIZE * PROP_SIZE) as usize);
+        let desk = Desk { fitted: true, pixels: vec![], rgb: [0; 256], props: None, clutter: Some(sheet) };
+        for (w, h, count) in [(800, 600, 0), (1024, 768, 1), (1280, 720, 4), (1365, 768, 5), (1920, 1080, 7)] {
+            let mut f = Frame::new(w, h);
+            let (ox, oy) = ((w - 800) / 2, (h - 600) / 2);
+            desk.draw_props(&mut f, ox, oy);
+            for row in f.px.chunks_exact(w as usize) {
+                assert!(row[ox as usize..ox as usize + 800].iter().all(|&p| p == 0));
+            }
+            let shown = CLUTTER.iter().filter(|&&(dx, dy, _)| {
+                let x = ox + dx + if dx > 0 { 800 } else { 0 };
+                (0..w).contains(&x) && f.px[((oy + dy) * w + x) as usize] != 0
+            }).count();
+            assert_eq!(shown, count);
+        }
+    }
+
+    #[test]
+    fn life_size_props_keep_their_centres_and_drop_whole_groups() {
+        // A coloured pixel at the centre of each otherwise clear cutout.
+        let markers = |frames: &[Cutout], bytes: usize| {
+            let mut sheet = Vec::new();
+            for &(_, _, w, h) in frames {
+                let centre = sheet.len() + ((w * (h / 2) + w / 2) * 4) as usize;
+                sheet.resize(sheet.len() + (w * h * 4) as usize, 0);
+                sheet[centre..centre+4].copy_from_slice(&[100, 50, 20, 128]);
+            }
+            assert_eq!(sheet.len(), bytes);
+            Some(sheet)
+        };
+        let desk = Desk {
+            fitted: true, pixels: vec![], rgb: [0; 256],
+            props: markers(&OBJECTS, 2_001_152), clutter: markers(&PAPERS, 4_394_816),
+        };
+        for (w, h, count) in [(1024, 768, 0), (1280, 720, 2), (1365, 768, 5),
+                              (1920, 1080, 10), (2560, 1440, 12)] {
+            let mut frame = Frame::new(w, h);
+            let (ox, oy) = ((w-800)/2, (h-600)/2);
+            desk.draw_props(&mut frame, ox, oy);
+            assert_eq!(frame.px.iter().filter(|&&p| p != 0).count(), count);
+            if count > 0 {
+                assert_eq!(frame.px[((oy+149)*w + ox-55) as usize], 0x32190a);
+            }
+        }
+    }
+
+    #[test]
+    fn fitted_desk_covers_every_margin_without_moving_the_book() {
+        let mut desk = Desk { fitted: true, props: None, clutter: None, pixels: vec![1; (DESK_W * DESK_H) as usize], rgb: [0; 256] };
+        desk.rgb[1] = 1;
+        desk.rgb[2] = 2;
+        for row in desk.pixels.chunks_mut(DESK_W as usize) {
+            for x in [32, 495, 1296, 1759] {
+                row[x] = 2;
+            }
+        }
+        for (w, h) in [(800, 600), (901, 675), (1024, 768), (1229, 768), (1365, 768), (1792, 768), (2560, 1440)] {
+            let mut f = Frame::new(w, h);
+            desk.margins(&mut f);
+            let (ox, oy) = ((w - 800) / 2, (h - 600) / 2);
+            for (y, row) in f.px.chunks(w as usize).enumerate() {
+                let inside = (oy..oy + 600).contains(&(y as i32));
+                for (x, &pixel) in row.iter().enumerate() {
+                    assert_eq!(pixel == 0, inside && (ox..ox + 800).contains(&(x as i32)));
+                }
+                if w >= 1024 {
+                    for x in [32, ox - 1, ox + 800, w - 33] {
+                        assert_eq!(row[x as usize], 2);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn jail_shadow_modulates_only_the_clipped_portrait() {
+        let mut f = Frame::new(4, 2);
+        f.px.fill(0xff8040);
+        f.clip = (1, 0, 4, 1);
+        let mask = spr::Sprite { w: 4, h: 2, x: 0, y: 0, frame_w: 4, frame_h: 2, pixels: vec![255, 255, 127, 0, 255, 255, 255, 255] };
+        shade_portrait(&mut f, &mask, -1, 0);
+        assert_eq!(f.px[1], 0x804020);
+        f.px[1] = 0xff8040;
+        assert!(f.px.iter().all(|&p| p == 0xff8040));
+    }
 
     /// Text record colours read from the exe (records of the 800 set; the 640 twins are equal).
     #[test]

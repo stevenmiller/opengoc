@@ -558,3 +558,17 @@ crates/formats/src/independent.rs	d814d3e7d55a	loader id of a table family (a fo
 crates/formats/src/independent.rs	7c6a4216ea75	loader id of a table family (a format identifier the pack routing names), not drawn text
 tools/ui_art/catalog.py	87acec17cd9d	the ten decimal digits in glyph order for our own drawn number sprites; not copied text
 tools/ui_art/render.py	87acec17cd9d	the ten decimal digits in glyph order for our own drawn number sprites; not copied text
+crates/sim/src/tick/lawyer_orders.rs	569a79fa684e	test reads a fixture from the Saved Games install folder; path component only, not game text
+tools/blender/loading/render.py	3ca8f5487b17	sibling folder name tools/blender/vehicles on the import path; a path component, not game text
+crates/formats/src/tables/mod.rs	d814d3e7d55a	uppercase pack family identifier for the lesson list and its loader test; not displayed text
+crates/game/src/pack_table_tests.rs	d814d3e7d55a	test builds a table path from the lesson list family identifier
+tools/make_data_pack.py	d814d3e7d55a	generator dictionary key naming the lesson list file under tables, not its contents
+tools/sound_samples/bank.py	535ae678fd33	our own folder name tools/sound_samples/third_party/construction holding the credited recordings; a path component, not game text
+crates/game/src/main.rs	f410e0466ae4	command-line value of OpenGOC's own --witnesses switch (Game Rules); a common word, equal to install text by chance
+crates/game/src/mainmenu.rs	2dfa66079d9b	OpenGOC's own Game Rules preset and witness choice label (not the game's Opponents or Economy text); a common word
+crates/game/src/mainmenu.rs	128ca36dd0a4	row name of OpenGOC's own witness rule on the Game Rules page; a common word, not copied text
+crates/game/src/mainmenu_tests.rs	2dfa66079d9b	expected label of OpenGOC's own Game Rules preset and witness buttons in the page test
+crates/game/src/prefs.rs	560c37535787	registry value name of the Game Rules witness choice; an identifier, not drawn text
+crates/launcher/src/settings.rs	3bd71333aeff	key name in the launcher's settings file for the Game Rules witness choice; an identifier, not drawn text
+crates/launcher/src/settings.rs	560c37535787	registry value name of the Game Rules witness choice that the launcher mirrors; an identifier, not drawn text
+tools/blender/buildings/turf.py	d219c68101f5	Blender shader node input name (Mapping node Location socket); not game text

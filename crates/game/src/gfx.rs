@@ -6,13 +6,21 @@ use formats::{pal::Palette, spr, tyl, GameDir};
 
 /// The art the front end uses, decoded once.
 pub struct Art {
+    /// The optional print kit opts into compact controls and paper-backed labels.
+    pub print_ui: bool,
     /// `game.pal` as 0x00RRGGBB.
     pub rgb: [u32; 256],
     /// The colours of the city plan's and the Rooftop view's own pictures (tiles, borders): `game.pal` unless an
-    /// art pack supplies `Graphics/Map Graphics/map.pal`. Sprites, overlay fills and text keep using [`Art::rgb`].
+    /// art pack supplies `Graphics/Map Graphics/map.pal`.
     pub map_rgb: [u32; 256],
+    /// Map vehicles, symbols and their legend ramp. Neither changes the window or street colours.
+    pub symbol_rgb: [u32; 256],
+    /// The software cursors and Dots.spr only. Never recolour the clock or window frames to get marker colours.
+    pub cursor_rgb: [u32; 256],
     /// `maptiles.tyl`: the first 71 32×32 tiles (the game reads only 0x47 into game `+0x52C`), one per block type.
     pub map_tiles: Vec<Vec<u8>>,
+    /// Optional plan block interiors. The street ring and overlay keys stay in the base banks.
+    pub plan_courts: Vec<u8>,
     /// `EcoOverlay.tyl`: the first 71 tiles (game `+0x648`), drawn over an overlay colour (index 0 transparent).
     /// `MapGfx_load_tiles` 0x5C20B0 copies the 32x32 bytes as stored (0x5CEAD0 row copy) and sets the source colour
     /// key 0 (0x5CEA70: `SetColorKey(DDCKEY_SRCBLT, 0)`); an all-zero tile gets no surface (`+0x648 + 4 k` = 0).
@@ -28,6 +36,8 @@ pub struct Art {
     /// (0x62A1D0 -> 0x5FADD0) use it (docs/systems/frontend7.md). The 640 file is byte-identical to `TextFont.spr`.
     /// Empty when missing (then `font` is used).
     pub org_font: Vec<spr::Sprite>,
+    compact_font: Vec<spr::Sprite>,
+    pub use_compact_font: std::cell::Cell<bool>,
     /// `graphics\TooltipFont.spr`: the font `+0x10` of the tooltip object 0x7C003C (ctor 0x42AD10), also used by
     /// the person popup's status line (0x4AB250) and the hood tooltip. Empty when missing.
     pub tip_font: Vec<spr::Sprite>,
@@ -54,18 +64,29 @@ pub struct Art {
     pub icons: Vec<spr::Sprite>,
 }
 
-/// An art pack's own palette for the map pictures (`Graphics/Map Graphics/map.pal`, the street's `street.pal` for the
-/// other two views); `base` without a pack or without the file. A malformed file is an error.
 fn map_palette(g: &GameDir, base: &[u32; 256]) -> Result<[u32; 256], String> {
+    pack_palette(g, base, formats::AssetCategory::MapTiles, "Graphics/Map Graphics/map.pal")
+}
+
+fn symbol_palette(g: &GameDir, base: &[u32; 256]) -> Result<[u32; 256], String> {
+    pack_palette(g, base, formats::AssetCategory::GraphicsSprites, "Graphics/map-symbols.pal")
+}
+
+fn cursor_palette(g: &GameDir, base: &[u32; 256]) -> Result<[u32; 256], String> {
+    pack_palette(g, base, formats::AssetCategory::GraphicsSprites, "Graphics/cursor.pal")
+}
+
+/// A private palette for one group of pack pictures. Use game.pal without a pack or without the file.
+fn pack_palette(g: &GameDir, base: &[u32; 256], category: formats::AssetCategory, name: &str) -> Result<[u32; 256], String> {
     if !g.has_pack() {
         return Ok(*base);
     }
-    let path = g.path_cat(formats::AssetCategory::MapTiles, "Graphics/Map Graphics/map.pal").map_err(|e| e.to_string())?;
+    let path = g.path_cat(category, name).map_err(|e| e.to_string())?;
     if !path.try_exists().map_err(|e| e.to_string())? {
         return Ok(*base);
     }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let pal = Palette::parse_jasc(&text).map_err(|e| format!("map.pal: {e}"))?;
+    let pal = Palette::parse_jasc(&text).map_err(|e| format!("{name}: {e}"))?;
     Ok(std::array::from_fn(|i| {
         let p = pal.get(i as u8);
         (p.r as u32) << 16 | (p.g as u32) << 8 | p.b as u32
@@ -73,9 +94,15 @@ fn map_palette(g: &GameDir, base: &[u32; 256]) -> Result<[u32; 256], String> {
 }
 
 impl Art {
-    /// The glyphs `Frame::text` draws with: `org_font` while the organiser draws, else `TextFont.spr`.
+    pub fn compact_type(&self) -> bool {
+        self.use_compact_font.get() && !self.compact_font.is_empty()
+    }
+
+    /// The organiser can supply separate large and compact faces. Other views keep the common font.
     pub fn glyphs(&self) -> &[spr::Sprite] {
-        if self.use_org_font.get() && !self.org_font.is_empty() {
+        if self.compact_type() {
+            &self.compact_font
+        } else if self.use_org_font.get() && !self.org_font.is_empty() {
             &self.org_font
         } else {
             &self.font
@@ -109,9 +136,17 @@ impl Art {
         let font = spr::parse(&font_data).map_err(|e| e.to_string())?;
         let bw = g.read_cat(formats::AssetCategory::UiArt, "Graphics/BuildingWindow.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default();
         Ok(Art {
+            print_ui: g.pack_has("Graphics/Interface/print-ui"),
             rgb,
             map_rgb,
+            cursor_rgb: cursor_palette(g, &rgb)?,
+            symbol_rgb: symbol_palette(g, &rgb)?,
             map_tiles: tiles.into_iter().take(0x47).map(|t| t.pixels).collect(),
+            plan_courts: if g.pack_has("Graphics/Map Graphics/plan-courts.tyl") {
+                read("Graphics/Map Graphics/plan-courts.tyl")?
+            } else {
+                Vec::new()
+            },
             eco: eco.into_iter().take(0x47).map(|t| t.pixels).collect(),
             borders: borders.into_iter().map(|t| t.pixels).collect(),
             dots,
@@ -121,6 +156,10 @@ impl Art {
                 .map(|n| g.read_cat(formats::AssetCategory::Fonts, &format!("Graphics/Interface/800/{n}")).ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default()),
             tip_font: g.read_cat(formats::AssetCategory::Fonts, "Graphics/TooltipFont.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
             use_org_font: std::cell::Cell::new(false),
+            compact_font: g.pack_has(crate::org_art::COMPACT_TYPE)
+                .then(|| g.read_cat(formats::AssetCategory::Fonts, crate::org_art::COMPACT_TYPE).ok())
+                .flatten().and_then(|bytes| spr::parse(&bytes).ok()).filter(|bank| bank.len() == 256).unwrap_or_default(),
+            use_compact_font: std::cell::Cell::new(false),
             ink: std::cell::Cell::new(None),
             bw,
             sprites: g.read_cat(formats::AssetCategory::GraphicsSprites, "Graphics/Sprites.spr").ok().and_then(|d| spr::parse(&d).ok()).unwrap_or_default(),
@@ -303,6 +342,205 @@ impl Frame {
         }
     }
 
+    /// Draw the UI layer `src` over this whole frame, scaled by the fractional factor `self / src` per axis (BUGS.md
+    /// GU32's Auto UI scale, [`crate::uiscale::Scale::auto`]). Only the pixels `src` drew are put down; the world
+    /// shows through the rest.
+    ///
+    /// Sampling follows the display's setting ([`crate::uiscale::smooth`]):
+    /// - sharp: frame pixel `x` shows layer pixel `floor(x * src.w / self.w)`, the mouse mapping's own formula
+    ///   ([`crate::uiscale::Scale::to_logical`]), so the pixel under the pointer is the control a click reaches;
+    /// - smooth: area-weighted, like the display's smooth filter: each frame pixel covers less than one layer pixel
+    ///   per axis, so it takes one layer pixel, or two blended by how much of each it covers. A layer pixel the UI
+    ///   did not draw contributes the world beneath instead (its weight is the world's share), so the edges of a
+    ///   window blend into the street and text stays crisp (only the pixels straddling a layer pixel edge blend).
+    pub fn blit_resampled(&mut self, src: &Frame, smooth: bool) {
+        if src.w <= 0 || src.h <= 0 || self.w <= 0 || self.h <= 0 {
+            return;
+        }
+        let (fw, fh, sw, sh) = (self.w as usize, self.h as usize, src.w as usize, src.h as usize);
+        // per axis: the first layer index, the next one and its weight (0..=256; 0 when sharp or inside one pixel)
+        let axis = |dst: usize, srcn: usize| -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+            let mut t = (Vec::with_capacity(dst), Vec::with_capacity(dst), Vec::with_capacity(dst));
+            for d in 0..dst {
+                let (a, b) = (d * srcn, (d + 1) * srcn);
+                let i0 = a / dst;
+                let edge = (i0 + 1) * dst;
+                let w1 = if smooth && edge < b && i0 + 1 < srcn { ((b - edge) * 256 / srcn) as u32 } else { 0 };
+                t.0.push(i0.min(srcn - 1) as u32);
+                t.1.push((i0 + 1).min(srcn - 1) as u32);
+                t.2.push(w1);
+            }
+            t
+        };
+        let ((x0s, x1s, wxs), (y0s, y1s, wys)) = (axis(fw, sw), axis(fh, sh));
+        let mask = src.mask.as_deref();
+        // per layer row: drawn at all (`row_dirty`), drawn edge to edge (no coverage test needed: the organiser, a
+        // full-width strip), and the frame columns its drawn runs reach (a little wide: those come out undrawn)
+        let dirty = |sy: usize| src.row_dirty.as_ref().map_or(true, |r| r[sy]);
+        let full: Vec<bool> = (0..sh).map(|sy| dirty(sy) && mask.map_or(true, |m| m[sy * sw..(sy + 1) * sw].iter().all(|&v| v))).collect();
+        let row_spans: Vec<Vec<(usize, usize)>> = (0..sh)
+            .map(|sy| {
+                let mut out: Vec<(usize, usize)> = Vec::new();
+                if !dirty(sy) {
+                    return out;
+                }
+                let Some(m) = mask.filter(|_| !full[sy]) else { return vec![(0, fw)] };
+                let row = &m[sy * sw..(sy + 1) * sw];
+                let mut x = 0;
+                while x < sw {
+                    let Some(a) = row[x..].iter().position(|&v| v).map(|p| x + p) else { break };
+                    let b = row[a..].iter().position(|&v| !v).map_or(sw, |p| a + p);
+                    let (lo, hi) = ((a * fw / sw).saturating_sub(1), ((b * fw).div_ceil(sw) + 1).min(fw));
+                    match out.last_mut() {
+                        Some(last) if lo <= last.1 => last.1 = hi,
+                        _ => out.push((lo, hi)),
+                    }
+                    x = b;
+                }
+                out
+            })
+            .collect();
+        let union = |a: &[(usize, usize)], b: &[(usize, usize)]| -> Vec<(usize, usize)> {
+            let mut all: Vec<(usize, usize)> = a.iter().chain(b).copied().collect();
+            all.sort_unstable();
+            let mut out: Vec<(usize, usize)> = Vec::with_capacity(all.len());
+            for (lo, hi) in all {
+                match out.last_mut() {
+                    Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+                    _ => out.push((lo, hi)),
+                }
+            }
+            out
+        };
+        if !smooth {
+            // nearest: frame pixel x shows layer pixel floor(x * sw / fw), the mouse mapping's own
+            for (dy, &sy) in y0s.iter().enumerate() {
+                let sy = sy as usize;
+                let srow = &src.px[sy * sw..(sy + 1) * sw];
+                let drow = &mut self.px[dy * fw..(dy + 1) * fw];
+                if full[sy] {
+                    for (d, &x) in drow.iter_mut().zip(&x0s) {
+                        *d = srow[x as usize];
+                    }
+                    continue;
+                }
+                let mrow = mask.map(|m| &m[sy * sw..(sy + 1) * sw]);
+                for &(lo, hi) in &row_spans[sy] {
+                    for (d, &x) in drow[lo..hi].iter_mut().zip(&x0s[lo..hi]) {
+                        if mrow.map_or(true, |m| m[x as usize]) {
+                            *d = srow[x as usize];
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        // smooth: separable. The horizontal pass makes one frame-wide row per layer row: the colour premultiplied by
+        // coverage (a layer pixel the UI did not draw is 0, `Frame::clear`, so it adds nothing) packed 0x00RRGGBB, and
+        // the drawn share 0..=256. Lanes: red and blue together (0x00RR00BB), green alone, 8 spare bits each.
+        let lerp = |c0: u32, c1: u32, w0: u32, w1: u32| -> u32 {
+            ((c0 & 0xFF00FF) * w0 + (c1 & 0xFF00FF) * w1) >> 8 & 0xFF00FF | ((c0 & 0x00FF00) * w0 + (c1 & 0x00FF00) * w1) >> 8 & 0x00FF00
+        };
+        let horizontal = |sy: usize, h: &mut [u32], al: &mut [u32]| {
+            let srow = &src.px[sy * sw..(sy + 1) * sw];
+            if full[sy] {
+                for (((o, &x0), &x1), &w1) in h.iter_mut().zip(&x0s).zip(&x1s).zip(&wxs) {
+                    *o = lerp(srow[x0 as usize], srow[x1 as usize], 256 - w1, w1);
+                }
+                al.fill(256);
+                return;
+            }
+            // undrawn columns: no colour and no coverage (a stale colour would leak into the vertical blend)
+            h.fill(0);
+            al.fill(0);
+            let mrow = mask.map(|m| &m[sy * sw..(sy + 1) * sw]);
+            for &(lo, hi) in &row_spans[sy] {
+                for dx in lo..hi {
+                    let (x0, x1, w1) = (x0s[dx] as usize, x1s[dx] as usize, wxs[dx]);
+                    let w0 = 256 - w1;
+                    let (m0, m1) = mrow.map_or((1, 1), |m| (u32::from(m[x0]), u32::from(m[x1])));
+                    h[dx] = lerp(srow[x0], srow[x1], w0, w1);
+                    al[dx] = m0 * w0 + m1 * w1;
+                }
+            }
+        };
+        // One band of frame rows starting at `first`, with two cached horizontal rows (the layer rows `y0` and `y1`
+        // of the frame row being made).
+        let band = |first: usize, out: &mut [u32]| {
+            let mut cache: [(usize, Vec<u32>, Vec<u32>); 2] = [(usize::MAX, vec![0; fw], vec![0; fw]), (usize::MAX, vec![0; fw], vec![0; fw])];
+            for (i, drow) in out.chunks_exact_mut(fw).enumerate() {
+                let dy = first + i;
+                let (y0, y1, wy) = (y0s[dy] as usize, y1s[dy] as usize, wys[dy]);
+                let use1 = wy > 0 && y1 != y0;
+                if row_spans[y0].is_empty() && (!use1 || row_spans[y1].is_empty()) {
+                    continue;
+                }
+                for (k, sy) in [(0usize, y0), (1, y1)] {
+                    if k == 1 && !use1 {
+                        break;
+                    }
+                    // reuse a cached row (the previous frame row's second row is often this one's first)
+                    if cache[k].0 != sy {
+                        if cache[1 - k].0 == sy {
+                            cache.swap(0, 1);
+                        } else {
+                            let (_, h, al) = &mut cache[k];
+                            horizontal(sy, h, al);
+                            cache[k].0 = sy;
+                        }
+                    }
+                }
+                let (w0, w1) = (256 - wy, wy);
+                let [(_, h0, al0), (_, h1, al1)] = &cache;
+                // both rows drawn edge to edge: a plain bilinear row (no coverage, the world fully hidden)
+                if full[y0] && (!use1 || full[y1]) {
+                    if use1 {
+                        for (d, (&a, &b)) in drow.iter_mut().zip(h0.iter().zip(h1.iter())) {
+                            *d = lerp(a, b, w0, w1);
+                        }
+                    } else {
+                        drow.copy_from_slice(h0);
+                    }
+                    continue;
+                }
+                let spans = if use1 { union(&row_spans[y0], &row_spans[y1]) } else { row_spans[y0].clone() };
+                for &(lo, hi) in &spans {
+                    for dx in lo..hi {
+                        let (c, a) = if use1 { (lerp(h0[dx], h1[dx], w0, w1), (al0[dx] * w0 + al1[dx] * w1) >> 8) } else { (h0[dx], al0[dx]) };
+                        if a == 0 {
+                            continue;
+                        }
+                        let d = &mut drow[dx];
+                        if a >= 256 {
+                            *d = c;
+                        } else {
+                            // the world beneath shows through by the undrawn share; per channel, saturated (the
+                            // rounding of the two shares can reach 256)
+                            let world = lerp(*d, 0, 256 - a, 0);
+                            let ch = |sh: u32| ((c >> sh & 0xFF) + (world >> sh & 0xFF)).min(0xFF) << sh;
+                            *d = ch(16) | ch(8) | ch(0);
+                        }
+                    }
+                }
+            }
+        };
+        // a big, mostly drawn layer (the organiser at 1440p is ~4 M frame pixels) is split into bands on a few
+        // threads; a mostly empty one (the street's chrome) is cheap and stays on this one
+        let drawn_rows = row_spans.iter().filter(|r| !r.is_empty()).count();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+        if threads > 1 && fw * fh >= 1 << 20 && full.iter().filter(|&&f| f).count() * 4 >= drawn_rows.max(1) {
+            let rows_per = fh.div_ceil(threads);
+            std::thread::scope(|sc| {
+                for (i, chunk) in self.px.chunks_mut(rows_per * fw).enumerate() {
+                    let band = &band;
+                    sc.spawn(move || band(i * rows_per, chunk));
+                }
+            });
+        } else {
+            band(0, &mut self.px);
+        }
+    }
+
     /// Empty the frame (and its coverage mask): the reused UI layer of [`crate::uiscale::with_ui_layer`].
     pub fn clear(&mut self) {
         self.px.fill(0);
@@ -349,6 +587,7 @@ impl Frame {
 
     /// A square palette tile, every pixel opaque (the city plan's blocks are drawn like this).
     pub fn tile(&mut self, rgb: &[u32; 256], px: &[u8], size: i32, x: i32, y: i32) {
+        crate::placeholder_trace::note(px, size, size);
         let (x, y) = self.map(x, y);
         let (x0, y0, x1, y1) = self.clip;
         for r in (y0 - y).max(0)..size.min(y1 - y) {
@@ -368,6 +607,7 @@ impl Frame {
 
     /// A square palette tile with index 0 transparent.
     pub fn tile_keyed(&mut self, rgb: &[u32; 256], px: &[u8], size: i32, x: i32, y: i32) {
+        crate::placeholder_trace::note(px, size, size);
         let (x, y) = self.map(x, y);
         let (x0, y0, x1, y1) = self.clip;
         for r in (y0 - y).max(0)..size.min(y1 - y) {
@@ -390,6 +630,7 @@ impl Frame {
 
     /// A sprite with its frame's top-left at (x, y); index 0 is transparent.
     pub fn sprite(&mut self, rgb: &[u32; 256], s: &spr::Sprite, x: i32, y: i32) {
+        crate::placeholder_trace::note(&s.pixels, i32::from(s.w), i32::from(s.h));
         let (x, y) = self.map(x, y);
         let (w, h) = (i32::from(s.w), i32::from(s.h));
         for r in 0..h {
@@ -468,6 +709,34 @@ impl Frame {
     }
 
     /// A glyph's set pixels in one colour at (x, y + glyph y): the `CText` draw (0x6A29A0), x offset unused.
+    /// Pack-only wage slip: align the visible ink, not the glyph cells, in a physical-pixel row.
+    /// Keep normal tracking unless the amount is long; squeeze only if even closed spacing won't fit.
+    pub fn amount(&mut self, font: &[spr::Sprite], ink: u32, text: &str, row: (i32, i32, i32, i32)) {
+        let (left, top, width, height) = row;
+        if width <= 0 || height <= 0 { return; }
+        let spacing = i32::from(Self::ctext_width(font, text) - CTEXT_SPACING <= width);
+        let mut dots = Vec::new();
+        ctext_run(font, spacing, text, 0, 0, |g, pen| {
+            for y in 0..i32::from(g.h) {
+                for x in 0..i32::from(g.w) {
+                    if g.pixels[(y * i32::from(g.w) + x) as usize] != 0 {
+                        dots.push((pen + x, i32::from(g.y) + y));
+                    }
+                }
+            }
+        });
+        let Some(&(x0, y0)) = dots.first() else { return };
+        let (l, t, r, b) = dots.iter().fold((x0, y0, x0, y0), |(l, t, r, b), &(x, y)| {
+            (l.min(x), t.min(y), r.max(x), b.max(y))
+        });
+        let y0 = top + (height - (b - t + 1)).max(0) / 2;
+        for (x, y) in dots {
+            let dx = (r - x) * (width - 1) / (r - l).max(width - 1).max(1);
+            let dy = (y - t) * (height - 1) / (b - t).max(height - 1).max(1);
+            self.put(left + width - 1 - dx, y0 + dy, ink);
+        }
+    }
+
     fn glyph(&mut self, ink: u32, g: &spr::Sprite, x: i32, y: i32) {
         let (w, h) = (i32::from(g.w), i32::from(g.h));
         for r in 0..h {
@@ -648,6 +917,19 @@ mod tests {
         std::fs::write(tiles.join("map.pal"), &text).unwrap();
         let got = map_palette(&strict, &base).unwrap();
         assert_eq!((got[0], got[1], got[255]), (0x0000_FF07, 0x0001_FE07, 0x00FF_0007));
+        assert_eq!(cursor_palette(&strict, &base).unwrap(), base, "map colours must not leak into the cursor");
+        let symbols = root.join("Graphics/map-symbols.pal");
+        assert_eq!(symbol_palette(&strict, &base).unwrap(), base);
+        std::fs::write(&symbols, &text).unwrap();
+        assert_eq!(symbol_palette(&plain, &base).unwrap(), base);
+        assert_eq!(symbol_palette(&strict, &base).unwrap(), got);
+        assert_eq!(cursor_palette(&strict, &base).unwrap(), base);
+        let cursors = root.join("Graphics/cursor.pal");
+        std::fs::write(&cursors, &text).unwrap();
+        assert_eq!(cursor_palette(&plain, &base).unwrap(), base, "no pack");
+        assert_eq!(cursor_palette(&strict, &base).unwrap(), got);
+        std::fs::write(&cursors, "not a palette").unwrap();
+        assert!(cursor_palette(&strict, &base).is_err());
         std::fs::write(tiles.join("map.pal"), "not a palette").unwrap();
         assert!(map_palette(&strict, &base).is_err(), "a malformed file is reported");
         let _ = std::fs::remove_dir_all(&root);
@@ -675,6 +957,25 @@ mod tests {
         let ink = art.rgb[1];
         assert!(f.px.iter().any(|&p| p == ink));
         assert!(f.px.iter().all(|&p| p == 0 || p == ink));
+    }
+
+    #[test]
+    fn pay_ink_fits_both_rows() {
+        // Synthetic face with blank side bearings and a displaced baseline.
+        let glyph = spr::Sprite { w: 7, h: 8, x: 0, y: 2, frame_w: 7, frame_h: 10,
+            pixels: [0, 1, 1, 1, 1, 1, 0].repeat(8) };
+        let font = vec![glyph; 128];
+        for (width, height) in [(31, 14), (40, 18)] {
+            for text in ["$1", "$123", "$32767", "$-32768"] {
+                let mut f = Frame::new(60, 32);
+                f.amount(&font, 1, text, (5, 3, width, height));
+                let dots = f.px.iter().enumerate().filter(|(_, c)| **c != 0).map(|(i, _)| (i as i32 % 60, i as i32 / 60));
+                assert_eq!(dots.clone().map(|(x, _)| x).max(), Some(5 + width - 1));
+                assert!(dots.clone().all(|(x, _)| x >= 5));
+                assert_eq!(dots.clone().map(|(_, y)| y).min(), Some(3 + (height - 8) / 2));
+                assert_eq!(dots.map(|(_, y)| y).max(), Some(3 + (height - 8) / 2 + 7));
+            }
+        }
     }
 
     /// `Frame::text` uses the `CText` metrics (0x6A31E0 / 0x6A29A0) in both fonts: 'C' advances by its pixel
@@ -781,5 +1082,84 @@ mod tests {
         assert_eq!(plain.px[3], 0x00FF00, "the green pixel at (0, 1)");
         assert_eq!(plain.px[2], 0x0000FF, "nothing drawn at (2, 0): the world");
         assert_eq!(plain.px[0], 0x0000FF, "nothing drawn at (0, 0): the world");
+    }
+
+    /// GU32's fractional blit: the layer covers the whole frame; sharp shows the layer pixel the mouse mapping
+    /// reaches, smooth blends only the frame pixels straddling a layer pixel edge, and undrawn layer pixels leave the
+    /// world (fully, or by their share at an edge).
+    #[test]
+    fn the_ui_layer_blits_resampled_by_a_fractional_factor() {
+        // a 4x2 layer: red at (1, 0), green at (2, 1); the frame is 7x3 (1.75 x 1.5)
+        let mut ui = Frame::ui(4, 2);
+        ui.fill(1, 0, 1, 1, 0xFF0000);
+        ui.fill(2, 1, 1, 1, 0x00FF00);
+        let scale = crate::uiscale::Scale { k: 1, frame: (7, 3), logical: (4, 2), fractional: true };
+        let mut sharp = Frame::new(7, 3);
+        sharp.fill(0, 0, 7, 3, 0x0000FF);
+        sharp.blit_resampled(&ui, false);
+        for y in 0..3 {
+            for x in 0..7 {
+                let (lx, ly) = scale.to_logical((x, y));
+                let expect = match (lx, ly) {
+                    (1, 0) => 0xFF0000,
+                    (2, 1) => 0x00FF00,
+                    _ => 0x0000FF,
+                };
+                assert_eq!(sharp.px[(y * 7 + x) as usize], expect, "sharp ({x}, {y}) -> ({lx}, {ly})");
+            }
+        }
+        // smooth: frame column 2 covers layer x [1.143, 1.714): all red on row 0 (1/1.5 of a layer row inside)
+        let mut smooth = Frame::new(7, 3);
+        smooth.fill(0, 0, 7, 3, 0x0000FF);
+        smooth.blit_resampled(&ui, true);
+        assert_eq!(smooth.px[2], 0xFF0000, "inside the red pixel");
+        // frame column 1 covers layer x [0.571, 1.143): 75 % world blue, 25 % red
+        let c = smooth.px[1];
+        assert!((c >> 16 & 0xFF) > 0x30 && (c >> 16 & 0xFF) < 0x50 && (c & 0xFF) > 0xB0, "edge blend {c:06X}");
+        // frame row 1 covers layer rows [0.667, 1.333): half red (drawn at (1, 0)), half the world (nothing drawn at
+        // (1, 1)); no green leaks in from the next column
+        let c = smooth.px[(7 + 2) as usize];
+        assert!((c >> 16 & 0xFF).abs_diff(0x80) <= 2 && (c & 0xFF).abs_diff(0x80) <= 2 && c >> 8 & 0xFF == 0, "row blend {c:06X}");
+        // far from anything drawn: the world untouched
+        assert_eq!(smooth.px[(2 * 7) as usize], 0x0000FF);
+        // a fully drawn layer replaces the world everywhere, at both samplings
+        let mut full = Frame::ui(4, 2);
+        full.fill(0, 0, 4, 2, 0x808080);
+        for sm in [false, true] {
+            let mut f = Frame::new(7, 3);
+            f.blit_resampled(&full, sm);
+            assert!(f.px.iter().all(|&p| p == 0x808080), "smooth {sm}");
+        }
+    }
+
+    /// The fractional blit's cost on a fully drawn 1365x768 layer (the organiser) and on a mostly empty one (the
+    /// street's toolbar, frame and clock), at 1920x1080 and 2560x1440: a measuring aid
+    /// (`cargo test --release -p game --bin game -- --ignored blit_resampled_cost --nocapture`).
+    #[test]
+    #[ignore = "measuring aid"]
+    fn blit_resampled_cost() {
+        let mut full = Frame::ui(1365, 768);
+        for y in 0..768 {
+            for x in 0..1365 {
+                full.put(x, y, (x * 7 + y * 13) as u32 * 0x010203);
+            }
+        }
+        let mut sparse = Frame::ui(1365, 768);
+        sparse.fill(0, 0, 1365, 45, 0x808080);
+        sparse.fill(0, 0, 4, 768, 0x808080);
+        sparse.fill(1361, 0, 4, 768, 0x808080);
+        sparse.fill(1250, 650, 110, 110, 0x808080);
+        for (fw, fh) in [(1920, 1080), (2560, 1440)] {
+            for (name, layer) in [("full", &full), ("sparse", &sparse)] {
+                for smooth in [false, true] {
+                    let mut f = Frame::new(fw, fh);
+                    let t = std::time::Instant::now();
+                    for _ in 0..20 {
+                        f.blit_resampled(layer, smooth);
+                    }
+                    println!("{fw}x{fh} {name} smooth {smooth}: {:.2} ms", t.elapsed().as_secs_f64() * 1e3 / 20.0);
+                }
+            }
+        }
     }
 }

@@ -305,7 +305,7 @@ pub fn cancel(w: &mut World, g: ObjId, lt: ObjId, id: i32, next_order_id: &mut i
 }
 
 /// Flag bit names for the card's option buttons.
-pub const OPTIONS: [(&str, u16); 4] = [("Priority", flag::PRIORITY), ("Repeat", flag::REPEAT), ("Wait", flag::WAIT), ("Public", flag::PUBLIC)];
+pub const OPTIONS: [(&str, u16); 4] = [("Priority", flag::PRIORITY), ("Private", flag::PRIVATE), ("Wait", flag::WAIT), ("Repeat weekly", flag::REPEAT)];
 
 /// The accountant's order kind: Audit (`crime.txt` type 36, 0x24), job card class 0x18.
 pub const AUDIT_ORDER: u8 = 36;
@@ -315,7 +315,7 @@ pub const AUDIT_CLASS: u8 = 0x18;
 /// The head the accountant's job card makes (`Order_from_card` 0x5B8DC0 case 0x18 and its common tail): type 36,
 /// target `+0x1C` = the picked person (`+0x3164`), flag bit 4 cleared, manpower `+0x11` = `+0x2DBA` + 1 = 1 (the
 /// card's count `+0x2E30` is 1 for the accountant, 0x5B6900), the option bits Priority (2, `+0x2DB5`) and Wait
-/// (0x100, `+0x2DB8`) as given; Repeat / Public (`+0x2DB6` / `+0x2DB7`) are 2 (off) on this card (0x5B1D70), so
+/// (0x100, `+0x2DB8`) as given; Private / Repeat (`+0x2DB6` / `+0x2DB7`) are 2 (off) on this card (0x5B1D70), so
 /// those bits stay clear. The head is a new order object with the next order id (0x566900(0, 1) in Confirm
 /// 0x5B9C00).
 pub fn audit_head(flags: u16, next_order_id: &mut i16) -> RouteHead {
@@ -332,7 +332,7 @@ pub fn audit_head(flags: u16, next_order_id: &mut i16) -> RouteHead {
 /// without a second call, its No keeps the card open — the order stays queued either way).
 pub fn issue_audit(w: &mut World, acc: ObjId, target: ObjId, flags: u16, next_order_id: &mut i16) -> crate::tick::accountant_orders::Given {
     let mut h = audit_head(flags, next_order_id);
-    crate::tick::accountant_orders::give_order(w, acc, &mut h, Some(target))
+    crate::tick::accountant_orders::give_order(w, acc, &mut h, Some(target), next_order_id)
 }
 
 /// The accountant's queued orders (hood base `+0x88`): (type, target `+0x1C`) in queue order.
@@ -363,7 +363,7 @@ pub fn lawyer_type(class: u8) -> u8 {
 /// [`lawyer_give`]) and the price `+0x20` (`+0x3144`); employ police (0x1A) the block grid `+0x28` made from the
 /// card's tile grid `+0x2DD8` (a block is set when any of its tiles is: 0x411D30 / 0x411E80 over `blocks_w · 5` ×
 /// `blocks_h · 5` tiles); run for office (0x1C) `+0x20` = the campaign cost `+0x3144`; flag bit 4 cleared;
-/// manpower `+0x11` = `+0x2DBA` + 1 = 1; the option bits Priority (2) / Wait (0x100) as given (Repeat / Public
+/// manpower `+0x11` = `+0x2DBA` + 1 = 1; the option bits Priority (2) / Wait (0x100) as given (Private / Repeat
 /// are 2 = off on this card, 0x5B1D70). The head is a new order object with the next order id (0x566900(0, 1) in
 /// Confirm 0x5B9C00).
 pub fn lawyer_head(w: &World, class: u8, money: i32, tiles: Option<&formats::save::objects::BitGrid>, flags: u16, next_order_id: &mut i16) -> RouteHead {
@@ -408,8 +408,9 @@ fn item_target(w: &World, law: ObjId, k: usize) -> Option<ObjId> {
 
 /// `Lawyer_job_add` 0x760A70(head, &duplicate): the duplicate test over the job list `+0xF0` (head equal: `+0x20`,
 /// `+0x14`, target `+0x1C`, `+0x24`, type, grid `+0x28`); a new 0x54-byte job with the handle `+0x50` = lawyer
-/// `+0x124` (then + 1), flag bit 5 set on the given head, the head copied (0x567220) and appended (0x45D570).
-pub fn lawyer_give(w: &mut World, law: ObjId, head: &mut RouteHead, target: Option<ObjId>) -> LawyerGiven {
+/// `+0x124` (then + 1), flag bit 5 set on the given head, the head copied (0x567220) and appended (0x45D570). The
+/// job's own head (0x566900(0, 1)) takes an order number before it gets the given one's.
+pub fn lawyer_give(w: &mut World, law: ObjId, head: &mut RouteHead, target: Option<ObjId>, next_order_id: &mut i16) -> LawyerGiven {
     let ObjData::T1B(p) = &w.obj(law).data else { return LawyerGiven { handle: 0, duplicate: false } };
     let same = |a: &RouteHead, at: Option<ObjId>| {
         a.f_20 == head.f_20 && a.pos_14 == head.pos_14 && at == target && a.f_24 == head.f_24 && a.f_10 == head.f_10 && a.grid_28 == head.grid_28
@@ -421,6 +422,7 @@ pub fn lawyer_give(w: &mut World, law: ObjId, head: &mut RouteHead, target: Opti
     let ObjData::T1B(p) = &mut o.data else { unreachable!() };
     let handle = p.f_124;
     p.f_124 = p.f_124.wrapping_add(1);
+    *next_order_id = next_order_id.wrapping_add(1);
     let k = p.items.len();
     p.items.push(formats::save::objects::person::Type1BItem { f_50: handle, head: head.clone() });
     if let Some(t) = target {
@@ -582,10 +584,41 @@ pub fn bribe_price(w: &World, person: ObjId, g: u8) -> i32 {
 mod audit_tests {
     use super::*;
 
+    /// An order for the accountant or the lawyer takes two order numbers: one for the card's head and one for the copy
+    /// the queue keeps (0x4C0563 / 0x760B4D). The copy then gets the head's number.
+    #[test]
+    fn staff_orders_take_two_numbers() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let (mut accountants, mut lawyers) = (0, 0);
+        for scene in 1..=10 {
+            let save = formats::save::parse(&dir.read(&format!("Scenarios/Scene{scene}.dat")).unwrap()).unwrap();
+            let mut w = World::from_save(save, tables.clone());
+            let staff = |w: &World, field: &str| (0..w.gangs.len()).find_map(|g| w.obj(w.gangs[g].boss).child_list(field).first().copied());
+            if let Some(acc) = staff(&w, "t1a") {
+                let mut next = 70;
+                assert!(issue_audit(&mut w, acc, acc, 0, &mut next).queued);
+                assert_eq!(next, 72, "scene {scene}: accountant");
+                assert_eq!(w.obj(acc).data.hood_base().unwrap().routes.last().unwrap().head.f_04, 70);
+                accountants += 1;
+            }
+            if let Some(law) = staff(&w, "t1b") {
+                let mut next = 70;
+                let mut h = lawyer_head(&w, 0x1E, 0, None, 0, &mut next);
+                lawyer_give(&mut w, law, &mut h, None, &mut next);
+                assert_eq!(next, 72, "scene {scene}: lawyer");
+                let ObjData::T1B(p) = &w.obj(law).data else { unreachable!() };
+                assert_eq!(p.items.last().unwrap().head.f_04, 70);
+                lawyers += 1;
+            }
+        }
+        assert!(accountants > 0 && lawyers > 0, "{accountants} {lawyers}");
+    }
+
     #[test]
     fn audit_head_fields() {
         let mut id = 7i16;
-        let h = audit_head(flag::PRIORITY | flag::WAIT | flag::REPEAT | flag::PUBLIC | flag::PACE, &mut id);
+        let h = audit_head(flag::PRIORITY | flag::WAIT | flag::PRIVATE | flag::REPEAT | flag::PACE, &mut id);
         assert_eq!((h.f_10, h.f_11, h.f_04), (36, 1, 7));
         assert_eq!(id, 8);
         assert_eq!(crate::tick::people::order_flags(&h), flag::PRIORITY | flag::WAIT);
