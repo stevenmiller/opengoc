@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The entry point both launcher executables share (OpenGOC.exe, the simple vanilla launcher, and
 //! OpenGOC Mods.exe, the full profile and mod manager): the mode comes from the executable's own name, so the two
-//! builds run the same code. `--self-test` checks the selected window headlessly; `--probe <path>` reads the
+//! builds run the same code. `--self-test` checks the selected window headlessly; `--fixes-screens <dir>` captures
+//! the Advanced → Individual fixes page in three states; `--probe <path>` reads the
 //! selected program's mod-support answer and exits without running it.
 
 use std::path::PathBuf;
@@ -51,6 +52,26 @@ pub fn main() {
             support.message()
         ));
         std::process::exit(if support.is_yes() { 0 } else { 1 });
+    }
+    if let Some(dir) = arg(&args, "--fixes-screens") {
+        // the Individual fixes page in three states, as PNGs (headless, temporary settings)
+        #[cfg(windows)]
+        {
+            let (lines, ok) = match crate::win32::fixes_screens(std::path::Path::new(dir)) {
+                Ok(lines) => (lines, true),
+                Err(text) => (text.lines().map(str::to_string).collect::<Vec<_>>(), false),
+            };
+            for line in &lines {
+                say(line);
+            }
+            std::process::exit(if ok { 0 } else { 2 });
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = dir;
+            say("the launcher is a Windows app");
+            std::process::exit(2);
+        }
     }
     if args.iter().any(|a| a == "--self-test") {
         #[cfg(windows)]

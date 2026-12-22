@@ -295,7 +295,35 @@ pub fn sell_vehicle(w: &mut World, g: ObjId, holder: ObjId, m: usize) -> Result<
     // 0x5320A0 / 0x5322F0: List_remove, then vtable +8 0x618CD0 (passengers not freed): retired into game list
     // +0x24 (run 15 vehicle15, was `remove_object`)
     crate::vehicle_retire::retire_vehicle(w, v, false);
+    // The map drains retirements before pending placement marks. A purchase earlier in
+    // this planning turn must not reserve the sold vehicle's stop again (0x618CD0).
+    let stop = &w.obj(v).data.vehicle().unwrap().pos;
+    let release = crate::police_car::TileMark { x: stop.x, y: stop.y, clear: 0xE0, set: 0 };
+    w.tile_marks.push(release);
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn selling_before_the_first_tick_releases_the_purchase_stop() {
+    let Some(dir) = formats::test_game_dir() else {
+        eprintln!("skipped vehicle sale test without scenario data");
+        return;
+    };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let tables = formats::tables::Tables::load(&dir).unwrap();
+    let mut w = World::from_save(save, tables);
+    let g = w.gangs[0].boss;
+    let holder = ObjId(w.objects.iter().position(|o| o.class == Class::T1F && o.child_list("vehicles").is_empty()).unwrap() as u32);
+    gang_mut(&mut w, g).cash = VEHICLE_PRICES[0] as u32;
+    buy_vehicle(&mut w, g, holder, 0).unwrap();
+    let car = vehicles(&w, holder)[0];
+    let stop = &w.obj(car).data.vehicle().unwrap().pos;
+    let (x, y) = (i32::from(stop.x), i32::from(stop.y));
+    let reserved = |w: &World| crate::tick::vehicle_leave::week_map(w).tile(x, y).unwrap().flags2c & 0x80;
+    assert_eq!(reserved(&w), 0x80);
+    sell_vehicle(&mut w, g, holder, 0).unwrap();
+    assert_eq!(reserved(&w), 0);
 }
 
 /// One entry of the lawyer's bribe list (`+0xCC`, 0x0C bytes: `+0` / `+8` values, `+4` the bribed person).

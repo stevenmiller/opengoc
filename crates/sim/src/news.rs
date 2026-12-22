@@ -869,14 +869,22 @@ fn arrest(ctx: &Ctx, n: &mut Newspaper, person: Option<ObjId>, ev: Option<ObjId>
     }
 }
 
+static FIX_GE5: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Keep the accused's name separate from the crime description.
+pub fn set_fix_ge5(on: bool) {
+    FIX_GE5.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The name the one-person court item prints (0x5987A0, bug GE5): the original keeps a person's name in one shared text
 /// buffer and hands its address on, and the crime text of a death (0x595F70, type 0x1A) builds the **victim's** name in
 /// that same buffer before the item is formatted, so the item names the victim twice, as the accused and as the
 /// victim. Any other crime text leaves the buffer alone. The two or more people lines copy each name
 /// at once and are not affected; nor is the headline, which names the gang boss with a call of its own. Measured on the
 /// original by calling 0x5987A0 on stand-in events for every pairing of the accused's and the victim's types
-/// (docs/status/weekend-news.md). A death event without a victim read a null pointer in the original (`TODO(verify)`);
-/// the accused's own name stays there.
+/// (docs/status/weekend-news.md). With no death victim, accessor 0x724DC0 returns null and 0x595F70 reads its type
+/// without a check (GE7; code-read, normal-play reachability unknown). The port keeps the accused's own name;
+/// comparison stops at the original's invalid read rather than reproducing it.
 fn single_person_name(ctx: &Ctx, ev: ObjId, accused: ObjId) -> String {
     let victim = match &ctx.w.obj(ev).data {
         ObjData::CrimeEvent(e) if e.crime_type == 0x1A => ctx.w.obj(ev).link("+0x44").and_then(Ref::obj),
@@ -900,6 +908,10 @@ fn single_person_name(ctx: &Ctx, ev: ObjId, accused: ObjId) -> String {
 /// makes the original read the count at `[NULL + 0xC]` (bug GE3, docs/BUGS.md: an access violation); nothing is
 /// printed here.
 fn court_case(ctx: &Ctx, n: &mut Newspaper, ev: Option<ObjId>, verdict: u8) {
+    court_case_with_names(ctx, n, ev, verdict, FIX_GE5.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+fn court_case_with_names(ctx: &Ctx, n: &mut Newspaper, ev: Option<ObjId>, verdict: u8, fix_ge5: bool) {
     let Some(e) = ev else { return };
     let people = crate::court_week::linked(ctx.w, e, "+0x10");
     let count = people.len();
@@ -915,7 +927,10 @@ fn court_case(ctx: &Ctx, n: &mut Newspaper, ev: Option<ObjId>, verdict: u8) {
     let crime = crime_text(ctx, ev);
     let item = match count {
         0 => exe().fmt(News::CourtDroppedNobody, &[&crime]),
-        1 => exe().fmt(single, &[&single_person_name(ctx, e, people[0]), &crime]),
+        1 => {
+            let name = if fix_ge5 { ctx.person_name(people[0]) } else { single_person_name(ctx, e, people[0]) };
+            exe().fmt(single, &[&name, &crime])
+        }
         _ => {
             let mut s: String = people.iter().take(10).map(|&p| format!("{}, ", ctx.person_name(p))).collect();
             s.push_str(exe().news(joined));
@@ -1493,13 +1508,37 @@ mod tests {
             w.obj_mut(e).links.push(Link { field: "+0x44", at: [0, 0, 0], target: Ref::To(b) });
             let ctx = Ctx::new(&w, Some(&names));
             let mut n = Newspaper::default();
-            court_case(&ctx, &mut n, Some(e), 2);
+            court_case_with_names(&ctx, &mut n, Some(e), 2, false);
             let item = n.sections[1][0].clone();
             let first = if accused_named { &na } else { &nb };
             assert!(item.starts_with(first.as_str()), "crime {crime:#x}: {item:?} should start with {first:?}");
             if crime == 0x1A {
                 assert_eq!(item.matches(nb.as_str()).count(), 2, "{item:?}");
                 assert!(!item.contains(na.as_str()), "{item:?}");
+            }
+            for verdict in 1..=3 {
+                let mut original = Newspaper::default();
+                let mut fixed = Newspaper::default();
+                court_case_with_names(&ctx, &mut original, Some(e), verdict, false);
+                court_case_with_names(&ctx, &mut fixed, Some(e), verdict, true);
+                let expected = if crime == 0x1A {
+                    original.sections[1][0].replacen(&nb, &na, 1)
+                } else {
+                    original.sections[1][0].clone()
+                };
+                assert_eq!(fixed.sections[1][0], expected, "crime {crime}, verdict {verdict}");
+            }
+            if crime == 0x1A {
+                // GE7: a synthetic missing victim is safe in both GE5 modes. The original comparison ends
+                // before 0x595F70's null read; its invalid access has no text result to reproduce.
+                w.obj_mut(e).links.retain(|l| l.field != "+0x44");
+                let ctx = Ctx::new(&w, Some(&names));
+                assert_eq!(single_person_name(&ctx, e, a), na);
+                for fix_ge5 in [false, true] {
+                    let mut n = Newspaper::default();
+                    court_case_with_names(&ctx, &mut n, Some(e), 2, fix_ge5);
+                    assert!(n.sections[1][0].starts_with(&na));
+                }
             }
         }
     }

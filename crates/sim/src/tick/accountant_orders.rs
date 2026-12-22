@@ -269,11 +269,7 @@ fn vehicle_goal(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
                 car_doors::request(w, car, part);
                 return;
             }
-            if let Some(d) = car_doors::door_pos(w, r.d.vehicle_anims, car, part) {
-                p.body.pos = d;
-            }
-            r.store(w, p);
-            w.place_on_map(p.id);
+            super::hood_goals::step_out(p, w, r, car, part);
             crate::car_riders::remove_passenger(w, car, p.id);
             p.goals.pop_front();
             let to = head.pos(0x10);

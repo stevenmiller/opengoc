@@ -260,14 +260,14 @@ fn the_box_and_the_notice_draw_with_the_games_font() {
     for c in "The organiser shows the wrong week".chars() {
         b.ch(c as u32);
     }
-    let f = b.draw(&art, 0);
+    let f = b.draw(&art, 0, 1);
     assert_eq!((f.w, f.h), (BOX_W, BOX_H));
     let lit = f.px.iter().filter(|p| **p == C_TEXT).count();
     assert!(lit > 150, "the note's text is drawn ({lit} text pixels)");
     assert!(f.px.iter().any(|p| *p == C_TITLE), "the title is drawn");
-    let empty = FeedbackBox::new(false).draw(&art, 0);
+    let empty = FeedbackBox::new(false).draw(&art, 0, 1);
     assert!(empty.px.iter().filter(|p| **p == C_TEXT).count() < lit, "an empty note draws less than a typed one");
-    let n = draw_notice(&art, "Feedback saved", "2030-01-02_03-04-05");
+    let n = draw_notice(&art, "Feedback saved", "2030-01-02_03-04-05", 1);
     assert!(n.px.iter().any(|p| *p == C_TITLE) && n.px.iter().any(|p| *p == C_HINT));
     // the art's font state is as it was
     assert_eq!(art.ink.get(), None);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Unlit emblems, studio portraits and a small brick walk-up."""
 from controls import BLUE, DARK, GOLD, INK, LIGHT, PAPER, RED, WINE, field, solid
-from listeners import fist, skill
+from listeners import bomb, fist
 import reliefs
 
 
@@ -81,7 +81,7 @@ def action(i, b, p, sitter):
     elif i == 3:
         fist(p)
     elif i == 4:
-        skill(7, b, p, sitter)
+        bomb(b, p)
     elif i == 5:
         sitter(31, 40, .43, 4, -.39, 11)
         sitter(11, 43, .51, 0, .21, -10)

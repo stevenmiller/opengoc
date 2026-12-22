@@ -899,7 +899,7 @@ pub fn start_week_with(w: &mut World, lt: ObjId, next_order_id: &mut i16) -> Sta
     let mut free: std::collections::VecDeque<ObjId> = w.obj(lt).child_list("hoods_a").iter().copied().collect();
     let mut lt_used = false;
     // 2. preferred-person groups
-    for list in &lay.groups {
+    for (list, group_start) in &lay.groups {
         let ks: Vec<usize> = list.iter().filter_map(|&i| own_of(w, i)).collect();
         let Some(&k0) = ks.first() else { continue };
         let Some(pid) = plan_link(w, lt, "plans_b.+0x58", k0) else { continue };
@@ -929,6 +929,14 @@ pub fn start_week_with(w: &mut World, lt: ObjId, next_order_id: &mut i16) -> Sta
         crate::draw_probe::mark_obj(0x495C00, w, lt);
         let Some(leader) = form_squad_cars(w, lt, &mut members, None, next_order_id) else { continue };
         out.members.extend(members.iter().copied().filter(|&m| m != leader && !w.is_removed(m)));
+        // The original places the preferred leader (0x491024) and each
+        // additional member (0x4911A7) at the start saved for this group.
+        crate::lt_week_start::person_set_pos(w, &map, leader, *group_start);
+        for &m in &members {
+            if m != leader && !w.is_removed(m) {
+                crate::lt_week_start::person_set_pos(w, &map, m, *group_start);
+            }
+        }
         for k in ks {
             start_plan(w, g, lt, leader, k, &mut out, next_order_id, false);
         }
@@ -1214,6 +1222,60 @@ mod direct_plan_tests {
                 assert_eq!((queued.grid_38.w, queued.grid_38.h, queued.grid_38.data.len()), (0, 0, 0));
             } else {
                 assert_eq!(queued.grid_38, source.grid_38);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod preferred_dispatch_tests {
+    use super::*;
+    use crate::plans::world::{add_plan, view, OrderCard};
+
+    #[test]
+    fn preferred_group_starts_at_the_office_chosen_for_its_order() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        for extra in [false, true] {
+            let mut w = World::from_save(save.clone(), tables.clone()).after_game_load();
+            let (gi, lt) = w.gangs.iter().enumerate().find_map(|(gi, gang)| {
+                w.obj(gang.boss).child_list("t1f_a").iter().copied()
+                    .find(|&id| w.obj(id).child_list("hoods_a").len() >= 2)
+                    .map(|id| (gi, id))
+            }).expect("a staffed lieutenant");
+            let g = w.gangs[gi].boss;
+            let hq = view(&w, g, lt).0.hq;
+            // Use another existing office as the destination. Only the
+            // second run includes that tile in the issuing gang's list.
+            let target = w.gangs.iter().enumerate().filter(|(i, _)| *i != gi)
+                .flat_map(|(i, _)| crate::gang_ai_handlers6::hq_near_world(&w, i))
+                .find(|&p| p != (hq.x, hq.y)).expect("another office");
+            if extra {
+                w.gangs[gi].tiles.tiles_1fc.push([target.0 as u16, target.1 as u16]);
+            }
+            t1f_of_mut(&mut w, lt).plans_a.clear();
+            w.obj_mut(lt).links.retain(|l| !l.field.starts_with("plans_a."));
+            let mut card = OrderCard::new(0);
+            card.men = 3;
+            card.person = Some(lt);
+            card.pos = crate::behaviour::Pos { x: target.0, y: target.1, sx: 48, sy: 48 };
+            let mut serial = 0;
+            add_plan(&mut w, lt, &card, &mut serial);
+            // A newer, unassigned order keeps the shared start at HQ.
+            // Using it for the preferred group would fail the second case.
+            card.person = None;
+            card.men = 1;
+            card.pos = hq;
+            add_plan(&mut w, lt, &card, &mut serial);
+            let r = start_week(&mut w, lt);
+            assert!(r.ok);
+            assert_eq!(r.plans.len(), 2);
+            assert_eq!(w.lieutenant_at.get(&lt), Some(&hq));
+            let expected = if extra { target } else { (hq.x, hq.y) };
+            for id in [lt, r.members[0]] {
+                let p = &w.obj(id).data.entity().unwrap().pos;
+                assert_eq!((p.x, p.y), expected);
             }
         }
     }

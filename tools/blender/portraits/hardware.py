@@ -47,54 +47,6 @@ def blade():
     oval('b5241a', 0, -5, 7, 3, 3)
 
 
-def knuckles():
-    """Clenched fist with the thumb laid across the first two folded fingers."""
-    m = Model()
-    block(DARK, 20, -39, 1, 22, 9, 3)
-    m.loft('cb7545', [(4, 9, 6, 0), (11, 9, 6, 0), (16, 13, 8, 0),
-                      (22, 15, 9, 0), (27, 14, 8, 0), (30, 11, 4, 0)])
-    for i, z in enumerate((31, 33, 32, 29)):
-        x = -10+i*7
-        m.bead('d28451', x, -4, z-2, 4.1, 6, 5.6)
-        m.bead('ecab71', x, -9, z-5, 3.55, 5, 6)
-        m.bead('b9613d', x, -8, z-10, 3.42, 4.8, 3.8)
-        m.cord('974c32', [(x-2, -13.5, z-7), (x, -13.9, z-6.5), (x+2, -13.6, z-7)], .36)
-    m.bead('db8b5e', -9, -9, 18, 7, 6, 7)
-    m.cord('f2ad74', [(-12, -11, 19), (-10, -15, 23), (-6, -17, 24), (1, -17, 22)],
-           [4, 4.6, 4, 3.3])
-    m.bead('f1a16d', 1, -17, 22, 3.9, 3.3, 3.3)
-    m.bead('ffd3a8', 1, -20, 22, 2.4, .7, 1.7)
-    for x, z in ((-6, 31), (1, 32), (8, 31)):
-        m.cord('7b3a27', [(x, -10, z), (x, -12, z-5), (x, -12, z-8)], [.6, .56, .34])
-    m.place(20).location.z = -40
-
-
-def saloon():
-    """A head-on saloon, with nickel grille and skirting over the tyres."""
-    block(DARK, 20, -17, 1, 25, 23, 4, 1.85)
-    block('5b8292', 20, -13, 5, 21, 9, 1, .5)
-    block('293849', 20, -8, 6, 24, 2, 1, .4)
-    block(DARK, 20, -13, 6, 1.4, 9)
-    for x in (11, 23):
-        line('c8e3df', 6, .72, (x, -15), (x+5, -10))
-    block('963a24', 20, -23, 6, 30, 13, 3, 1.4)
-    for x in (7, 33):
-        block('141722', x, -29, 7, 7, 14, 4, 1.6)
-        oval('6a201d', x, -24, 11, 10, 9, 3, 1)
-        block('dd5932', x, -25, 11, 10, 2, 3)
-        lamp = x+(3 if x == 7 else -3)
-        oval(DARK, lamp, -22, 14, 8, 8)
-        oval(GOLD, lamp, -22, 15, 6, 6)
-        oval(IVORY, lamp, -22, 16, 4, 4)
-    block(STEEL, 20, -24, 10, 13, 15, 3, 1)
-    block(DARK, 20, -24, 13, 10, 12)
-    for x in range(16, 26, 2):
-        block(STEEL, x, -24, 14, .8, 11, .8, .2)
-    oval(GOLD, 20, -16, 14, 2.6, 2.6)
-    block(STEEL, 20, -31, 16, 34, 3, 2, .9)
-    block(DARK, 20, -31, 18, 9, 3)
-
-
 def strongbox():
     # The open door swings to the left. View its inside with the bolts thrown.
     block('262935', 41, -26, 1, 46, 42, 6, 2)

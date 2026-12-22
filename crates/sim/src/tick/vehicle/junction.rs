@@ -29,6 +29,12 @@ impl LaneBits for Vec<u32> {
     }
 }
 
+static FIX_GJ1: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gj1(enabled: bool) {
+    FIX_GJ1.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// One junction: kind, go masks, queue (front = head `+0x18`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Junction {
@@ -90,10 +96,15 @@ impl Junction {
     /// 2 / 3 nibble 0 whatever the lane (not the lane nibble `may_go` tests: GJ1) — bit 7 is set (turn 3: cleared)
     /// and the masks are ANDed with [`CLAIMS`] rotated by the side.
     pub fn claim_with(&mut self, f: usize, f140: &mut u32) {
+        self.claim_lane(f, f140, FIX_GJ1.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    fn claim_lane(&mut self, f: usize, f140: &mut u32, own_lane: bool) {
         let side = ((*f140 >> 2) & 3) as usize;
         let lane = ((*f140 >> 4) & 3) as usize;
         let turn = (*f140 & 3) as usize;
-        let nibble = if f >= 2 { 0 } else { lane.min(1) };
+        // Reset only opens lane zero on narrow approaches.
+        let nibble = if f >= 2 { 0 } else if own_lane { lane } else { lane.min(1) };
         if (self.masks[side] >> (4 * nibble)) & (1 << turn) == 0 {
             return;
         }
@@ -189,5 +200,48 @@ impl Junction {
         self.queue.retain(|&x| x != v);
         self.queue.push(v);
         self.regrant(lanes);
+    }
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::*;
+
+    #[test]
+    fn gj1_following_car_can_claim_its_open_lane() {
+        for f in 0..=1 {
+            let mut j = Junction { masks: [0xffff; 4], ..Default::default() };
+            let mut head = 0x20;
+            j.claim_lane(f, &mut head, false);
+            assert_ne!(head & 0x80, 0);
+            assert!(j.may_go(0x20));
+            let mut next = 0x20;
+            j.claim_lane(f, &mut next, false);
+            assert_eq!(next, 0x20);
+            j.claim_lane(f, &mut next, true);
+            assert_eq!(next, 0xa0);
+        }
+    }
+
+    #[test]
+    fn gj1_only_changes_wide_approaches_and_upper_lanes() {
+        for f in 0..4 {
+            for lane in 0..4 {
+                for mask in [1, 16, 256, 4096] {
+                    let mut j = Junction { masks: [mask; 4], ..Default::default() };
+                    let mut bits = lane << 4;
+                    let mut old = j.clone();
+                    let mut original = bits;
+                    old.claim_lane(f, &mut original, false);
+                    j.claim_lane(f, &mut bits, true);
+                    if f >= 2 || lane < 2 {
+                        assert_eq!((j, bits), (old, original));
+                    } else {
+                        assert_eq!(bits & 128 != 0, mask == 1 << (4 * lane));
+                        assert_eq!(original & 128 != 0, mask == 16);
+                    }
+                }
+            }
+        }
     }
 }

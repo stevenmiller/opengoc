@@ -49,7 +49,7 @@ use super::law_card::building_vt70;
 use super::targets::{self, TargetLists};
 use crate::session::Session;
 use formats::save::city::TileBody;
-use formats::save::objects::BitGrid;
+use formats::save::objects::{person::RouteHead, BitGrid};
 use sim::plans::world::OrderCard;
 use sim::plans::{self, gbit, gclear, gset};
 use sim::world::{ObjData, ObjId, World};
@@ -969,6 +969,16 @@ impl super::Organiser {
         self.targets.get_or_insert_with(|| std::rc::Rc::new(TargetLists::build_for(&s.world, s.player(), s.opts.bribe_detective))).clone()
     }
 
+    /// Accepting informer information refreshes the recruitment list, not the other visit grids (0x751820).
+    pub(super) fn refresh_informer_targets(&mut self, s: &Session) {
+        let fresh = TargetLists::build_for(&s.world, s.player(), s.opts.bribe_detective);
+        if let Some(t) = &mut self.targets {
+            let t = std::rc::Rc::make_mut(t);
+            t.lists[0xF] = fresh.lists[0xF].clone();
+        }
+        self.clip.refresh_informer_people(s);
+    }
+
     /// 0x5B1D70 for the book-layout card of order `kind` (an order verb, Edit Order): the selection, the map
     /// windows' layers and select mode, the Territory overlay for Buy premises / Collect / Adjust protection /
     /// Patrol.
@@ -1174,7 +1184,6 @@ pub(super) fn shrunk_grid(w: &World, area: &BitGrid, layer1: Option<&BitGrid>) -
     Some(sel)
 }
 
-/// Plan `k` of lieutenant `lt`: its area grid (head `+0x28`).
 /// Fan edition (docs/fan_orders_qol.md, run 82 m): the blocks (block grid cells) of the Collect protection plans
 /// (kind 7, block grid `+0x28`) of gang `g`'s lieutenants other than `lt`, this turn's and repeating ones.
 pub(super) fn collect_taken_blocks(w: &World, g: ObjId, lt: Option<ObjId>) -> Vec<(i32, i32)> {
@@ -1195,22 +1204,25 @@ pub(super) fn collect_taken_blocks(w: &World, g: ObjId, lt: Option<ObjId>) -> Ve
     out
 }
 
-pub(super) fn plan_area(w: &World, lt: ObjId, k: usize) -> Option<BitGrid> {
+/// The plan head supplies both the area and the business type for reconstructing a selection.
+pub(super) fn plan_head(w: &World, lt: ObjId, k: usize) -> Option<&RouteHead> {
     match &w.obj(lt).data {
-        ObjData::T1F(f) => f.plans_a.get(k).map(|q| q.head.grid_28.clone()),
+        ObjData::T1F(f) => f.plans_a.get(k).map(|q| &q.head),
         _ => None,
     }
 }
 
 /// 0x5B3440 (the job card's viewing mode): the shown plan's selection `+0x2DF8`, sent to the map windows as layer 4
-/// (message (9, 4)) so the side map shows the order's places (owner play-test 3 P13). A target person: his tile
+/// (message (9, 4)) so the side map shows the order's places (owner play-test 3 P13). Kidnap, Assault and Kill:
+/// the recorded tile, if any. Recruit: the target's tile only when the plan has a recorded one, which the card never
+/// gives it (0x5B8DC0 class 0xB), so nothing. Other person cards: the target's tile
 /// (0x411E80) and, on a building (kind 1..10), its tiles (vt `+0x70`); an area: a block grid as its blocks' inner
 /// 3 x 3 tiles AND the class's list grid (0x5B0E10 / 0x412320; e.g. case 5 with `+0x2E78`), a tile grid as it is,
 /// then the marked tiles' buildings (0x688BA0); else the plan's tile `+0x10` with its building.
 /// The AND grid by plan kind (run 80 h, disassembly of 0x5B3440's switch on `+0x0C`): 5 and 7 `+0x2E78` (list 1),
 /// 0xC `+0x2E58` (list 0), 0xE `+0x2F28` (list 6), 0x26 `+0x30E8` (list 0x15, 0x5B4FB6); kind 0x17 (case at
 /// 0x5B3440's `''`) takes the blocks' inner tiles with no AND. Other kinds: the class's list as before.
-pub(super) fn plan_view_sel(w: &World, t: &TargetLists, p: &sim::order_issue::PlanLine, area: Option<&BitGrid>) -> Vec<(i32, i32)> {
+pub(super) fn plan_view_sel(w: &World, t: &TargetLists, p: &sim::order_issue::PlanLine, head: &RouteHead) -> BitGrid {
     let mut sel = targets::tile_grid(w);
     let place = |sel: &mut BitGrid, x: i32, y: i32| {
         gset(sel, x, y);
@@ -1220,11 +1232,23 @@ pub(super) fn plan_view_sel(w: &World, t: &TargetLists, p: &sim::order_issue::Pl
             }
         }
     };
-    if let Some(o) = p.target {
-        if let Some((x, y)) = targets::obj_pos(w, o) {
+    if matches!(p.kind, 0x14 | 0x18 | 0x1A) {
+        // 0x5B3440: these three cards use the place saved at Confirm. A named
+        // victim can have no known address; do not look up his live position.
+        if p.x != -1 {
+            place(&mut sel, i32::from(p.x), i32::from(p.y));
+        }
+    } else if let Some(o) = p.target {
+        // 0x5B3440 case 0xF tests the plan's x before it looks the person up. The Recruit list holds the men in the
+        // other gangs' headquarters, known or not (0x5B0240), so without the test the card gave those away.
+        let shown = p.kind != 0xF || p.x != -1;
+        if let Some((x, y)) = targets::obj_pos(w, o).filter(|_| shown) {
             place(&mut sel, x, y);
         }
-    } else if let Some(a) = area.filter(|_| p.area_cells > 0) {
+    } else if p.kind == 9 {
+        let size = super::bizcard::plan_size(w, head.f_48, head.f_49);
+        CardSel::mark_footprint(&mut sel, size, i32::from(p.x), i32::from(p.y));
+    } else if p.area_cells > 0 {
         let list = match p.kind {
             5 | 7 => Some(1),
             0xC => Some(0),
@@ -1233,14 +1257,16 @@ pub(super) fn plan_view_sel(w: &World, t: &TargetLists, p: &sim::order_issue::Pl
             0x26 => Some(0x15),
             k => targets::class_list(super::reports::card_class(k), 0x1D),
         };
-        let layer = list.and_then(|n| t.grids.get(n));
-        if let Some(g) = shrunk_grid(w, a, layer) {
+        // These copies survive Confirm. Intersecting with the offer grid instead
+        // would erase precisely the blocks the plan just took.
+        let layer = list.and_then(|n| t.block_masks.get(n).or_else(|| t.grids.get(n)));
+        if let Some(g) = shrunk_grid(w, &head.grid_28, layer) {
             sel = g;
         }
     } else if p.x >= 0 {
         place(&mut sel, i32::from(p.x), i32::from(p.y));
     }
-    targets::cells(&sel)
+    sel
 }
 
 impl super::Organiser {
@@ -1255,6 +1281,17 @@ impl super::Organiser {
         // The viewed plan supplied its quote to 0x5B3440. Edit keeps it until the player picks again.
         if let Some(t) = p.target {
             c.set_person_with_quote(s, Some(t), Some(p.money));
+            if matches!(p.kind, 0xF | 0x14 | 0x18 | 0x1A) {
+                // Edit resends the viewed selection, for the last three in person-pick mode (0x5B7140; Recruit
+                // 0x5B7040, the tile mode the person has set already).
+                c.sel.data.fill(0);
+                for &(x, y) in &self.ord.view_sel {
+                    gset(&mut c.sel, x, y);
+                }
+                if p.kind != 0xF {
+                    c.mode = Mode::Person;
+                }
+            }
         } else if p.area_cells > 0 {
             // the plan's area as read before Edit removed the plan (owner play-test 3 P1: looked up after the
             // removal it was gone, and the card came up with no blocks selected; 0x5B5340 keeps the viewed
@@ -1309,6 +1346,255 @@ impl super::Organiser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bought_informer_names_are_recruitable_in_the_same_visit() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        crate::names::init(&game);
+        let mut s = Session::new_city(&game, &Default::default(), &Default::default(), 1).unwrap();
+        let me = s.player();
+        let inf = sim::informer::available(&s.world).into_iter().position(|id| sim::informer::knowledge(&s.world, id, me)[4] > 0)
+            .expect("an informer with unattached contacts") as u8;
+        let mut o = super::super::Organiser::new();
+        let before = o.targets_for(&s);
+        // Keep a synthetic reservation in another grid: buying names must not reset accepted orders.
+        std::rc::Rc::make_mut(o.targets.as_mut().unwrap()).grids[1].data.fill(0);
+        let reserved = o.targets.as_ref().unwrap().grids[1].clone();
+        // Exercise the original cache too, independently of the process-wide GU25 setting.
+        o.clip.visit = Some(o.clip.raw(&s));
+        let unknown: Vec<_> = s.world.lists.mixed_a.iter().chain(&s.world.lists.hoods).copied()
+            .filter(|&p| !sim::informer::known_by(&s.world, p, me)).collect();
+        assert!(!unknown.is_empty());
+        o.informer = Some(inf);
+        o.ticks[4] = true;
+        o.fire_btn(&mut s, super::super::Btn::SnitchAccept, None, 0, 0);
+        let added: Vec<_> = unknown.into_iter().filter(|&p| sim::informer::known_by(&s.world, p, me)).collect();
+        assert!(!added.is_empty());
+        let after = o.targets_for(&s);
+        for p in added {
+            assert!(!before.lists[15].contains(&p));
+            assert!(after.lists[15].contains(&p), "new contact must reach the recruit picker without a reload");
+            assert!(o.clip.raw(&s)[17].contains(&sim::order_issue::Target::Person(p)));
+        }
+        assert_eq!(after.grids[1], reserved, "other booked grids remain reserved");
+        o.card_open(&s, 15, None);
+        assert!(o.clip_open_card(&s));
+    }
+
+    /// The Recruit list offers the men in the other gangs' headquarters, known or not (0x5B0240). 0x5B3440 marks the
+    /// person of a Recruit plan only when the plan has a recorded place, and the card records none.
+    #[test]
+    fn a_named_recruit_has_no_map_pin() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        crate::org_art::init(&game);
+        let mut s = Session::new_city(&game, &Default::default(), &Default::default(), 1).unwrap();
+        let me = s.player();
+        let lt = s.world.obj(s.world.gangs[me].boss).child_list("t1f_a")[0];
+        let t = TargetLists::build(&s.world, me);
+        let list = &t.lists[targets::class_list(0xB, 0x1D).unwrap()];
+        let at = |p: ObjId| targets::obj_pos(&s.world, p).unwrap();
+        let hidden = |p: &ObjId| kind(&s.world, at(*p).0, at(*p).1) == 2 && !super::super::clipboard::tile_known_here(&s.world, me, at(*p).0, at(*p).1);
+        // one man of every undiscovered headquarters
+        let mut men: Vec<(ObjId, (i32, i32))> = Vec::new();
+        for p in list.iter().copied().filter(hidden) {
+            if men.iter().all(|m| m.1 != at(p)) {
+                men.push((p, at(p)));
+            }
+        }
+        assert!(men.len() > 1, "several gangs hide: {men:?}");
+        for (p, xy) in men {
+            let mut c = CardSel::open(&s.world, &t, 0xB, Some(lt), None).unwrap();
+            c.set_person(&mut s, Some(p));
+            assert!(c.confirm && c.sel_cells().is_empty());
+            let mut card = c.order_card(&s.world, 0xF, 1, 0, 0);
+            assert_eq!((card.target, card.pos.x), (Some(p), -1));
+            for recorded in [false, true] {
+                if recorded {
+                    // a plan with a place (not one of the card's): the original then shows where the man is
+                    (card.pos.x, card.pos.y) = (xy.0 as i16 + 1, xy.1 as i16);
+                }
+                let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+                let mut o = super::super::Organiser::new();
+                let centre = o.map_point(&s);
+                o.view_open(&s, lt, i);
+                assert_eq!(o.ord.view_sel.contains(&xy), recorded, "{p:?}");
+                if !recorded {
+                    assert!(o.ord.view_sel.is_empty() && o.map_layers(&s.world).l4.is_empty());
+                    assert_eq!(o.map_point(&s), centre, "the map stays where it was");
+                    o.view_edit(&mut s);
+                    let edit = o.ord.sel.as_ref().unwrap();
+                    assert_eq!((edit.person, edit.confirm, edit.sel_cells().len()), (Some(p), true, 0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn named_target_in_an_unknown_hideout_has_no_map_pin() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        crate::org_art::init(&game);
+        let mut s = Session::new_city(&game, &Default::default(), &Default::default(), 1).unwrap();
+        let me = s.player();
+        let w = &s.world;
+        let t = TargetLists::build(w, me);
+        // Choose a real first-week rival sitting inside an undiscovered illegal business.
+        let (boss, xy) = w.gangs.iter().filter(|g| g.boss != w.gangs[me].boss).find_map(|g| {
+            let (x, y) = targets::obj_pos(w, g.boss)?;
+            (kind(w, x, y) == 2 && !super::super::clipboard::tile_known_here(w, me, x, y)).then_some((g.boss, (x, y)))
+        }).expect("a rival at a hidden headquarters");
+        let lt = w.obj(w.gangs[me].boss).child_list("t1f_a")[0];
+        for (class, order) in [(0x11, 0x14), (0x13, 0x18), (0x16, 0x1A)] {
+            let mut c = CardSel::open(&s.world, &t, class, Some(lt), None).unwrap();
+            c.set_person(&mut s, Some(boss));
+            assert!(c.confirm && c.sel_cells().is_empty());
+            let mut card = c.order_card(&s.world, order, 1, 0, 0);
+            assert_eq!((card.target, card.pos.x), (Some(boss), -1));
+            // With and without a recorded place, viewing must use the plan, not the person.
+            for at in [None, Some((xy.0 + 1, xy.1))] {
+                if let Some((x, y)) = at { card.pos.x = x as i16; card.pos.y = y as i16; }
+                let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+                let mut o = super::super::Organiser::new();
+                o.view_open(&s, lt, i);
+                let marks = o.ord.view_sel.clone();
+                assert_eq!(marks.contains(&(xy.0 + 1, xy.1)), at.is_some());
+                if at.is_none() { assert!(marks.is_empty()); }
+                o.view_edit(&mut s);
+                let edit = o.ord.sel.as_ref().unwrap();
+                assert_eq!((edit.person, edit.mode), (Some(boss), Mode::Person));
+                assert_eq!(edit.sel_cells(), marks);
+            }
+        }
+    }
+
+    #[test]
+    fn departing_lieutenant_books_income_without_delivering_the_cash() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        let s = Session::new_city(&game, &Default::default(), &Default::default(), 1).unwrap();
+        let me = s.player();
+        let gang = s.world.gangs[me].boss;
+        let lt = s.world.obj(gang).child_list("t1f_a")[0];
+        // Synthetic takings and loyalty isolate the original two-stage booking (0x48E140).
+        let amount = 1000;
+        for leaves in [false, true] {
+            let mut w = s.world.clone();
+            for o in &mut w.objects {
+                if o.link("+0x74").and_then(sim::world::Ref::obj) == Some(gang) {
+                    let h = match &mut o.data {
+                        sim::world::ObjData::Hood(h) => Some(&mut h.base),
+                        sim::world::ObjData::T1C(h) => Some(&mut h.base.base),
+                        sim::world::ObjData::T1F(h) => Some(&mut h.base.base.base),
+                        _ => None,
+                    };
+                    if let Some(h) = h {
+                        h.loyalty = u8::MAX;
+                        h.wage_paid = h.wage_demanded;
+                    }
+                }
+            }
+            let sim::world::ObjData::T1F(t) = &mut w.obj_mut(lt).data else { unreachable!() };
+            t.f_180 = amount;
+            if leaves { t.base.base.base.loyalty = 0; }
+            let before = sim::week::gang_data(&w, me).clone();
+            let mut booked = Default::default();
+            sim::takings::lt_week::lieutenant_week(&mut w, me, lt, false, false, &mut booked);
+            let after = sim::week::gang_data(&w, me);
+            assert_eq!(after.illegal_income, before.illegal_income + amount);
+            assert_eq!(after.cash, before.cash + if leaves { 0 } else { amount });
+            assert_eq!(w.obj(lt).data.life_state() == Some(0), !leaves);
+        }
+    }
+
+    #[test]
+    fn hidden_boss_kill_starts_a_search_not_a_route_to_his_headquarters() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        crate::names::init(&game);
+        for scenario in [false, true] {
+            let mut s = if scenario { Session::load(&game, "Scene1.dat").unwrap() }
+                else { Session::new_city(&game, &Default::default(), &Default::default(), 1).unwrap() };
+            s.opts = Default::default();
+            let me = s.player();
+            let gang = s.world.gangs[me].boss;
+            let lt = s.world.obj(gang).child_list("t1f_a")[0];
+            let (target, hidden) = s.world.gangs.iter().filter(|g| g.boss != gang).find_map(|g| {
+                let (x, y) = targets::obj_pos(&s.world, g.boss)?;
+                (kind(&s.world, x, y) == 2 && !super::super::clipboard::tile_known_here(&s.world, me, x, y))
+                    .then_some((g.boss, (x, y)))
+            }).expect("a rival in unknown premises");
+            // Controlled equipment setup: make this a valid armed order, not a refused card.
+            if let sim::world::ObjData::T1F(t) = &mut s.world.obj_mut(lt).data { t.f_18c = 1; }
+            if let sim::world::ObjData::Gang(g) = &mut s.world.obj_mut(gang).data { g.stock_weapon2 = 1; }
+            let lists = TargetLists::build(&s.world, me);
+            let mut c = CardSel::open(&s.world, &lists, 0x16, Some(lt), None).unwrap();
+            c.set_person(&mut s, Some(target));
+            let card = c.order_card(&s.world, 26, 1, 0, 0);
+            assert_eq!(card.pos.x, -1);
+            let given = s.with_serial(|w, n| sim::order_issue::issue(w, gang, lt, &card, n));
+            assert!(matches!(given, sim::plans::world::Given::Added { .. }), "{given:?}");
+            assert!(s.hit_the_streets());
+            let mut searched = false;
+            for _ in 0..500 {
+                sim::tick::run_tick(&mut s.world, &mut s.tick);
+                for (k, o) in s.world.objects.iter().enumerate() {
+                    if o.link("+0x74").and_then(sim::world::Ref::obj) != Some(gang) || o.data.life_state() != Some(0) { continue; }
+                    let Some(p) = sim::tick::people::Person::load(&s.world, sim::world::ObjId(k as u32)) else { continue };
+                    for g in &p.goals {
+                        if g.kind() != 6 || g.sub.is_empty() { continue; }
+                        assert_eq!(g.pos(0x10).x, -1, "the search has no initial address");
+                        for leg in g.sub.iter().filter(|g| g.kind() == 2) {
+                            let at = leg.pos(0xA);
+                            assert_ne!((i32::from(at.x), i32::from(at.y)), hidden,
+                                "the first search itinerary must not be the hidden headquarters");
+                        }
+                        searched = true;
+                    }
+                }
+                if searched { break; }
+            }
+            assert!(searched, "the accepted order must actually start a street search");
+        }
+    }
+
+    #[test]
+    fn named_neutral_recruit_stays_available_through_the_week_end() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        crate::names::init(&game);
+        let mut s = Session::new_city(&game, &Default::default(), &Default::default(), 1).unwrap();
+        s.opts = Default::default();
+        s.tick.opts.people.fix_gu39 = true;
+        let me = s.player();
+        let gang = s.world.gangs[me].boss;
+        let lt = s.world.obj(gang).child_list("t1f_a")[0];
+        // Controlled contact knowledge, through the reveal routine used by purchased information.
+        sim::informer::reveal(&mut s.world, sim::informer::UNATTACHED, me, 0);
+        let here = targets::obj_pos(&s.world, lt).unwrap();
+        let target = s.world.lists.mixed_a.iter().chain(&s.world.lists.hoods).copied()
+            .filter(|&p| s.world.obj(p).class == sim::world::Class::Hood
+                && s.world.obj(p).link("+0x74").and_then(sim::world::Ref::obj).is_none())
+            .min_by_key(|&p| targets::obj_pos(&s.world, p).map_or(i32::MAX, |q| (q.0 - here.0).abs() + (q.1 - here.1).abs()))
+            .expect("an unattached contact");
+        let id = s.world.obj(target).game_id;
+        let lists = TargetLists::build(&s.world, me);
+        let mut c = CardSel::open(&s.world, &lists, 0xB, Some(lt), None).unwrap();
+        c.set_person(&mut s, Some(target));
+        let card = c.order_card(&s.world, 15, 1, 0, 0);
+        let given = s.with_serial(|w, n| sim::order_issue::issue(w, gang, lt, &card, n));
+        assert!(matches!(given, sim::plans::world::Given::Added { .. }), "{given:?}");
+        assert!(s.hit_the_streets());
+        for _ in 0..24000 { sim::tick::run_tick(&mut s.world, &mut s.tick); }
+        assert!(s.world.obj(gang).child_list("any").contains(&target), "person recruitment succeeded");
+        s.end_week();
+        let candidate = s.world.obj(gang).child_list("any").iter().copied()
+            .find(|&p| s.world.obj(p).game_id == id).expect("the recruit is still available");
+        assert_eq!(s.world.obj(candidate).data.hood_base().unwrap().flags & 0x10_0000, 0,
+            "the person-recruitment leave flag must not survive the weekly turn");
+        let hired = sim::actions::hire(&mut s.world, gang, candidate, sim::actions::Hire::Team(lt)).unwrap();
+        sim::takings::member_week(&mut s.world, hired, &mut Default::default());
+        assert_eq!(s.world.obj(hired).link("+0x74").and_then(sim::world::Ref::obj), Some(gang),
+            "the freshly hired contact does not immediately desert");
+        assert!(!super::super::reports::deaths(&s.world, me as u8).iter()
+            .any(|&(_, p)| s.world.obj(p).game_id == id),
+            "GU39: hiring the accepted neutral must not turn his acceptance into a deserter card");
+    }
 
     fn session() -> Option<Session> {
         let g = formats::GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]).ok()?;
@@ -2011,11 +2297,14 @@ mod plan_view_tests {
         }
         let line = |kind: u8| sim::order_issue::PlanLine { id: 1, kind, men: 1, flags: 0, money: 0, recruit_type: 0x1D, x: -1, y: -1, area_cells: 1, target: None };
         let want = |layer: Option<usize>| targets::cells(&shrunk_grid(w, &area, layer.map(|n| &t.grids[n])).unwrap());
-        let ambush = plan_view_sel(w, &t, &line(0x17), Some(&area));
+        let mut head = sim::tick::people::new_order(&mut 0);
+        head.grid_28 = area.clone();
+        let viewed = |kind| targets::cells(&plan_view_sel(w, &t, &line(kind), &head));
+        let ambush = viewed(0x17);
         assert_eq!(ambush, want(None));
         assert_ne!(ambush, want(Some(5)), "the Ambush list would narrow it");
         for (kind, list) in [(5, 1), (7, 1), (0xC, 0), (0xE, 6), (0x26, 0x15)] {
-            assert_eq!(plan_view_sel(w, &t, &line(kind), Some(&area)), want(Some(list)), "kind {kind:#x}");
+            assert_eq!(viewed(kind), want(Some(list)), "kind {kind:#x}");
         }
     }
 }

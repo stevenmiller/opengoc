@@ -1455,6 +1455,23 @@ impl ClipUi {
         }
     }
 
+    /// 0x751820 calls 0x4FE3E0 even with the original visit-cache behaviour: refresh gang people lists.
+    pub(super) fn refresh_informer_people(&mut self, s: &Session) {
+        if let Some(v) = &mut self.visit {
+            let fresh = build_raw(s);
+            let v = std::rc::Rc::make_mut(v);
+            for k in (11..=17).chain([30]).chain(41..=47) {
+                v[k] = fresh[k].clone();
+            }
+            // Additional gang colours in larger games use their own corresponding lists.
+            if wide(&s.world) {
+                for k in FAN_PEOPLE..FAN_BRIBED + 4 {
+                    v[k] = fresh[k].clone();
+                }
+            }
+        }
+    }
+
     /// The builder lists an open takes: the visit's, or with `--fix-bug GU25` (or before the first draw) built now.
     pub(super) fn raw(&self, s: &Session) -> std::rc::Rc<Vec<Vec<Target>>> {
         match &self.visit {

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render as motor
 
 
-def photograph(output, model, colour, view, *, badge=False):
+def stage(model, colour, view):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.world = bpy.data.worlds.new('Cyclorama')
@@ -30,6 +30,11 @@ def photograph(output, model, colour, view, *, badge=False):
     rim.data.energy, rim.data.size = 650, 4
     rim.rotation_euler = (target - rim.location).to_track_quat('-Z', 'Y').to_euler()
     scene.render.resolution_x, scene.render.resolution_y = 640, 420
+    return scene
+
+
+def photograph(output, model, colour, view, *, badge=False):
+    scene = stage(model, colour, view)
     path = output / ('showroom-badge.png' if badge else f'showroom-{model}.png')
     scene.render.filepath = str(path)
     bpy.ops.render.render(write_still=True)

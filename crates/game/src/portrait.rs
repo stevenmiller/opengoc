@@ -198,6 +198,7 @@ pub fn blit_at(f: &mut Frame, rgb: &[u32; 256], p: &Portrait, x: i32, y: i32) {
             let (fx, fy) = (x + c, y + r);
             if v != 0 && fx >= x0 && fy >= y0 && fx < x1 && fy < y1 {
                 f.px[(fy * f.w + fx) as usize] = rgb[v as usize];
+                f.cover((fy * f.w + fx) as usize);
             }
         }
     }

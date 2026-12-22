@@ -531,8 +531,10 @@ fn drop_event(w: &mut World, e: ObjId) {
 /// under investigation that names a hood of gang `gi`. The detective's event is the one `Order_bribe_step` 0x75F940 drops
 /// on an accepted bribe (`Police_event_of_detective` 0x579770, the first event of the police list whose `+0x2C` is
 /// him) and the one his price 0x74AA20 reads, so only that event counts. `None` for a detective who is dead, works
-/// on no event, on one of another state (a solved event keeps an assigned detective too; what dropping a case in
-/// court does is `TODO(verify)`) or on one with no hood of the gang.
+/// on no event, on one of another state, or on one with no hood of the gang. A solved event can still have an
+/// assigned detective: dropping it after court entry cancels the case at the next court progression (0x485030:
+/// verdict 3, case state 3 and weeks 1; event state 7), rather than continuing the trial. The investigated-only
+/// restriction is deliberate; `court_week::tests::sync_rules` covers the dropped-event cancellation.
 pub fn gang_case_of_detective(w: &World, det: ObjId, gi: usize) -> Option<ObjId> {
     if w.is_removed(det) || type_of(w, det) != 0x12 || !alive(w, det) {
         return None;
@@ -1128,10 +1130,7 @@ fn vehicle_goal(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
                 car_doors::request(w, car, part);
                 return;
             }
-            if let Some(d) = car_doors::door_pos(w, r.d.vehicle_anims, car, part) {
-                p.body.pos = d;
-            }
-            w.place_on_map(p.id);
+            super::hood_goals::step_out(p, w, r, car, part);
             crate::car_riders::remove_passenger(w, car, p.id);
             p.goals.pop_front();
             let to = head.pos(0x10);
@@ -1221,6 +1220,38 @@ pub fn tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn getting_out_updates_the_lawyers_street_kind() {
+        use crate::tick::TickState;
+        use crate::world::Class;
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = ObjId(w.objects.iter().position(|o| o.class == Class::T1B).expect("lawyer") as u32);
+        let mut state = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+        let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        let (car, door, kind) = w.objects.iter().enumerate().find_map(|(i, o)| {
+            if o.class != Class::Car { return None; }
+            let car = ObjId(i as u32);
+            let door = car_doors::door_pos(&w, vehicle_anims, car, u8::MAX)?;
+            let tile = map.tile(door.x.into(), door.y.into())?;
+            (tile.kind == 0).then_some((car, door, tile.street_kind))
+        }).expect("car on a street");
+        w.set_staff_escort_vehicle(id, Some(car));
+        let mut p = r.load(&w, id).unwrap();
+        p.body.tile_kind = kind.wrapping_add(1);
+        let mut goal = Goal::new(10);
+        goal.b[0xC] = 3;
+        goal.b[0x16] = u8::MAX;
+        goal.set_pos(0x10, door);
+        p.goals.push_front(goal);
+        vehicle_goal(&mut p, &mut w, &mut r);
+        assert_eq!(p.body.tile_kind, kind);
+        assert_eq!(w.tile_people.tile_of(id), Some((door.x, door.y)));
+    }
 
     #[test]
     fn phase_one_write() {

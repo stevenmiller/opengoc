@@ -717,6 +717,42 @@ mod tests {
         s.chars().map(|c| c == '1').collect()
     }
 
+    #[test]
+    fn an_arrest_reuses_the_waiting_jury_and_assigns_officers_only_once() {
+        let mut w = W::new(&[hood(2, true, 0)], &[false; 12], &[[0; 4]], &[[0; 4]]);
+        let mut e = ev(3, state::SOLVED, 1, 3, 100, 2);
+        let (_, first) = w.run(&mut e, 37, false, true, 7);
+        assert_eq!(e.state, state::SOLVED);
+        assert_eq!(e.jurors.len(), 12);
+        let jury = e.jurors.clone();
+        w.people[0].f84 |= flag84::ARRESTED;
+        let (log, next) = w.run(&mut e, first.seed, false, true, 7);
+        assert_eq!(log, [Log::GoneToCourt]);
+        assert_eq!((e.state, e.timer), (state::IN_COURT, 6));
+        assert_eq!(next.seed, first.seed);
+        let (_, last) = w.run(&mut e, next.seed, true, true, 7);
+        assert_eq!((e.state, e.timer), (state::IN_COURT, 5));
+        assert_eq!(last.seed, first.seed);
+        assert_eq!(e.jurors, jury);
+        assert_eq!(w.judges[0].cases[2], 1);
+        assert_eq!(w.attorneys[0].cases[2], 1);
+    }
+
+    #[test]
+    fn a_busy_last_juror_prevents_filing_without_double_booking() {
+        let mut busy = [false; 12];
+        busy[0] = true;
+        let mut w = W::new(&[hood(0x81, true, 0)], &busy, &[[0; 4]], &[[0; 4]]);
+        let mut e = ev(3, state::SOLVED, 1, 3, 101, 1);
+        let (log, _) = w.run(&mut e, 37, false, true, 7);
+        assert_eq!(log, [Log::NoArrest]);
+        assert_eq!((e.state, e.timer), (state::DROPPED, 0));
+        assert_eq!(e.jurors.len(), 11);
+        assert!(!e.jurors.contains(&w.civilians[0]));
+        assert_eq!((e.judge, e.attorney), (None, None));
+        assert_eq!(w.people[0].suspicion, 50);
+    }
+
     /// Golden values: `CrimeEvent_update` 0x723FC0 run in the emulator (EmuTrace, -Proj 3) on fabricated
     /// events / civilians / judges / attorneys (scenarios u1..u9 of docs/systems/crime_events.md).
     #[test]

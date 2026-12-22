@@ -45,6 +45,18 @@ def border_name(n):
 COURTS = (1, 2, 3, 15, 16, 17, 18)
 
 
+def court_plots():
+    """Eight street fronts around a recessed centre, in native plan pixels.
+
+    The 24 px court begins four pixels in. One plot is also the unit of
+    the single and three-plot landmark stamps placed over these roofs.
+    """
+    for y in (4, 12, 20):
+        for x in (4, 12, 20):
+            if (x, y) != (12, 12):
+                yield x, y
+
+
 # Position of the outer rail from the nearest bank, in plan pixels.
 BRIDGES = {37: 6, 40: 10}
 

@@ -32,8 +32,12 @@ pub struct LauncherSettings {
     pub close_after_start: bool,
     /// Query the public release API once at launcher startup.
     pub check_updates: bool,
-    /// Pass `--original-bugs` instead of the game's default corrected behavior.
+    /// Pass `--original-bugs` instead of the game's default corrected behavior (the **Use original behavior** box).
     pub original_bugs: bool,
+    /// The Individual fixes page: recommended fixes turned off (passed as `--keep-bug`), registry ids.
+    pub fixes_off: Vec<String>,
+    /// The Individual fixes page: experimental fixes turned on (passed as `--fix-bug`), registry ids.
+    pub fixes_on: Vec<String>,
     /// The game's view size: empty (the game's own frame), or a `WxH` the launcher passes as `--view-size`
     /// (a larger street view with the UI at 1:1, docs/design/hires-street.md).
     pub view_size: String,
@@ -41,6 +45,12 @@ pub struct LauncherSettings {
     /// (`--ui-scale 1`) or `2` (`--ui-scale 2`); only meaningful with a
     /// `--view-size`; the toolbar, windows and organiser drawn twice as large).
     pub ui_scale: String,
+    /// The Advanced page's **Mouse wheel zoom** (on by default): the wheel zooms between the street view, the Rooftop
+    /// view and the City Plan. A setting, not a bug fix; off is passed as `--no-wheel-zoom`.
+    pub wheel_zoom: bool,
+    /// **Sharp text** (off by default): text drawn at the window's own resolution. The game keeps it too (its Game
+    /// Options page has the same switch), so the game's stored value wins at start ([`LauncherSettings::sync_sharp_text`]).
+    pub sharp_text: bool,
     /// Last new-game selections from the game's Game Rules page (codes 0/1/2; 0 = Standard).
     pub detectives: u8,
     pub ai_expansion: u8,
@@ -56,8 +66,12 @@ impl Default for LauncherSettings {
             close_after_start: true,
             check_updates: true,
             original_bugs: false,
+            fixes_off: Vec::new(),
+            fixes_on: Vec::new(),
             view_size: String::new(),
             ui_scale: String::new(),
+            wheel_zoom: true,
+            sharp_text: false,
             detectives: 0,
             ai_expansion: 0,
             witnesses: 0,
@@ -115,18 +129,26 @@ impl LauncherSettings {
                     }
                     s.profile = value;
                 }
-                "close_after_start" | "original_bugs" | "check_updates" => {
+                "close_after_start" | "original_bugs" | "check_updates" | "wheel_zoom" | "sharp_text" => {
                     if !seen.insert(key) {
                         return LauncherSettings::default();
                     }
                     let Some(v) = parse_bool(&value) else { return LauncherSettings::default() };
-                    if key == "close_after_start" {
-                        s.close_after_start = v;
-                    } else if key == "original_bugs" {
-                        s.original_bugs = v;
-                    } else {
-                        s.check_updates = v;
+                    match key {
+                        "close_after_start" => s.close_after_start = v,
+                        "original_bugs" => s.original_bugs = v,
+                        "wheel_zoom" => s.wheel_zoom = v,
+                        "sharp_text" => s.sharp_text = v,
+                        _ => s.check_updates = v,
                     }
+                }
+                "fixes_off" | "fixes_on" => {
+                    // a list of fix ids; which ones this build knows is decided by `fixes::FixChoice::from_settings`
+                    if !seen.insert(key) || !crate::fixes::valid_id_list(&value) {
+                        return LauncherSettings::default();
+                    }
+                    let ids = crate::fixes::split_ids(&value).collect();
+                    if key == "fixes_off" { s.fixes_off = ids } else { s.fixes_on = ids }
                 }
                 "detectives" | "ai_expansion" | "witnesses" => {
                     let Some(code) = value.parse::<u8>().ok().filter(|&v| v <= 2) else { return Self::default() };
@@ -170,6 +192,9 @@ impl LauncherSettings {
         out.push_str(&format!("close_after_start = {}\n", self.close_after_start));
         out.push_str(&format!("check_updates = {}\n", self.check_updates));
         out.push_str(&format!("original_bugs = {}\n", self.original_bugs));
+        out.push_str(&format!("wheel_zoom = {}\n", self.wheel_zoom));
+        out.push_str(&format!("sharp_text = {}\n", self.sharp_text));
+        out.push_str(&format!("fixes_off = {}\nfixes_on = {}\n", self.fixes_off.join(","), self.fixes_on.join(",")));
         out.push_str(&format!("detectives = {}\nai_expansion = {}\nwitnesses = {}\n", self.detectives, self.ai_expansion, self.witnesses));
         out.push_str(&format!("view_size = {}
 ", one_line(&self.view_size)));
@@ -188,6 +213,16 @@ impl LauncherSettings {
                 None if *value != 0 => restore(key, u32::from(*value)),
                 None => {}
             }
+        }
+    }
+
+    /// The Sharp text switch is the game's own stored value (`platform::sharptext::VALUE`): take it over at start; a
+    /// choice the game does not know yet is handed to it.
+    pub fn sync_sharp_text(&mut self, stored: Option<u32>, restore: impl FnOnce(u32)) {
+        match stored {
+            Some(v) => self.sharp_text = v == 1,
+            None if self.sharp_text => restore(1),
+            None => {}
         }
     }
 
@@ -332,8 +367,12 @@ mod tests {
             close_after_start: false,
             check_updates: false,
             original_bugs: true,
+            fixes_off: vec!["GA1".into(), "GU32".into()],
+            fixes_on: vec!["GX1".into()],
             view_size: "1920x1080".into(),
             ui_scale: "2".into(),
+            wheel_zoom: false,
+            sharp_text: true,
             detectives: 2,
             ai_expansion: 1,
             witnesses: 2,
@@ -344,6 +383,41 @@ mod tests {
         assert_eq!(LauncherSettings::parse(&format!("# note\n\n{text}")), s);
         let with_unknown = format!("{text}mystery = 1\n");
         assert_eq!(LauncherSettings::parse(&with_unknown), s);
+    }
+
+    /// Sharp text: off by default, kept in the file, and the game's own stored value wins at start.
+    #[test]
+    fn sharp_text_round_trips_and_follows_the_game() {
+        assert!(!LauncherSettings::default().sharp_text);
+        assert!(!LauncherSettings::parse("game_exe = C:\\G\\g.exe\n").sharp_text, "an older file keeps it off");
+        let mut s = LauncherSettings { sharp_text: true, ..Default::default() };
+        assert!(LauncherSettings::parse(&s.render()).sharp_text);
+        assert_eq!(LauncherSettings::parse("sharp_text = maybe"), LauncherSettings::default());
+        let mut sent = None;
+        s.sync_sharp_text(Some(0), |v| sent = Some(v));
+        assert!(!s.sharp_text && sent.is_none(), "turned off in the game");
+        s.sync_sharp_text(None, |v| sent = Some(v));
+        assert!(!s.sharp_text && sent.is_none());
+        s.sync_sharp_text(Some(1), |v| sent = Some(v));
+        assert!(s.sharp_text && sent.is_none(), "turned on in the game");
+        s.sync_sharp_text(None, |v| sent = Some(v));
+        assert!(s.sharp_text && sent == Some(1), "the game does not know it yet");
+    }
+
+    /// The Advanced page's Mouse wheel zoom: on by default (also in a file written before the setting existed),
+    /// stored as `wheel_zoom`, and a bad or doubled value resets the file like the other flags.
+    #[test]
+    fn wheel_zoom_round_trips_and_defaults_on() {
+        assert!(LauncherSettings::default().wheel_zoom);
+        assert!(LauncherSettings::parse("game_exe = C:\\G\\g.exe\n").wheel_zoom, "an older file keeps it on");
+        let mut s = LauncherSettings { wheel_zoom: false, ..Default::default() };
+        assert!(s.render().contains("wheel_zoom = false"));
+        assert!(!LauncherSettings::parse(&s.render()).wheel_zoom);
+        s.wheel_zoom = true;
+        assert!(LauncherSettings::parse(&s.render()).wheel_zoom);
+        assert!(!LauncherSettings::parse("wheel_zoom = off").wheel_zoom);
+        assert_eq!(LauncherSettings::parse("wheel_zoom = maybe"), LauncherSettings::default());
+        assert_eq!(LauncherSettings::parse("wheel_zoom = false\nwheel_zoom = true"), LauncherSettings::default());
     }
 
     #[test]
@@ -474,6 +548,8 @@ mod tests {
             ("wrong boolean type", "game_exe = C:\\Games\\G\nclose_after_start = perhaps"),
             ("wrong original-bugs type", "original_bugs = perhaps"),
             ("duplicate original-bugs setting", "original_bugs = true\noriginal_bugs = false"),
+            ("duplicate fixes-off setting", "fixes_off = GA1\nfixes_off = GP2"),
+            ("fix list that is not ids", "fixes_off = GA1;../x"),
             ("unsafe profile type", "game_exe = C:\\Games\\G\nprofile = ../escape"),
             ("duplicate setting", "game_exe = C:\\Games\\A\ngame_exe = C:\\Games\\B"),
             ("oversized file/value", huge.as_str()),

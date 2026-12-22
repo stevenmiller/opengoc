@@ -171,8 +171,15 @@ pub(crate) fn label_style(art: &Art) -> (i32, u8) {
 }
 
 /// A filled box with a border, as 0x738650 + 0x7386D0.
-fn boxed(w: i32, h: i32, border: u8) -> Vec<u8> {
-    let mut px = vec![FILL; (w.max(0) * h.max(0)) as usize];
+fn boxed(w: i32, h: i32, border: u8, print: bool) -> Vec<u8> {
+    let mut px = vec![if print { 0 } else { FILL }; (w.max(0) * h.max(0)) as usize];
+    if print {
+        crate::gfx::slip_runs(w, h, |x, y, width, ink| {
+            let start = (y * w + x) as usize;
+            px[start..start + width as usize].fill(ink);
+        });
+        return px;
+    }
     for y in 0..h {
         for x in 0..w {
             if x < 2 || y < 2 || x >= w - 2 || y >= h - 2 {
@@ -216,7 +223,11 @@ fn blit_k(f: &mut Frame, art: &Art, px: &[u8], w: i32, h: i32, x: i32, y: i32, k
         for xx in 0..w * k {
             let fx = x + xx;
             if fx >= x0 && fx < x1 {
-                f.px[(fy * f.w + fx) as usize] = art.rgb[usize::from(px[(yy / k * w + xx / k) as usize])];
+                let ink = px[(yy / k * w + xx / k) as usize];
+                if !art.print_ui || ink != 0 {
+                    f.px[(fy * f.w + fx) as usize] = art.rgb[usize::from(ink)];
+                    f.cover((fy * f.w + fx) as usize);
+                }
             }
         }
     }
@@ -265,10 +276,7 @@ pub fn lines(s: &Session, id: ObjId) -> (String, String) {
 
 /// `Name_get(+0x3C, group, 1, sex)` and `Name_get(+0x3D, group, 2, sex)`.
 pub(crate) fn names(w: &World, id: ObjId) -> (String, String) {
-    let Some(a) = w.obj(id).data.actor() else { return (String::new(), String::new()) };
-    let Some((sex, group)) = sim::new_game::sex_and_group(w.layout, a) else { return (String::new(), String::new()) };
-    let n = |i: u8, which: u8| crate::names::get(i, group, which, sex).unwrap_or("").to_string();
-    (n(a.face, 1), n(a.face_part, 2))
+    crate::names::first_last(w, id).map(|(f, l)| (f.into_owned(), l.into_owned())).unwrap_or_default()
 }
 
 /// 0x70E340: the balloon of a person.
@@ -280,7 +288,7 @@ pub fn make(art: &Art, s: &Session, id: ObjId) -> Balloon {
     let (pad, ink) = label_style(art);
     let w = (a.max(b) + 2 * pad) & 0xFF;
     let h = (fh * 2 + 2 * pad) & 0xFF;
-    let mut px = boxed(w, h, BORDER);
+    let mut px = boxed(w, h, BORDER, art.print_ui);
     let centre = |width| (w - width - 2 * pad) / 2 + pad;
     let (x1, x2) = if b < a { (pad, centre(b)) } else { (centre(a), pad) };
     text_into(&mut px, w, h, art, x1, pad, &l1, ink);
@@ -397,7 +405,7 @@ impl Balloons {
         let w = Frame::text_width(art, &text) + 2 * pad;
         let h = font_h(art) + 2 * pad;
         let map = st.view.map_at(cx - (w >> 1), cy - h - 5);
-        let mut px = boxed(w, h, LABEL_BORDER);
+        let mut px = boxed(w, h, LABEL_BORDER, art.print_ui);
         text_into(&mut px, w, h, art, pad, pad, &text, ink);
         self.label = Some(Label { tile, map, w, h, rect: (0, 0, 0, 0), srect: (0, 0, 0, 0), px });
         self.until = now + LIFE_MS;
@@ -778,12 +786,24 @@ mod tests {
         assert!(!d.press(6200), "more than 500 ms after the release");
     }
 
+    #[test]
+    fn cached_and_live_print_slips_match() {
+        let mut f = Frame::new(25, 18);
+        f.print_slip(&std::array::from_fn(|i| i as u32), 0, 0, 25, 18);
+        for border in [BORDER, LABEL_BORDER] {
+            let px = boxed(25, 18, border, true);
+            assert_eq!(px[0], 0);
+            assert_eq!(px[25 * 9 + 10], 0xF5);
+            assert_eq!(px.into_iter().map(u32::from).collect::<Vec<_>>(), f.px);
+        }
+    }
+
     /// 0x68EA80 and the box of 0x738650 / 0x7386D0.
     #[test]
     fn glyphs_and_box() {
         let g: Vec<char> = [0, 1, 2, 3, 4, 5, 9, 10, 11].iter().map(|&w| weapon_glyph(w)).collect();
         assert_eq!(g, [' ', '\u{19}', '\u{1A}', '\u{18}', '\u{1C}', ' ', '\u{1B}', '\u{17}', '\u{1D}']);
-        let b = boxed(6, 5, BORDER);
+        let b = boxed(6, 5, BORDER, false);
         assert_eq!(&b[..6], &[BORDER; 6]);
         assert_eq!(&b[12..18], &[BORDER, BORDER, FILL, FILL, BORDER, BORDER]);
         assert_eq!(&b[24..], &[BORDER; 6]);

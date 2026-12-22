@@ -791,6 +791,11 @@ fn draw_item(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, objs: &
                     }
                 }
                 &first
+            } else if pack_wing_poses(&art.vehicle_variants, d) {
+                // The model flaps around a fixed body. Suppress only the extra
+                // vertical drift in this draw copy, before either camera projects it.
+                first = Drawable { wobble: 0, ..*d };
+                &first
             } else {
                 d
             };
@@ -1246,11 +1251,10 @@ fn cycle_picture(blocks: [usize; 3], round: usize, rounds: usize, frame: usize) 
     ((blocks[frame % 3] * rounds + round) * crate::street::PEOPLE_POSE_SIZE, frame / 3 % 4)
 }
 
-/// Which variant round of a posed pack one person wears: a fixed mix of the look and the class, so the same look
-/// keeps its outfit in every pose, direction and tick. It reads no random numbers and changes no state.
-fn pack_round(look: u16, class: u8, rounds: usize) -> usize {
-    let h = (u32::from(look) << 8 | u32::from(class)).wrapping_mul(0x9E37_79B1);
-    ((h >> 13) as usize) % rounds.max(1)
+/// Two pedestrians can have the same look. Include the saved actor ID in
+/// the choice, never the pose, position, heading, camera or animation frame.
+fn pack_round(id: u32, look: u16, class: u8, rounds: usize) -> usize {
+    pack_variant(id ^ (u32::from(look) << 16), u16::from(class), rounds.saturating_sub(1))
 }
 
 /// Which complete turntable of a vehicle type a pack with `vehicle-variants.tsv` shows for one vehicle: 0 the plain
@@ -1270,6 +1274,11 @@ fn tree_form(x: i16, y: i16, slot: u16, count: usize) -> usize {
     (i32::from(x) + 2 * i32::from(y) + i32::from(slot)).rem_euclid((count + 1) as i32) as usize
 }
 
+/// The installed bank has no extra turntables and keeps its original body wobble.
+fn pack_wing_poses(variants: &[(usize, usize)], d: &Drawable) -> bool {
+    d.class == 6 && d.f0c == 20 && variants.get(20).is_some_and(|&(count, _)| count > 0)
+}
+
 /// The body sprite to draw: `sprite` of the plain bank, or the same direction of the vehicle's chosen turntable.
 fn vehicle_body(variants: &[(usize, usize)], d: &Drawable, sprite: u16) -> u16 {
     let ty = usize::from(d.f0c);
@@ -1281,7 +1290,7 @@ fn vehicle_body(variants: &[(usize, usize)], d: &Drawable, sprite: u16) -> u16 {
     };
     // A flock's extra views are wing poses, not vehicle repaints. Use the
     // existing animation frame: followers have no independent game id.
-    let k = if d.class == 6 && ty == 20 {
+    let k = if pack_wing_poses(variants, d) {
         usize::from(d.frame) % (count + 1)
     } else if let (1, Thing::Sub(x, y, slot)) = (d.class, d.thing) {
         tree_form(x, y, slot, count)
@@ -1345,7 +1354,7 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
                 // Action 7 is also used for non-shooting goals.
                 let shooting = matches!(d.f11, 7 | 8) && matches!(sim::tick::people::head_goal(w, id), Some((3, _, _)));
                 pack_pose(d.class, female, d.f11, shooting, it.kind == ItemKind::Flat, fr,
-                    pack_round(d.f0c, d.class, art.people_variants), art.people_variants, art.running_people)
+                    pack_round(d.f40 as u32, d.f0c, d.class, art.people_variants), art.people_variants, art.running_people)
             } else {
                 (usize::from(d.f0c), 0, fr)
             };
@@ -1552,15 +1561,16 @@ mod marker_tests {
     #[test]
     fn pack_rounds_are_stable_and_stay_inside_their_pose_block() {
         let size = crate::street::PEOPLE_POSE_SIZE;
-        for rounds in [1, 3, 4] {
+        for rounds in [1, 3, 4, 12] {
             let mut seen = std::collections::HashSet::new();
-            for look in 0..2000u16 {
-                let r = pack_round(look, 0x10, rounds);
+            for id in 0..2000 {
+                let look = 4;
+                let r = pack_round(id, look, 0x10, rounds);
                 assert!(r < rounds);
-                assert_eq!(r, pack_round(look, 0x10, rounds));
+                assert_eq!(r, pack_round(id, look, 0x10, rounds));
                 seen.insert(r);
                 for pose_action in [0u8, 7, 0x17, 0xD] {
-                    let (slot, offset, _) = pack_pose(0x10, look % 2 == 0, pose_action, false, false, 0, r, rounds, false);
+                    let (slot, offset, _) = pack_pose(0x10, id % 2 == 0, pose_action, false, false, 0, r, rounds, false);
                     assert!(slot < 4 && offset % size == 0);
                     assert!(offset + size <= 4 * rounds * size);
                 }
@@ -1629,6 +1639,22 @@ mod marker_tests {
         assert!(pack_tram_needs_start_facing(true, &tram));
         // once the tram's tick has set a facing, the pack leaves it alone too
         assert!(!pack_tram_needs_start_facing(true, &crate::street::Drawable { dir: 2, ..tram }));
+    }
+
+    #[test]
+    fn only_the_pack_flock_flaps_on_a_level_path() {
+        let mut variants = [(0, 0); 21];
+        let mut bird = Drawable { class: 6, f0c: 20, wobble: 5, ..test_tram() };
+        assert!(!pack_wing_poses(&[], &bird));
+        assert!(!pack_wing_poses(&variants, &bird));
+        variants[20] = (7, 800);
+        assert!(pack_wing_poses(&variants, &bird));
+        assert!(!pack_wing_poses(&variants, &test_tram()));
+        for (frame, index) in [322, 802, 818, 834, 850, 866, 882, 898, 322].into_iter().enumerate() {
+            bird.frame = frame as u8;
+            assert_eq!(vehicle_body(&variants, &bird, 322), index);
+            assert_eq!(vehicle_body(&[], &bird, 322), 322);
+        }
     }
 
     #[test]

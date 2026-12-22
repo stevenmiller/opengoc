@@ -19,7 +19,10 @@ pub struct WeaponTable {
 
 impl WeaponTable {
     pub fn parse(data: &[u8]) -> Result<WeaponTable> {
-        let mut r = TextReader::new(data);
+        Self::read_rows(&mut TextReader::new(data))
+    }
+
+    fn read_rows(r: &mut TextReader<'_>) -> Result<WeaponTable> {
         let n = r.int()?;
         let mut rows = Vec::new();
         for _ in 0..n.max(0) {
@@ -29,8 +32,37 @@ impl WeaponTable {
         Ok(WeaponTable { rows })
     }
 
+    /// The installed damage file can contain a complete extra row after its declared rows.
+    /// Ignore a missing or malformed tail just as the original loader does.
+    pub(super) fn parse_damage(data: &[u8]) -> Result<Self> {
+        let mut reader = TextReader::new(data);
+        let mut table = Self::read_rows(&mut reader)?;
+        if table.rows.len() == Self::PACK_DAMAGE_ROWS && !reader.only_blanks_left() {
+            if let Some(row) = Self::extra_damage_row(&mut reader) {
+                table.rows.push(row);
+            }
+        }
+        Ok(table)
+    }
+
+    fn extra_damage_row(r: &mut TextReader<'_>) -> Option<Vec<i32>> {
+        let len = usize::try_from(r.int().ok()?).ok()?;
+        if len == 0 || len > Self::PACK_DAMAGE_MAX_LEN || len % 8 != 0 {
+            return None;
+        }
+        let mut row = Vec::with_capacity(len);
+        for _ in 0..len {
+            let value = r.int().ok()?;
+            if !(0..=Self::PACK_DAMAGE_MAX_RESULT).contains(&value) {
+                return None;
+            }
+            row.push(value);
+        }
+        (r.only_blanks_left() && row.iter().any(|&v| v != 0)).then_some(row)
+    }
+
     /// Rows a pack-supplied hit table must have: one per weapon row the simulation can select (rows 0 to 7) plus
-    /// the ninth row the loader keeps but nothing selects.
+    /// the ninth row used by the optional twin-pistol rule.
     pub const PACK_HIT_ROWS: usize = 9;
     /// Longest row (ranges in tiles) a pack-supplied hit table may have. A longer row is never read further than
     /// the byte-sized range index allows, so this bound only keeps files small and reviewable.
@@ -75,8 +107,8 @@ impl WeaponTable {
         Ok(WeaponTable { rows })
     }
 
-    /// Rows a pack-supplied damage table must have: the rows 0 to 7 the simulation selects (the original's file
-    /// carries a ninth that nothing reads; a pack does not).
+    /// Rows a pack-supplied damage table must have: the rows 0 to 7 the simulation selects (the installed file
+    /// can carry an optional ninth row; the pack format requires eight).
     pub const PACK_DAMAGE_ROWS: usize = 8;
     /// Each damage row has 8 entries per range (the draw is `range * 8 + (random & 7)`), so its length is a
     /// multiple of 8, at most 32 ranges.
@@ -123,7 +155,9 @@ impl WeaponTable {
     /// range `r`, the damage row needs its 8 entries for that range (length at least `8 * (r + 1)`), otherwise a
     /// hit at that range would always do nothing.
     pub fn cross_check_pack(hit: &WeaponTable, damage: &WeaponTable) -> Result<()> {
-        for (row, (h, d)) in hit.rows.iter().zip(&damage.rows).enumerate() {
+        // Only the required damage rows can invalidate a pack. GC2 falls back to the pistol
+        // for both lookups when the install's optional tail cannot cover the pack's hit ranges.
+        for (row, (h, d)) in hit.rows.iter().zip(&damage.rows).take(Self::PACK_DAMAGE_ROWS).enumerate() {
             if let Some(last) = h.iter().rposition(|&c| c > 0) {
                 if d.len() < 8 * (last + 1) {
                     return Err(crate::Error::Invalid(format!(
@@ -327,6 +361,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn optional_damage_row_must_be_complete() {
+        let base = format!("8 {}", "8 1 0 0 0 0 0 0 0 ".repeat(8));
+        let parse = |tail: &str| WeaponTable::parse_damage(format!("{base}{tail}").as_bytes()).unwrap();
+        assert_eq!(parse("8 0 0 1 0 0 0 0 0").rows.len(), 9);
+        for tail in ["", "8 1 2", "8 0 0 0 0 0 0 0 5", "264", "8 0 0 0 0 0 0 0 0"] {
+            assert_eq!(parse(tail).rows.len(), 8);
+        }
+    }
+
+    #[test]
     fn weapon_tables() {
         let Some(g) = crate::test_game_dir() else { return };
         let h = WeaponTable::parse(&load(&g, files::HIT_TABLE).unwrap()).unwrap();
@@ -451,6 +495,17 @@ mod tests {
         let short = WeaponTable { rows: vec![vec![1; 16], vec![1; 8]] };
         let e = WeaponTable::cross_check_pack(&hit, &short).unwrap_err().to_string();
         assert!(e.contains("row 0 can hit at range 2") && e.contains("needs 24"), "{e}");
+    }
+
+    #[test]
+    fn optional_damage_tail_does_not_reject_a_compatible_hit_pack() {
+        let hit = WeaponTable::parse_pack_hit(hit_text(&[&[1, 1][..]; 9]).as_bytes()).unwrap();
+        let rows = vec![vec![1; 16]; 8];
+        let mut text = hit_text(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        text.push_str("8\n1 1 1 1 1 1 1 1\n");
+        let damage = WeaponTable::parse_damage(text.as_bytes()).unwrap();
+        assert_eq!(damage.rows.len(), 9);
+        WeaponTable::cross_check_pack(&hit, &damage).unwrap();
     }
 
     fn actions_text(edit: &dyn Fn(&mut Vec<Vec<i32>>)) -> String {

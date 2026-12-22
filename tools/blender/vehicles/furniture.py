@@ -58,8 +58,62 @@ def foot(kind):
     return (FRAME[0] // 2 - 22, FRAME[1] - 10) if kind in TREES else (FRAME[0] // 2, FRAME[1] - 6)
 
 
-def shadow(kind, rx, ry):
+def grave_shadow(kind, greens):
+    """Project the plinth and upright onto the lawn, then soften the edge."""
+    from math import cos, sin
+    from random import Random
+    from PIL import Image, ImageDraw, ImageFilter
+    from . import layout
+
+    x, y = foot(kind)
+    angle = layout.yaw(0)
+    mask = Image.new('L', RENDER)
+    draw = ImageDraw.Draw(mask)
+
+    def ground(u, v, height=0):
+        # Same upper-left key as the vehicle studio (-5, -3, 7).
+        dx = u*cos(angle) - v*sin(angle) + height*5/7
+        dy = u*sin(angle) + v*cos(angle) + height*3/7
+        return round(x + layout.SCALE*dx), round(y - layout.SCALE*sin(layout.PITCH)*dy)
+
+    # Contact is tight and dark under the low kerb and stone base.
+    at = -.39 if kind == 21 else 0
+    if kind == 21:
+        draw.polygon([ground(u, v) for u, v in
+                      ((-.52, -.56), (.52, -.56), (.52, 1.32), (-.52, 1.32))], 235)
+    draw.polygon([ground(u, at+v) for u, v in
+                  ((-.42, -.25), (.42, -.25), (.42, .25), (-.42, .25))], 255)
+    # A broad slab, or a narrow shaft with a transverse arm.
+    tip, width = (1.15, .30) if kind == 22 else (1.30, .11)
+    draw.polygon([ground(u, at, z) for u, z in
+                  ((-width, 0), (width, 0), (width, tip), (-width, tip))], 215)
+    if kind != 22:
+        draw.line([ground(u, at, .94) for u in (-.34, .34)], 225, width=4)
+
+    # As for park trees, dither both tone and coverage. Older kits
+    # without a tree ramp have only the stipple ink for shadows.
+    mask = mask.filter(ImageFilter.GaussianBlur(1.45))
+    image = Image.new('L', RENDER)
+    rng = Random(kind)
+    left, top, right, bottom = mask.getbbox()
+    for v in range(top, bottom):
+        for u in range(left, right):
+            weight = mask.getpixel((u, v))/255
+            if greens:
+                tone = int((1-weight)*3.6 + rng.random())
+                if tone < 3:
+                    image.putpixel((u, v), greens[tone])
+            elif rng.random() < .65*weight:
+                image.putpixel((u, v), 24)
+    box = image.getbbox()
+    cropped = image.crop(box)
+    return (*cropped.size, *box[:2], *FRAME), cropped.tobytes()
+
+
+def shadow(kind, rx, ry, greens=()):
     from PIL import Image
+    if kind in (21, 22, 23):
+        return grave_shadow(kind, greens)
     if not rx:
         # No second train beneath the elevated railway.
         return (1, 1, 0, 0, 1, 1), bytes(1)
@@ -147,13 +201,17 @@ def replace(records, source, colours, inks, directions, summer=False):
     from ..extras import sprite
     if not any(source.glob('bench-*.png')):
         return ''
+    # The last slots are filled by summer_trees, not vehicle paints.
+    greens = inks[-len(GREENS):] if summer else ()
+    if summer:
+        inks = inks[:-len(GREENS)]
     table = []
     for kind, (name, count, rx, ry) in PROPS.items():
         if summer and kind in TREES:
             continue
         views = [sprite(source / layout.filename(name, d), colours, inks, RENDER, FRAME) for d in range(count)]
         table.append(f'{kind}\t{len(records)}\n')
-        records.extend([shadow(kind, rx, ry)] * directions)
+        records.extend([shadow(kind, rx, ry, greens)] * directions)
         for d in range(directions):
             # Train09_reenter sets the opposite facing to 5, not 8.
             index = int(d == 5) if kind == 15 else d % count

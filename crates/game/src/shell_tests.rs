@@ -3,6 +3,22 @@
 //! `cargo test -p game --release --features mods shell_tests -- --ignored --test-threads=1`
 use super::*;
 
+/// Key D's dots pin the men inside every gang's headquarters: a normal game must not have them.
+#[test]
+fn people_dots_need_a_start_option() {
+    let Some(g) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+    let art = Art::load(&g).unwrap();
+    let s = Session::new_city(&g, &Default::default(), &Default::default(), 1).unwrap();
+    let mut ui = ui(&g, &art, &s, 1);
+    people_key(&mut ui);
+    assert!(!ui.people);
+    ui.people_aid = true;
+    people_key(&mut ui);
+    assert!(ui.people);
+    people_key(&mut ui);
+    assert!(!ui.people);
+}
+
 pub(super) fn ui(g: &GameDir, art: &Art, s: &Session, k: i32) -> Ui {
     let (w, h) = (800, 600);
     let (x, y, cw, ch) = toolbar::Layout::new(art, toolbar::Kind::Street, w, h).client();
@@ -20,6 +36,7 @@ pub(super) fn ui(g: &GameDir, art: &Art, s: &Session, k: i32) -> Ui {
         debug_info: false,
         sel: None,
         people: false,
+        people_aid: false,
         overlay: plan::Overlays::NONE,
         paused: false,
         plan_pick: None,
@@ -128,3 +145,23 @@ fn wheel_gate_hits_the_scaled_clock_and_column_not_the_map_beneath() {
     }
 }
 
+
+/// Help mode on the street view: the six order buttons of the column give their own help numbers (Kill .. Cancel =
+/// 50..55), the strip's buttons and the map theirs (`help_at`, `help_win::street_help`).
+#[test]
+#[ignore = "isolated headless shell check; reads the process-global UI scale"]
+fn help_on_the_street_orders_column_gives_each_button_its_entry() {
+    let Some((g, art, s)) = fixture() else { return };
+    let _reset = uiscale::runtime_scale();
+    uiscale::set_scale(1);
+    let mut ui = ui(&g, &art, &s, 1);
+    ui.orders.col.open_at(250, 200, (4, 45, 796, 596));
+    let c = ui.orders.col.clone();
+    for i in 0..6 {
+        let (x, y) = (c.x + 15, c.y + 15 + 22 * i);
+        assert_eq!(help_at(&s, &ui, &art, x, y), 0x32 + i, "order button {i}");
+    }
+    // the map away from the column
+    assert_eq!(help_at(&s, &ui, &art, 600, 450), 0x1F6);
+    uiscale::set_scale(_reset);
+}

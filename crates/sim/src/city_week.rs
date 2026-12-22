@@ -74,14 +74,17 @@ pub fn rescale_land_value(lv: u8, old: u8, min: u8, n: u8) -> (u8, u8) {
 /// a gang → `+0x4F4` (so `+0x4F4` is the gang's illegal income) and cash `+0x514`. Type `+0x54 == 15`: nothing.
 pub fn illegal_week_profit(income: i16, costs: i16, trend: u8) -> (i16, u8) {
     let p = income.wrapping_sub(costs);
-    let t = if p < 0 && trend != 0 {
+    (p, profit_trend(i32::from(p), trend))
+}
+
+pub(crate) fn profit_trend(p: i32, trend: u8) -> u8 {
+    if p < 0 && trend != 0 {
         trend - 1
     } else if p > 0 && trend < 0x10 {
         trend + 1
     } else {
         trend
-    };
-    (p, t)
+    }
 }
 
 /// `City_property_flags_week` 0x6654C0 for one building anchor of kind 1..=10: the flag word (virtual `+0x88` =

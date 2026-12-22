@@ -13,7 +13,7 @@ from string import digits
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(1, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -22,7 +22,9 @@ import broadsheet  # noqa: E402
 import card_art  # noqa: E402
 import catalog  # noqa: E402
 import city  # noqa: E402
+import decisions  # noqa: E402
 import enamel  # noqa: E402
+import fittings  # noqa: E402
 import paintings  # noqa: E402
 import mixed  # noqa: E402
 from corners import soften  # noqa: E402
@@ -283,6 +285,15 @@ def help_stock(res, pressed):
 
 def streets_button(res, pressed, size=None):
     w, h = size or layout.SPRITES[res][2, 124 if pressed else 123][:2]
+    if 'insert-corner_office' in enamel.ART:
+        source = enamel.ART['insert-corner_lit' if pressed else 'insert-corner_office']
+        # The bottom of the compact socket falls outside the desk. Leave the
+        # plinth above that cut and keep the same silhouette when the lights come on.
+        visible = h - (8 if res == '640' else 0)
+        shot = ImageOps.contain(source.crop(source.getbbox()), (w-4, visible-4), Image.Resampling.LANCZOS)
+        button = Image.new('RGBA', (w, h))
+        button.paste(shot, ((w-shot.width)//2, (visible-shot.height)//2))
+        return button
     # The common record at +0x15E reuses the up sprite for its third state.
     image = paintings.cell('buttons', res, 2 + int(pressed))
     if image.size != (w, h):
@@ -341,12 +352,11 @@ def page_sprite(res, file, index, w, h, portraits=None):
         return face
     if kind == 'maprail':
         # Centres from the spread's tool groups (pages.rs); the pressed sprite covers its own socket.
-        scale = layout.SCALE[res]
         row = Image.new('RGBA', (w,h))
-        side = round(29*scale)
         for j, name in enumerate(args[0]):
+            x, y, side = layout.map_socket(res, w, j)
             mark = key(side,side,seed+j,name)
-            row.paste(mark, ((w-side)//2,round((10+36*j)*scale)),mark)
+            row.paste(mark, (x,y),mark)
         return row
     if kind == 'skillrail':
         return skills.rail(w, h)
@@ -581,13 +591,9 @@ def menu_face(i):
     silver = ((157,153,141), (139,133,120), (120,116,105)) if recipe == 'disabled' else (
         (235,226,198), (211,204,184), (184,175,154))
     p = kit.Pic(w, h, kit.brushed(w, h, 100+i, *silver))
-    if recipe == 'check':
-        from avenue import mark
-        image = p.image()
-        tick = mark('check')
-        image.alpha_composite(tick, ((w-tick.width)//2, (h-tick.height)//2))
-        return image
-    if recipe in ('male', 'female', 'left', 'right', 'cross'):
+    if recipe in ('check', 'cross'):
+        return decisions.print_on(p.image(), recipe == 'check')
+    if recipe in ('male', 'female', 'left', 'right'):
         side = h - 2 if recipe not in ('male', 'female') else h - 8
         ink = (178, 22, 16) if recipe in ('left', 'right') else (19, 16, 14)
         if recipe in ('left', 'right'):
@@ -702,6 +708,10 @@ def render(out, portraits=None, blender='blender'):
         for idx, pressed in ((123, False), (124, True)):
             name = layout.sprite_name(res, 2, idx)
             pictures[name] = mixed.draw(name, streets_button, res, pressed)
+            if 'insert-corner_office' in enamel.ART:
+                for file, frame in ((2, idx), (18, 27 + int(pressed))):
+                    key = layout.sprite_name(res, file, frame)
+                    paintings.cell('buttons', res, 2 + int(pressed)).save(out / 'palette' / key)
     surface = enamel.desk_surface(blender)
     pictures[layout.DESK_NAME] = desk(surface, pictures[layout.book_name('800')])
     pictures[layout.MENU_MAIN_NAME] = menu_main()
@@ -712,10 +722,20 @@ def render(out, portraits=None, blender='blender'):
         for (file, index), (w, h, _, _) in layout.page_sprites(res).items():
             name = layout.sprite_name(res, file, index)
             pictures[name] = mixed.draw(name, page_sprite, res, file, index, w, h, portraits)
+            if file == 21 and index == 0:
+                pieces.spread(w, h, 21000, legend=True, sample=True).save(out / 'palette' / name)
             if file == 0 and 'hat' in enamel.ART:
                 frame = layout.index_800(res, file, index)
                 if frame == 30 or 63 <= frame <= 70:
                     side_portrait(name, pictures[name], rail=frame == 30)
+        # As with Help, keep the palette samples separate from the new key
+        # silhouettes. They need neither a stock mask nor error diffusion.
+        for file, index, key in fittings.frames(res):
+            name = layout.sprite_name(res, file, index)
+            sample = out / 'palette' / name
+            sample.parent.mkdir(parents=True, exist_ok=True)
+            mixed.references.pop(name, pictures[name]).save(sample)
+            pictures[name] = key
     if layout.flags_covered():
         for index, (w, h, _, _) in layout.flags().items():
             pictures[layout.flag_name(index)] = flag_sprite(index, w, h)
@@ -733,6 +753,12 @@ def render(out, portraits=None, blender='blender'):
         w, h = layout.page_sprites(res)[1, 3][:2]
         pieces.star(w, h, 1003, empty=True).save(out / res / 'star-outline.png')
         card_art.shadow(pictures[layout.sprite_name(res, 0, 28)]).save(out / res / 'jail-shadow.png')
+    import key_print
+    import order_print
+    import scene_print
+    key_print.save(out, enamel.ART)
+    order_print.save(out, enamel.ART)
+    scene_print.save(out, enamel.ART)
     mixed.save(out)
     (out / 'boxed-pay').write_bytes(b'')
     credit = out / 'office-credits.md'

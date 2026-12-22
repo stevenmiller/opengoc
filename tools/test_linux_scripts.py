@@ -55,7 +55,8 @@ class LinuxScripts(unittest.TestCase):
         (repo / "assets").mkdir()
         for name in ("opengoc-256.png", "opengoc-512.png"):
             shutil.copyfile(ROOT / "assets" / name, repo / "assets" / name)
-        for name in ("README.md", "THIRD_PARTY.md", "LICENSE", "NOTICE"):
+        (repo / "LICENSES").mkdir()
+        for name in ("README.md", "THIRD_PARTY.md", "LICENSE", "NOTICE", "LICENSES/OFL-1.1-fonts.txt"):
             (repo / name).write_text("fixture\n", encoding="ascii")
         # build_package.sh reads the workspace version, touches the game's main.rs and checks --version.
         (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "9.9.9"\n', encoding="ascii")

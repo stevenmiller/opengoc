@@ -2,6 +2,7 @@
 """Review layout contract, using only temporary synthetic frames."""
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -36,6 +37,87 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(dict(zip(args[3:-4:2], args[4:-4:2])),
                          {f'--{kit}-pngs': Path('work')/kit for kit in
                           ('vehicle', 'people', 'building', 'damage', 'overhead', 'portrait', 'cursor', 'ui')})
+
+    def test_alternative_tabs_are_opt_in(self):
+        work = Path('work')
+        for wanted in (False, True):
+            with patch.object(review, 'run') as run, patch.object(review.shutil, 'which', return_value='encoder'):
+                review.render(work, 'blender', 1, wanted)
+                review.pack(work, Path('reference'), opus_tabs=wanted)
+            calls = [call.args for call in run.call_args_list]
+            self.assertEqual(work/'opus-tabs.log' in [log for log, _ in calls], wanted)
+            self.assertEqual('--opus-tabs' in calls[-1][1], wanted)
+
+    def test_opus_buildings_render_and_pack_when_chosen(self):
+        work = Path('work')
+        for wanted in (False, True):
+            with patch.object(review, 'run') as run, patch.object(review.shutil, 'which', return_value='encoder'):
+                review.render(work, 'blender', 1, opus_buildings=wanted)
+                review.pack(work, Path('reference'), opus_buildings=wanted)
+            calls = [call.args for call in run.call_args_list]
+            self.assertEqual(work/'opus-buildings.log' in [log for log, _ in calls], wanted)
+            self.assertEqual('--opus-buildings' in calls[-1][1], wanted)
+
+    def test_command_line_defaults_to_the_chosen_sets(self):
+        # The owner's choices (2026-12-21): the Opus tabs and buildings unless the classic sets are asked for.
+        import argparse
+        seen = {}
+        def capture(self, args=None, namespace=None):
+            ns = argparse.ArgumentParser.parse_known_args(self, args, namespace)[0]
+            seen['ns'] = ns
+            raise SystemExit(0)
+        for argv, tabs, buildings in ((['out'], True, True), (['out', '--tailored-tabs', '--classic-buildings'], False, False)):
+            with patch.object(review.sys, 'argv', ['art_review.py', *argv]), \
+                    patch.object(argparse.ArgumentParser, 'parse_args', capture):
+                with self.assertRaises(SystemExit):
+                    review.main()
+            self.assertEqual((seen['ns'].opus_tabs, seen['ns'].opus_buildings), (tabs, buildings))
+
+    def test_cached_renders_and_no_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = []
+
+            def run(log, args, cwd=None, env=None):
+                runs.append(log.stem)
+                if '--' in args:  # the fake Blender writes one picture into its output folder
+                    target = args[args.index('--')+1]
+                    target.mkdir(parents=True, exist_ok=True)
+                    (target/f'{log.stem}.png').write_text('picture')
+
+            with patch.object(review.render_cache, 'blender_version', return_value='Blender 5.2.0'):
+                cache = review.render_cache.Cache(root/'.render-cache', 'blender')
+
+            def build(name, used):
+                runs.clear()
+                (root/name).mkdir()
+                with patch.object(review, 'run', run):
+                    review.render(root/name, 'blender', 1, True, True, used)
+                return set(runs)
+
+            blender = {'portrait', 'people', 'vehicle', 'building', 'overhead', 'damage', 'cursor', 'desk-props',
+                       'opus-tabs', 'opus-buildings'}
+            plain = {'enamel', 'ui', 'pointers'}
+            self.assertEqual(build('first', cache), blender | plain)
+            self.assertEqual(build('second', cache), plain)
+            self.assertEqual((root/'second/people/people.png').read_text(), 'picture')
+            self.assertEqual((root/'second/ui/desk-props.png').read_text(), 'picture')
+            shutil.rmtree(cache.folder)
+            self.assertEqual(build('uncached', None), blender | plain)
+            self.assertFalse(cache.folder.exists())
+
+    def test_no_cache_switch(self):
+        import argparse
+        for argv, wanted in ((['out'], True), (['out', '--no-cache'], False)):
+            seen = []
+            def capture(self, args=None, namespace=None):
+                seen.append(argparse.ArgumentParser.parse_known_args(self, args, namespace)[0])
+                raise SystemExit(0)
+            with patch.object(review.sys, 'argv', ['art_review.py', *argv]), \
+                    patch.object(argparse.ArgumentParser, 'parse_args', capture):
+                with self.assertRaises(SystemExit):
+                    review.main()
+            self.assertEqual(seen[0].cache, wanted)
 
     def test_encoder_discovery_and_effects_only(self):
         with patch.dict(os.environ, ProgramFiles='programs'), patch.object(review.shutil, 'which') as which:

@@ -701,12 +701,12 @@ pub fn patrols_week_hooks(
     };
     let mut rng = w.rng;
     let mut not_placed = 0;
-    let mut starts: Vec<Option<crate::behaviour::Pos>> = Vec::new();
+    let mut starts = Vec::new();
     crate::draw_probe::mark(0x577450, 0, rng.seed);
     let res = alloc::allocate_with(&input, &mut state, &mut rng, fixes, |rng, t, cx, cy| {
         // run 35 K2: the copy 0x748A60 draws first (`Entity_copy`'s vt `+4` with the source's position)
         let (from, dead) = at.borrow()[t];
-        let _ = copy_draws(&map, rng, from);
+        let copy_spot = copy_draws(&map, rng, from);
         // seed probe at each `Patrol_start_pos` call (run 35 K)
         crate::draw_probe::mark(0x74A770, 0, rng.seed);
         let g = cell_grid(cx, cy);
@@ -718,7 +718,7 @@ pub fn patrols_week_hooks(
         if let (Some(p), false) = (p, dead) {
             at.borrow_mut()[t].0 = p;
         }
-        starts.push(p);
+        starts.push((copy_spot, p));
     }, |t| {
         let s = at.borrow()[t];
         at.borrow_mut().push(s);
@@ -747,8 +747,8 @@ pub fn patrols_week_hooks(
                 objs[t] = policeman_from_detective(w, police, o);
             }
             alloc::AllocEvent::Created(t, cx, cy) => {
-                let at = starts.next().flatten();
-                objs[t] = area_patrol_set_up(w, police, objs[t], cell_grid(cx, cy), at, &set_map);
+                let (copy_spot, at) = starts.next().expect("one copy per patrol");
+                objs[t] = area_patrol_set_up(w, police, objs[t], cell_grid(cx, cy), copy_spot, at, &set_map);
             }
         }
     }
@@ -1034,11 +1034,12 @@ pub(crate) fn area_patrol_set_up(
     police: ObjId,
     o: ObjId,
     grid: formats::save::objects::BitGrid,
+    copy_spot: Option<crate::behaviour::Pos>,
     at: Option<crate::behaviour::Pos>,
     map: &Map,
 ) -> ObjId {
     w.order_serial = w.order_serial.wrapping_add(copied_orders(w, o));
-    let n = detective_from_policeman_draws(w, police, o, "type12.1", false, |_| {});
+    let n = detective_from_policeman_draws(w, police, o, "type12.1", CopySpot::Prepared(copy_spot), |_| {});
     let mut head = template_order(&mut w.order_serial);
     head.f_10 = 0xE;
     head.grid_28 = grid;
@@ -1119,17 +1120,23 @@ fn officer_attitudes(c: &mut Civilian, add: i32) {
 /// (its only call is `TileSub_ctor`), the copy path does not call `Actor_init`, and the game's actor list `+0x27C`
 /// holds only type-0x0F actors (`World::to_refs` asserts it), so neither the policeman nor the detective is in it.
 fn detective_from_policeman(w: &mut World, police: ObjId, p: ObjId, field: &'static str, edit: impl FnOnce(&mut Type11)) -> ObjId {
-    detective_from_policeman_draws(w, police, p, field, true, edit)
+    detective_from_policeman_draws(w, police, p, field, CopySpot::Draw, edit)
 }
 
-/// [`detective_from_policeman`]; `draws` = false when the caller took the copy's draws ([`copy_draws`]) already
-/// (the area patrols: the allocation runs before the objects are made).
+// The allocation callback runs before patrol objects are created. Its
+// street spot is a real list insertion even when the subsequent position
+// copy overwrites the coordinates. A building has no intermediate spot.
+enum CopySpot {
+    Draw,
+    Prepared(Option<crate::behaviour::Pos>),
+}
+
 fn detective_from_policeman_draws(
     w: &mut World,
     police: ObjId,
     p: ObjId,
     field: &'static str,
-    draws: bool,
+    copy_spot: CopySpot,
     edit: impl FnOnce(&mut Type11),
 ) -> ObjId {
     // run 35 K2: 0x748A60 copies the type-0x11 part of any pool object (0x519900 reads only that part), so a type-0x12
@@ -1147,7 +1154,10 @@ fn detective_from_policeman_draws(
     };
     detective_copy(&mut b);
     let at = pos6(&b.base.base.base.base.pos);
-    let spot = if draws { copy_set_pos_draws(w, at) } else { None };
+    let spot = match copy_spot {
+        CopySpot::Draw => copy_set_pos_draws(w, at),
+        CopySpot::Prepared(spot) => spot,
+    };
     // 0x576B30 / 0x576F50 / 0x574DF0 right after the copy: the copied route `+0x54` is deleted (its vtable 0,
     // `+0x54` = 0) and the queue `+0x78` cleared (`OrderList_clear` 0x569230 on `+0x78`; run 17, disassembly
     // 0x576C60..0x576C80), so their links go too.
@@ -3251,8 +3261,7 @@ pub fn accountant_checks(w: &mut World, fbi: ObjId, b4: u8, map: &Map) -> Accoun
 pub(crate) fn business_event(w: &mut World, fbi: ObjId, kind: u8, x: i16, y: i16, perp: Option<ObjId>) -> ObjId {
     // 0x4F6529 and 0x4F6616 retain both values set by 0x722DF0.
     let (suspicion, inv) = w.tables.crimes.get(usize::from(kind)).map_or((0, 0), |c| (c.suspicion, c.investigation));
-    let next_id = w.event_counter;
-    w.event_counter = w.event_counter.wrapping_add(1);
+    let next_id = w.consume_event_id(w.event_counter);
     let ev = formats::save::objects::person::CrimeEvent {
         pos: formats::save::objects::Pos { x, y, f_4: 0x30, f_5: 0x30 },
         crime_type: kind,
@@ -3435,8 +3444,7 @@ pub fn fbi_start_arrest_team(w: &mut World, map: &Map, fbi: ObjId, e: ObjId) -> 
 /// perpetrator (0x723A10), position = the gang's `+0x2D0`, state 4 (solved), age kept.
 pub fn raid_event(w: &mut World, fbi: ObjId, gang: ObjId, kind: u8, evidence: i32) -> ObjId {
     let inv = w.tables.crimes.get(usize::from(kind)).map_or(0, |c| c.investigation);
-    let next_id = w.event_counter;
-    w.event_counter = w.event_counter.wrapping_add(1);
+    let next_id = w.consume_event_id(w.event_counter);
     let pos = match &w.obj(gang).data {
         ObjData::Gang(gd) => gd.pos_2d0.clone(),
         _ => formats::save::objects::Pos { x: 0, y: 0, f_4: 0, f_5: 0 },
@@ -3668,8 +3676,7 @@ fn tax_evasion_event(w: &mut World, owner: ObjId, fbi: bool, p: ObjId, records: 
     let crime = w.tables.crimes.get(0x25).cloned();
     let (susp, inv) = crime.map_or((0, 0), |c| (c.suspicion, c.investigation));
     // the id: the global counter 0x7BFC4C (0x722DF0 post-increments it), run 21
-    let next_id = w.event_counter;
-    w.event_counter = w.event_counter.wrapping_add(1);
+    let next_id = w.consume_event_id(w.event_counter);
     let pos = match link_of(w, p, "+0x74").map(|g| &w.obj(g).data) {
         Some(ObjData::Gang(gd)) => gd.pos_2d0.clone(),
         _ => {
@@ -3883,6 +3890,26 @@ pub fn detective_hand_over(w: &mut World, map: &Map, police: ObjId, d: ObjId) ->
     n
 }
 
+static FIX_GX2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gx2(enabled: bool) {
+    FIX_GX2.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn handover_owner(fbi: ObjId, police: Option<ObjId>, fixed: bool) -> Option<ObjId> {
+    if fixed { Some(fbi) } else { police }
+}
+
+#[test]
+fn gx2_fallback_looks_only_in_the_selected_agency() {
+    let fbi = ObjId(1);
+    let police = ObjId(2);
+    for local in [None, Some(police)] {
+        assert_eq!(handover_owner(fbi, local, false), local);
+        assert_eq!(handover_owner(fbi, local, true), Some(fbi));
+    }
+}
+
 /// The prisoner hand-over of `Leader_week` 0x580360 (decompile l.62-130): the prisoner's current order `+0x54`
 /// deleted; a gangster / lieutenant's hoods `+0x114` first: with the leader's event `+0xBC` each goes into the FBI
 /// custody and is added to that event as perpetrator (0x723A10); without one only those named by a **police**
@@ -3893,7 +3920,7 @@ pub fn leader_hand_over(w: &mut World, map: &Map, fbi: ObjId, d: ObjId) -> u32 {
     let Some(p) = link_of(w, d, "+0xB8") else { return 0 };
     drop_current_route(w, p);
     let ev = link_of(w, d, "+0xBC");
-    let police = w.lists.t21;
+    let fallback = handover_owner(fbi, w.lists.t21, FIX_GX2.load(std::sync::atomic::Ordering::Relaxed));
     let mut people = Vec::new();
     let t = type_of(w, p);
     if t == 0x1C || t == 0x1F {
@@ -3904,7 +3931,7 @@ pub fn leader_hand_over(w: &mut World, map: &Map, fbi: ObjId, d: ObjId) -> u32 {
     people.push(p);
     let mut n = 0;
     for q in people {
-        // the report's event (0x438C80): the leader's event `+0xBC`, else the police event that names him
+        // the report's event (0x438C80): the leader's event `+0xBC`, else the selected agency’s event naming him
         let rep_ev = match ev {
             Some(e) => {
                 custody_add(w, fbi, true, q);
@@ -3912,7 +3939,7 @@ pub fn leader_hand_over(w: &mut World, map: &Map, fbi: ObjId, d: ObjId) -> u32 {
                 e
             }
             None => {
-                let Some(pe) = police.and_then(|pol| owner_event_of(w, pol, q)) else { continue };
+                let Some(pe) = fallback.and_then(|owner| owner_event_of(w, owner, q)) else { continue };
                 custody_add(w, fbi, true, q);
                 pe
             }
@@ -4043,6 +4070,9 @@ pub fn release_event(w: &mut World, e: ObjId) -> Released {
 }
 
 #[cfg(test)]
+mod custody_tests;
+
+#[cfg(test)]
 mod arrest_case_tests;
 
 #[cfg(test)]
@@ -4111,6 +4141,32 @@ mod run17_tests {
         let tables = formats::tables::Tables::load(&dir).unwrap();
         let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
         World::from_save(save, tables)
+    }
+
+    #[test]
+    fn promotion_clears_only_the_retired_agents_queue() {
+        let Some(_) = formats::test_game_dir() else { return };
+        let mut w = scene_world();
+        let fbi = w.lists.t22.unwrap();
+        let agent = w.obj(fbi).child_list("type13")[0];
+        child_list_mut(&mut w, fbi, "type13").retain(|&id| id == agent);
+        let target = w.gangs[0].boss;
+        let mut serial = 1;
+        let order = formats::save::objects::person::Route {
+            head: crate::tick::people::new_order(&mut serial),
+            steps: Vec::new(),
+        };
+        let ObjData::T13(a) = &mut w.obj_mut(agent).data else { unreachable!() };
+        a.routes = vec![order];
+        let link = Link { field: "routes_78.+0x1C", at: [0, 0, 0], target: Ref::To(target) };
+        w.obj_mut(agent).links.push(link);
+        let leader = fbi_new_leader(&mut w, fbi).unwrap();
+        let ObjData::T14(l) = &w.obj(leader).data else { unreachable!() };
+        assert_eq!(l.base.routes.len(), 1);
+        assert!(w.obj(leader).links.iter().any(|l| l.field == "routes_78.+0x1C" && l.target.obj() == Some(target)));
+        let ObjData::T13(a) = &w.obj(agent).data else { unreachable!() };
+        assert!(a.routes.is_empty());
+        assert!(!w.obj(agent).links.iter().any(|l| l.field.starts_with("routes_78.")));
     }
 
     #[test]
@@ -4341,4 +4397,25 @@ mod gx10_tests {
         assert_eq!(next_leader(&rest, d, 3, false), None);
         assert_eq!(next_leader(&rest, d, 3, true), None);
     }
+}
+
+#[test]
+fn area_patrol_copy_keeps_the_first_street_link_without_more_draws() {
+    use crate::behaviour::Pos;
+    let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+    let map = w.place_map_shared();
+    let police = w.lists.t21.unwrap();
+    let officer = w.objects.iter().position(|o| o.class == Class::T11 && o.data.life_state() == Some(0)).unwrap();
+    let officer = ObjId(officer as u32);
+    let pos = |x| Pos { x, y: 1, sx: 48, sy: 48 };
+    person_set_pos(&mut w, &map, officer, pos(2));
+    let seed = w.rng.seed;
+    let patrol = area_patrol_set_up(&mut w, police, officer, crate::plans::galloc(4, 4), Some(pos(3)), Some(pos(8)), &map);
+    assert_eq!(w.rng.seed, seed);
+    assert_eq!(pos_of_obj(&w, patrol), Some(pos(8)));
+    assert!(w.tile_people.at(3, 1).contains(&patrol));
+    assert!(w.tile_people.at(8, 1).contains(&patrol));
+    assert!(!w.tile_people.at(2, 1).contains(&patrol));
 }

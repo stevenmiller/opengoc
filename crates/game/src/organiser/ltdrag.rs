@@ -664,7 +664,7 @@ mod tests {
         let ls = sacks.iter().find(|t| t.1 == card).expect("the lieutenant card's Sack, whatever is selected").0;
         press(&mut o, &mut f, &art, &mut s, hs);
         let (_, nick, _) = crate::names::parts(&s.world, rows[1]).unwrap();
-        assert!(o.box_text().is_some_and(|t| t.contains(nick)), "{:?}", o.box_text());
+        assert!(o.box_text().is_some_and(|t| t.contains(nick.as_ref())), "{:?}", o.box_text());
         o.top_answer(&mut s, 2);
         assert!(!super::super::squad_rows(&s.world, card).contains(&rows[1]), "{}", o.msg);
         assert_eq!(o.sel, Some(cands[0]), "the candidate stays selected");
@@ -672,7 +672,7 @@ mod tests {
         // the lieutenant card's Sack asks about the lieutenant (answered No)
         press(&mut o, &mut f, &art, &mut s, ls);
         let (_, nick, _) = crate::names::parts(&s.world, card).unwrap();
-        assert!(o.box_text().is_some_and(|t| t.contains(nick)), "{:?}", o.box_text());
+        assert!(o.box_text().is_some_and(|t| t.contains(nick.as_ref())), "{:?}", o.box_text());
         o.top_answer(&mut s, 3);
         assert!(!s.world.is_removed(card) && s.world.obj(card).owner.is_some());
         o.draw(&mut f, &art, &s);

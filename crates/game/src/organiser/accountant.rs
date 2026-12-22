@@ -826,8 +826,8 @@ impl Organiser {
                 // `+0x37B4` (0x51F620): fear < hostility − 0x40 → mode 2 for nickname, surname and wage
                 let m = if super::audit_card::hostile_mode(w, t, s.player()) { 2 } else { 0 };
                 if let Some((_, nick, last)) = crate::names::parts(w, t) {
-                    text(f, art, oa, r.audit_texts[0], m, ox, oy, nick);
-                    text(f, art, oa, r.audit_texts[1], m, ox, oy, last);
+                    text(f, art, oa, r.audit_texts[0], m, ox, oy, &nick);
+                    text(f, art, oa, r.audit_texts[1], m, ox, oy, &last);
                 }
                 if let Some(a) = w.obj(t).data.actor() {
                     let c = super::clipboard::building_name_at(w, s.player(), i32::from(a.f_3e), i32::from(a.f_3f));
@@ -884,6 +884,16 @@ impl Organiser {
         // window face (also the installed 640 book font). The pack's fixed-width
         // card letters run into the amounts. Keep the record positions unchanged.
         let compact = art.use_compact_font.replace(false);
+        // The printed rings project into both header rows. Keep the slip
+        // outside their tips and align both headings on its inset.
+        let mut head = r.fin_head;
+        let mut week = r.fin_week;
+        if art.print_ui {
+            head.r800.x = 438;
+            head.r640.x = 346;
+            week.r800.x = head.r800.x + 6;
+            week.r640.x = head.r640.x + 5;
+        }
         // label / value pairs in the draw order of 0x474F80
         let order: [(usize, Option<usize>); 19] = [
             (0, None), (1, Some(0)), (2, Some(1)), (3, Some(2)), (4, Some(3)), (4, Some(4)), (5, Some(5)), (6, Some(6)), (7, Some(7)),
@@ -893,8 +903,12 @@ impl Organiser {
         let mut last_label = usize::MAX;
         for (l, v) in order {
             if l != last_label {
-                let (rec, t) = &r.fin_labels[l];
-                text(f, art, oa, *rec, 0, ox, oy, t);
+                let (mut rec, ref t) = r.fin_labels[l];
+                if art.print_ui && l == 0 {
+                    rec.r800.x = week.r800.x;
+                    rec.r640.x = week.r640.x;
+                }
+                text(f, art, oa, rec, 0, ox, oy, t);
                 last_label = l;
             }
             if let Some(k) = v {
@@ -903,8 +917,8 @@ impl Organiser {
         }
         text(f, art, oa, r.fin_labels[18].0, 0, ox, oy, &r.fin_labels[18].1);
         text(f, art, oa, r.fin_risk, if sh.fbi < 0 { 2 } else { 0 }, ox, oy, sh.risk);
-        org_rec::draw_spr(f, oa, r.fin_head, 0, ox, oy);
-        text(f, art, oa, r.fin_week, 0, ox, oy, &sh.week);
+        org_rec::draw_spr(f, oa, head, 0, ox, oy);
+        text(f, art, oa, week, 0, ox, oy, &sh.week);
         art.use_compact_font.set(compact);
         match sh.wage_mode {
             Some(0) => {
@@ -1084,6 +1098,41 @@ impl Organiser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The finance sheet uses signed weekly ledger totals, not cash movement.
+    #[test]
+    fn synthetic_finance_totals_and_losses_balance() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        let mut s = Session::new_game(&game, "Scene2.dat").unwrap();
+        let me = s.player();
+        let g = sim::week::gang_data_mut(&mut s.world, me);
+        g.legal_income = 400;
+        g.illegal_income = 150;
+        g.other_income = 50;
+        g.wages = 80;
+        g.f_500 = 20;
+        g.f_504 = 10;
+        g.f_508 = 30;
+        g.tax = 100;
+        g.tax_paid = 60;
+        g.cash = 500;
+        let sh = sheet(&s.world, me);
+        assert_eq!(sh.vals[..13], [400, 150, 50, 600, 140, 460, 100, 60, 400, 500, 80, 20, 30]);
+        assert_eq!(sh.vals[15], 10);
+        assert_eq!(sh.vals[13].wrapping_add(sh.vals[9]), sh.vals[14]);
+        let g = sim::week::gang_data_mut(&mut s.world, me);
+        g.legal_income = (-200i32) as u32;
+        g.illegal_income = 0;
+        g.other_income = 0;
+        g.wages = 0;
+        g.f_500 = 0;
+        g.f_504 = 0;
+        g.f_508 = 0;
+        g.tax = 0;
+        g.tax_paid = 0;
+        let sh = sheet(&s.world, me);
+        assert_eq!((sh.vals[0], sh.vals[3], sh.vals[5], sh.vals[8]), (-200, -200, -200, -200));
+    }
 
     #[test]
     fn risk_levels() {

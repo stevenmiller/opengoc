@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Game-session defaults for the implemented original-bug corrections (docs/BUGS.md). Every switch is enabled
-//! by default. `--original-bugs` restores original behavior; `--keep-bug ID` restores one bug while other fixes remain enabled.
+//! by default, except those registered as experimental or optional (`fix_registry::Kind::Experimental` /
+//! `Kind::Optional`, GA16), which only `--fix-bug ID` turns on. `--original-bugs` restores original behavior; `--keep-bug ID` restores one bug while other
+//! fixes remain enabled. The launcher's Individual fixes page passes its choice as `--keep-bug A,B` / `--fix-bug C`.
 //!
 //! `--fix-bug ID` and `--fix-bugs` remain available to explicitly enable fixes.
 
@@ -19,19 +21,10 @@ use sim::week::WeekOptions;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
-/// Every bug ID with a switch (the others in BUGS.md are fixed only by a function argument in `sim`, not yet
-/// reachable from the front end).
-pub const SWITCHES: &[&str] = &[
-    "GA1", "GN1", "GL1", "G4", "G5", "G7", "GC1", "K7", "GS1", "GT1", "GB2", "GB3", "GO5", "GP4", "GP5", "GP6", "GU3",
-    "GA2", "GA3", "GA4", "GA5", "GA6", "GA7", "GA10", "GA12", "GA15", "GA16", "GA17", "GA22",
-    "GA23", "GO3", "G8", "GE1", "GE6", "GP1", "GP2", "GA14", "GA19", "GA21", "GX4", "GX5", "GL2", "GL3",
-    "GW5", "OD1", "GU4", "GP7", "GA26", "GU5", "GL4", "GA27", "GM3", "GX7", "GZ1", "GU2", "GU9",
-    "GU10", "GU12", "GY1", "GA9", "GX9", "GX10", "GX11", "GL5", "GX12", "NC1", "NC2", "GW10",
-    "GU13", "GU14", "GX13", "GU15", "GU16", "GU18", "GU19", "GU20", "GL6", "GP8", "GW12", "GU22",
-    "GU23", "GU24", "GU25", "GU27", "GU28", "GZ3", "GA11", "GA13", "GB4", "GB7", "GB8", "GW6",
-    "GM2", "GK1", "GX1", "GQ10", "GQ4", "GT2", "GL9", "GL10", "GL11", "GU30", "GU31",
-    "GU32", "GU33", "GU34", "GU35",
-];
+/// Every bug ID with a switch, in registry order: the ids of [`fix_registry::FIXES`], the one list (with each fix's
+/// area, player line and default) that the launcher's Individual fixes page shows too. The others in BUGS.md are fixed
+/// only by a function argument in `sim`, not yet reachable from the front end.
+pub const SWITCHES: &[&str] = &fix_registry::IDS;
 
 /// BUGS.md GL9: no longer a bug-fix switch for players (the witness bar is the Game Rules page's Witnesses rule). It
 /// stays an id so that `--keep-bug GL9` still forces the original bar of 64 (the regression tools); it is on under
@@ -91,7 +84,14 @@ impl FixSet {
         FixSet { ids: [GL9.to_string()].into() }
     }
 
-    /// Every implemented correction.
+    /// The default: every switch that is on by default (all but the experimental ones).
+    pub fn recommended() -> FixSet {
+        FixSet {
+            ids: fix_registry::FIXES.iter().filter(|f| f.on_by_default()).map(|f| f.id.to_string()).collect(),
+        }
+    }
+
+    /// Every implemented correction, experimental ones included (`--fix-bugs`, `fix_bugs = "all"`).
     pub fn all() -> FixSet {
         FixSet {
             ids: SWITCHES.iter().map(|s| s.to_string()).collect(),
@@ -132,7 +132,7 @@ impl FixSet {
             // `--keep-bug GL9` below forces the original 64 whatever the rule says
             FixSet::original_behaviour()
         } else {
-            FixSet::all()
+            FixSet::recommended()
         };
         // A launcher-selected mode must not be undone by a stale fix_bugs setting in opengoc.toml.
         // Command-line --fix-bug / --fix-bugs can still deliberately opt back in.
@@ -245,6 +245,7 @@ impl FixSet {
         o.people.fix_gy1 = self.has("GY1");
         o.people.fix_gq10 = self.has("GQ10");
         o.people.fix_gq4 = self.has("GQ4");
+        o.people.fix_gu39 = self.has("GU39");
         // GL9: on = the witness bar follows the game's Game Rules witnesses (`CityRules::witnesses`, Standard 16
         // unless the player chose otherwise); off (`--keep-bug GL9`, `FixSet::original()`) = the original's 64
         o.people.witness_by_rule = self.has(GL9);
@@ -287,30 +288,50 @@ pub fn init(args: &[String], _edition: crate::edition::Edition) {
             SWITCHES.join(", ")
         );
     }
+    sim::goods_ledger::set_fix_g6(f.has("G6"));
     sim::building_construct::set_fix_dock_cover(f.has("GX4"));
+    formats::tables::hoods::set_fix_g1(f.has("G1"));
     sim::building_construct::set_fix_inner_pos(f.has("GX5"));
+    sim::plans::set_fix_go1(f.has("GO1"));
+    sim::vehicle_route::set_fix_gr4(f.has("GR4"));
     sim::election_week::set_fix_gl4(f.has("GL4"));
+    sim::tick::hood_goals::set_fix_gb6(f.has("GB6"));
+    sim::gang_ai_handlers6::set_fix_ga29(f.has("GA29"));
     sim::gang_ai_turn::set_fix_ga26(f.has("GA26"));
+    sim::gang_assets::set_fix_ga25(f.has("GA25"));
     sim::order_run::set_fix_ga27(f.has("GA27"));
     sim::tick::goals::set_fix_gm3(f.has("GM3"));
+    sim::tick::vehicle::junction::set_fix_gj1(f.has("GJ1"));
     sim::path::set_fix_gm2(f.has("GM2"));
+    sim::combat::set_fix_gc2(f.has("GC2"));
+    sim::tick::run::set_fix_gb9(f.has("GB9"));
     sim::car_riders::set_fix_gx7(f.has("GX7"));
+    sim::street_order::set_fix_gq1(f.has("GQ1"));
     sim::captive_week::set_fix_gz1(f.has("GZ1"));
     sim::succession::set_fix_gx1(f.has("GX1"));
     sim::succession::set_fix_gx9(f.has("GX9"));
+    sim::police_week::set_fix_gx2(f.has("GX2"));
     sim::police_week::set_fix_gx10(f.has("GX10"));
+    sim::week_people::set_fix_gw7(f.has("GW7"));
     sim::world::set_fix_gx11(f.has("GX11"));
     sim::tick::lawyer_orders::set_fix_gl5(f.has("GL5"));
+    sim::tick::leave_car::set_fix_gq6(f.has("GQ6"));
     sim::building_remove::set_fix_gx12(f.has("GX12"));
+    sim::actions::set_fix_ge4(f.has("GE4"));
     sim::election_shares::set_fix_gx13(f.has("GX13"));
+    sim::map_markers::set_fix_gw8(f.has("GW8"));
     sim::new_city::set_fix_nc1(f.has("NC1"));
     sim::new_city::steps::set_fix_nc2(f.has("NC2"));
     sim::takings::lt_week::set_fix_gw10(f.has("GW10"));
     sim::gang_week_update::set_fix_gl6(f.has("GL6"));
+    sim::news::set_fix_ge5(f.has("GE5"));
     sim::crime_events::set_fix_gp8(f.has("GP8"));
+    sim::population_week::set_fix_gw1(f.has("GW1"));
     sim::actions::set_fix_gw12(f.has("GW12"));
     // the save writer: the chunk-20 markers' people, which the original's own loader cannot read (GZ3)
+    sim::world::set_fix_gl8(f.has("GL8"));
     sim::world::set_fix_gz3(f.has("GZ3"));
+    sim::business_week::set_fix_g9(f.has("G9"));
     sim::news::set_fix_ge6(f.has("GE6"));
     let _ = GLOBAL.set(f);
 }
@@ -400,6 +421,17 @@ mod tests {
         assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU35"]), None).has("GU35"));
         assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU35"));
         assert!(FixSet::for_game(&a(&["x", "--keep-bug", "GU35"]), None).has("GU34"));
+        // GU39: neutral recruitment is not reported as a death or desertion.
+        assert!(FixSet::recommended().tick_options().people.fix_gu39);
+        assert!(!FixSet::original().tick_options().people.fix_gu39);
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU39"]), None).tick_options().people.fix_gu39);
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).tick_options().people.fix_gu39);
+        assert!(FixSet::for_game(&a(&["x", "--original-bugs", "--fix-bug", "GU39"]), None).tick_options().people.fix_gu39);
+        // GU36 (the help window's longer OpenGOC text)
+        assert!(FixSet::all().has("GU36") && FixSet::for_game(&a(&["x"]), None).has("GU36"));
+        assert!(!FixSet::original().has("GU36"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU36"]), None).has("GU36"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU36"));
         assert!(f.unknown().is_empty());
         let g = FixSet::parse(
             &a(&["--fix-bug", "ga2,GA17,go3,g8,ge1,gp2"]),
@@ -509,9 +541,14 @@ mod tests {
 
     #[test]
     fn every_fix_switch_defaults_on_and_can_be_restored_individually() {
-        for id in SWITCHES {
+        let recommended = FixSet::recommended();
+        for f in fix_registry::FIXES {
+            let id = &f.id;
             let fixed = FixSet::for_game(&a(&["game"]), None);
-            assert!(fixed.has(id), "{id} is disabled in the game default");
+            assert_eq!(fixed.has(id), f.on_by_default(), "{id}: the game default is not the registry's");
+            if !f.on_by_default() {
+                assert!(FixSet::for_game(&a(&["game", "--fix-bug", id]), None).has(id), "--fix-bug {id} did not opt in");
+            }
 
             let original = FixSet::for_game(&a(&["game", "--original-bugs"]), None);
             assert!(
@@ -523,10 +560,7 @@ mod tests {
             let kept = FixSet::for_game(&a(&["game", "--keep-bug", id]), None);
             assert!(!kept.has(id), "--keep-bug {id} did not restore that bug");
             assert!(
-                SWITCHES
-                    .iter()
-                    .filter(|other| **other != *id)
-                    .all(|other| kept.has(other)),
+                recommended.ids().filter(|other| *other != *id).all(|other| kept.has(other)),
                 "--keep-bug {id} disabled another fix"
             );
 
@@ -541,13 +575,67 @@ mod tests {
         }
     }
 
+    /// A named experiment needs an explicit opt-in.
+    #[test]
+    fn defaults_unchanged_by_the_registry() {
+        assert_eq!(SWITCHES.len(), fix_registry::FIXES.len());
+        assert!(!FixSet::recommended().has("GC2"));
+        assert!(FixSet::for_game(&a(&["game", "--fix-bug", "GC2"]), None).has("GC2"));
+        assert!(!FixSet::for_game(&a(&["game", "--fix-bugs", "--keep-bug", "GC2"]), None).has("GC2"));
+        assert_eq!(FixSet::for_game(&a(&["game"]), None), FixSet::recommended());
+    }
+
+    /// What the launcher's Individual fixes page sends (`--keep-bug` for recommended fixes it turned off, `--fix-bug`
+    /// for experimental ones it turned on) is exactly the set the game runs with.
+    #[test]
+    fn launcher_selection_reaches_the_game_exactly() {
+        let off = ["GA1", "GP2", "GU32", "K7"];
+        let got = FixSet::for_game(&a(&["game", "--keep-bug", &off.join(",")]), None);
+        let want: BTreeSet<String> =
+            FixSet::recommended().ids().filter(|id| !off.contains(id)).map(str::to_string).collect();
+        assert_eq!(got.ids, want);
+        // every player switch off one by one in a single argument: only GL9 (not a player switch) is left
+        let every: Vec<&str> = fix_registry::FIXES.iter().filter(|f| f.player_switch() && f.on_by_default()).map(|f| f.id).collect();
+        let none = FixSet::for_game(&a(&["game", "--keep-bug", &every.join(",")]), None);
+        assert_eq!(none.ids().collect::<Vec<_>>(), [GL9]);
+        assert!(none.unknown().is_empty());
+        // an experimental fix opted in alongside
+        let opt = FixSet::for_game(&a(&["game", "--keep-bug", "GA1", "--fix-bug", "GU35"]), None);
+        assert!(!opt.has("GA1") && opt.has("GU35") && opt.ids.len() == FixSet::recommended().ids.len() - 1);
+    }
+
+    /// docs/BUGS.md and the registry agree both ways: a row whose Status names its own id as a switch (`fixed (`ID`` or
+    /// `(`ID`, on by default`) is registered, so a documented fix without a registry entry (and so without a player
+    /// line and area) fails here.
+    #[test]
+    fn bugs_md_switch_rows_are_registered() {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/BUGS.md");
+        let text = String::from_utf8_lossy(&std::fs::read(p).expect("docs/BUGS.md")).into_owned();
+        let mut documented = BTreeSet::new();
+        for l in text.lines() {
+            let cells: Vec<&str> = l.split(" | ").collect();
+            let Some(id) = cells.first().and_then(|c| c.strip_prefix("| ")) else { continue };
+            if cells.len() < 3 || id == "ID" || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+                continue;
+            }
+            if cells[2].contains(&format!("`{id}`")) {
+                documented.insert(id.to_string());
+            }
+        }
+        let registered: BTreeSet<String> = SWITCHES.iter().filter(|s| **s != "K7").map(|s| s.to_string()).collect();
+        let unregistered: Vec<_> = documented.difference(&registered).collect();
+        assert!(unregistered.is_empty(), "BUGS.md switch rows with no fix_registry entry: {unregistered:?}");
+        let undocumented: Vec<_> = registered.difference(&documented).collect();
+        assert!(undocumented.is_empty(), "registered switches whose BUGS.md status does not name them: {undocumented:?}");
+    }
+
     #[test]
     fn game_defaults_to_fixes_and_exposes_original_modes() {
         let all = FixSet::all();
         // original behaviour: no bug fix; GL9 stays on (the witness bar is the game's Game Rules choice)
         let original = FixSet::original_behaviour();
         assert_eq!(original.ids().collect::<Vec<_>>(), [GL9]);
-        assert_eq!(FixSet::for_game(&a(&["game"]), None), all);
+        assert_eq!(FixSet::for_game(&a(&["game"]), None), FixSet::recommended());
         assert_eq!(
             FixSet::for_game(&a(&["game", "--original-bugs"]), None),
             original
@@ -567,7 +655,7 @@ mod tests {
         );
 
         let one_original = FixSet::for_game(&a(&["game", "--keep-bug", "ga1"]), None);
-        assert_eq!(one_original.ids.len(), SWITCHES.len() - 1);
+        assert_eq!(one_original.ids.len(), FixSet::recommended().ids.len() - 1);
         assert!(!one_original.has("GA1") && one_original.has("GA2"));
         let two_original = FixSet::for_game(&a(&["game", "--keep-bug", "ga1,gp1"]), None);
         assert!(!two_original.has("GA1") && !two_original.has("GP1") && two_original.has("GP2"));

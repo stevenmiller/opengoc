@@ -155,6 +155,7 @@ fn the_ui_layer_is_reused_between_frames() {
         uiscale::with_ui_layer(
             dest.w,
             dest.h,
+            platform::sharptext::Map::SAME,
             &mut dest,
             |layer| {
                 // empty at the start of every pass (the last frame's drawing is gone)
@@ -170,10 +171,11 @@ fn the_ui_layer_is_reused_between_frames() {
     uiscale::with_ui_layer(
         dest.w,
         dest.h,
+        platform::sharptext::Map::SAME,
         &mut dest,
         |layer| assert_eq!(layer.px.as_ptr() as usize, ptr, "the layer's pixels are the same allocation"),
         |_, _| {},
     );
     let mut other = Frame::new(640, 480);
-    uiscale::with_ui_layer(640, 480, &mut other, |layer| assert_eq!((layer.w, layer.h), (640, 480)), |_, _| {});
+    uiscale::with_ui_layer(640, 480, platform::sharptext::Map::SAME, &mut other, |layer| assert_eq!((layer.w, layer.h), (640, 480)), |_, _| {});
 }

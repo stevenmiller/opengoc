@@ -287,13 +287,12 @@ impl World {
             self.list_add_unique(GameList::Actors, id);
             Some(id)
         });
-        // the old lot's destructor (vt `+0(1)`): its controller / owner links go, as `block_lots`' `delete` (run 50 b2)
-        crate::tile_controller::set_controller(self, bi, tile, None);
-        crate::tile_controller::set_owner(self, bi, tile, None);
+        // Lot_build (0x54FB7B) deletes the kind-1 lot without releasing its claims
+        // (0x52ADF0). Replace both links, not the block's presence counts.
         let target = owner.map_or(Ref::Null, Ref::To);
-        match self.tile_links.iter_mut().find(|l| l.block == bi as u32 && usize::from(l.tile) == tile) {
-            Some(l) => l.f_2c = target,
-            None => self.tile_links.push(TileLink { block: bi as u32, tile: tile as u8, f_2c: target, f_30: Ref::Null }),
+        match self.tile_links.find_mut(bi, tile) {
+            Some(l) => (l.f_2c, l.f_30) = (target, Ref::Null),
+            None => self.tile_links.push_link(TileLink { block: bi as u32, tile: tile as u8, f_2c: target, f_30: Ref::Null }),
         }
         LotBuild::Business { owner }
     }
@@ -329,11 +328,16 @@ mod build_lot_tests {
             (0..25).find(|&k| k != 12 && matches!(w.game.city.blocks[bi].tiles[k].body, TileBody::Kind1 { .. })).map(|k| (bi, k))
         });
         let Some((bi, k)) = found else { return };
+        let boss = w.gangs[0].boss;
+        crate::tile_controller::set_controller(&mut w, bi, k, Some(boss));
+        let presence = w.game.city.blocks[bi].v_6a;
+        assert!(presence[0] >= 2);
         w.game.city.blocks[bi].tiles[k].base.path_12 = 15;
-        let built = w.build_lot(bi, k, k, t as u8);
-        assert!(matches!(built, LotBuild::Business { .. }), "built: {:?}", match &built { LotBuild::NotImplemented(s) => s.to_string(), LotBuild::Nothing => "nothing".into(), _ => "?".into() });
-        {
-            assert_eq!(w.game.city.blocks[bi].tiles[k].base.path_12, 0);
-        }
+        let built = w.build_lot(bi, k, crate::block_lots::tile_of(k), t as u8);
+        let LotBuild::Business { owner } = built else { panic!("expected a business, got {built:?}") };
+        assert_eq!(w.game.city.blocks[bi].tiles[k].base.path_12, 0);
+        assert_eq!(w.game.city.blocks[bi].v_6a, presence);
+        let link = w.tile_links.find(bi, k).unwrap();
+        assert_eq!((link.f_2c.obj(), link.f_30), (owner, Ref::Null));
     }
 }

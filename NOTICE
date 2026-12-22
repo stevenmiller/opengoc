@@ -17,6 +17,7 @@ released in 1998 ("the original game").
 - Third-party data used by this project is listed in `THIRD_PARTY.md`.
 - Credit: OpenGOC is based on the Rust implementation of the engine written by Evilfreud (see `AUTHORS.md`).
 - The licence for this project's own code is GPL-3.0-or-later (`LICENSE`). Parts from the original Rust
-  implementation keep their MIT notice (`LICENSES/MIT-original-source.txt`).
+  implementation keep their MIT notice (`LICENSES/MIT-original-source.txt`). The fonts of the Sharp text option are
+  under the SIL Open Font License (`LICENSES/OFL-1.1-fonts.txt`).
 
 Questions about rights: please use the repository's issue tracker. Please do not send the original game's files.

@@ -220,6 +220,28 @@ fn press(f: &mut Frame, oa: &org_art::OrgArt, g: &Group, p: Pair<SprRec>, i: usi
     oa.draw(f, pr.file, u16::from(pr.sprite), vx, vy);
 }
 
+// A Kidnap pick switches to tile mode while the button is down. The
+// original keeps the picked person on release. Starting the newly enabled
+// rectangle here would toggle the same building back out of the card.
+fn roof_card_drag(before: super::cardsel::Mode, after: super::cardsel::Mode, order: Option<u8>, fix_gu5: bool) -> bool {
+    use super::cardsel::Mode;
+    if fix_gu5 || (order == Some(0x14) && before == Mode::Person) {
+        before.drags()
+    } else {
+        after.drags()
+    }
+}
+
+#[test]
+fn kidnap_roof_pick_does_not_also_begin_a_drag() {
+    use super::cardsel::Mode;
+    for fix in [false, true] {
+        assert!(!roof_card_drag(Mode::Person, Mode::Tiles, Some(0x14), fix));
+        assert!(roof_card_drag(Mode::Tiles, Mode::Tiles, Some(0x14), fix));
+        assert_eq!(roof_card_drag(Mode::Person, Mode::Tiles, Some(0x1A), fix), !fix);
+    }
+}
+
 impl Organiser {
     /// The organiser's map point (map units), set to the HQ the first time (`Organiser_set_pages` with `+0x460C` =
     /// 0); every map window drawn makes its centre the map point (what set_pages reads from the window it closes,
@@ -665,7 +687,7 @@ impl Organiser {
                 // rectangle (0x755DA0)
                 let lieutenant_area = self.map.overlay.has(Overlay::LieutenantArea) && crate::overlays::selected_lieutenant(&s.world).is_some();
                 // (`+0x1B0` as it is after the select press: a person pick's 0x5B85F0 set mode 3, GU5)
-                let card = if self.card_pick_fix { mode_before.drags() } else { self.card_mode().drags() };
+                let card = roof_card_drag(mode_before, self.card_mode(), self.ord.order, self.card_pick_fix);
                 if let (Some(v), true, false) = (&mut self.ltmap.roof, lieutenant_area || card, police) {
                     v.area = None;
                     v.area_drag(fx, fy);
@@ -791,6 +813,46 @@ impl Organiser {
         }
     }
 
+    /// The mouse wheel over a map window at frame (x, y) (wheel_zoom.rs; an OpenGOC addition, the original reads no
+    /// wheel): `dir` > 0 zooms the City Plan window in to the Rooftop window, < 0 the Rooftop window out to the City
+    /// Plan window, on the right page or the spread, centred on the map point under the mouse (the same page switches
+    /// as the windows' City Plan tool and the plan's Rooftop pick). Returns whether the window changed.
+    pub fn map_wheel(&mut self, s: &Session, x: i32, y: i32, dir: i32) -> bool {
+        use super::accountant::AccBtn;
+        use super::pages::PgBtn;
+        if self.box_up() || self.ltmap.drag.is_some() || self.ltmap.plan_area.is_some() {
+            return false;
+        }
+        let spread = self.page == Page::Maps;
+        match self.mouse_hit(x, y) {
+            // the Rooftop window (right page 4 or the spread's left page 4) out to the City Plan
+            Some(Btn::LtMap(MapBtn::Client)) if dir < 0 => {
+                let Some(at) = self.ltmap.roof.as_ref().map(|v| v.map_at(x, y)) else { return false };
+                if spread {
+                    self.ltmap.spread = false;
+                    self.ltmap.pick = None;
+                } else {
+                    self.set_right(2);
+                }
+                // the new plan opens on the map point (`plan_window`); the old windows go with this frame
+                self.ltmap.roof = None;
+                self.acc.view = None;
+                self.map.view = None;
+                self.ltmap.centre = Some(at);
+                true
+            }
+            // the City Plan window (right page 2 or the spread) in to the Rooftop window
+            Some(Btn::Acc(AccBtn::MapClick) | Btn::Pg(PgBtn::MapClick)) if dir > 0 => {
+                let Some(v) = self.pick_view(spread) else { return false };
+                let Some((px, py)) = v.to_plan(x, y) else { return false };
+                self.ltmap.pick = None;
+                self.plan_zoom(s, px * 480 / plan::BLOCK, py * 480 / plan::BLOCK, spread);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The City Plan window the pick works on (frame pixels: at 640 × 480 the spread's view through `small_view`).
     pub(super) fn pick_view(&self, spread: bool) -> Option<plan::View> {
         if spread {
@@ -841,13 +903,15 @@ impl Organiser {
     /// The mouse at frame (x, y) (every frame): the City Plan pick's rectangle (0x4EB9C0).
     pub fn hover(&mut self, x: i32, y: i32) {
         // the Save / Load slot under the mouse (`+0x94` = zone 0x6D + k: 0x5EC440 draws its texts in mode 1)
-        self.opts.hover = match self.hit(x, y) {
+        let hit = self.hit(x, y);
+        self.streets_hover = hit == Some(Btn::HitStreets);
+        self.opts.hover = match hit {
             Some(Btn::Pg(super::PgBtn::Slot(k))) => Some(k),
             _ => None,
         };
         // run 78 j: the squad row under the mouse (0x5E6C20: record `+0x21` of the hovered zone 0x79..0x81, drawn in
         // ink mode 1 by 0x46FD00)
-        self.squad_hover = match self.hit(x, y) {
+        self.squad_hover = match hit {
             Some(Btn::Person(p)) => Some(p),
             _ => None,
         };
@@ -1542,6 +1606,48 @@ mod tests {
         let (cx, cy) = r.centre();
         assert!((cx - want.0).abs() <= 10 && (cy - want.1).abs() <= 10, "{cx},{cy} vs {want:?}");
         assert!(o.acc.view.is_none());
+    }
+
+    /// Owner play-test 2026-12-20 23:03 (wheel_zoom.rs): the wheel over the Lieutenants page's map swaps the Rooftop
+    /// window (in) and the City Plan window (out), centred on the map point under the mouse; the other way does
+    /// nothing (no street view in the organiser), and off the map nothing changes.
+    #[test]
+    fn the_wheel_swaps_the_map_windows_at_the_mouse() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        if recs().is_none() || super::super::accountant::page_recs().is_none() {
+            return;
+        }
+        let art = Art::load(&g).unwrap();
+        let s = Session::new_game(&g, "Scene1.dat").unwrap();
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        o.set_lt_right(4);
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        let (x, y) = find(&o, Btn::LtMap(MapBtn::Client)).expect("the Rooftop window");
+        let (x, y) = (x - 40, y - 60);
+        assert!(!o.map_wheel(&s, x, y, 1), "no nearer view than the Rooftop window");
+        assert!(!o.map_wheel(&s, 5, 5, -1), "off the map");
+        let at = o.ltmap.roof.as_ref().unwrap().map_at(x, y);
+        assert!(o.map_wheel(&s, x, y, -1));
+        o.draw(&mut f, &art, &s);
+        assert_eq!(o.lt_right(), 2, "the City Plan window");
+        let v = o.acc.view.expect("the City Plan window drawn");
+        let c = |p: i32| p * 480 / plan::BLOCK;
+        let centre = (c(v.sx + v.w / 2), c(v.sy + v.h / 2));
+        // centred there unless the map's edge stops the plan (a block either way)
+        assert!((centre.0 - at.0).abs() <= 480 && (centre.1 - at.1).abs() <= 480, "{centre:?} vs {at:?}");
+        assert!(!o.map_wheel(&s, x, y, -1), "no farther view than the City Plan");
+        let at = v.to_plan(x, y).map(|(px, py)| (c(px), c(py))).unwrap();
+        assert!(o.map_wheel(&s, x, y, 1));
+        o.draw(&mut f, &art, &s);
+        assert_eq!(o.lt_right(), 4, "the Rooftop window again");
+        let (cx, cy) = o.ltmap.roof.as_ref().unwrap().centre();
+        assert!((cx - at.0).abs() <= 480 && (cy - at.1).abs() <= 480, "{cx},{cy} vs {at:?}");
     }
 
     /// Run 34 K: the overlay buttons keep several flags at once (0x754960 → 0x759DA0): Territory, Land Value,

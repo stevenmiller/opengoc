@@ -436,17 +436,17 @@ fn add_i32(v: &mut u32, d: i32) {
 }
 
 /// Credit a business profit to a hood (0x1C `+0x134`) or to a gang (`field` and cash `+0x514`).
-fn credit(w: &mut World, c: &CtrlInfo, p: i16, legal: bool) {
+fn credit(w: &mut World, c: &CtrlInfo, p: i32, legal: bool) {
     let Some(id) = c.obj else { return };
     match &mut w.obj_mut(id).data {
-        ObjData::T1C(h) => add_i32(&mut h.f_134, i32::from(p)),
+        ObjData::T1C(h) => add_i32(&mut h.f_134, p),
         ObjData::Gang(g) => {
             if legal {
-                add_i32(&mut g.legal_income, i32::from(p));
+                add_i32(&mut g.legal_income, p);
             } else {
-                add_i32(&mut g.illegal_income, i32::from(p));
+                add_i32(&mut g.illegal_income, p);
             }
-            add_i32(&mut g.cash, i32::from(p));
+            add_i32(&mut g.cash, p);
         }
         _ => {}
     }
@@ -644,24 +644,21 @@ fn illegal_tile(w: &mut World, c: &mut WeekCounts, bi: usize, k: usize, land: u8
         stock68: k2.w_62[3],
         costs: k2.w_62[2] as i16,
     };
-    let (inc, s68, p46) = bw::illegal_income(active, false, ci.ctrl, &ii);
     let e = &w.game.economy;
     // The costs index the *legal* record array with the illegal type (quirk of the original).
     let sh = e.businesses.get(usize::from(t)).map_or(0, |b| share(b, ci.share_index, w.gang_bytes()));
     let costs = bw::illegal_costs(ci.ctrl, has_owner, base, r.b_41[8], state, sh, &e.market_share);
     let TileBody::Kind2 { k2, .. } = &mut w.game.city.blocks[bi].tiles[k].body else { return };
+    let (inc, stock, profit, trend) = bw::settlement(active, ci.ctrl, &ii, costs, k2.b_5d);
     k2.w_62[1] = inc as u16;
-    k2.w_62[3] = s68;
-    if let Some(p) = p46 {
-        k2.w_46 = p as u16;
-    }
+    k2.w_62[3] = stock;
     k2.w_62[2] = costs as u16;
-    let (p, trend) = city_week::illegal_week_profit(inc, costs, k2.b_5d);
-    k2.w_46 = p as u16;
-    k2.w_5e = p as u16;
+    let stored_profit = profit.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as u16;
+    k2.w_46 = stored_profit;
+    k2.w_5e = stored_profit;
     k2.b_5d = trend;
     c.illegal_businesses += 1;
-    credit(w, ci, p, false);
+    credit(w, ci, profit, false);
 }
 
 /// `Illegal_business_week` 0x6EC580 (kind 2) / `LegalBusiness_week` 0x626DC0 (kind 3) on one tile with the block's
@@ -756,7 +753,7 @@ fn legal_tile(w: &mut World, c: &mut WeekCounts, bi: usize, k: usize, land: u8, 
         k3.w_58[1] = k3.w_58[1].wrapping_add(1);
     }
     c.legal_businesses += 1;
-    credit(w, ci, close.profit, true);
+    credit(w, ci, i32::from(close.profit), true);
     true
 }
 

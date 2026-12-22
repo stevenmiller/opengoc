@@ -95,6 +95,8 @@ pub struct Street {
     pub rdrag: Option<(i32, i32)>,
     /// Run 81 a: the client's size on the screen (the view's size without the Fan street zoom).
     pub size: (i32, i32),
+    /// Last successful location caption (`StreetView_draw` 0x7074E0 keeps it when the lookup fails).
+    pub caption: String,
     /// The zoom in quarters (4 = 1x; 1..3 zoom out, 5..12 zoom in). The view is the truth the hit tests and the
     /// canvas are laid out from, also below 1x where no upscaler exists.
     zoom_q: i32,
@@ -186,6 +188,7 @@ impl Street {
             at: (0, 0),
             rdrag: None,
             size: (w, h),
+            caption: String::new(),
             zoom_q: 4,
             view_map: ZoomMap { q: 4, g0: (0, 0), o: (0, 0) },
             fine: (0, 0),
@@ -460,6 +463,13 @@ impl Street {
     /// the larger virtual frame down instead).
     pub fn client_map(&self) -> ZoomMap {
         self.view_map
+    }
+
+    /// The map point under frame pixel (fx, fy) through the last drawn picture's zoom (the wheel zoom,
+    /// wheel_zoom.rs; not an original routine).
+    pub fn map_under(&self, fx: i32, fy: i32) -> (i32, i32) {
+        let m = self.client_map();
+        self.view.map_at(m.view_of(fx - self.at.0, 0), m.view_of(fy - self.at.1, 1))
     }
 
     /// The screen point at the middle of view pixel (cx, cy) (the inverse of `street_balloons::client`).

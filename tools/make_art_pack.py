@@ -247,7 +247,18 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
          ui_pngs=None, damage_pngs=None, cursor_pngs=None, traffic_layout=None, font_metrics=None, shopfront_pngs=None,
          tree_pngs=None, illustrated_trio=False, painted_trio=None, tailored_trio=None, tailored_accountant=None,
          tailored_counsel=None, tailored_rivals=None, tailored_newspaper=None, tailored_options=None,
-         tailored_stats=None, tailored_map=False, pixel_tabs=False, digitized_tabs=None):
+         tailored_stats=None, tailored_map=False, pixel_tabs=False, digitized_tabs=None, opus_tabs=None,
+         opus_buildings=None):
+    if opus_tabs is not None:
+        if ui_pngs is None:
+            raise ValueError('--opus-tabs requires --ui-pngs')
+        if pixel_tabs or digitized_tabs is not None:
+            raise ValueError('choose only one tab treatment')
+    if opus_buildings is not None:
+        if building_pngs is None:
+            raise ValueError('--opus-buildings requires --building-pngs')
+        if shopfront_pngs is not None:
+            raise ValueError('--opus-buildings has its own shopfronts: leave out --shopfront-pngs')
     if digitized_tabs is not None:
         if ui_pngs is None:
             raise ValueError('--digitized-tabs requires --ui-pngs')
@@ -343,6 +354,9 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
         from blender import extras
         from blender.buildings import convert as buildings
         buildings.replace(tiles, colours, building_pngs, street_shapes(), damage_pngs, shopfront_pngs)
+        if opus_buildings is not None:
+            from blender.buildings_opus import convert as second_set
+            second_set.replace(tiles, colours, opus_buildings)
     damage = graphics / 'Damage.dat'
     if damage_pngs is not None:
         from blender.buildings import damage_convert
@@ -365,7 +379,7 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
         summer = tree_pngs is not None
         other = inks[:-len(furniture.GREENS)] if summer else inks
         table, variants = vehicles.replace(records, colours, vehicle_pngs, VEHICLE_DIRECTIONS, other, summer)
-        table += furniture.replace(records, vehicle_pngs, colours, other, VEHICLE_DIRECTIONS, summer)
+        table += furniture.replace(records, vehicle_pngs, colours, inks, VEHICLE_DIRECTIONS, summer)
         if summer:
             shade, forms = furniture.summer_trees(records, tree_pngs, colours, inks, VEHICLE_DIRECTIONS,
                                                   saturation=CITY_SATURATION, masonry=masonry)
@@ -458,9 +472,9 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
                        tailored_accountant=tailored_accountant, tailored_counsel=tailored_counsel,
                        tailored_rivals=tailored_rivals, tailored_newspaper=tailored_newspaper,
                        tailored_options=tailored_options, tailored_stats=tailored_stats, tailored_map=tailored_map,
-                       pixel_tabs=pixel_tabs, digitized_tabs=digitized_tabs)
+                       pixel_tabs=pixel_tabs, digitized_tabs=digitized_tabs, opus_tabs=opus_tabs)
     else:
-        for name in ('Desk.bmp', 'DeskProps.rgba', 'DeskClutter.rgba'):
+        for name in ('Desk.bmp', 'DeskProps.rgba', 'DeskClutter.rgba', 'DeskExtras.rgba'):
             (graphics / 'Interface' / '800' / name).unlink(missing_ok=True)
         for res in ui_layout.SETS:
             for name in ('MemberBoard.spr', 'DealerBar.spr', 'StarOutline.spr', 'JailShadow.spr'):
@@ -507,6 +521,8 @@ def main():
     parser.add_argument('--vehicle-pngs', type=pathlib.Path, help='optional directory of rendered vehicle directions')
     parser.add_argument('--people-pngs', type=pathlib.Path, help='optional directory of rendered people poses')
     parser.add_argument('--building-pngs', type=pathlib.Path, help='optional directory of rendered street modules')
+    parser.add_argument('--opus-buildings', type=pathlib.Path, metavar='DIR',
+                        help='with --building-pngs: swap in the second set of street buildings (blender/buildings_opus/render.py)')
     parser.add_argument('--shopfront-pngs', type=pathlib.Path, help='optional trade kit for styled buildings (render.py --shopfronts)')
     parser.add_argument('--damage-pngs', type=pathlib.Path, help='optional damage kit for --building-pngs (render.py --damage)')
     parser.add_argument('--overhead-pngs', type=pathlib.Path,
@@ -540,6 +556,8 @@ def main():
                            help='with --ui-pngs: reduce detail in the chosen paintings and Help')
     treatment.add_argument('--pixel-tabs', action='store_true',
                            help='with --ui-pngs: use native pixel art instead of all eight tab pictures and Help')
+    treatment.add_argument('--opus-tabs', type=pathlib.Path, metavar='DIR',
+                           help='with --ui-pngs: print the renders from ui_art/tab_models.py instead of all eight tab pictures and Help')
     parser.add_argument('--tailored-map', action='store_true',
                         help='with --ui-pngs: warm the existing City Plan tab on aged paper')
     parser.add_argument('--tailored-options', choices=('A', 'B'),
@@ -549,6 +567,8 @@ def main():
     args = parser.parse_args()
     if args.digitized_tabs and args.ui_pngs is None:
         parser.error('--digitized-tabs requires --ui-pngs')
+    if args.opus_tabs is not None and args.ui_pngs is None:
+        parser.error('--opus-tabs requires --ui-pngs')
     if args.pixel_tabs and args.ui_pngs is None:
         parser.error('--pixel-tabs requires --ui-pngs')
     if args.tailored_map and args.ui_pngs is None:
@@ -582,6 +602,11 @@ def main():
         parser.error('--shopfront-pngs requires --building-pngs')
     if args.damage_pngs is not None and args.building_pngs is None:
         parser.error('--damage-pngs requires --building-pngs')
+    if args.opus_buildings is not None:
+        if args.building_pngs is None:
+            parser.error('--opus-buildings requires --building-pngs')
+        if args.shopfront_pngs is not None:
+            parser.error('--opus-buildings has its own shopfronts: leave out --shopfront-pngs')
     import sys
     import shutil
     from sound_samples import build as audio
@@ -605,7 +630,8 @@ def main():
          tailored_counsel=args.tailored_counsel, tailored_rivals=args.tailored_rivals,
          tailored_newspaper=args.tailored_newspaper, tailored_options=args.tailored_options,
          tailored_stats=args.tailored_stats, tailored_map=args.tailored_map,
-         pixel_tabs=args.pixel_tabs, digitized_tabs=args.digitized_tabs)
+         pixel_tabs=args.pixel_tabs, digitized_tabs=args.digitized_tabs, opus_tabs=args.opus_tabs,
+         opus_buildings=args.opus_buildings)
     if args.blender_pngs is not None:
         from blender.convert import apply
         apply(args.output, args.blender_pngs)

@@ -14,6 +14,17 @@ Windows programs use the OpenGOC badge as their application icon; the editor use
 - Press **Shift+F11** to cycle the available image filters: Sharp keeps pixel edges crisp, Smooth softens enlarged pixels, and Pixel Art preserves a crisp pixel-art appearance when enlarged. The available choices and starting filter can depend on the build.
 - The game window can be resized. These controls change how the rendered frame is presented; they do not change the game's simulation speed.
 
+## Sharp text
+
+The game draws its text very small and then enlarges it to your screen, so on a big monitor the letters look soft or blocky. With **Sharp text** on, the letters are drawn at your screen's own resolution instead.
+
+- Turn it on with the **Sharp text** box in the launcher, or in the game with **New Game → Game Options → Sharp Text**. Both are the same setting, and it is remembered. For one run you can also start the game with `--sharp-text` or `--no-sharp-text`, or write `sharp_text = true` in `opengoc.toml`.
+- It is **off** at first.
+- The words, their place, size, colour and line breaks stay the same, and so does everything you can click. Only the shape of the letters changes a little, because the game's own letters exist only as small pixels. The replacement letters come from free fonts; the menus use your system's Arial.
+- It does nothing when the picture is not enlarged (for example a 1280×720 view in a 1280×720 window).
+- Some words keep their pixels: words that are part of a picture (the newspaper's small columns, painted buttons), name balloons and place labels on the street, the numbers beside the graphs, and the small weapon and star symbols. A line that would not fit keeps its pixels too.
+- It works with every image filter, and screenshots in feedback reports show it as you see it.
+
 ## View size and UI scale
 
 On Windows, **Check for updates at start** is on by default. The launcher makes one background request to the public GitHub releases API, using only the launcher version as its User-Agent; it quietly ignores failures. If a newer release is available, a line and button offer to open its release page in your browser. Nothing is downloaded or installed, and turning the checkbox off prevents the request at the next start.

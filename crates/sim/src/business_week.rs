@@ -171,12 +171,14 @@ pub fn illegal_profit(counter: i32, row: u8, rows: i32, table: &[i32]) -> i32 {
     table[(i32::from(row) * rows + v) as usize]
 }
 
-/// `IllegalBusiness_income` 0x6ED5C0. Returns the income (`+0x64`), the new `+0x68`, and for type 12 the new
-/// profit `+0x46 = income - costs` (other types leave `+0x46` alone).
-pub fn illegal_income(active: bool, force: bool, ctrl: Controller, i: &IllegalIncomeIn) -> (i16, u16, Option<i16>) {
-    if !active && !force {
-        return (0, i.stock68, None);
-    }
+// G9. The standalone simulation defaults to original arithmetic.
+static FIX_G9: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_g9(on: bool) {
+    FIX_G9.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn income_product(ctrl: Controller, i: &IllegalIncomeIn) -> (i64, i16) {
     let (m, bonus) = match ctrl {
         Controller::Hood { bonus, .. } => (skill_mult(ctrl, 50), bonus),
         _ => (100, 0),
@@ -185,7 +187,36 @@ pub fn illegal_income(active: bool, force: bool, ctrl: Controller, i: &IllegalIn
         .wrapping_mul(i64::from(m))
         .wrapping_mul(i64::from(i.profit))
         .wrapping_mul(i64::from(i.land_income));
-    let v = (p / 1_000_000) as i16;
+    (p / 1_000_000, bonus)
+}
+
+/// G9: keep the full profit for the manager. Only the saved tile fields are signed words.
+pub(crate) fn settlement(active: bool, ctrl: Controller, i: &IllegalIncomeIn, costs: i16, trend: u8) -> (i16, u16, i32, u8) {
+    settle_with(active, ctrl, i, costs, trend, FIX_G9.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn settle_with(active: bool, ctrl: Controller, i: &IllegalIncomeIn, costs: i16, trend: u8, fix: bool) -> (i16, u16, i32, u8) {
+    const CASINO: u8 = 1;
+    if !fix || i.kind != CASINO || !active {
+        let (income, stock, _) = illegal_income(active, false, ctrl, i);
+        let (profit, next) = crate::city_week::illegal_week_profit(income, costs, trend);
+        return (income, stock, i32::from(profit), next);
+    }
+    let (base, bonus) = income_product(ctrl, i);
+    let gross = base * i64::from(i.econ_pct) / 100 + i64::from(i.add) + i64::from(bonus);
+    let profit = (gross - i64::from(costs)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let stored = gross.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+    (stored, i.stock68, profit, crate::city_week::profit_trend(profit, trend))
+}
+
+/// `IllegalBusiness_income` 0x6ED5C0. Returns the income (`+0x64`), the new `+0x68`, and for type 12 the new
+/// profit `+0x46 = income - costs` (other types leave `+0x46` alone).
+pub fn illegal_income(active: bool, force: bool, ctrl: Controller, i: &IllegalIncomeIn) -> (i16, u16, Option<i16>) {
+    if !active && !force {
+        return (0, i.stock68, None);
+    }
+    let (base, bonus) = income_product(ctrl, i);
+    let v = base as i16;
     let mut v = (i32::from(i.econ_pct) * i32::from(v) / 100) as i16;
     v = v.wrapping_add(i16::from(i.add));
     if !matches!(i.kind, 2 | 8 | 10) {
@@ -278,6 +309,25 @@ pub fn legal_week_close(income: i16, costs: i16, ctrl: Controller, bank: i32, tr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn casino_profit_is_wide_until_the_save_fields() {
+        let mut input = IllegalIncomeIn {
+            kind: 1, land_income: 12_000, profit: 300, size: 100,
+            econ_pct: 100, add: 10, stock68: 17, costs: 0,
+        };
+        let run = |i: &IllegalIncomeIn, fix| settle_with(true, Controller::Other, i, 500, 8, fix);
+        assert_eq!(run(&input, false), (-29_526, 17, -30_026, 7));
+        assert_eq!(run(&input, true), (i16::MAX, 17, 35_510, 9));
+        input.econ_pct = 50;
+        assert_eq!(run(&input, true), (18_010, 17, 17_510, 9));
+        input.kind = 3;
+        assert_eq!(run(&input, true), run(&input, false));
+        input.kind = 1;
+        input.land_income = 1;
+        assert_eq!(run(&input, true), run(&input, false));
+        assert_eq!(settle_with(false, Controller::Other, &input, 500, 8, true), (0, 17, -500, 7));
+    }
 
     #[test]
     fn trend_and_bankrupt() {

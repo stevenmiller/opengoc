@@ -662,13 +662,34 @@ pub fn road_vehicle_tick(w: &mut World, cx: &mut super::vehicle_run::DriveCtx, i
     true
 }
 
+static FIX_GB9: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gb9(enabled: bool) {
+    FIX_GB9.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn driving_frames(bare: bool, fix: bool, base: u8, offset: i8, count: u8) -> Option<(u8, u8)> {
+    if bare && !fix {
+        return None;
+    }
+    Some(super::vehicle_frames(base, offset, count))
+}
+
+#[test]
+fn gb9_fbi_escort_follows_the_car_heading() {
+    assert_eq!(driving_frames(true, false, 3, 0, 8), None);
+    assert_eq!(driving_frames(true, true, 3, 0, 8), Some((3, 7)));
+    for bare in [false, true] {
+        assert_eq!(driving_frames(bare, true, 0, -1, 8), driving_frames(false, false, 0, -1, 8));
+    }
+}
+
 /// The facing frames after the drive of a truck / car (`Car0D_tick` 0x5FA320 / the truck's tick).
 fn road_vehicle_facing(w: &mut World, id: ObjId) {
     let car = w.obj(id).class == Class::Car;
     // an FBI car made by the base constructor ticks with Vehicle_tick alone (no Car0D_tick facing)
-    if w.bare_vehicles.contains(&id) {
-        return;
-    }
+    let bare = w.bare_vehicles.contains(&id);
+    let fix = bare && FIX_GB9.load(std::sync::atomic::Ordering::Relaxed);
     let templates = w.values.vehicle_templates;
     let o = w.obj_mut(id);
     // template +0x120: trucks game +0x2507, cars +0x24E6 + 11 × kind; byte 0 = direction count
@@ -683,7 +704,7 @@ fn road_vehicle_facing(w: &mut World, id: ObjId) {
         ObjData::Car(c) => &mut c.base,
         _ => unreachable!(),
     };
-    let (e, f) = super::vehicle_frames(v.f_48[2], v.f_48[3] as i8, count);
+    let Some((e, f)) = driving_frames(bare, fix, v.f_48[2], v.f_48[3] as i8, count) else { return };
     v.base.f_0e = e;
     v.base.f_10 = f;
     if car {

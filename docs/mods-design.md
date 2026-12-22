@@ -200,7 +200,8 @@ the same street projection the snapshot already carries (the view is only a came
 drawn from `plan::markers`, which is not carried). What the plan view does **not** add: block
 boundaries, block types, overlays, or the plan's own dots — the second view is tiles, camera and actors
 only. On the street view the panel also draws vehicles (blue), hoods (gang colours) and other people
-(dim); projectiles, bird flocks and marker effects get no dot (their dots made the map unreadable).
+(dim); projectiles, bird flocks and marker effects get no dot (their dots made the map unreadable). Another
+gang's people and men for hire get no dot inside a building: it would show a headquarters the player has not found.
 
 ## 7. The hooks and the Ctrl+M screen (exact points in `crates/game/src/main.rs`)
 

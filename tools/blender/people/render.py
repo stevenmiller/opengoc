@@ -64,6 +64,9 @@ COLOURS = {'slate': (.055, .065, .095), 'coal': (.012, .012, .019),
            'teal': (.015, .17, .17), 'plum': (.14, .03, .17), 'rose': (.62, .20, .22),
            'cream': (.9, .84, .66), 'fawn': (.30, .21, .13), 'sage': (.18, .26, .17),
            'ink': (.014, .02, .12), 'tan': (.5, .32, .16),
+           'marine': (.025, .105, .16), 'cadet': (.075, .13, .24), 'steel': (.12, .16, .20),
+           'midnight': (.014, .024, .045), 'indigo': (.034, .04, .145), 'smoke': (.08, .085, .105),
+           'violet': (.25, .078, .28), 'jade': (.022, .29, .17), 'cornflower': (.14, .27, .54),
            # skin and hair
            'fair': (.93, .52, .38), 'olive-skin': (.65, .31, .14), 'brown-skin': (.33, .145, .07),
            'dark-skin': (.15, .06, .033), 'black-hair': (.007, .006, .008), 'blond': (.5, .33, .11),
@@ -96,6 +99,49 @@ SKIN = ['skin', 'fair', 'olive-skin', 'brown-skin', 'dark-skin']
 HAIR = ['chestnut', 'black-hair', 'blond', 'grey-hair', 'auburn']
 
 
+# The first four rounds keep the earlier seeded combinations. Pair the
+# new wool and silk colours deliberately: pale piping on a dark skirt,
+# darker cuffs on a light coat. Cloth, trim, hat, cut, hem, braid style.
+TAILORED = {
+    'suit': [
+        ('pewter', 'coal', 'coal', 'bowler', -.14, 'vest'),
+        ('navy', 'steel', 'pewter', 'wide', -.16, 'plain'),
+        ('umber', 'camel', 'fawn', 'flat', -.10, 'vest'),
+        ('stone', 'umber', 'cream', 'boater', -.13, 'plain'),
+        ('tweed', 'bottle', 'olive', 'fedora', -.18, 'cuffs'),
+        ('charcoal', 'pewter', 'charcoal', 'bare', -.12, 'vest'),
+        ('marine', 'navy', 'stone', 'boater', -.11, 'plain'),
+        ('fawn', 'felt', 'umber', 'wide', -.15, 'cuffs')],
+    'officer': [
+        ('marine', 'navy', 'navy', 'peaked', -.26, 'cuffs'),
+        ('steel', 'coal', 'coal', 'peaked', -.12, 'plain'),
+        ('slate', 'ink', 'ink', 'peaked', -.34, 'cuffs'),
+        ('coal', 'slate', 'slate', 'peaked', -.16, 'plain'),
+        ('cadet', 'navy', 'navy', 'peaked', -.11, 'cuffs'),
+        ('midnight', 'steel', 'steel', 'peaked', -.30, 'plain'),
+        ('indigo', 'ink', 'ink', 'peaked', -.14, 'cuffs'),
+        ('smoke', 'charcoal', 'charcoal', 'peaked', -.35, 'plain')],
+    'coat': [
+        ('bottle', 'camel', 'felt', 'bowler', -.38, 'cuffs'),
+        ('stone', 'umber', 'pewter', 'fedora', -.43, 'cuffs'),
+        ('tweed', 'olive', 'umber', 'flat', -.22, 'plain'),
+        ('pewter', 'navy', 'coal', 'wide', -.35, 'cuffs'),
+        ('umber', 'fawn', 'tweed', 'bare', -.21, 'vest'),
+        ('marine', 'stone', 'stone', 'flat', -.27, 'cuffs'),
+        ('olive', 'bottle', 'felt', 'fedora', -.44, 'plain'),
+        ('oxblood', 'charcoal', 'coal', 'bowler', -.33, 'cuffs')],
+    'dress': [
+        ('jade', 'cream', 'fawn', 'boater', -.44, 'stripe'),
+        ('violet', 'rose', 'violet', 'cloche', -.37, 'cuffs'),
+        ('cream', 'navy', 'navy', 'wide', -.51, 'stripe'),
+        ('bottle', 'mustard', 'camel', 'bare', -.48, 'vest'),
+        ('cornflower', 'ink', 'cream', 'cloche', -.42, 'stripe'),
+        ('rose', 'plum', 'plum', 'wide', -.52, 'cuffs'),
+        ('charcoal', 'cream', 'cream', 'boater', -.40, 'vest'),
+        ('rust', 'silk', 'umber', 'cloche', -.47, 'stripe')],
+}
+
+
 def outfit(model, k):
     """The wardrobe of variant k of a slot: a dict of material names plus hat style and hem."""
     rng = random.Random(f'people/{model}')  # string seeds do not depend on the Python run
@@ -108,6 +154,10 @@ def outfit(model, k):
             rng.shuffle(rest)
             order = [first] + rest
         pick[key] = order[k % len(order)]
+    pick['detail'] = 'plain'
+    if k >= 4:
+        cloth, trim, hat, style, hem, detail = TAILORED[model][k-4]
+        pick.update(cloth=cloth, trim=trim, hat=hat, style=style, hem=hem, detail=detail)
     pick.setdefault('pants', ORIGINAL[model]['pants'] if model != 'suit' else pick['cloth'])
     if model == 'officer':
         pick['pants'] = pick['trim']
@@ -142,6 +192,18 @@ class Figure:
         if model != 'suit':
             loft(self.spine, trim if self.dress else m['coal'], (0, 0, .18),
                  (-.028, .14, waist + .02), (.028, .14, waist + .02))
+        # A contrasting waistcoat, or two woven bands following the
+        # skirt flare. Both travel with the garment in every stride.
+        if look['detail'] == 'vest':
+            loft(self.spine, trim, (0, 0, 0), (.18, .13, waist+.01), (.49, .16, shoulder+.01),
+                 (.54, .14, .18))
+        elif look['detail'] == 'stripe':
+            for start in (.025, .13):
+                rings = []
+                for z in (hem+start, hem+start+.052):
+                    t = z / hem
+                    rings.append((z, .16 + t*(.005 - hem*.44), .211 + t*(.004 - hem*.16)))
+                loft(self.spine, trim, (0, 0, 0), *rings)
         # Shirt front, wide folded lapels and a contrasting knot.
         mesh(self.spine, m['linen'], [(.17, 0, .29), (.156, .125, .58), (.156, -.125, .58)], [(0, 1, 2)])
         for s in (-1, 1):
@@ -164,6 +226,8 @@ class Figure:
             elbow = joint(arm, 'elbow', (0, 0, -.31))
             loft(arm, cloth, (0, 0, 0), (-.36, .082, .072), (0, .11, .096), (.065, .066, .063))
             loft(elbow, cloth, (0, 0, 0), (-.255, .073, .064), (.038, .084, .073))
+            if look['detail'] == 'cuffs':
+                loft(elbow, trim, (0, 0, 0), (-.257, .084, .078), (-.17, .087, .08))
             oval(elbow, m['skin'], (0, 0, -.296), .064, .057, .092)
             self.limbs[s] = leg, knee, foot, arm, elbow
         self.prop = loft(self.limbs[-1][-1], m['coal'], (.054, 0, -.43),
@@ -193,6 +257,10 @@ class Figure:
                 loft(head, hat, (0, 0, .218 if style == 'fedora' else .21), *crown)
             if self.dress:
                 oval(head, cloth, (.035, -.167, .204), .071, .042, .068)
+        elif style == 'boater':
+            loft(head, hat, (0, 0, .15), (0, .282, .26), (.028, .282, .26),
+                 (.029, .17, .16), (.14, .17, .16))
+            loft(head, band, (0, 0, .18), (0, .174, .164), (.059, .174, .164))
         elif style == 'cloche':
             # Bell hat pulled to the brow: a close helmet with a ribbon and a bow at one side.
             loft(head, hat, (0, 0, .045), (0, .188, .172), (.05, .19, .174), (.13, .182, .166),

@@ -365,6 +365,13 @@ pub fn report_spotted(w: &mut World, next_order_id: &mut i16, spotter: ObjId, ta
     }
 }
 
+static FIX_GB6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Let an earlier gang sighting suppress only the report, as it does for passengers.
+pub fn set_fix_gb6(on: bool) {
+    FIX_GB6.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What `Hood_search_tile` 0x6F6EB0 does with the wanted person `t` once it met him on the tile (directly or as a
 /// passenger): nothing (None: go on) unless he is alive, not linked (slot `+0x40`) and in the line of sight. Then
 /// by his class: 0x1A / 0x1B / 0x1E found (unseen by the looker's gang: crime witness 0x481000 and report
@@ -378,7 +385,8 @@ fn search_hit(p: &Person, w: &mut World, r: &mut PeopleRun, t: ObjId, passenger:
     let stealth = hood(&w.obj(t).data).map_or(0, |h| h.skills[4]);
     let intel = w.obj(p.id).data.hood_base().map_or(0, |h| h.intelligence);
     let (class, seen) = (class_of(w, t), seen_byte(w, t, g));
-    let (found, report) = search_accepts(class, passenger, alive(w, t), los, seen, stealth, intel, &mut w.rng);
+    let allow_seen = passenger || FIX_GB6.load(std::sync::atomic::Ordering::Relaxed);
+    let (found, report) = search_accepts(class, allow_seen, alive(w, t), los, seen, stealth, intel, &mut w.rng);
     if report {
         if g != 0xF {
             crate::message_log::seen(w, p.id, p.body.f_84, t);
@@ -390,10 +398,10 @@ fn search_hit(p: &Person, w: &mut World, r: &mut PeopleRun, t: ObjId, passenger:
 
 /// The decision of [`search_hit`] without the world: (found, reported). Alive, line of sight, then by class:
 /// 0x1A / 0x1B / 0x1E found; 0x1C / 0x1D / 0x1F one draw (`rand() % 63 + intelligence > stealth`), on foot found
-/// only with seen byte 0 (BUGS.md GB6), as a passenger found after the draw; other classes found. Reported when
-/// found (or, as a passenger, after the draw) with seen byte 0 and a class 0x1A..0x1F. Verified (192 runs).
+/// only with seen byte 0 unless `allow_seen` (passengers and the GB6 opt-in). Other classes are found.
+/// A report still requires a zero seen byte and a class in 0x1A..0x1F. Original verified in 192 runs.
 #[allow(clippy::too_many_arguments)]
-pub fn search_accepts(class: u8, passenger: bool, alive: bool, los: bool, seen: u8, stealth: u8, intel: u8, rng: &mut crate::rng::GameRng) -> (bool, bool) {
+pub fn search_accepts(class: u8, allow_seen: bool, alive: bool, los: bool, seen: u8, stealth: u8, intel: u8, rng: &mut crate::rng::GameRng) -> (bool, bool) {
     if !alive || !los {
         return (false, false);
     }
@@ -403,7 +411,7 @@ pub fn search_accepts(class: u8, passenger: bool, alive: bool, los: bool, seen: 
             if !behaviour::spots_enemy_hood(rng, stealth, intel) {
                 return (false, false);
             }
-            (seen == 0 || passenger, seen == 0)
+            (seen == 0 || allow_seen, seen == 0)
         }
         _ => (true, false),
     }
@@ -772,7 +780,7 @@ pub fn can_shoot(p: &Person, w: &mut World, r: &mut PeopleRun, to: Pos) -> bool 
     if p.order.as_ref().is_some_and(|o| o.f_10 == 0x18) {
         return in_sight && d < 0x30;
     }
-    engine::can_shoot(&w.tables.hit_table, weapon(w, p.id), d, in_sight)
+    engine::can_shoot_with_tables(&w.tables, weapon(w, p.id), d, in_sight)
 }
 
 /// Slot `+0x80` of the hoods (`Hood_start_goal` 0x6F65C0): a shoot goal of a hood without a gun (weapon not 1, 2,
@@ -1611,7 +1619,7 @@ pub fn hood_vehicle_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 /// run 36 A, emulator: busy sds.02 tick 4840, a hood out of his car at a kind-0 street tile kept the kind 2 of the
 /// tile he got in on, and his kerb check at tick 4860 took the wrong side): the position written and the tile
 /// joined again ([`World::place_on_map`]).
-fn step_out(p: &mut Person, w: &mut World, r: &mut PeopleRun, car: ObjId, part: u8) {
+pub(super) fn step_out(p: &mut Person, w: &mut World, r: &mut PeopleRun, car: ObjId, part: u8) {
     if let Some(d) = crate::patrol::car_doors::door_pos(w, r.d.vehicle_anims, car, part) {
         people::civilian_set_pos(&mut p.body, r.d.map, d);
     }
@@ -2297,6 +2305,22 @@ mod tests {
         assert_eq!(w.obj(id).data.hood_base().map_or(0, |h| h.routes.len()), 0, "the queue is freed with him");
         assert!(w.list(crate::world::GameList::Objects).contains(&id), "the body is in the +0x24 list");
         assert!(w.obj(id).links.iter().all(|l| !l.field.starts_with("routes")), "the queue links are gone");
+    }
+
+    #[test]
+    fn a_recent_sighting_can_suppress_only_the_report() {
+        let check = |allow_seen, alive, los, seen, stealth, intel| {
+            let mut rng = crate::rng::GameRng::new(42);
+            let result = search_accepts(0x1D, allow_seen, alive, los, seen, stealth, intel, &mut rng);
+            (result, rng.seed)
+        };
+        let (original, seed) = check(false, true, true, 1, 0, 100);
+        assert_eq!(original, (false, false));
+        assert_eq!(check(true, true, true, 1, 0, 100), ((true, false), seed));
+        assert_eq!(check(true, true, true, 0, 0, 100), ((true, true), seed));
+        assert_eq!(check(true, true, true, 1, 255, 0), ((false, false), seed));
+        assert_eq!(check(true, false, true, 1, 0, 100), ((false, false), 42));
+        assert_eq!(check(true, true, false, 1, 0, 100), ((false, false), 42));
     }
 
     #[test]

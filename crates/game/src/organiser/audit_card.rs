@@ -363,10 +363,9 @@ impl Organiser {
         }
         if c.asked {
             self.again_box(f, art);
-        } else if !c.msg.is_empty() {
-            let (x, y) = r.rows[3].at(f, ox, oy);
-            f.text(art, x, y + 40, &c.msg);
         }
+        // No text answer on the card (owner play-test 2026-12-21, as the job card, run 50 f4): `c.msg` stays for the
+        // tests; a refused audit has no speech sample in the original (result 0), so nothing is heard either.
     }
 
     /// The repeat box of 0x5B9C00: `Window_open(0, 0, 200, 100)` (a message box window, corner style 2
@@ -426,8 +425,8 @@ impl Organiser {
         org_rec::draw_spr(f, oa, r.officer_plate, 0, ox, oy);
         let mode = usize::from(hostile_mode(w, p, s.player()));
         let (first, last) = crate::names::first_last(w, p).unwrap_or_default();
-        text(f, art, oa, r.officer_texts[0], mode, ox, oy, first);
-        text(f, art, oa, r.officer_texts[1], mode, ox, oy, last);
+        text(f, art, oa, r.officer_texts[0], mode, ox, oy, &first);
+        text(f, art, oa, r.officer_texts[1], mode, ox, oy, &last);
         let law = lawyer(s);
         let (one, all) = law.map_or((0, 0), |l| (sim::resources::payroll_of(w, l, p), sim::resources::payroll_total(w, l)));
         text(f, art, oa, r.officer_texts[2], 0, ox, oy, &sim::building_window::text::money(one));

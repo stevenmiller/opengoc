@@ -402,10 +402,9 @@ impl Organiser {
         self.clip.open = false;
         // 0x5B3440: the plan's places as the selection `+0x2DF8`, layer 4 of the map windows
         let t = self.targets_for(s);
-        let area = super::cardsel::plan_area(&s.world, lt, self.card_index);
-        self.ord.view_sel = oi::plan_lines(&s.world, lt)
-            .get(self.card_index)
-            .map_or_else(Vec::new, |p| super::cardsel::plan_view_sel(&s.world, &t, p, area.as_ref()));
+        self.ord.view_sel = super::cardsel::plan_head(&s.world, lt, self.card_index)
+            .map(|head| super::targets::cells(&super::cardsel::plan_view_sel(&s.world, &t, p, head)))
+            .unwrap_or_default();
         // ... and 0x5B79B0: the map window centred on them
         let cells = self.ord.view_sel.clone();
         self.centre_cells(&s.world, &cells);
@@ -535,10 +534,7 @@ impl Organiser {
         self.ord.priced = matches!(p.kind, 6 | 17) && p.money != 0;
         self.ord.picked = plan_target(&s.world, &p);
         self.ord.edit_of = Some(p.id);
-        let g = super::player_gang(s);
-        // the plan's area before the removal (card_restore)
-        let area = super::cardsel::plan_area(&s.world, lt, self.card_index);
-        s.with_serial(|w, n| oi::cancel(w, g, lt, p.id, n));
+        let area = self.cancel_given_plan(s, lt, self.card_index, &p);
         self.ord.msg.clear();
         // 0x5B5340: the new-order card of the plan's class with its target as the selection (cardsel.rs)
         self.card_open(s, p.kind, Some(&p));
@@ -933,7 +929,240 @@ mod tests {
         assert_eq!(o.ord.sel.as_ref().unwrap().recruit, 0x1D, "the Buy premises card keeps the Recruit card's type");
     }
 
-    /// A given Buy premises order takes its picked tiles out of list 4's grid for the rest of the visit, so the next
+    /// A second press edits an unconfirmed area; cancelling a confirmed order releases it.
+    /// An optional external planning save exercises the same controls without writing it.
+    #[test]
+    #[ignore = "requires an installed game; D15_SAVE optionally selects a private planning save"]
+    fn planning_area_selection_can_be_revised_and_reused() {
+        use sim::plans::{gbit, gcount};
+        let g = formats::test_game_dir().expect("copied installation");
+        org_art::init(&g);
+        crate::names::init(&g);
+        crate::portrait::init(&g);
+        let art = crate::gfx::Art::load(&g).unwrap();
+        let mut f = crate::gfx::Frame::new(800, 600);
+        for kind in [0x12, 1, 0xC, 7, 5] {
+            let mut s = match std::env::var("D15_SAVE") {
+                Ok(file) => Session::load(&g, &file).unwrap(),
+                Err(_) => scene2_orders().0,
+            };
+            let mut o = Organiser::new();
+            o.draw(&mut f, &art, &s);
+            let lt = o.card_lt(&s).expect("a team leader for the replay");
+            o.ord_open_kind(&s, kind);
+            o.card_open(&s, kind, None);
+            o.set_right(2);
+            let c = o.ord.sel.as_mut().unwrap();
+            c.sel.data.fill(0);
+            let pos = &s.world.obj(lt).data.entity().unwrap().pos;
+            let (tx, ty) = c.layer1_cells().into_iter().min_by_key(|&(x, y)| (x - i32::from(pos.x)).abs() + (y - i32::from(pos.y)).abs()).unwrap();
+            o.draw(&mut f, &art, &s);
+            let mut v = o.acc.view.expect("planner map view");
+            v.centre(tx / 5 * crate::plan::BLOCK + 16, ty / 5 * crate::plan::BLOCK + 16, &s.world);
+            o.acc.view = Some(v);
+            o.draw(&mut f, &art, &s);
+            let v = o.acc.view.unwrap();
+            let (x, y) = (v.x + tx / 5 * crate::plan::BLOCK - v.sx + 16, v.y + ty / 5 * crate::plan::BLOCK - v.sy + 16);
+            for selected in [true, false, true] {
+                if o.card_mode().drags() {
+                    o.click(&mut s, x, y);
+                    o.release(&mut s, x, y);
+                } else {
+                    // A block with several buildings opens the Rooftop picker.
+                    assert!(o.card_roof_press(&mut s, tx, ty));
+                }
+                let c = o.ord.sel.as_ref().unwrap();
+                assert_eq!(gbit(&c.sel, tx, ty), selected, "kind {kind}: second press must remove the area");
+                assert_eq!(gcount(&c.sel) != 0, selected);
+                eprintln!("selection kind={kind} selected={selected}");
+                o.draw(&mut f, &art, &s);
+            }
+            let before: Vec<_> = oi::plan_lines(&s.world, lt).iter().map(|p| p.id).collect();
+            o.ord_click(&mut s, OrdBtn::Give);
+            if oi::plan_lines(&s.world, lt).len() == before.len() && o.ord.sel.as_ref().is_some_and(|c| c.confirm) {
+                // The original offers a smaller area when the full block will not fit.
+                o.ord_click(&mut s, OrdBtn::Give);
+            }
+            let after = oi::plan_lines(&s.world, lt);
+            assert_eq!(after.len(), before.len() + 1, "kind {kind}: {}", o.ord.msg);
+            let id = after.iter().find(|p| !before.contains(&p.id)).unwrap().id;
+            o.ord_click(&mut s, OrdBtn::Cancel(id));
+            o.card_open(&s, kind, None);
+            assert!(gbit(&o.ord.sel.as_ref().unwrap().layer1, tx, ty), "kind {kind}: cancelled area is available");
+            eprintln!("cancel kind={kind} restored=true");
+        }
+    }
+
+    /// Public issue #18: the booked area is unavailable, then Edit removes the plan
+    /// and Cancel closes the replacement. Check the next card and a fresh visit.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn cancelled_order_targets() {
+        use super::super::targets::cells;
+        use sim::plans::{gbit, gset};
+        let (mut s, _, lt) = scene2_orders();
+        for kind in [0x12, 6, 7, 5, 0x1F, 1, 0xC, 0x13, 9] {
+            let class = super::super::reports::card_class(kind);
+            let visit = |s: &Session| {
+                let mut o = Organiser::new();
+                o.lt = Some(lt);
+                // The scenario has no export targets or spare single lots. Give both
+                // visits the same synthetic warehouse list and three-lot site.
+                o.targets_for(s);
+                let t = std::rc::Rc::make_mut(o.targets.as_mut().unwrap());
+                if class == 6 {
+                    t.grids[0x18] = t.grids[9].clone();
+                } else if class == 2 {
+                    for x in 11..14 {
+                        gset(&mut t.lots.single, x, 11);
+                        gset(&mut t.lots.three, x, 11);
+                    }
+                    t.lots.sizes = t.lots.compute_max_size();
+                }
+                o
+            };
+            let open = |o: &mut Organiser, s: &mut Session| {
+                o.ord_open_kind(s, kind);
+                o.card_open(s, kind, None);
+                if class == 2 {
+                    let t = o.targets_for(s);
+                    let c = o.ord.sel.as_mut().unwrap();
+                    let panel = &mut c.biz.as_mut().unwrap().panel;
+                    panel.sel = panel.list().iter().position(|e| e.size == 3).unwrap();
+                    c.biz_pick_row(s, &t);
+                }
+            };
+            let mut o = visit(&s);
+            open(&mut o, &mut s);
+            let c = o.ord.sel.as_mut().unwrap();
+            let (x, y) = cells(&c.layer1)[0];
+            c.sel.data.fill(0);
+            if class == 2 {
+                assert!(c.roof_press6(x + 1, y));
+                c.biz_changed(&mut s);
+            } else {
+                assert!(c.roof_press(&s.world, x, y) || c.roof_release(&s.world, x, y, x, y));
+                c.changed(&mut s);
+            }
+            assert!(c.confirm, "class {class}");
+            let picked = cells(&c.sel);
+            assert!(!picked.is_empty());
+            o.ord_click(&mut s, OrdBtn::Give);
+            assert!(o.ord.view.is_some(), "class {class}: {}", o.ord.msg);
+            let check = |o: &mut Organiser, s: &mut Session, offered| {
+                open(o, s);
+                let grid = &o.ord.sel.as_ref().unwrap().layer1;
+                for &(x, y) in &picked {
+                    assert_eq!(gbit(grid, x, y), offered, "class {class}, ({x}, {y})");
+                }
+            };
+            check(&mut o, &mut s, false);
+            o.view_open(&s, lt, 0);
+            o.ord_click(&mut s, OrdBtn::Edit);
+            if class != 2 { // Set up business waits for a new type before showing lots.
+                let edit = o.ord.sel.as_ref().unwrap();
+                assert!(picked.iter().all(|&(x, y)| gbit(&edit.layer1, x, y)), "Edit: class {class}");
+            }
+            o.ord_click(&mut s, OrdBtn::Open(false));
+            assert!(oi::plan_lines(&s.world, lt).is_empty());
+            check(&mut o, &mut s, true);
+            check(&mut visit(&s), &mut s, true);
+        }
+    }
+
+    /// The view shows the confirmed selection. Edit gives the same blocks back to the map tool;
+    /// removing one and confirming must change the saved order, not just the highlight.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn edit_confirmed_extortion_removes_one_block() {
+        let (mut s, mut o, lt) = scene2_orders();
+        o.ord_open_kind(&s, 0x12);
+        o.card_open(&s, 0x12, None);
+        let c = o.ord.sel.as_mut().unwrap();
+        let tiles = c.layer1_cells();
+        let a = tiles[0];
+        let block = |(x, y): (i32, i32)| (x / 5, y / 5);
+        let b = *tiles.iter().find(|&&t| block(t) != block(a)).unwrap();
+        for (x, y) in [block(a), block(b)] {
+            assert!(c.plan_release(&s.world, x, y, x, y));
+        }
+        c.changed(&mut s);
+        o.ord_click(&mut s, OrdBtn::Give);
+        assert!(o.ord.view.is_some());
+        let blocks = |s: &Session| {
+            let grid = &super::super::cardsel::plan_head(&s.world, lt, 0).unwrap().grid_28;
+            super::super::targets::cells(grid).into_iter().map(block).collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(blocks(&s), [block(a), block(b)].into());
+        o.ord_click(&mut s, OrdBtn::Edit);
+        let c = o.ord.sel.as_mut().unwrap();
+        let (x, y) = block(a);
+        assert!(c.plan_release(&s.world, x, y, x, y));
+        c.changed(&mut s);
+        o.ord_click(&mut s, OrdBtn::Give);
+        assert_eq!(oi::plan_lines(&s.world, lt).len(), 1);
+        assert_eq!(blocks(&s), [block(b)].into());
+    }
+
+    /// A direct Cancel(id) may refer to a different plan than the card on display.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn cancelling_one_extortion_leaves_the_other_reserved() {
+        use sim::plans::gbit;
+        let (mut s, mut o, lt) = scene2_orders();
+        let give = |o: &mut Organiser, s: &mut Session| {
+            o.ord_open_kind(s, 0x12);
+            o.card_open(s, 0x12, None);
+            let c = o.ord.sel.as_mut().unwrap();
+            let (x, y) = c.layer1_cells()[0];
+            assert!(c.roof_release(&s.world, x, y, x, y));
+            c.changed(s);
+            o.ord_click(s, OrdBtn::Give);
+            assert!(o.ord.view.is_some(), "{}", o.ord.msg);
+            (x, y)
+        };
+        let (x, y) = give(&mut o, &mut s);
+        let id = oi::plan_lines(&s.world, lt)[0].id;
+        let (a, b) = give(&mut o, &mut s);
+        o.ord_click(&mut s, OrdBtn::Cancel(id));
+        o.ord_click(&mut s, OrdBtn::Cancel(id)); // stale
+        assert_eq!(oi::plan_lines(&s.world, lt).len(), 1);
+        o.card_open(&s, 0x12, None);
+        let grid = &o.ord.sel.as_ref().unwrap().layer1;
+        assert!(gbit(grid, x, y));
+        assert!(!gbit(grid, a, b));
+    }
+
+    /// A prior visit's plan can trigger the repeat question. The pending copy does
+    /// not take the tiles until Yes confirms it.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn repeat_order_takes_tiles_only_on_yes() {
+        use sim::plans::gbit;
+        let (mut s, mut o, lt) = scene2_orders();
+        let (x, y) = super::super::targets::cells(&o.targets_for(&s).grids[2])[0];
+        let give = |o: &mut Organiser, s: &mut Session| {
+            o.lt = Some(lt);
+            o.ord_open_kind(s, 0x12);
+            o.card_open(s, 0x12, None);
+            let c = o.ord.sel.as_mut().unwrap();
+            assert!(c.roof_release(&s.world, x, y, x, y));
+            c.changed(s);
+            o.ord_click(s, OrdBtn::Give);
+        };
+        give(&mut o, &mut s);
+        assert!(o.ord.view.is_some());
+        let mut next = Organiser::new();
+        for answer in [3, 2] {
+            give(&mut next, &mut s);
+            assert!(next.box_text().is_some());
+            assert!(gbit(&next.targets_for(&s).grids[2], x, y));
+            next.top_answer(&mut s, answer);
+            assert_eq!(gbit(&next.targets_for(&s).grids[2], x, y), answer == 3);
+        }
+    }
+
+    /// A given Buy premises order takes its picked tiles out of list 4's grid while booked, so the next
     /// Buy premises card no longer offers them (emulated original, edge tape 7020: 564 of 572 tiles). The verb states
     /// stay as 0x5AB220 stored them when the lists were built.
     #[test]

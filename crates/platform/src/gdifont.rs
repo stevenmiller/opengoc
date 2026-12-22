@@ -91,6 +91,12 @@ fn bytes(s: &str) -> Vec<u8> {
     s.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect()
 }
 
+/// Windows' own Arial as a font file, for the sharp text's outlines.
+pub fn font_file(bold: bool) -> Option<Vec<u8>> {
+    let dir = std::path::PathBuf::from(std::env::var_os("WINDIR")?).join("Fonts");
+    std::fs::read(dir.join(if bold { "arialbd.ttf" } else { "arial.ttf" })).ok()
+}
+
 impl GdiFont {
     /// `Font_create` 0x646C90(face, `deci_points`, ...) at 96 dpi, normal weight.
     pub fn create(face: &str, deci_points: i32) -> Option<GdiFont> {

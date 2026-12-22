@@ -41,6 +41,7 @@ def folder(p):
              (-49, -48, 1), (-46, -48, 1), (-44, -50, 1), (-45, -68, 1), (-46, -69, -1)],
       .83, M('bab6a5', .25, .87))
     specs = G(page, -7, 14, 3, -.32)
+    specs.scale = (13 * 150 / (21 * 110),) * 3
     frame = M('9d672d', .27, .74)
     horn = M('41251c', .24)
     glass = M('d6e7d5', .08)
@@ -89,7 +90,15 @@ def newspaper(p):
 
 
 def matches(p):
-    q = G(p, 10, -5, 0, .38)
+    # A discarded ace under the matchbook. Raise the book and loose
+    # sticks together so they still cast contact shadows on the card.
+    card = G(p, -7)
+    # The ace and book share the same exposure. Match the two card axes
+    # independently: 6.3 by 8.9 cm beside the 4 cm matchbook.
+    card.scale = (6.3 * 43 / (4 * 68), 8.9 * 43 / (4 * 98), 1)
+    t.card(card, 0, 0, -.08, 0, 'A', False)
+    p = G(p, z=1.5)
+    q = G(p, 12, -5, 0, .38)
     B(q, 0, 0, 3, 42, 54, 6, 'ac9063', 1.6)
     B(q, 0, 0, 6, 43, 55, 1.4, '802a24', .6)
     for y in (-24, 14):

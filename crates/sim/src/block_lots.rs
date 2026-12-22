@@ -105,6 +105,12 @@ fn controller(w: &World, bi: usize, s: usize) -> Option<crate::world::ObjId> {
 /// An old tile deleted by `Lot_build` (destructor): its controller and owner links go.
 fn delete(w: &mut World, bi: usize, s: usize) {
     let k = tile_of(s);
+    // Replacing a vacant lot (0x54FA60) discards its links without
+    // subtracting the old claims from the block's presence counts.
+    if w.game.city.blocks[bi].tiles[k].kind == 1 {
+        forget_links(w, bi, s);
+        return;
+    }
     crate::tile_controller::set_controller(w, bi, k, None);
     crate::tile_controller::set_owner(w, bi, k, None);
 }
@@ -117,6 +123,26 @@ fn forget_links(w: &mut World, bi: usize, s: usize) {
         l.f_2c = crate::world::Ref::Null;
         l.f_30 = crate::world::Ref::Null;
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rebuilding_a_claimed_vacant_lot_keeps_block_presence() {
+    let Some(dir) = formats::test_game_dir() else { return };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let tables = formats::tables::Tables::load(&dir).unwrap();
+    let mut w = World::from_save(save, tables);
+    let (bi, k) = w.game.city.blocks.iter().enumerate().find_map(|(bi, block)| {
+        block.tiles.iter().position(|tile| tile.kind == 1).map(|k| (bi, k))
+    }).expect("vacant lot");
+    let boss = w.gangs[0].boss;
+    crate::tile_controller::set_controller(&mut w, bi, k, Some(boss));
+    let presence = w.game.city.blocks[bi].v_6a;
+    assert!(presence[0] >= 2);
+    delete(&mut w, bi, tile_of(k));
+    let link = w.tile_links.find(bi, k).unwrap();
+    assert!(link.f_2c.obj().is_none() && link.f_30.obj().is_none());
+    assert_eq!(w.game.city.blocks[bi].v_6a, presence);
 }
 
 /// The controller of slot `s` moved to the slot's map position (`Pos`, vt `+4`, `+0x3E` / `+0x3F`).

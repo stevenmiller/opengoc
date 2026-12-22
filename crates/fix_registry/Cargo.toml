@@ -1,0 +1,9 @@
+[package]
+name = "fix_registry"
+description = "The list of bug-fix switches (id, area, one player-facing line, default) shared by the game and the launcher"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+# Plain data, no dependencies: the launcher reads it without linking the game.
+[dependencies]

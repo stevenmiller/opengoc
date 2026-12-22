@@ -76,13 +76,12 @@ def parts(takes, woman, ground):
         bounds = (40-x, 80-hi, 40+x, min(80, 80-lo))
         region.paste(255, tuple(round(v*n/80) for v in bounds))
         return region
-    # Keep the ends of a bob together, including the curl below the jaw.
-    if woman:
-        core = ImageChops.lighter(mask(14, 58, 42), mask(10, 42, -16))
-    else:
-        core = mask(15, 58, 0)
+    # A rectangular cut above the temples let a different expression
+    # paste its fringe over the selected part. Give the hair the whole
+    # forehead and sideburns, right down to the spectacle arms.
+    eyes = ImageChops.lighter(mask(13, 54, 50), mask(14, 50, 42))
+    core = ImageChops.lighter(eyes, mask(10 if woman else 15, 42, -16))
     hair = ImageChops.invert(core)
-    eyes = mask(14, 58, 42)
     nose = mask(6, 42, 35)
     mouth = mask(10, 35, 26)
     yield ImageChops.multiply(takes[0], core)

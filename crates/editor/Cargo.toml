@@ -16,4 +16,5 @@ test = false
 editor_core = { path = "../editor_core" }
 formats = { path = "../formats" }
 sim = { path = "../sim" }
+fix_registry = { path = "../fix_registry" }
 platform = { path = "../platform" }

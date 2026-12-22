@@ -200,35 +200,33 @@ try {
     $export = Invoke-Native $python.Source $exportArgs $repo (Join-Path $logs 'public-tree.log') -ShowOutput
     Require-NativeSuccess $export 'Public candidate export and strict scan' (Join-Path $logs 'public-tree.log')
 
-    Write-Host 'release_publish: building and validating the player package with vanilla and mods-enabled programs'
+    Write-Host 'release_publish: building and validating the player package (the mods launcher is left out of this release)'
     $copy = Invoke-Native $robocopy.Source @($candidate, $buildSource, '/E', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP') $repo (Join-Path $logs 'package-source-copy.log')
     if ($copy.ExitCode -ge 8) { throw 'Copying the clean public source for package builds failed.' }
     $powershell = Get-Command powershell.exe -ErrorAction SilentlyContinue
     if (-not $powershell) { throw 'powershell.exe was not found.' }
-    $packageArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $buildSource 'tools/make_player_package.ps1'), '-Out', $package, '-IncludeMods')
+    $packageArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $buildSource 'tools/make_player_package.ps1'), '-Out', $package)
     $packageResult = Invoke-Native $powershell.Source $packageArgs $buildSource (Join-Path $logs 'player-package.log') -ShowOutput
     Require-NativeSuccess $packageResult 'Player package build' (Join-Path $logs 'player-package.log')
     Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -CompressionLevel Optimal
     if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'The player package archive was not created.' }
     $packageExtract = Join-Path $run 'package-extracted'
     Expand-Archive -LiteralPath $zip -DestinationPath $packageExtract
-    $expectedFiles = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'OpenGOC Mods.exe', 'LICENSES/MIT-original-source.txt', 'mods/game.exe')
+    $expectedFiles = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt')
     $actualFiles = @(Get-ChildItem -LiteralPath $packageExtract -File -Recurse | ForEach-Object { $_.FullName.Substring($packageExtract.Length + 1).Replace('\', '/') } | Sort-Object)
     if (($expectedFiles | Sort-Object) -join "`n" -ne ($actualFiles -join "`n")) {
         throw 'The extracted player ZIP does not match the expected allowlisted layout.'
     }
-    foreach ($name in @('game.exe', 'OpenGOC.exe', 'OpenGOC Mods.exe', 'mods/game.exe')) { Assert-ExeIcon (Join-Path $packageExtract $name) }
+    foreach ($name in @('game.exe', 'OpenGOC.exe')) { Assert-ExeIcon (Join-Path $packageExtract $name) }
     $archiveNotice = [System.IO.File]::ReadAllText((Join-Path $packageExtract 'NOTICE'))
     if ($archiveNotice -match 'TEST ONLY - NOT FOR DISTRIBUTION') { throw 'The player ZIP unexpectedly contains a test-only NOTICE.' }
-    foreach ($launcherName in @('OpenGOC.exe', 'OpenGOC Mods.exe')) {
+    foreach ($launcherName in @('OpenGOC.exe')) {
         $launcherTest = Invoke-Native (Join-Path $packageExtract $launcherName) @('--self-test') $packageExtract (Join-Path $logs ($launcherName.Replace(' ', '-') + '-self-test.log'))
         if ($launcherTest.ExitCode -ne 0 -or -not ($launcherTest.Output -match 'self-test: ok')) { throw "The extracted player ZIP failed $launcherName --self-test." }
     }
     $plainProbe = Invoke-Native (Join-Path $packageExtract 'game.exe') @('--mods-supported') $packageExtract (Join-Path $logs 'archive-plain-support.log')
     if ($plainProbe.ExitCode -ne 0 -or -not ($plainProbe.Output -match 'mods-supported: no')) { throw 'The extracted plain game failed its support probe.' }
-    $modsProbe = Invoke-Native (Join-Path $packageExtract 'mods/game.exe') @('--mods-supported') $packageExtract (Join-Path $logs 'archive-mods-support.log')
-    if ($modsProbe.ExitCode -ne 0 -or -not ($modsProbe.Output -match 'mods-supported: yes')) { throw 'The extracted mods game failed its support probe.' }
-    foreach ($binary in @('game.exe', 'mods/game.exe')) {
+    foreach ($binary in @('game.exe')) {
         $versionProbe = Invoke-Native (Join-Path $packageExtract $binary) @('--version') $packageExtract (Join-Path $logs (($binary -replace '/', '-') + '-version.log'))
         if ($versionProbe.ExitCode -ne 0 -or -not (($versionProbe.Output -join "`n") -match [regex]::Escape($Version))) {
             throw "The extracted $binary does not report workspace version $Version."

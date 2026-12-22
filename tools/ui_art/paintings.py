@@ -21,6 +21,8 @@ OFFICE = ('square-empty', 'square-chart', 'square-document', 'square-dollar',
 KEYS = ('mind', 'crew', 'cash', 'iron', 'fist', 'knife', 'fire', 'bomb', 'glare', 'wheel', 'stealth',
         'power', 'map', 'respect', 'crime', 'poster', 'agreement', 'truce', 'cancel', 'punch', 'charge',
         'members', 'members-in', 'members-off')
+# Emblems with a second job on the map layers and the listening keys.
+MARKS = ('crew', 'cash', 'iron')
 
 
 @lru_cache(None)
@@ -182,14 +184,17 @@ def tab(res, index, w, h, pressed):
     return soften(tile)
 
 
-def key(name, w, h, pressed=False):
-    """One face shared by the normal and recessed states; only the rim changes."""
+def key(name, w, h, pressed=False, rating=None):
+    """One face shared by the normal and recessed states; only the rim changes.
+    The eleven sort keys pass their rating and show its scene, not the emblem."""
     rim = 2 if pressed else 0
     width, height = w-2*rim, h-2*rim
     number = KEYS.index(name)
     art = cell('keys', '800' if width >= 38 else '640', number)
-    if number < 11:
-        art = mixed.insert('skills', number, art)
+    if rating is not None:
+        art = mixed.insert('attributes', rating, art)
+    elif name in MARKS:
+        art = mixed.insert('marks', MARKS.index(name), art)
     elif 11 <= number <= 15:
         art = mixed.insert('reports', number-11, art)
     elif 16 <= number <= 20:

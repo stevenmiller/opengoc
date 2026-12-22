@@ -34,7 +34,7 @@ pub mod row {
     pub const BAT_OR_CROWBAR: usize = 5;
     pub const KNIFE: usize = 6;
     pub const KICK: usize = 7;
-    /// Loaded into the hit table only; no code path ever selects it (BUGS.md GC2).
+    /// Optional firearm row for the GC2 experiment.
     pub const TWIN_PISTOLS: usize = 8;
 }
 
@@ -61,6 +61,30 @@ pub fn gun_row(weapon: u8) -> Option<usize> {
     }
 }
 
+static FIX_GC2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gc2(on: bool) {
+    FIX_GC2.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// GC2 applies to ranged combat only. Keep both lookups on the pistol row
+/// when a pack or another installation lacks a usable pair of extra rows.
+pub(crate) fn firearm_row(hit: &WeaponTable, dmg: &WeaponTable, weapon: u8) -> Option<usize> {
+    select_firearm_row(hit, dmg, weapon, FIX_GC2.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn select_firearm_row(hit: &WeaponTable, dmg: &WeaponTable, weapon: u8, enabled: bool) -> Option<usize> {
+    if enabled && weapon == kind::TWO_PISTOLS {
+        let last_hit = hit.rows.get(row::TWIN_PISTOLS).and_then(|r| r.iter().rposition(|&chance| chance > 0));
+        if let (Some(last), Some(damage)) = (last_hit, dmg.rows.get(row::TWIN_PISTOLS)) {
+            if damage.len() >= (last + 1) * 8 {
+                return Some(row::TWIN_PISTOLS);
+            }
+        }
+    }
+    gun_row(weapon)
+}
+
 /// Carry kind → row for the melee hit check (`0x465150`; same map as the unused `0x466580`): like
 /// [`gun_row`] plus bare hands (0) → fist.
 pub fn melee_row(carry: u8) -> Option<usize> {
@@ -73,7 +97,7 @@ pub fn melee_row(carry: u8) -> Option<usize> {
 
 /// `table[row][index]` when `index < len(row)`, else 0 (`0x5A8400`). `index` is a byte in the original.
 fn lookup(t: &WeaponTable, row: usize, index: u8) -> i32 {
-    // the original indexes the row arrays without checking `row < n`; all callers pass rows 0..=6
+    // Callers validate the optional row before selecting it.
     let r = &t.rows[row];
     if (index as usize) < r.len() {
         r[index as usize]
@@ -193,7 +217,7 @@ pub fn shoot(
 ) -> Shot {
     let attack = (skill >> 3) as i32 + 1;
     let defence = shot_defence(target, rng);
-    let row = gun_row(weapon);
+    let row = firearm_row(hit, dmg, weapon);
     let chance = row.map_or(0, |r| hit_chance(hit, r, range));
     let mut shot = Shot { hit: false, damage: 0, down: false, puff: None };
     if hit_roll(chance, attack, defence, rng) {
@@ -470,6 +494,25 @@ mod tests {
         {
             let mut rng = GameRng::new(seed);
             assert_eq!((damage(&d, gun_row(weapon).unwrap(), range, &mut rng), rng.seed), (r, after));
+        }
+    }
+
+    #[test]
+    fn twin_pistols_require_both_rows_and_explicit_opt_in() {
+        let hit = WeaponTable { rows: vec![vec![1, 2]; 9] };
+        let mut dmg = WeaponTable { rows: vec![vec![1; 16]; 8] };
+        let twin = kind::TWO_PISTOLS;
+        assert_eq!(select_firearm_row(&hit, &dmg, twin, true), Some(row::PISTOL));
+        dmg.rows.push(vec![2; 8]);
+        assert_eq!(select_firearm_row(&hit, &dmg, twin, true), Some(row::PISTOL));
+        dmg.rows[8].resize(16, 2);
+        assert_eq!(select_firearm_row(&hit, &dmg, twin, false), Some(row::PISTOL));
+        assert_eq!(select_firearm_row(&hit, &dmg, twin, true), Some(row::TWIN_PISTOLS));
+        assert_eq!(select_firearm_row(&hit, &dmg, kind::PISTOL, true), Some(row::PISTOL));
+        assert_eq!(melee_row(twin), Some(row::PISTOL));
+        let Some((h, d)) = tables() else { return no_tables() };
+        if d.rows.len() > row::TWIN_PISTOLS {
+            assert_eq!(select_firearm_row(&h, &d, twin, true), Some(row::TWIN_PISTOLS));
         }
     }
 

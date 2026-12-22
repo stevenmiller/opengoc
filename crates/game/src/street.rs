@@ -174,6 +174,13 @@ fn piece_variants(pieces: &[LocationTile], text: &str) -> Result<Vec<PieceVarian
         let invalid = || format!("invalid street variants at row {}", row + 1);
         // A cap's columns correspond one-to-one with the wall columns.
         // Several styles may share the same roof picture within this row.
+        // A shorter stack may reveal sky inside the base silhouette, never
+        // extend it. Ordinary walls and caps still require identical coverage.
+        let cut = line.strip_prefix("cut\t");
+        let line = cut.unwrap_or(line);
+        if cut.is_some() && !line.starts_with("wall\t") && !line.starts_with("tile\t") {
+            return Err(invalid());
+        }
         let cap = line.strip_prefix("cap\t");
         let (seed, line) = if let Some(row) = cap.or_else(|| line.strip_prefix("wall\t")) {
             (PieceSeed::Building, row)
@@ -191,7 +198,9 @@ fn piece_variants(pieces: &[LocationTile], text: &str) -> Result<Vec<PieceVarian
         for (index, &i) in ids.iter().enumerate() {
             if cap.is_some() && ids[..index].contains(&i) { continue; }
             let tile = pieces.get(i).ok_or_else(invalid)?;
-            if tile.kind != first.kind || tile.pixels.iter().zip(&first.pixels).any(|(&a, &b)| (a == 0) != (b == 0)) {
+            if tile.kind != first.kind || tile.pixels.iter().zip(&first.pixels).any(|(&a, &b)| {
+                if cut.is_some() { a != 0 && b == 0 } else { (a == 0) != (b == 0) }
+            }) {
                 return Err(invalid());
             }
             if table.len() <= i { table.resize(i + 1, PieceVariants::default()); }
@@ -1860,6 +1869,19 @@ mod tests {
     }
 
     #[test]
+    fn cut_wall_can_only_reveal_sky_inside_the_original_outline() {
+        let tile = |pixels| LocationTile { pixels, kind: 4, value: 0, extra: 0 };
+        let pieces = [tile(vec![0, 1, 2]), tile(vec![0, 0, 2]), tile(vec![1, 1, 2])];
+        for (prefix, seed) in [("wall", PieceSeed::Building), ("tile", PieceSeed::Tile)] {
+            let table = piece_variants(&pieces, &format!("cut\t{prefix}\t0\t1")).unwrap();
+            assert_eq!(table[1].seed, seed);
+            assert!(piece_variants(&pieces, &format!("{prefix}\t0\t1")).is_err());
+            assert!(piece_variants(&pieces, &format!("cut\t{prefix}\t0\t2")).is_err());
+        }
+        assert!(piece_variants(&pieces, "cut\t0\t1").is_err());
+    }
+
+    #[test]
     fn cap_choices_can_share_a_picture_but_not_exchange_install_ids() {
         let tile = |ink| LocationTile { pixels: vec![ink, 1], kind: 4, value: 0, extra: 0 };
         let mut pack = vec![tile(1), tile(2), tile(3)];
@@ -2045,8 +2067,9 @@ mod click_tests {
     /// 20 sampled pixels per client size and flip: the map point under a pixel (`StreetView::map_at`, the documented
     /// inverse of `MapView_scroll_for_centre` 0x737F20 / `MapView_centre_of_scroll` 0x737FD0) and back through
     /// `scroll_for` + `centre` gives the same point (the view keeps its scroll x as a multiple of 4, hence the 2-pixel
-    /// tolerance). This pins the click mapping to the two routines the original uses for the caption and the info
-    /// panel; the emulator comparison of 0x7381B0 itself is still TODO(verify) (docs/ui-parity.md).
+    /// tolerance). Also checked directly against 0x7381B0 in the executable with 80 synthetic cases (two client
+    /// sizes, both flips, 20 pixels each): every map point matched, without stubbing any calls. The original's
+    /// screen coordinates were translated to client pixels before comparison (docs/status/todo-verify.md).
     #[test]
     fn click_mapping_is_the_scroll_formulas_inverse() {
         let mut checked = 0;

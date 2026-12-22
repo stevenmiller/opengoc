@@ -3,6 +3,7 @@
 //! rectangles and text in `TextFont.spr` (256 glyphs indexed by character code, docs/formats/spr.md).
 
 use formats::{pal::Palette, spr, tyl, GameDir};
+use platform::sharptext::{self, Face};
 
 /// The art the front end uses, decoded once.
 pub struct Art {
@@ -184,6 +185,16 @@ pub enum Sp {
     Leader = 2,
 }
 
+impl Sp {
+    fn face(self) -> Face {
+        match self {
+            Sp::Headline => Face::Headline,
+            Sp::Title => Face::Masthead,
+            Sp::Leader => Face::Leader,
+        }
+    }
+}
+
 impl Art {
     /// The glyphs of an SP font and their spacing: the SP font with spacing 0, or the organiser font with its
     /// spacing 1 when the SP file is missing.
@@ -214,11 +225,40 @@ pub struct Frame {
     /// A UI layer's rows that have anything drawn (`Frame::ui`): the blit skips a row that is all empty without
     /// scanning it, which is most of a mostly-transparent layer (the 2x frame cost, `--bench-frames`). `None` elsewhere.
     pub row_dirty: Option<Vec<bool>>,
+    /// The sharp text option (docs/design/sharp-text.md): the text calls hand their words to this log instead of drawing
+    /// them, and every other write is noted in it. `None` (the option off, and every picture that is not on its way to
+    /// the window): text is drawn as always.
+    pub sharp: Option<Box<sharptext::Log>>,
+}
+
+/// Shared print-kit slip in palette runs, for both live and cached labels.
+/// The clipped corners leave the world visible through the colour key.
+pub(crate) fn slip_runs(w: i32, h: i32, mut paint: impl FnMut(i32, i32, i32, u8)) {
+    const EDGE: u8 = 0xD5;
+    const PAPER: u8 = 0xF5;
+    for y in 0..h {
+        let inset = (2 - y.min(h - 1 - y)).max(0);
+        let width = w - 2 * inset;
+        if width <= 0 {
+            continue;
+        }
+        if y == 0 || y == h - 1 || width <= 2 {
+            paint(inset, y, width, EDGE);
+        } else {
+            paint(inset, y, 1, EDGE);
+            paint(inset + 1, y, width - 2, PAPER);
+            paint(w - 1 - inset, y, 1, EDGE);
+        }
+    }
 }
 
 impl Frame {
+    pub(crate) fn print_slip(&mut self, rgb: &[u32; 256], x: i32, y: i32, w: i32, h: i32) {
+        slip_runs(w, h, |dx, dy, width, ink| self.fill(x + dx, y + dy, width, 1, rgb[usize::from(ink)]));
+    }
+
     pub fn new(w: i32, h: i32) -> Frame {
-        Frame { w, h, px: vec![0; (w * h) as usize], clip: (0, 0, w, h), small: false, mask: None, row_dirty: None }
+        Frame { w, h, px: vec![0; (w * h) as usize], clip: (0, 0, w, h), small: false, mask: None, row_dirty: None, sharp: None }
     }
 
     /// A UI layer of `w` x `h` (the hi-res UI scale's logical frame, [`crate::uiscale`]): its drawing calls mark
@@ -265,6 +305,108 @@ impl Frame {
             }
             if let Some(r) = &mut self.row_dirty {
                 r[y as usize] = true;
+            }
+            if let Some(l) = &mut self.sharp {
+                l.cover(i);
+            }
+        }
+    }
+
+    /// Start a new picture: with the sharp text option on, its text is written down from here. `scale`: how many times
+    /// larger it is put into the frame (1: it is the frame).
+    pub fn start_text(&mut self, scale: f64) {
+        self.sharp = sharptext::on().then(|| Box::new(sharptext::Log::new(self.w, self.h, scale * sharptext::shown())));
+    }
+
+    /// The text of the finished picture, to be drawn over it at the window's size (`None`: all text is in the pixels).
+    pub fn text_overlay(&self) -> Option<sharptext::Overlay> {
+        self.sharp.as_ref().map(|l| l.overlay()).filter(|o| !o.is_empty())
+    }
+
+    /// The finished picture at its own size, its text included.
+    pub fn picture(&self) -> std::borrow::Cow<'_, [u32]> {
+        match self.text_overlay() {
+            None => std::borrow::Cow::Borrowed(&self.px),
+            Some(o) => {
+                let mut px = self.px.clone();
+                o.paint(&mut px, self.w, self.h, (0, 0, self.w, self.h));
+                std::borrow::Cow::Owned(px)
+            }
+        }
+    }
+
+    /// For code that writes `px` itself: pixel `i` (y * w + x) was written, so it covers any sharp text there.
+    #[inline(always)]
+    pub fn cover(&mut self, i: usize) {
+        if let Some(l) = &mut self.sharp {
+            l.cover(i);
+        }
+    }
+
+    /// [`Frame::cover`] for the pixels `x0..x1` of row `y` (inside the frame).
+    pub fn cover_row(&mut self, x0: i32, y: i32, x1: i32) {
+        if let Some(l) = &mut self.sharp {
+            if x1 > x0 {
+                l.cover_row((y * self.w + x0) as usize, (x1 - x0) as usize);
+            }
+        }
+    }
+
+    /// Writes `s` down as sharp text instead of drawing it: the pen's advance, or `None` when it has to be drawn (the
+    /// option off, no enlargement, or the words do not fit). Pictures among the letters (the weapon and star codes)
+    /// are drawn as always.
+    #[allow(clippy::too_many_arguments)]
+    fn write_down(&mut self, own: Option<(Face, &[u32; 256])>, font: &[spr::Sprite], spacing: i32, ink: u32, x: i32, y: i32, s: &str, extra: i32, gap: i32) -> Option<i32> {
+        if !self.sharp.as_ref()?.is_on() {
+            return None;
+        }
+        let shape = font_shape(own, font)?;
+        let (mut glyphs, mut pictures) = (Vec::new(), Vec::new());
+        // where the pen would be after the last letter if no space followed it
+        let mut next = i32::MIN;
+        let end = ctext_walk(font, spacing, s, extra, gap, |code, g, pen| {
+            let (left, w) = shape.ink[usize::from(code)];
+            if w > 0 {
+                if sharptext::has(shape.face, code) {
+                    glyphs.push(sharptext::Glyph { code, x: x + pen + left, w, first: pen != next });
+                    next = pen + i32::from(g.w) + spacing + extra;
+                } else {
+                    pictures.push((code, pen));
+                }
+            }
+        });
+        let ink = if own.is_some() { shape.colour } else { ink };
+        for &(code, pen) in &pictures {
+            self.glyph(ink, &font[usize::from(code)], x + pen, y);
+        }
+        let text = sharptext::Text { face: shape.face, ink, base: y + shape.base, size: shape.cap as f32, clip: self.clip, glyphs: &glyphs };
+        if !self.sharp.as_mut()?.add(text) {
+            return None;
+        }
+        if self.sharp.as_ref()?.keeps_pixels() {
+            // (tests: the pixels these words stand for)
+            ctext_walk(font, spacing, s, extra, gap, |code, g, pen| {
+                if !sharptext::has(shape.face, code) {
+                    return;
+                }
+                let (w, h) = (i32::from(g.w), i32::from(g.h));
+                for i in 0..w * h {
+                    let v = g.pixels[i as usize];
+                    if v != 0 {
+                        self.keep(x + pen + i % w, y + i32::from(g.y) + i / w, own.map_or(ink, |(_, rgb)| rgb[usize::from(v)]));
+                    }
+                }
+            });
+        }
+        Some(end)
+    }
+
+    /// A pixel the last sharp text stands for ([`sharptext::Log::keep`]), inside the clip.
+    pub fn keep(&mut self, x: i32, y: i32, c: u32) {
+        let (x0, y0, x1, y1) = self.clip;
+        if x >= x0 && y >= y0 && x < x1 && y < y1 {
+            if let Some(l) = &mut self.sharp {
+                l.keep((y * self.w + x) as usize, c);
             }
         }
     }
@@ -575,6 +717,7 @@ impl Frame {
                     m[i] = true;
                 }
             }
+            self.cover_row(x.max(x0), yy, (x + w).min(x1));
         }
     }
 
@@ -602,6 +745,7 @@ impl Frame {
                     m[i] = true;
                 }
             }
+            self.cover_row(x + (x0 - x).max(0), y + r, x + size.min(x1 - x));
         }
     }
 
@@ -622,6 +766,9 @@ impl Frame {
                     self.px[i] = rgb[v as usize];
                     if let Some(m) = &mut self.mask {
                         m[i] = true;
+                    }
+                    if let Some(l) = &mut self.sharp {
+                        l.cover(i);
                     }
                 }
             }
@@ -679,6 +826,9 @@ impl Frame {
         // The font files are 1-bit masks (TextFont pixels 1, Interface Font.spr pixels 255); the original colours
         // them per text record (byte +8 = fg palette index, +9 = bg, see org_art::ink).
         let ink = art.ink.get().unwrap_or(art.rgb[1]);
+        if let Some(end) = self.write_down(None, art.glyphs(), CTEXT_SPACING, ink, x, y, s, extra, gap) {
+            return x + end;
+        }
         x + ctext_run(art.glyphs(), CTEXT_SPACING, s, extra, gap, |g, pen| self.glyph(ink, g, x + pen, y))
     }
 
@@ -686,14 +836,18 @@ impl Frame {
     /// text records): each glyph's non-zero pixels as they are (book palette `rgb`) at (pen x, y + glyph y), a
     /// glyph advancing by its width + `spacing`, a space by 4 + `gap`. Handles the 640 frame like
     /// [`Frame::text`] (glyphs at their own size from the mapped start). Returns the x after the text.
+    /// `which`: the font's place in the paper (it picks the sharp text's typeface).
     #[allow(clippy::too_many_arguments)]
-    pub fn sp_text(&mut self, font: &[spr::Sprite], spacing: i32, rgb: &[u32; 256], x: i32, y: i32, s: &str, gap: i32) -> i32 {
+    pub fn sp_text(&mut self, which: Sp, font: &[spr::Sprite], spacing: i32, rgb: &[u32; 256], x: i32, y: i32, s: &str, gap: i32) -> i32 {
         if self.small {
             let (sx, sy) = self.map(x, y);
             self.small = false;
-            let end = self.sp_text(font, spacing, rgb, sx, sy, s, gap);
+            let end = self.sp_text(which, font, spacing, rgb, sx, sy, s, gap);
             self.small = true;
             return x + Frame::unmap(end - sx, 0).0;
+        }
+        if let Some(end) = self.write_down(Some((which.face(), rgb)), font, spacing, 0, x, y, s, 0, gap) {
+            return x + end;
         }
         x + ctext_run(font, spacing, s, 0, gap, |g, pen| {
             let (w, h) = (i32::from(g.w), i32::from(g.h));
@@ -753,6 +907,9 @@ impl Frame {
     /// width unused; see [`Frame::ctext_width`] for the advance. Returns the pen x after the text. Ignores
     /// `small`.
     pub fn ctext(&mut self, font: &[spr::Sprite], ink: u32, x: i32, y: i32, s: &str) -> i32 {
+        if let Some(end) = self.write_down(None, font, CTEXT_SPACING, ink, x, y, s, 0, 0) {
+            return x + end;
+        }
         x + ctext_run(font, CTEXT_SPACING, s, 0, 0, |g, pen| self.glyph(ink, g, x + pen, y))
     }
 
@@ -778,6 +935,11 @@ impl Frame {
 /// pen)` for each glyph and returns the final pen. `extra` is added to every glyph's and space's advance (the
 /// front end's tighter captions, not original), `gap` to every space, tab and code 1 (0x6A2F60's justification).
 fn ctext_run(font: &[spr::Sprite], spacing: i32, s: &str, extra: i32, gap: i32, mut draw: impl FnMut(&spr::Sprite, i32)) -> i32 {
+    ctext_walk(font, spacing, s, extra, gap, |_, g, pen| draw(g, pen))
+}
+
+/// [`ctext_run`] with each glyph's code as well.
+fn ctext_walk(font: &[spr::Sprite], spacing: i32, s: &str, extra: i32, gap: i32, mut draw: impl FnMut(u8, &spr::Sprite, i32)) -> i32 {
     let mut pen = 0;
     let mut bytes = s.chars().map(|ch| if (ch as u32) < 256 { ch as u8 } else { b'?' });
     let mut stop = 0;
@@ -800,13 +962,93 @@ fn ctext_run(font: &[spr::Sprite], spacing: i32, s: &str, extra: i32, gap: i32, 
             }
             _ => {
                 let Some(g) = font.get(usize::from(b)) else { continue };
-                draw(g, pen);
+                draw(b, g, pen);
                 i32::from(g.w) + spacing + extra
             }
         };
         pen += adv;
     }
     pen
+}
+
+/// What the sharp text needs to know of a sprite font, measured from its glyphs.
+struct FontShape {
+    face: Face,
+    /// The height of the capital H, and the row below it (the baseline).
+    cap: i32,
+    base: i32,
+    /// Per code: the ink's first column and its width.
+    ink: Vec<(i32, i32)>,
+    /// The colour of the strokes of a font with its own colours.
+    colour: u32,
+}
+
+/// The shape of `font`, kept between calls (a font does not change once it is loaded). `own`: a newspaper font, whose
+/// glyphs are pictures with a pale edge; only their dark strokes count.
+fn font_shape(own: Option<(Face, &[u32; 256])>, font: &[spr::Sprite]) -> Option<std::rc::Rc<FontShape>> {
+    type Key = (usize, usize, usize, [i16; 3]);
+    std::thread_local! {
+        static SHAPES: std::cell::RefCell<Vec<(Key, Option<std::rc::Rc<FontShape>>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let h = font.get(usize::from(b'H'))?;
+    let key: Key = (font.as_ptr() as usize, font.len(), h.pixels.as_ptr() as usize, [h.w, h.h, h.y]);
+    SHAPES.with(|c| {
+        let mut kept = c.borrow_mut();
+        if let Some((_, s)) = kept.iter().find(|(k, _)| *k == key) {
+            return s.clone();
+        }
+        let s = measure_font(own, font).map(std::rc::Rc::new);
+        if kept.len() >= 16 {
+            kept.clear();
+        }
+        kept.push((key, s.clone()));
+        s
+    })
+}
+
+fn measure_font(own: Option<(Face, &[u32; 256])>, font: &[spr::Sprite]) -> Option<FontShape> {
+    let dark = |v: u8| match own {
+        None => v != 0,
+        Some((_, rgb)) => {
+            let c = rgb[usize::from(v)];
+            v != 0 && (c >> 16 & 0xFF) + (c >> 8 & 0xFF) + (c & 0xFF) < 3 * 100
+        }
+    };
+    let columns = |g: &spr::Sprite| {
+        let (w, h) = (g.w.max(0) as usize, g.h.max(0) as usize);
+        let inked = |x: &usize| (0..h).any(|y| dark(g.pixels[y * w + x]));
+        match ((0..w).find(inked), (0..w).rfind(inked)) {
+            (Some(a), Some(b)) => (a as i32, (b - a) as i32 + 1),
+            _ => (0, 0),
+        }
+    };
+    let ink: Vec<(i32, i32)> = (0..256).map(|c| font.get(c).map_or((0, 0), columns)).collect();
+    let h = font.get(usize::from(b'H'))?;
+    let (hw, hh) = (h.w.max(0) as usize, h.h.max(0) as usize);
+    let row = |y: &usize| (0..hw).filter(|x| dark(h.pixels[y * hw + x])).count() * 4 >= hw.max(1);
+    let (top, bottom) = ((0..hh).find(row)?, (0..hh).rfind(row)?);
+    let (cap, base) = ((bottom - top) as i32 + 1, i32::from(h.y) + bottom as i32 + 1);
+    // (the blackletter H is a slim one: the other capitals of the masthead stand an eighth taller)
+    let cap = if matches!(own, Some((Face::Masthead, _))) { cap * 9 / 8 } else { cap };
+    let mut colour = 0;
+    let face = match own {
+        Some((face, rgb)) => {
+            // the commonest dark colour is the stroke's
+            let mut n = [0u32; 256];
+            font.iter().flat_map(|g| &g.pixels).filter(|&&v| dark(v)).for_each(|&v| n[usize::from(v)] += 1);
+            colour = rgb[(0..256).max_by_key(|&i| n[i])?];
+            face
+        }
+        None => {
+            let wide: i32 = (b'A'..=b'Z').map(|c| ink[usize::from(c)].1).sum();
+            match (cap, wide * 100 / (26 * cap)) {
+                (..=7, _) => Face::Tooltip,
+                (_, ..=74) => Face::Organiser,
+                _ => Face::Window,
+            }
+        }
+    };
+    Some(FontShape { face, cap, base, ink, colour })
 }
 
 /// The line breaking of `Text_flow` 0x6A3380 for a text that starts at the left edge of a `width`-pixel line:

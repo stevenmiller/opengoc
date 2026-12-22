@@ -248,6 +248,24 @@ def join_caps(data, whole):
                         data[1028*dst+i] = ink
 
 
+def clip_stacks(data, whole):
+    """The broad base stack bounds the other silhouettes, including filtered edges."""
+    cut = set()
+    skyline = {piece for part in ('rowhouse', 'terrace', 'works')
+               for piece, _, y in layout.cells(part) if y < 112}
+    for piece in skyline.intersection(whole):
+        start = 1028*piece
+        base = data[start:start+1024]
+        for record in whole[piece][1:]:
+            offset = 1028*record
+            for i, ink in enumerate(base):
+                if not ink:
+                    data[offset+i] = 0
+                elif not data[offset+i]:
+                    cut.add(piece)
+    return cut
+
+
 def roof_columns():
     """The pack stores eight pictures. Link them to all 48 wall choices."""
     from .styles import STYLES, roof_choice
@@ -291,6 +309,7 @@ def replace(tiles, colours, source, shapes, damage_pngs=None, shopfront_pngs=Non
         # in the variant table must refer to the same render for every cell.
         whole.setdefault(piece, [piece]).append(append_record(piece, pixels))
     join_caps(data, whole)
+    cut = clip_stacks(data, whole)
 
     # Append after every ordinary kit. The wall groups stay unchanged.
     table = tiles / 'shopfront-variants.tsv'
@@ -344,4 +363,5 @@ def replace(tiles, colours, source, shapes, damage_pngs=None, shopfront_pngs=Non
             if piece in caps:
                 print('cap', *(ids[v] for v in caps[piece]), sep='\t', file=out)
             else:
-                print('wall' if piece in walls else 'tile', *ids, sep='\t', file=out)
+                kind = 'wall' if piece in walls else 'tile'
+                print('cut\t' + kind if piece in cut else kind, *ids, sep='\t', file=out)

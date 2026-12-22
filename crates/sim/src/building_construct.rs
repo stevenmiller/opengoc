@@ -555,8 +555,8 @@ fn delete_old(w: &mut World, bi: usize, k: usize) {
     crate::tile_controller::set_controller(w, bi, k, None);
     // the lists hold tiles (map positions here, crate::tile_controller::list_pos)
     let pos = crate::tile_controller::list_pos(w, bi, k);
-    for g in w.gangs.iter_mut() {
-        g.tiles.tiles_1dc.retain(|&p| p != pos);
+    for tiles in w.all_gang_tile_lists_mut() {
+        tiles.tiles_1dc.retain(|&p| p != pos);
     }
 }
 

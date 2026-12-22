@@ -176,13 +176,7 @@ impl Tooltips {
         if let Some(pointer) = self.print_pointer {
             let (w, h) = (w + 6, h + 4);
             let (x, y) = print_origin(self.at, pointer, (w, h), (f.w, f.h));
-            for row in 0..h {
-                let inset = (2 - row.min(h - 1 - row)).max(0);
-                let edge = if row == 0 || row == h - 1 { DARK } else { 0xF5 };
-                f.fill(x + inset, y + row, w - inset * 2, 1, rgb[edge]);
-                f.fill(x + inset, y + row, 1, 1, rgb[DARK]);
-                f.fill(x + w - 1 - inset, y + row, 1, 1, rgb[DARK]);
-            }
+            f.print_slip(rgb, x, y, w, h);
             for (k, line) in lines.iter().enumerate() {
                 f.ctext(&self.font, rgb[INK], x + 5, y + 4 + self.line() * k as i32, line);
             }

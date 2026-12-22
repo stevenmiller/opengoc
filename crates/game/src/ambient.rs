@@ -426,6 +426,27 @@ fn street_kind(t: &formats::save::city::Tile) -> Option<u8> {
     }
 }
 
+/// The business type a kind-3 anchor answers to virtual `+0x12C` (class 0x626520's slot reads the tile's byte
+/// `+0x44`, [`formats::save::city::Kind3::b_44`]; the look field `path_c` is not read, docs/systems/audio.md §5).
+fn business_type(t: &formats::save::city::Tile) -> Option<u8> {
+    match &t.body {
+        formats::save::city::TileBody::Kind3 { k3, .. } => Some(k3.b_44),
+        _ => None,
+    }
+}
+
+/// The sample of a legal-business anchor by its business type (`0x6A9BD0` case 3 and `0x6A8070` agree on the
+/// list): 0 / 0x11 → 0x0C, 7 → 0x0D, 0x8B → 0x20, 0x8E → 0x22; any other type is silent.
+fn business_sample(ty: u8) -> Option<usize> {
+    match ty {
+        0 | 0x11 => Some(0x0C),
+        7 => Some(0x0D),
+        0x8B => Some(0x20),
+        0x8E => Some(0x22),
+        _ => None,
+    }
+}
+
 /// `Sound_object_count` 0x6A8070: whether the tile at (x, y) is a map object the scan keeps a record for (the
 /// sample itself is [`map_sample`]; the record is silent when that finds none, like the original's, which asks for
 /// nothing).
@@ -438,7 +459,7 @@ pub fn map_object_count(w: &World, x: i32, y: i32) -> bool {
         // illegal business / big-building centre: the `+0x54` values with a sample
         2 => matches!(t.body, TileBody::Kind2 { k2, .. } if matches!(k2.b_54, 1 | 2 | 4 | 6 | 7 | 8 | 9 | 11 | 12 | 14)),
         // legal business: only the anchor (`Tile_anchor` 0x5C4610 = 0) of a type the sample table knows
-        3 => t.a == -1 && matches!(t.base.path_c, 0 | 7 | 0x11 | 0x8B | 0x8E),
+        3 => t.a == -1 && business_type(t).and_then(business_sample).is_some(),
         // kind 7 (charity): type 1 (0x55EBD0) on cells % 5 = (2, 2)
         7 => matches!(&t.body, TileBody::Kind7 { v_44, .. } if v_44[0] == 1) && x % 5 == 2 && y % 5 == 2,
         // kind 8 (municipal): subtype 1 / 5 / 11 (0x6FD860) on cells % 5 = (2, 3)
@@ -488,13 +509,7 @@ pub fn map_sample(w: &World, x: i32, y: i32, flags: u8, nth: u32, rng: &mut CrtR
             if t.a != -1 {
                 return None;
             }
-            Some(match t.base.path_c {
-                0 | 0x11 => 0x0C,
-                7 => 0x0D,
-                0x8B => 0x20,
-                0x8E => 0x22,
-                _ => return None,
-            })
+            business_type(t).and_then(business_sample)
         }
         7 => {
             let TileBody::Kind7 { v_44, .. } = &t.body else { return None };
@@ -1379,12 +1394,60 @@ mod map_tests {
         g.has_executable().then_some(g)
     }
 
+    /// The legal-business sample is keyed on the business type (virtual `+0x12C` = byte `+0x44`), not on the look
+    /// field `path_c` (0x6A9BD0 case 3). Over every stock scenario and tutorial the install ships: the sample
+    /// always follows the type, and the tiles where the two keys would pick differently are counted.
+    #[test]
+    fn legal_business_sample_follows_the_business_type_not_the_look() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        if !g.has_executable() {
+            return;
+        }
+        let by_look = |v: u16| match v {
+            0 | 0x11 => Some(0x0C),
+            7 => Some(0x0D),
+            0x8B => Some(0x20),
+            0x8E => Some(0x22),
+            _ => None,
+        };
+        let (mut anchors, mut differ, mut files) = (0, 0, 0);
+        let mut rng = CrtRng::default();
+        let names = (1..=10).map(|n| format!("Scene{n}.dat")).chain((1..=4).map(|n| format!("Tutorial{n}.dat")));
+        for name in names {
+            let Some(s) = crate::testdata::session(&g, &name) else { continue };
+            files += 1;
+            let w = &s.world;
+            let (sw, sh) = (w.game.city.blocks_w as i32 * 5, w.game.city.blocks_h as i32 * 5);
+            let mut file_differ = 0;
+            for y in 0..sh {
+                for x in 0..sw {
+                    let Some(t) = raw_tile(w, x, y) else { continue };
+                    if t.kind != 3 || t.a != -1 {
+                        continue;
+                    }
+                    let ty = business_type(t).expect("a kind-3 tile has the kind-3 body");
+                    let want = business_sample(ty);
+                    assert_eq!(map_sample(w, x, y, 0, 0, &mut rng), want, "{name} {x},{y}");
+                    assert_eq!(map_object_count(w, x, y), want.is_some(), "{name} {x},{y}");
+                    anchors += 1;
+                    if by_look(t.base.path_c) != want {
+                        file_differ += 1;
+                    }
+                }
+            }
+            eprintln!("{name}: {file_differ} legal-business anchors where the look key would pick another sample");
+            differ += file_differ;
+        }
+        eprintln!("{files} files, {anchors} legal-business anchors, {differ} differ by the old look key");
+        assert!(files == 0 || differ > 0, "the stock scenarios have anchors whose look is not their business type");
+    }
+
     /// `Sound_object_count` 0x6A8070 / `Sound_map_object_sample` 0x6A9BD0, code-read from the decompile this round
     /// (`re/notes` handover had the tables; the variant rules were checked against 0x6A9BD0):
     /// - kind 0 street 0x29 on cells 4-aligned: a CRT `rand & 7` roll (7,7,7,8,9,10,11,11), only without a voice;
     /// - kind 2 by `+0x54`: 1→0x16, 2→0x19, 4/9→0x48, 6→0x1D, 7→0x47, 8→0x1E/0x1F by `+0x27D8 & 1`, 11→0x21,
     ///   12→0x25, 14→0x46;
-    /// - kind 3 anchor (`+0x11C` = 0) by business type `+0x12C`: 0/0x11→0x0C, 7→0x0D, 0x8B→0x20, 0x8E→0x22;
+    /// - kind 3 anchor (`+0x11C` = 0) by business type `+0x12C` (the tile's byte `+0x44`): 0/0x11→0x0C, 7→0x0D, 0x8B→0x20, 0x8E→0x22;
     /// - kind 7 type 1 on cells % 5 = (2,2): 0x17/0x18 by `+0x27D8 & 1`;
     /// - kind 8 subtype 1/5/11 on cells % 5 = (2,3): 0x1A / 0x1C / 0x23/0x24 by `+0x27D8 & 1`.
     #[test]
@@ -1437,18 +1500,12 @@ mod map_tests {
                     }
                     3 => {
                         let want = if t.a == -1 {
-                            match t.base.path_c {
-                                0 | 0x11 => Some(0x0C),
-                                7 => Some(0x0D),
-                                0x8B => Some(0x20),
-                                0x8E => Some(0x22),
-                                _ => None,
-                            }
+                            business_type(t).and_then(business_sample)
                         } else {
                             None // a linked part forwards +0x11C to its anchor: no record of its own
                         };
-                        assert_eq!(count, want.is_some(), "business {x},{y} type {}", t.base.path_c);
-                        assert_eq!(got, want, "business {x},{y} type {}", t.base.path_c);
+                        assert_eq!(count, want.is_some(), "business {x},{y} type {:?}", business_type(t));
+                        assert_eq!(got, want, "business {x},{y} type {:?}", business_type(t));
                         if want.is_some() {
                             *seen.entry("biz_obj").or_default() += 1;
                         }

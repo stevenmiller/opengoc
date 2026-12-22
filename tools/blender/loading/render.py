@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Two original sets, photographed at street level with the vehicle kit.
 
-Blender -b --factory-startup -t 3 --python-exit-code 1 -P render.py -- OUT [Loading|Prison]
+Blender -b --factory-startup -t 3 --python-exit-code 1 -P render.py -- OUT [Loading|Prison|order-21..order-24]
+The objects of the four street order pointers (pointers.py) are lit in the same run.
 Finish the plates with tools/ui_art/cursors.py, using the same output directory.
 """
 from functools import lru_cache
@@ -15,11 +16,17 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'vehicles'))
 import render as motor
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pointers
+
+
+def linear(colour):
+    return tuple((i/255)**2.2 for i in bytes.fromhex(colour))
 
 
 @lru_cache(None)
 def material(colour, gloss=.68, metal=0, light=0, grit=0):
-    rgb = tuple((i/255)**2.2 for i in bytes.fromhex(colour))
+    rgb = linear(colour)
     mat = motor.paint(colour, rgb, metal, gloss)
     tree = mat.node_tree
     shader = tree.nodes.get('Principled BSDF')
@@ -130,6 +137,13 @@ def rig():
     scene.render.dither_intensity = 0
     scene.view_settings.view_transform = 'AgX'
     scene.view_settings.look = 'AgX - Medium High Contrast'
+    set_finishes()
+    parent('Set')
+    return scene
+
+
+def set_finishes():
+    """The metals and glass of the buildings, lamp posts and cell."""
     for name, mat in {
         'dark': material('17212a', .2, .33), 'rubber': material('181821'),
         'glass': material('263d4f', .09, .66), 'chrome': material('dae0e6', .18, .91),
@@ -139,8 +153,6 @@ def rig():
         'prop_glass': material('ffdb96', light=11),
     }.items():
         setattr(motor, name, mat)
-    parent('Set')
-    return scene
 
 
 WARM = (1,.52,.2)
@@ -226,6 +238,31 @@ def skyline(rng):
                     box((x+2,y-1.28+i*.64,.9+1.37*j), (.02,.32,.68), material('ffdab0',light=rng.choice([1,2,4])))
 
 
+def saloons(*cars):
+    """The street sprites' own saloon, in the kit's finishes with the lamps switched on."""
+    motor.motor_paints()
+    motor.lamp, motor.red = material('ffe1ac', light=15), material('e43017', light=2)
+    for x, y, angle, colour in cars:
+        parent('Saloon', (x,y,0), angle)
+        # Gloss and metal as in the street studio, so the coachwork reflects alike.
+        motor.build('sedan', motor.paint(colour, linear(colour), .18, .26))
+    set_finishes()
+    parent('Set')
+
+
+def clear_windows():
+    """Keep the bare fill lights out of the raked car windows; they show the lit street instead."""
+    panes = bpy.data.collections.new('Car windows')
+    for obj in bpy.data.objects:
+        if obj.name.startswith('Glazing'):
+            panes.objects.link(obj)
+    for link in panes.collection_objects:
+        link.light_linking.link_state = 'EXCLUDE'
+    for obj in bpy.data.objects:
+        if obj.type == 'LIGHT':
+            obj.light_linking.receiver_collection = panes
+
+
 def street():
     rng = Random(31)
     camera((6,-7.2,1.28),(-1.15,.1,2.04),30)
@@ -260,14 +297,7 @@ def street():
         parent('Corner post',(x,y,.14))
         motor.post(False)
         light((x,y-.37,3.64),410,WARM,.42)
-    for x,y,a,colour in [(0,-.55,-.24,'294553'),(-7.3,-.3,0,'7a2a23'),(-11.4,-4.7,pi,'79684f')]:
-        parent('Saloon',(x,y,0),a)
-        motor.build_classic('sedan',material(colour,.19,.37))
-        # A narrow coach line and chromed windscreen wipers for the closer view.
-        for side in (-1,1):
-            pipe(motor.brass,.009,(-1.68,.739*side,1.09),(.59,.739*side,1.09))
-            pipe(motor.chrome,.011,(.64,.06*side,1.19),(.64,.42*side,1.41))
-            pipe(motor.dark,.019,(.64,.37*side,1.25),(.64,.46*side,1.56))
+    saloons((0,-.55,-.24,'294553'), (-7.3,-.3,0,'7a2a23'), (-11.4,-4.7,pi,'79684f'))
     for side in (-1,1):
         y = -.55+side*.63-.51
         light((2.29,y,1.01),125,(1,.74,.4),.15,(5,y-.5,0),.93)
@@ -275,6 +305,7 @@ def street():
     light((4,-2.5,2.8),360,(1,.78,.57),1.5)
     light((-5.5,1.6,3.2),750,WARM,1.4)
     light((-12,-3,5),1200,BLUE,1.8)
+    clear_windows()
 
 
 def cot():
@@ -404,6 +435,9 @@ def main():
         scene.render.filepath = str(path.resolve())
         bpy.ops.render.render(write_still=True)
         motor.remove_stamps(path)
+    for number in pointers.SUBJECTS:
+        if not only or f'order-{number}' in only:
+            motor.remove_stamps(pointers.render(root, number))
 
 
 if __name__ == '__main__':

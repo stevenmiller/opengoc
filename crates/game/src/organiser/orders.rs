@@ -7,6 +7,7 @@
 //! organiser records and art load ([`Organiser::jobcard_draw`]); without them (no install art) this panel lists the
 //! targets nearest to the HQ first, stepped with < >, and shows the answers as text.
 
+use super::targets::TileChange;
 use super::{Btn, Organiser, ROW};
 use crate::gfx::{Art, Frame};
 use crate::session::Session;
@@ -356,9 +357,10 @@ impl Organiser {
             OrdBtn::Option(i) => self.ord.flags ^= oi::OPTIONS[i].1,
             OrdBtn::Cancel(id) => {
                 if let Some(lt) = self.lt {
-                    let g = super::player_gang(s);
-                    s.with_serial(|w, n| oi::cancel(w, g, lt, id, n));
-                    self.ord.msg = "Order cancelled.".into();
+                    if let Some((index, p)) = oi::plan_lines(&s.world, lt).iter().enumerate().find(|(_, p)| p.id == id) {
+                        self.cancel_given_plan(s, lt, index, p);
+                        self.ord.msg = "Order cancelled.".into();
+                    }
                 }
             }
             OrdBtn::Give => {
@@ -448,10 +450,7 @@ impl Organiser {
     pub(super) fn card_give_bomb(&mut self, s: &mut Session, g: ObjId, lt: ObjId, card: sim::plans::world::OrderCard, bomb: Option<bool>, retry: Option<usize>) {
         let edit_of = self.ord.edit_of.take();
         match s.with_serial(|w, n| sim::plans::world::give_order_with(w, g, lt, &card, n, bomb)) {
-            Given::Added { id, .. } => {
-                self.drop_given_tiles();
-                self.card_added(s, g, lt, id, edit_of, retry)
-            }
+            Given::Added { id, .. } => self.card_added(s, g, lt, id, edit_of, retry),
             // 0x5B9C00 mode 1 (single player): the plan equals a queued one (0x48F860's flag): it stays queued and
             // the box the repeat-order question asks
             // (`+0x3178`, confirm.rs; Yes 0x5BC030, No 0x5BA550)
@@ -484,24 +483,30 @@ impl Organiser {
 }
 
 impl Organiser {
-    /// A given order takes its selected tiles out of the visit's target grid its card picked from, so later cards in the
-    /// same organiser visit no longer offer them. The table at the end of `Org_jobcard_confirm` 0x5B9C00 (0x5BA198..
-    /// 0x5BA333) does this for classes 1, 4, 5, 6, 8, 10, 14 and 15, each on its own list's grid, and not for the
-    /// others. Set up business (2) takes them out of the single lots, its centre out of the centre lots, and makes the
-    /// grids of the larger sizes again (0x5AF9B0).
-    /// TODO(verify): an order that is refused or asks the repeat question.
+    /// Confirm reaches the grid switch only after a successful plan check, including Yes
+    /// to the repeat question. A refusal leaves the picker and its targets alone.
     fn drop_given_tiles(&mut self) {
-        let Some(c) = self.ord.sel.as_ref() else { return };
-        let Some(t) = self.targets.as_mut() else { return };
-        match (c.class, c.grid_from) {
-            (1 | 4 | 5 | 6 | 8 | 10 | 14 | 15, Some(super::cardsel::GridFrom::List(n))) => {
-                if let Some(g) = std::rc::Rc::make_mut(t).grids.get_mut(n) {
-                    super::targets::subtract(g, &c.sel);
-                }
-            }
-            (2, _) => std::rc::Rc::make_mut(t).drop_lots(&c.sel),
-            _ => {}
+        self.change_card_tiles(TileChange::Reserve);
+    }
+
+    pub(super) fn change_card_tiles(&mut self, change: TileChange) {
+        if let (Some(c), Some(t)) = (&self.ord.sel, &mut self.targets) {
+            std::rc::Rc::make_mut(t).change_tiles(c.class, &c.sel, change);
         }
+    }
+
+    /// 0x5BA550 -> 0x5BA630: return the shown plan's selection to its grid before
+    /// Edit opens a replacement card. Keep the old area for that card.
+    pub(super) fn cancel_given_plan(&mut self, s: &mut Session, lt: ObjId, index: usize, p: &oi::PlanLine) -> Option<formats::save::objects::BitGrid> {
+        let head = super::cardsel::plan_head(&s.world, lt, index)?;
+        if let Some(t) = &mut self.targets {
+            let sel = super::cardsel::plan_view_sel(&s.world, t, p, head);
+            std::rc::Rc::make_mut(t).change_tiles(super::reports::card_class(p.kind), &sel, TileChange::Release);
+        }
+        let area = head.grid_28.clone();
+        let g = super::player_gang(s);
+        s.with_serial(|w, n| oi::cancel(w, g, lt, p.id, n));
+        Some(area)
     }
 }
 
@@ -509,6 +514,7 @@ impl Organiser {
     /// A given plan `id` (an Edit Order's old plan left the list when Edit was pressed, jobcard.rs `view_edit`): the
     /// lieutenant started in the week, the card in viewing mode on the new plan (0x5B3440(plan, 0)).
     fn card_added(&mut self, s: &mut Session, _g: ObjId, lt: ObjId, id: i32, edit_of: Option<i32>, retry: Option<usize>) {
+        self.drop_given_tiles();
         if !s.processing_due {
             sim::tick::week_turn::start_week(&mut s.world, &mut s.tick, lt);
         }

@@ -345,12 +345,12 @@ impl World {
         t
     }
 
-    /// Gang, type 0x1E (`0x6CF840`). Its tile lists (map tiles, `u8 x; u8 y` from tile `+4`, `+5`) are kept in
-    /// the gang slot.
+    /// Gang, type 0x1E (`0x6CF840`). Tile lists belong to the gang object, including retired gangs outside
+    /// the live slots; each tile is written through its own position bytes `+4`, `+5`.
     fn r_gang(&self, id: ObjId) -> GangRefs {
         let ObjData::Gang(g) = &self.obj(id).data else { panic!("refs_out: {id:?} is not a gang") };
         let lk = self.lk(id);
-        let tiles = self.gangs.iter().find(|s| s.boss == id).map(|s| s.tiles.clone()).unwrap_or_else(GangTiles::default);
+        let tiles = self.gang_tile_lists(id).cloned().unwrap_or_default();
         let tiles = self.tile_lists_out(tiles);
         GangRefs {
             base: self.r_hood_base(id, &g.base),

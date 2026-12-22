@@ -17,6 +17,8 @@ BRONZE, INK, HONEY = '#86552b', '#1c1d23', '#ffd68e'
 BLUE = '#3255eb'
 RED = '#d82a2d'  # the Fan palette remaps the red face for slots 4–7
 WHITE = '#ffffff'
+NICKEL = ('#fffaea', '#ece1c6', '#d5c5a0', '#c3b189', '#a8946d')
+TONES = 14  # flat colours kept from each lit object
 
 
 def dot(i, size):
@@ -71,62 +73,143 @@ def watch(im, phase):
     d.point((18, 26), WHITE)
 
 
-def arrow(d, x=0, y=0):
+def arrow(d, x=0, y=0, fold=GOLD):
     points = [(0, 0), (0, 15), (4, 12), (8, 19), (12, 17), (8, 10), (13, 10)]
     d.polygon([(x+a, y+b) for a, b in points], IVORY, INK)
-    d.polygon([(x+2, y+4), (x+10, y+9), (x+6, y+9), (x+10, y+17)], GOLD)
+    d.polygon([(x+2, y+4), (x+10, y+9), (x+6, y+9), (x+10, y+17)], fold)
     d.line((x+1, y+2, x+1, y+12), WHITE)
 
 
-def order(d, i):
-    d.ellipse((4, 4, 25, 25), INK)
-    d.ellipse((5, 5, 24, 24), IVORY, GOLD)
-    if i == 21:
-        d.rounded_rectangle((10, 12, 17, 18), 3, outline=INK)
-        d.polygon([(6, 10), (18, 10), (20, 8), (20, 13), (23, 20),
-                   (18, 22), (15, 15), (9, 15), (9, 14), (6, 14)], INK)
-        d.line((7, 11, 16, 11), '#bcbcbc')
-        d.line((17, 15, 20, 20), BRONZE, width=2)
-        d.rectangle((12, 11, 15, 13), '#666666', INK)
-    elif i == 22:
-        d.polygon([(6, 20), (15, 9), (18, 7), (20, 7), (22, 9), (22, 11),
-                   (20, 13), (9, 21), (10, 22), (9, 23), (5, 20)], BRONZE, INK)
-        d.line((10, 18, 19, 9), GOLD, width=2)
-        d.line((14, 13, 18, 9), HONEY)
-        d.line((6, 19, 9, 22), INK)
-    elif i == 23:
-        for x, y in [(9, 13), (16, 7)]:
-            d.ellipse((x, y, x+4, y+5), INK)
-            d.line((x+1, y+5, x+3, y+5), INK)
-            d.rectangle((x+1, y+7, x+3, y+8), BRONZE)
-    else:
-        d.polygon([(8, 8), (18, 8), (15, 11), (22, 18), (18, 22), (11, 15), (8, 18)], RED, INK)
-        d.line((10, 10, 19, 19), HONEY)
-    d.polygon([(0, 0), (10, 0), (7, 3), (9, 5), (5, 9), (3, 7), (0, 10)], IVORY, INK)
-    d.line((2, 2, 6, 6), GOLD)
+def metal(x, y, w, h):
+    """Pale nickel under the street lamp: bright at the upper left, brassy at the lower right."""
+    t = (x+y) / (w+h-2)
+    return NICKEL[min(len(NICKEL)-1, int(t*len(NICKEL)))]
 
 
-def pointer(i, size):
+def ring(im, box):
+    """An open band, one bright pixel between two of ink. The street shows through the middle."""
+    d = ImageDraw.Draw(im)
+    x0, y0, x1, y1 = box
+    d.ellipse(box, outline=INK, width=3)
+    band = Image.new('1', im.size)
+    ImageDraw.Draw(band).ellipse((x0+1, y0+1, x1-1, y1-1), outline=1)
+    for y in range(y0, y1+1):
+        for x in range(x0, x1+1):
+            if band.getpixel((x, y)):
+                im.putpixel((x, y), rgb(metal(x-x0, y-y0, x1-x0+1, y1-y0+1)))
+
+
+def rgb(colour):
+    return (*bytes.fromhex(colour[1:]), 255)
+
+
+def tick(im):
+    """The small arrow of the order pointers: an open corner and a short stem, its tip on the mouse pixel."""
+    d = ImageDraw.Draw(im)
+    d.line((2, 2, 7, 7), INK, 3)
+    d.rectangle((0, 0, 8, 2), INK)
+    d.rectangle((0, 0, 2, 8), INK)
+    d.line((2, 2, 6, 6), NICKEL[0])
+    for n in range(1, 8):
+        shade = rgb(IVORY if n < 4 else NICKEL[1] if n < 6 else NICKEL[2])
+        im.putpixel((n, 1), shade)
+        im.putpixel((1, n), shade)
+
+
+def model(folder, i, size):
+    """Cut a lit object to the pixel grid: a hard edge, a few flat tones and a line of ink round it."""
+    path = Path(folder) / f'order-{i}.png'
+    if not path.is_file():
+        raise FileNotFoundError(f'{path}: render tools/blender/loading/render.py into this folder first')
+    with Image.open(path) as raw:
+        if raw.mode != 'RGBA' or raw.width % size[0] or raw.width * size[1] != raw.height * size[0]:
+            raise ValueError(f'{path}: expected a clear picture in whole multiples of {size}')
+        # Premultiplied, so the clear part of an edge pixel does not darken it.
+        small = raw.convert('RGBa').resize(size, Image.Resampling.BOX).convert('RGBA')
+    cut = small.getchannel('A').point(lambda a: 255 if a >= 116 else 0)
+    if not cut.getbbox():
+        raise ValueError(f'{path}: nothing in the picture')
+    face = Image.new('RGB', size, INK)
+    face.paste(small.convert('RGB'), mask=cut)
+    face = face.quantize(TONES, Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert('RGB')
+    line = Image.new('L', size)
+    for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)):
+        line.paste(255, (dx, dy), cut)
+    out = Image.new('RGBA', size)
+    out.paste(INK, mask=line)
+    out.paste(face, mask=cut)
+    return out
+
+
+def order(im, i, folder):
+    ring(im, (4, 4, 25, 25))
+    im.alpha_composite(model(folder, i, im.size))
+    tick(im)
+
+
+def struck(im, shape):
+    """Metal cut to the pixel grid: ink round it, light on its upper left, shade on its lower right."""
+    shape = set(shape)
+    for x, y in shape:
+        for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)):
+            im.putpixel((x+dx, y+dy), rgb(INK))
+    for x, y in shape:
+        lit, shaded = ((x-1, y) not in shape or (x, y-1) not in shape,
+                       (x+1, y) not in shape or (x, y+1) not in shape)
+        im.putpixel((x, y), rgb(NICKEL[0] if lit and not shaded else NICKEL[3] if shaded and not lit else NICKEL[1]))
+
+
+def cells(size, draw):
+    mask = Image.new('1', size)
+    draw(ImageDraw.Draw(mask))
+    return [(x, y) for y in range(size[1]) for x in range(size[0]) if mask.getpixel((x, y))]
+
+
+def turn(im):
+    """Flip the street view: a thin arch, open at the bottom, with a small open arrowhead at either end.
+
+    The heads are square corners like the order pointers' small arrow. They point down and inwards.
+    """
+    def draw(d):
+        d.arc((4, 4, 16, 14), 180, 360, 1)
+        for foot, way in ((4, 1), (16, -1)):
+            d.line((foot, 9, foot, 12), 1)
+            tip = foot + 2*way
+            d.line((foot, 12, tip, 14), 1)
+            d.line((tip, 12, tip, 14), 1)
+            d.line((foot, 14, tip, 14), 1)
+    ink = ImageDraw.Draw(im)
+    for foot, way in ((4, 1), (16, -1)):  # square corners to the heads' outline
+        ink.line((foot-way, 15, foot+3*way, 15), INK)
+        ink.line((foot+way, 11, foot+3*way, 11), INK)
+    struck(im, cells(im.size, draw))
+
+
+def query(im):
+    """Help: a small upright question mark beside the arrow's stem, everything centred on one column."""
+    def draw(d):
+        x, y = 11, 3  # the column of the stem and dot, and the top of the curve
+        d.line((x-1, y, x+1, y), 1)
+        d.line((x-2, y+1, x-2, y+2), 1)
+        d.line((x+2, y+1, x+2, y+3), 1)
+        d.point((x+1, y+4), 1)
+        d.line((x, y+5, x, y+6), 1)
+        d.point((x, y+8), 1)
+    struck(im, cells(im.size, draw))
+
+
+def pointer(i, size, folder):
     im = Image.new('RGBA', size)
     d = ImageDraw.Draw(im)
     if i >= 25:
         watch(im, i-25)
     elif i >= 21:
-        order(d, i)
+        order(im, i, folder)
     elif i == 20:
-        arrow(d)
-        for colour, radius in [(INK, 2), (GOLD, 1)]:
-            for x, y in [(12, 6), (12, 5), (12, 4), (13, 3), (14, 2), (15, 2), (16, 2),
-                         (17, 2), (18, 3), (19, 4), (19, 5), (19, 6), (19, 7), (18, 8),
-                         (17, 9), (16, 10), (15, 11), (15, 12), (15, 13)]:
-                d.ellipse((x-radius, y-radius, x+radius, y+radius), colour)
-        d.ellipse((13, 15, 17, 19), GOLD, INK)
-        d.line((13, 4, 15, 2), IVORY)
+        query(im)
+        tick(im)
     elif i == 19:
-        d.arc((1, 0, 19, 18), 180, 360, INK, 5)
-        d.arc((2, 1, 18, 17), 180, 360, IVORY, 3)
-        for x in (3, 17):
-            d.polygon([(x-3, 9), (x+3, 9), (x, 16)], GOLD, INK)
+        turn(im)
     elif i in (14, 15):
         d.line((3, 3, 11, 11), INK, width=5)
         d.line((3, 3, 11, 11), IVORY)
@@ -156,11 +239,11 @@ def pointer(i, size):
         d.ellipse((5, 5, 11, 11), outline=GOLD)
         d.point((8, 8), WHITE)
     elif i == 9:
-        d.ellipse((0, 0, 20, 20), IVORY, INK, width=4)
-        arrow(d, 3)
-        d.ellipse((1, 1, 19, 19), outline=RED, width=2)
-        d.line((4, 16, 16, 4), INK, 5)
-        d.line((4, 16, 16, 4), RED, 2)
+        ring(im, (0, 0, 20, 20))
+        arrow(d, 3, fold=NICKEL[2])
+        d.line((4, 16, 16, 4), INK, 3)
+        for n in range(13):
+            im.putpixel((4+n, 16-n), rgb(IVORY if n > 6 else NICKEL[1]))
     else:
         arrow(d)
     return im
@@ -169,7 +252,7 @@ def pointer(i, size):
 def render(folder):
     folder.mkdir(parents=True, exist_ok=True)
     for i, spec in POINTERS.items():
-        pointer(i, spec[:2]).save(folder / f'pointer-{i}.png')
+        pointer(i, spec[:2], folder).save(folder / f'pointer-{i}.png')
     for i, size in enumerate(DOTS):
         dot(i, size).save(folder / f'dot-{i}.png')
     for name, picture in scenes(folder):

@@ -87,6 +87,57 @@ pub fn most_wanted_week(w: &mut World) -> Vec<ObjId> {
     listed
 }
 
+static FIX_GW7: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gw7(enabled: bool) {
+    FIX_GW7.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn stale_police_step(owner: crate::world::Class, link: &Link, removed_car: impl FnOnce(ObjId) -> bool) -> bool {
+    use crate::world::Class;
+    matches!(owner, Class::T11 | Class::T12)
+        && matches!(link.field, "route.step" | "routes_78.step")
+        && link.target.obj().is_some_and(removed_car)
+}
+
+// The original writer emits the id still in the freed block. Reloading
+// cannot resolve it. Keep the route and step, clearing just the target.
+fn clear_deleted_car_targets(w: &mut World) {
+    use crate::world::Class;
+    let mut clear = Vec::new();
+    for (i, o) in w.objects.iter().enumerate() {
+        if !matches!(o.class, Class::T11 | Class::T12) || w.is_removed(ObjId(i as u32)) {
+            continue;
+        }
+        for (j, link) in o.links.iter().enumerate() {
+            if stale_police_step(o.class, link, |id| w.is_removed(id) && w.obj(id).class == Class::Car) {
+                clear.push((ObjId(i as u32), j));
+            }
+        }
+    }
+    for (owner, index) in clear {
+        w.obj_mut(owner).links[index].target = Ref::Null;
+    }
+}
+
+#[test]
+fn gw7_only_drops_police_step_targets_that_are_deleted_cars() {
+    use crate::world::Class;
+    for owner in [Class::T11, Class::T12] {
+        for field in ["route.step", "routes_78.step"] {
+            let mut link = Link { field, at: [0; 3], target: Ref::To(ObjId(7)) };
+            assert!(stale_police_step(owner, &link, |id| id == ObjId(7)));
+            assert!(!stale_police_step(owner, &link, |_| false));
+            assert!(!stale_police_step(Class::Hood, &link, |_| true));
+            link.field = "route.+0x1C";
+            assert!(!stale_police_step(owner, &link, |_| true));
+            link.field = field;
+            link.target = Ref::Null;
+            assert!(!stale_police_step(owner, &link, |_| true));
+        }
+    }
+}
+
 /// What [`world_cleanup_week`] did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleanup {
@@ -118,7 +169,7 @@ pub struct Cleanup {
 ///   checked in `Actor_load` 0x5A3140 / `Actor_save` 0x5A3440); objects without an actor part are counted in
 ///   [`Cleanup::not_aged`];
 /// - lists `+0x164`, `+0x184`, `+0x84`, `+0xA4` emptied (`+0x164` = the type-7 animations of save chunk 19, kept in
-///   `game.chunk19.t07`, emptied here; the others are emptied elsewhere or not in the World; `+0x2A8`: see above);
+///   `game.chunk19.t07`, and `+0x184`, [`World::sound_bursts`], emptied here; the others are emptied elsewhere or not in the World; `+0x2A8`: see above);
 /// - every building tile (kind 1..10): flag word (virtual `+0x88` = `(+0x38 >> 3) & 0xFFFF07FF`, the saved
 ///   `bits_38_b`) `&= 0xFFFF01C0` through virtual `+0x8C`: weekly flag bits 0–5 and 9–15 cleared (0x200, the
 ///   player's "sell", too: it lives from the order to the next week end's step 13). Linked parts of kinds 3 / 9
@@ -130,6 +181,9 @@ pub fn world_cleanup_week(w: &mut World) -> Cleanup {
     // list +0x164 (run 34 X): the type-7 animations loaded from save chunk 19
     w.game.chunk19.t07.clear();
     w.tile_people.clear_puffs();
+    // list +0x184 (0x663CAF..0x663D27): the gunfire noise of a building fight still running at the week's end. Each of
+    // them draws random numbers, so one that went on into the next week changed it
+    w.sound_bursts.clear();
     for o in std::mem::take(&mut w.lists.t7219) {
         w.remove_object(o);
         c.t7219_deleted += 1;
@@ -188,6 +242,9 @@ pub fn world_cleanup_week(w: &mut World) -> Cleanup {
     }
     // The id lookup reads the age bits live (list `+0x24`: age 2 without a victim count is not found); the World
     // caches the lookup, so it is rebuilt after the ageing.
+    if FIX_GW7.load(std::sync::atomic::Ordering::Relaxed) {
+        clear_deleted_car_targets(w);
+    }
     if c.aged > 0 {
         w.reindex();
     }
@@ -220,4 +277,45 @@ fn building_mut(b: &mut formats::save::city::TileBody) -> Option<&mut formats::s
         | Kind10 { building } => building,
         Kind0 { .. } | Kind0B { .. } | Plain => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 0x663CAF: a noise that is not finished when the week closes is not heard, and draws nothing, in the next one.
+    #[test]
+    fn the_week_end_stops_the_noise_of_a_building_fight() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let mut rng = crate::rng::GameRng::new(1);
+        w.sound_bursts.push(crate::tick::squad_enter::sound_burst(&mut rng, 9, crate::behaviour::Pos { x: 5, y: 5, sx: 0, sy: 0 }));
+        let seed = w.rng.seed;
+        world_cleanup_week(&mut w);
+        assert!(w.sound_bursts.is_empty());
+        assert_eq!(w.rng.seed, seed);
+    }
+}
+#[test]
+fn gw7_cleanup_preserves_the_step_and_its_live_neighbor() {
+    use crate::world::Class;
+    let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+    let Some(police) = w.objects.iter().position(|o| o.class == Class::T11) else { return };
+    let cars: Vec<_> = w.objects.iter().enumerate().filter(|(_, o)| o.class == Class::Car)
+        .map(|(i, _)| ObjId(i as u32)).take(2).collect();
+    if cars.len() != 2 { return; }
+    let owner = ObjId(police as u32);
+    let start = w.obj(owner).links.len();
+    for (i, &car) in cars.iter().enumerate() {
+        w.obj_mut(owner).links.push(Link { field: "route.step", at: [0, i as u32, 0], target: Ref::To(car) });
+    }
+    w.removed.insert(cars[0]);
+    clear_deleted_car_targets(&mut w);
+    let steps = &w.obj(owner).links[start..];
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].target, Ref::Null);
+    assert_eq!(steps[1].target, Ref::To(cars[1]));
 }

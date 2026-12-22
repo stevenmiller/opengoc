@@ -22,6 +22,68 @@ def stack(m, x, y, z, height=14):
         m.box('iron', u+0.5, y+2.5, z+height+6, 3, 3, 0.35)
 
 
+def round_flue(m, x, y, z, height, metal=False):
+    """A dark bore below a rolled rim, or a capped pipe with a zinc collar."""
+    for i in range(12):
+        a, b = tau*i/12, tau*(i+1)/12
+
+        def band(ink, level, radius, thick, inner=0.1):
+            points = tuple((x+r*cos(t), y+r*sin(t)) for r, t in
+                           ((radius, a), (radius, b), (inner, b), (inner, a)))
+            m.prism(ink, points, z+level, thick)
+
+        if metal:
+            band('lead', 0, 4, height)
+            for level in (2, height/2, height-4):
+                band('zinc', level, 4.6, 1.4)
+            band('iron', height, 3, 3)
+            band('zinc', height+3, 6, 1.5)
+        else:
+            band('clay', 0, 3.6, height)
+            band('rust', 0, 4.5, 2)
+            band('iron', height, 3, .3)
+            band('ochre', height-1, 4.3, 2, 2.8)
+
+
+def party_stack(m, choice):
+    """Terraced roofs: stay inside the existing flashing and skyline."""
+    box = m.box
+    if choice == 0:
+        # Broad original dressing, also the palette swatch.
+        box('rust', 2, 33, 131, 22, 23, 49)
+        for z in (157, 172, 179):
+            box('sand', 1, 32, z, 24, 25, 2)
+        for x in (5, 15):
+            box('clay', x, 39, 181, 6, 6, 6)
+            box('iron', x+1, 40, 187, 4, 4, .4)
+        return
+    # Width, depth, cap level, brick and flue heights. The pipe rises
+    # from a low brick curb, clear of the slope even on the slate roofs.
+    width, depth, cap, brick, flues = {
+        1: (12, 13, 180, 'clay', (0,)),
+        2: (20, 12, 171, 'rust', (12, 12)),
+        3: (14, 14, 150, 'joint', ()),
+        4: (22, 16, 163, 'clay', (0, 0)),
+        5: (14, 16, 166, 'buff', (14,)),
+        6: (13, 12, 174, 'rust', (9,)),
+        7: (21, 14, 167, 'buff', (15, 10)),
+    }[choice]
+    x, y = 13-width/2, 44-depth/2
+    box(brick, x, y, 131, width, depth, cap-131)
+    for level in range(144, cap-3, 9):
+        box('joint', x-.3, y-.3, level, width+.6, depth+.6, .9)
+    box('lead', x-.6, y-.6, cap-2, width+1.2, depth+1.2, 2)
+    box('sand', x-1, y-1, cap, width+2, depth+2, 2)
+    if not flues:
+        round_flue(m, 13, 44, cap+2, 25, metal=True)
+    for i, height in enumerate(flues):
+        centre = 13 if len(flues) == 1 else 8+10*i
+        if height:
+            round_flue(m, centre, 44, cap+2, height)
+        else:
+            box('iron', centre-3, 41, cap+2, 6, 6, .35)
+
+
 def skylight(m, x, y, z, width, depth):
     b = m.box
     b('iron', x, y, z, width, depth, 4)

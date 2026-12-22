@@ -171,8 +171,9 @@ fn boss_die(w: &mut World, r: &mut PeopleRun, d: ObjId) {
     if let Some(c) = car {
         crate::car_riders::remove_passenger(w, c, d);
     }
-    if link_obj(w, d, "+0x68").is_some() {
-        r.stubs.hit("officer die: held object +0x68 slot +4 (not modelled)");
+    // 0x745157 / 0x5829C3: he leaves his arrest marker `+0x68` at once (slot `+4`); the link stays for a successor
+    if let Some(k) = r.markers.at_68.get(&d).copied() {
+        r.markers.slot_remove(w, r.stubs, k, d);
     }
     let police = if fbi { w.lists.t22 } else { w.lists.t21 };
     let members = w.obj(d).child_list("members").to_vec();
@@ -507,10 +508,10 @@ fn promote(w: &mut World, r: &mut PeopleRun, dp: &Person, m: ObjId, fbi: bool, p
         set_link(w, mm, "+0x88", Some(n));
         move_child(w, mm, n, "members");
     }
-    // the held object
-    if let Some(h) = link_obj(w, d, "+0x68") {
-        set_link(w, n, "+0x68", Some(h));
-        set_link(w, d, "+0x68", None);
+    // 0x7454F9 / 0x582D60: the arrest marker `+0x68` is the new boss's now, and he joins its list (slot `+8`)
+    if let Some(k) = r.markers.at_68.remove(&d) {
+        r.markers.at_68.insert(n, k);
+        r.markers.slot_add(w, r.stubs, k, n);
     }
     // the force's lists: appended where the dead boss is (he stays in it)
     if let Some(pol) = police {
@@ -538,6 +539,37 @@ mod tests {
         g.set_u32(8, target);
         g.set_u32(0x18, f18);
         g
+    }
+
+    /// The man who takes a dead detective's or F.B.I. leader's place takes his place on the arrest marker too
+    /// (0x7450F0, 0x582820), so the arrested hood is still held.
+    #[test]
+    fn a_successor_takes_over_the_arrest_marker() {
+        use crate::tick::arrest_marker::Marker;
+        use crate::tick::TickState;
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let mut tested = 0;
+        for class in [crate::world::Class::T12, crate::world::Class::T14] {
+            let boss = (0..w.objects.len() as u32).map(ObjId).find(|&o| w.obj(o).class == class && w.obj(o).child_list("members").iter().any(|&m| life(&w, m) == Some(0)));
+            let Some(boss) = boss else { continue };
+            let mut state = TickState::new(&w);
+            let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+            let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+            let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+            r.markers.list.push(Marker { people: vec![boss], ..Marker::default() });
+            r.markers.at_68.insert(boss, 0);
+            die(&mut w, &mut r, boss);
+            let people = r.markers.list[0].people.clone();
+            assert_eq!(people.len(), 1, "{class:?}");
+            assert_ne!(people[0], boss);
+            assert_eq!(w.obj(people[0]).class, class);
+            assert_eq!(r.markers.at_68.get(&people[0]), Some(&0));
+            assert_eq!(r.markers.at_68.get(&boss), None);
+            tested += 1;
+        }
+        assert!(tested > 0, "a boss with a squad");
     }
 
     /// The boss notice of 0x51B400 / 0x429990: shoot goal at the order's target, tail goal in sight.

@@ -16,6 +16,8 @@ path = "src/main_mods.rs"
 [dependencies]
 # The registry and the profile files only (docs/mods-design.md §3). No game, no external crates.
 mods = { path = "../mods" }
+# The bug-fix list (ids, areas, player lines, defaults) for the Individual fixes page: plain data, no game code.
+fix_registry = { path = "../fix_registry" }
 # The PNG writer for the headless self-test frame only (no window, no game).
 platform = { path = "../platform" }
 serde_json = "1"

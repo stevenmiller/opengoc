@@ -210,8 +210,12 @@ def photograph(scene, out, name, draw, width=85, height=49):
     for obj in set(scene.objects) - fixed:
         data = obj.data
         bpy.data.objects.remove(obj, do_unlink=True)
+        if data is None:
+            continue  # An empty used to pose a group of props.
         if isinstance(data, bpy.types.Mesh):
             bpy.data.meshes.remove(data)
+        elif isinstance(data, bpy.types.Light):
+            bpy.data.lights.remove(data)
         elif isinstance(data, bpy.types.Curve):
             bpy.data.curves.remove(data)
         else:
@@ -233,10 +237,16 @@ def main(out, groups):
         from controls import control
         for i in range(34):
             photograph(scene, out, f'controls-{i}', lambda b, p: control(i, b, p, sitter), 40, 40)
-    if not groups or 'skills' in groups:
-        from listeners import skill
-        for i in range(11):
-            photograph(scene, out, f'skills-{i}', lambda b, p: skill(i, b, p, sitter), 40, 40)
+    if not groups or 'marks' in groups:
+        from listeners import mark
+        for i in range(3):
+            photograph(scene, out, f'marks-{i}', lambda b, p: mark(i, b, p, sitter), 40, 40)
+    if not groups or 'attributes' in groups:
+        from attributes import KEYS, lighting
+        with lighting(scene) as reset:
+            for i, scenery in enumerate(KEYS):
+                reset()
+                photograph(scene, out, f'attributes-{i}', scenery, 40, 40)
     if not groups or 'profiles' in groups:
         from listeners import listener
         for i in range(12):

@@ -45,7 +45,7 @@
 - **Faithful:** the simulation is checked against the original, week by week.
 - **Fixed:** known bugs of the original are fixed by default, and each fix can be switched off.
 - **Modern:** runs natively on current Windows and on Linux, with more view sizes and fullscreen.
-- **Moddable:** a mods launcher manages profiles you can share.
+- **Moddable (from source):** a mods layer with shareable profiles can be built from the source; it is not in the download yet.
 
 It is a work in progress and may still differ from the original. See [known differences and measured accuracy](docs/player/known-differences.md). Multiplayer is not available.
 
@@ -58,8 +58,6 @@ OpenGOC is unofficial and is not affiliated with the rights holders of the origi
 1. Download the `.zip` from the [latest release](https://github.com/stevenmiller/opengoc/releases/latest).
 2. Unzip it somewhere writable, outside the game's folder.
 3. Run **OpenGOC.exe**, choose your game's executable with **Browse...**, and press **Play**.
-
-For profiles and mods, run **OpenGOC Mods.exe** instead.
 
 Windows SmartScreen may warn that this is an unrecognised app. To continue, select **More info**, then **Run anyway**. The release page lists the ZIP's SHA-256 hash so you can check the download.
 
@@ -128,7 +126,7 @@ The Windows launcher runs the game from `%LOCALAPPDATA%\OpenGOC`. It reads saves
 
 ### Mods and display
 
-The launcher and the in-game mod screen (Ctrl+M) manage the same profiles. Mods can change how the game plays, so use separate saves for them. See the [guide to mods](docs/player/mods.md) and [display and audio](docs/player/display-and-audio.md).
+The download does not include mod support for now. Mods are only in builds made from the source with the `mods` feature, where a mods launcher and the in-game mod screen (Ctrl+M) manage the same profiles. Mods can change how the game plays, so use separate saves for them. See the [guide to mods](docs/player/mods.md) and [display and audio](docs/player/display-and-audio.md).
 
 ---
 

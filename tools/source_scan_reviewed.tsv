@@ -572,3 +572,5 @@ crates/game/src/prefs.rs	560c37535787	registry value name of the Game Rules witn
 crates/launcher/src/settings.rs	3bd71333aeff	key name in the launcher's settings file for the Game Rules witness choice; an identifier, not drawn text
 crates/launcher/src/settings.rs	560c37535787	registry value name of the Game Rules witness choice that the launcher mirrors; an identifier, not drawn text
 tools/blender/buildings/turf.py	d219c68101f5	Blender shader node input name (Mapping node Location socket); not game text
+crates/formats/src/tables/hoods.rs	482e7bdd5b5d	English attribute identifier for the existing intelligence_min and intelligence_range fields in the legacy row-order check. No tooltip content.
+tools/ui_art/key_models.py	2dfa66079d9b	Blender view transform enum value (scene.view_settings.view_transform); not game text

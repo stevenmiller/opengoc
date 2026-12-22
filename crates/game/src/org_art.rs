@@ -92,6 +92,38 @@ const PAPERS: [Cutout; 7] = [
     (-509, 286, 332, 388),  // pad and pencil
 ];
 
+// Earlier fitted packs have smaller crops. Recognise them by sheet length.
+const EXTRAS: [Cutout; 5] = [
+    (-111, 307, 194, 268), // correspondence and glasses
+    (-109, 80, 198, 198),  // desk extension
+    (111, 528, 192, 198),  // cigar in brass dish
+    (116, 68, 184, 184),   // tumbler
+    (80, 222, 160, 170),   // money clip
+];
+
+// Current studio crops. Only the centres vary with desk space. A zero
+// horizontal offset omits the object, not part of its source rectangle.
+const MEASURED_PAPERS: [Cutout; 7] = [
+    (-265, 531, 532, 536), // folder and glasses
+    (105, 227, 704, 536),  // paper
+    (110, 564, 208, 220),  // card and matches
+    (76, 418, 132, 192),   // coins
+    (116, 82, 268, 336),   // glass on coaster
+    (472, -61, 660, 560),  // telephone
+    (-581, 283, 332, 388), // pad
+];
+const MEASURED_EXTRAS: [Cutout; 5] = [
+    (-131, 392, 392, 536), // folded letters and glasses
+    (-181, -49, 668, 654), // desk extension
+    (129, 536, 400, 408),  // cigar in brass dish
+    (93, 27, 200, 200),    // tumbler
+    (-389, 223, 224, 232), // money clip
+];
+
+fn sheet_bytes(frames: &[Cutout]) -> usize {
+    frames.iter().map(|&(_, _, w, h)| (w * h * 4) as usize).sum()
+}
+
 // Legacy strips contained 208-square cells in a single row.
 // Their original anchors give the available half-width in each cell.
 const PROP_SIZE: i32 = 208;
@@ -119,6 +151,7 @@ struct Desk {
     fitted: bool,
     props: Option<Vec<u8>>,
     clutter: Option<Vec<u8>>,
+    extras: Option<Vec<u8>>,
     pixels: Vec<u8>,
     rgb: [u32; 256],
 }
@@ -134,50 +167,162 @@ impl Desk {
             let p = d.palette.get(i as u8);
             (p.r as u32) << 16 | (p.g as u32) << 8 | p.b as u32
         });
-        Some(Self { fitted, props: None, clutter: None, pixels: d.pixels, rgb })
+        Some(Self { fitted, props: None, clutter: None, extras: None, pixels: d.pixels, rgb })
+    }
+
+    fn draw_measured(&self, f: &mut Frame, ox: i32, oy: i32) {
+        // Below an 8 cm margin there is too little room even for the glass.
+        if ox < 160 || oy < 0 {
+            return;
+        }
+        let (mut objects, mut papers, mut extras) = (OBJECTS, MEASURED_PAPERS, MEASURED_EXTRAS);
+        if ox < 500 || oy < 180 {
+            // At Auto the dial and the tray run off opposite screen corners.
+            // The pen and watch lie over the correspondence, below the dial.
+            let space = (ox - 240).max(0);
+            for i in [0, 4] { objects[i].0 = 0; }
+            for i in [0, 1, 4, 5, 6] { papers[i].0 = 0; }
+            extras[4].0 = 0;
+            (objects[1].0, objects[1].1) = (-51, 373);
+            (objects[2].0, objects[2].1) = (-126, 551);
+            (objects[3].0, objects[3].1) = (209 + space / 3, 148);
+            (papers[2].0, papers[2].1) = (90, 305);
+            (papers[3].0, papers[3].1) = (184 + space / 3, 305);
+            extras[1].0 -= space * 2 / 3;
+            extras[2].0 += space / 2;
+        } else {
+            // Wider margins expose more desk, not larger models.
+            for extra in &mut extras[..4] { extra.0 = 0; }
+            (objects[0].0, objects[0].1) = (-322, -43);
+            (objects[1].0, objects[1].1) = (-57, 90);
+            (objects[2].0, objects[2].1) = (-151, 224);
+            (objects[3].0, objects[3].1) = (249, 316);
+            (objects[4].0, objects[4].1) = (358, 605);
+            if ox >= 750 {
+                papers[5].0 = 563;
+                (extras[4].0, extras[4].1) = (584, 395);
+            } else {
+                papers[6].0 = 0;
+            }
+        }
+        Self::draw_sheet(f, ox, oy, self.clutter.as_deref(), &papers, None);
+        Self::draw_sheet(f, ox, oy, self.extras.as_deref(), &extras, None);
+        Self::draw_sheet(f, ox, oy, self.props.as_deref(), &objects, None);
     }
 
     fn draw_props(&self, f: &mut Frame, ox: i32, oy: i32) {
-        Self::draw_layer(f, ox, oy, self.clutter.as_deref(), &PAPERS, &CLUTTER);
-        Self::draw_layer(f, ox, oy, self.props.as_deref(), &OBJECTS, &PROPS);
+        if self.clutter.as_ref().is_some_and(|s| s.len() == sheet_bytes(&MEASURED_PAPERS))
+            || self.extras.as_ref().is_some_and(|s| s.len() == sheet_bytes(&MEASURED_EXTRAS))
+        {
+            return self.draw_measured(f, ox, oy);
+        }
+        let (mut objects, mut papers, mut extras) = (OBJECTS, PAPERS, EXTRAS);
+        let additions = self.extras.as_deref().filter(|s| s.len() == sheet_bytes(&extras)
+            && self.props.as_ref().is_none_or(|p| p.len() == sheet_bytes(&objects))
+            && self.clutter.as_ref().is_none_or(|p| p.len() == sheet_bytes(&papers)));
+        if additions.is_some() {
+            let fits = |frame| Self::cutout_origin(f, ox, oy, frame, Some(32)).is_some();
+            // Zero horizontal offset skips an entire frame, including its shadow.
+            if !fits(objects[4]) || !fits(objects[0]) {
+                // The large tray or saucer would cross the trim. Put the nib
+                // beside the glasses and the watch chain across the letters.
+                for i in [0, 3, 4] { objects[i].0 = 0; }
+                for i in [0, 1, 4, 5, 6] { papers[i].0 = 0; }
+                (objects[1].0, objects[1].1) = (-54, 297);
+                (objects[2].0, objects[2].1) = (-114, 495);
+                (papers[2].0, papers[2].1) = (98, 369);
+                (papers[3].0, papers[3].1) = (142, 237);
+                // Open out the groups on intermediate desktops.
+                let space = (ox - 240).max(0);
+                extras[1].0 -= space * 2 / 3;
+                extras[2].0 += space / 2;
+                extras[3].0 += space * 2 / 3;
+                papers[3].0 += space / 3;
+            } else {
+                // A full desk already has glasses, a drink and a large tray.
+                for i in [0, 2, 3] { extras[i].0 = 0; }
+                if fits(papers[5]) {
+                    extras[1].0 = 0; // the full telephone fits
+                } else {
+                    (extras[1].0, extras[1].1) = (376, -15);
+                }
+                // Leave the pencil pad clear when it fits on the left.
+                (extras[4].0, extras[4].1) = if fits(papers[6]) { (550, 427) } else { (-360, 253) };
+            }
+        } else if ox < 270 {
+            // Earlier fitted packs have no small still lifes.
+            (objects[2].0, objects[2].1) = (-106, 440);
+            (papers[2].0, papers[2].1) = (108, 134);
+        }
+        Self::draw_layer(f, ox, oy, self.clutter.as_deref(), &papers, &CLUTTER);
+        Self::draw_layer(f, ox, oy, additions, &extras, &[]);
+        Self::draw_layer(f, ox, oy, self.props.as_deref(), &objects, &PROPS);
     }
 
-    fn draw_layer<const N: usize>(
+    fn draw_layer(
         f: &mut Frame, ox: i32, oy: i32, data: Option<&[u8]>,
-        frames: &[Cutout; N], legacy: &[(i32, i32, i32); N],
+        frames: &[Cutout], legacy: &[(i32, i32, i32)],
     ) {
-        let Some(mut sheet) = data else { return };
+        let Some(sheet) = data else { return };
         let size = PROP_SIZE as usize;
-        if sheet.len() == N * size * size * 4 {
+        if sheet.len() == legacy.len() * size * size * 4 {
             for (i, &(dx, dy, half)) in legacy.iter().enumerate() {
                 let offset = (i * size + size / 2 - half as usize) * 4;
-                Self::draw_cutout(f, ox, oy, (dx, dy, 2 * half, PROP_SIZE), &sheet[offset..], N * size * 4, 0);
+                Self::draw_cutout(f, ox, oy, (dx, dy, 2 * half, PROP_SIZE), &sheet[offset..], legacy.len() * size * 4, Some(0));
             }
-        } else if sheet.len() == frames.iter().map(|&(_, _, w, h)| (w * h * 4) as usize).sum::<usize>() {
-            for &frame @ (_, _, w, h) in frames {
+        } else {
+            Self::draw_sheet(f, ox, oy, data, frames, Some(32));
+        }
+    }
+
+    fn draw_sheet(
+        f: &mut Frame, ox: i32, oy: i32, data: Option<&[u8]>,
+        frames: &[Cutout], trim: Option<i32>,
+    ) {
+        let Some(mut sheet) = data else { return };
+        if sheet.len() == sheet_bytes(frames) {
+            for &frame @ (dx, _, w, h) in frames {
                 let (tile, rest) = sheet.split_at((w * h * 4) as usize);
-                Self::draw_cutout(f, ox, oy, frame, tile, w as usize * 4, 32);
+                if dx != 0 {
+                    Self::draw_cutout(f, ox, oy, frame, tile, w as usize * 4, trim);
+                }
                 sheet = rest;
             }
         }
     }
 
-    fn draw_cutout(
-        f: &mut Frame, ox: i32, oy: i32, (dx, dy, w, h): Cutout,
-        sheet: &[u8], stride: usize, vertical_trim: i32,
-    ) {
-        // Fit the entire cutout against the frame, never the repaint clip.
+    // Older sheets require a complete fit. Measured sheets may run off
+    // screen: the frame clip below bounds both destination and source.
+    fn cutout_origin(
+        f: &Frame, ox: i32, oy: i32, (dx, dy, w, h): Cutout, vertical_trim: Option<i32>,
+    ) -> Option<(i32, i32)> {
         let left = ox + dx + if dx > 0 { 800 } else { 0 } - w / 2;
         let top = oy + dy - h / 2;
-        if left < 32 || left + w > f.w - 32 || top < vertical_trim || top + h > f.h - vertical_trim {
-            return;
+        if let Some(trim) = vertical_trim {
+            if left < 32 || left + w > f.w - 32 || top < trim || top + h > f.h - trim {
+                return None;
+            }
         }
+        Some((left, top))
+    }
+
+    fn draw_cutout(
+        f: &mut Frame, ox: i32, oy: i32, frame @ (dx, _, w, h): Cutout,
+        sheet: &[u8], stride: usize, vertical_trim: Option<i32>,
+    ) {
+        let Some((left, top)) = Self::cutout_origin(f, ox, oy, frame, vertical_trim) else { return };
         // A tucked edge stops at the book even if the paper has holes.
         let (x0, y0, x1, y1) = f.clip;
-        let (x0, x1) = if dx < 0 { (x0, x1.min(ox)) } else { (x0.max(ox + 800), x1) };
+        let side = if dx < 0 { (x0, x1.min(ox)) } else { (x0.max(ox + 800), x1) };
         for y in top.max(y0)..(top + h).min(y1) {
+            // The exposed strip above or below the cover is also desktop.
+            let (start, end) = if vertical_trim.is_none() && !(oy..oy+600).contains(&y) {
+                (x0, x1)
+            } else {
+                side
+            };
             let row = (y - top) as usize * stride;
-            for x in left.max(x0)..(left + w).min(x1) {
+            for x in left.max(start)..(left + w).min(end) {
                 let src = row + (x - left) as usize * 4;
                 let a = u32::from(sheet[src + 3]);
                 if a == 0 {
@@ -189,6 +334,7 @@ impl Desk {
                     (u32::from(sheet[src + c]) * a + bg * (255 - a) + 127) / 255
                 };
                 *pixel = (blend(0, 16) << 16) | (blend(1, 8) << 8) | blend(2, 0);
+                f.cover((y * f.w + x) as usize);
             }
         }
     }
@@ -227,6 +373,7 @@ impl Desk {
                     let index = self.pixels[row + cols[(x - x0) as usize]];
                     f.px[(y * f.w + x) as usize] = self.rgb[index as usize];
                 }
+                f.cover_row(first, y, end);
             };
             if (oy..oy + 600).contains(&y) {
                 draw(x0, x1.min(ox));
@@ -564,6 +711,7 @@ impl OrgArt {
                     let mut desk = Desk::parse(&data, true)?;
                     desk.props = g.pack_file(&format!("{dir}DeskProps.rgba")).ok().flatten();
                     desk.clutter = g.pack_file(&format!("{dir}DeskClutter.rgba")).ok().flatten();
+                    desk.extras = g.pack_file(&format!("{dir}DeskExtras.rgba")).ok().flatten();
                     Some(desk)
                 })
                 .or_else(|| Desk::parse(&read("Newspaper1024.bmp").ok()?, false))
@@ -605,6 +753,7 @@ impl OrgArt {
             for x in x0.max(dx)..x1.min(dx + 1024) {
                 f.px[(y * f.w + x) as usize] = rgb[px[((y - dy) * 1024 + x - dx) as usize] as usize];
             }
+            f.cover_row(x0.max(dx), y, x1.min(dx + 1024));
         }
         true
     }
@@ -624,6 +773,7 @@ impl OrgArt {
                     f.px[(fy * f.w + fx) as usize] = self.rgb[self.book[(y * self.bw + x) as usize] as usize];
                 }
             }
+            f.cover_row(ox.max(x0), fy, (ox + self.bw).min(x1));
         }
     }
 
@@ -694,6 +844,7 @@ fn shade_portrait(f: &mut Frame, mask: &spr::Sprite, x: i32, y: i32) {
                 let pixel = &mut f.px[(py * f.w + px) as usize];
                 let channel = |shift: u32| (((*pixel >> shift) & 255) * (255 - u32::from(alpha)) + 127) / 255;
                 *pixel = channel(16) << 16 | channel(8) << 8 | channel(0);
+                f.cover((py * f.w + px) as usize);
             }
         }
     }
@@ -771,7 +922,7 @@ mod tests {
 
     #[test]
     fn desk_props_fit_logical_margins_and_respect_repaint_clips() {
-        let mut desk = Desk { fitted: true, pixels: vec![], rgb: [0; 256], props: Some(vec![255; 8]), clutter: None };
+        let mut desk = Desk { fitted: true, pixels: vec![], rgb: [0; 256], props: Some(vec![255; 8]), clutter: None, extras: None };
         let mut f = Frame::new(1280, 720);
         desk.draw_props(&mut f, 240, 60);
         assert!(f.px.iter().all(|&p| p == 0)); // incomplete strip
@@ -802,7 +953,7 @@ mod tests {
     #[test]
     fn desk_clutter_tucks_under_the_book_and_drops_whole_objects() {
         let sheet = [70, 80, 90, 255].repeat(CLUTTER.len() * (PROP_SIZE * PROP_SIZE) as usize);
-        let desk = Desk { fitted: true, pixels: vec![], rgb: [0; 256], props: None, clutter: Some(sheet) };
+        let desk = Desk { fitted: true, pixels: vec![], rgb: [0; 256], props: None, clutter: Some(sheet), extras: None };
         for (w, h, count) in [(800, 600, 0), (1024, 768, 1), (1280, 720, 4), (1365, 768, 5), (1920, 1080, 7)] {
             let mut f = Frame::new(w, h);
             let (ox, oy) = ((w - 800) / 2, (h - 600) / 2);
@@ -831,11 +982,12 @@ mod tests {
             assert_eq!(sheet.len(), bytes);
             Some(sheet)
         };
-        let desk = Desk {
+        let mut desk = Desk {
             fitted: true, pixels: vec![], rgb: [0; 256],
             props: markers(&OBJECTS, 2_001_152), clutter: markers(&PAPERS, 4_394_816),
+            extras: Some(vec![255; 8]), // invalid extension keeps earlier placements
         };
-        for (w, h, count) in [(1024, 768, 0), (1280, 720, 2), (1365, 768, 5),
+        for (w, h, count) in [(1024, 768, 0), (1280, 720, 4), (1365, 768, 5),
                               (1920, 1080, 10), (2560, 1440, 12)] {
             let mut frame = Frame::new(w, h);
             let (ox, oy) = ((w-800)/2, (h-600)/2);
@@ -844,12 +996,71 @@ mod tests {
             if count > 0 {
                 assert_eq!(frame.px[((oy+149)*w + ox-55) as usize], 0x32190a);
             }
+            if w == 1280 {
+                assert_eq!(frame.px[((oy+440)*w + ox-106) as usize], 0x32190a);
+                assert_eq!(frame.px[((oy+134)*w + ox+908) as usize], 0x32190a);
+            }
+        }
+        desk.extras = markers(&EXTRAS, 761_072);
+        for (w, h, count) in [(1024, 768, 0), (1280, 720, 9), (1365, 768, 9),
+                              (1920, 1080, 12), (2560, 1440, 13)] {
+            let mut frame = Frame::new(w, h);
+            let (ox, oy) = ((w-800)/2, (h-600)/2);
+            desk.draw_props(&mut frame, ox, oy);
+            assert_eq!(frame.px.iter().filter(|&&p| p != 0).count(), count);
+            if w == 1280 {
+                for &(dx, dy, width, _) in &EXTRAS {
+                    assert!(dx.abs() >= width/2);
+                    let x = ox + dx + if dx > 0 { 800 } else { 0 };
+                    assert_eq!(frame.px[((oy+dy)*w + x) as usize], 0x32190a);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn measured_props_clip_at_screen_and_book_not_at_the_desk_trim() {
+        let mut desk = Desk {
+            fitted: true, pixels: vec![], rgb: [0; 256],
+            props: None, clutter: None, extras: None,
+        };
+        assert_eq!(sheet_bytes(&MEASURED_PAPERS), 5_288_256);
+        assert_eq!(sheet_bytes(&MEASURED_EXTRAS), 3_608_608);
+        // Give the off-screen phone and cigar dish identifiable source pixels.
+        let mut sheet = vec![0; sheet_bytes(&MEASURED_EXTRAS)];
+        for (i, x, y) in [(1, 0, 0), (2, 1279, 719)] {
+            let (dx, dy, w, h) = MEASURED_EXTRAS[i];
+            let col = x - (240 + dx + if dx > 0 { 800 } else { 0 } - w/2);
+            let row = y - (60 + dy - h/2);
+            let at = sheet_bytes(&MEASURED_EXTRAS[..i]) + ((row*w + col)*4) as usize;
+            sheet[at..at+4].copy_from_slice(&[1, 2, 3, 255]);
+        }
+        desk.extras = Some(sheet);
+        let mut f = Frame::new(1280, 720);
+        desk.draw_props(&mut f, 240, 60);
+        assert_eq!(f.px[0], 0x010203);
+        assert_eq!(f.px[1280*720-1], 0x010203);
+        desk.props = Some(vec![255; sheet_bytes(&OBJECTS)]);
+        desk.clutter = Some(vec![255; sheet_bytes(&MEASURED_PAPERS)]);
+        desk.extras.as_mut().unwrap().fill(255);
+        for (w, h) in [(1024, 768), (1280, 720), (1920, 1080), (2560, 1440)] {
+            let mut f = Frame::new(w, h);
+            let (ox, oy) = ((w-800)/2, (h-600)/2);
+            f.set_clip(1, 1, w-1, h-1);
+            desk.draw_props(&mut f, ox, oy);
+            assert_eq!(f.px.iter().any(|&p| p != 0), w != 1024);
+            for (y, row) in f.px.chunks_exact(w as usize).enumerate() {
+                assert_eq!((row[0], row[w as usize-1]), (0, 0));
+                if (oy..oy+600).contains(&(y as i32)) {
+                    assert!(row[ox as usize..ox as usize+800].iter().all(|&p| p == 0));
+                }
+            }
         }
     }
 
     #[test]
     fn fitted_desk_covers_every_margin_without_moving_the_book() {
-        let mut desk = Desk { fitted: true, props: None, clutter: None, pixels: vec![1; (DESK_W * DESK_H) as usize], rgb: [0; 256] };
+        let mut desk = Desk { fitted: true, props: None, clutter: None, extras: None, pixels: vec![1; (DESK_W * DESK_H) as usize], rgb: [0; 256] };
         desk.rgb[1] = 1;
         desk.rgb[2] = 2;
         for row in desk.pixels.chunks_mut(DESK_W as usize) {

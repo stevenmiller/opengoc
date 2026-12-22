@@ -23,8 +23,12 @@ def pictures(source):
                 roof = model.resize((60, 60), Image.Resampling.LANCZOS).point(overhead.ROOF_LEVELS)
                 plan = model.resize((24, 24), Image.Resampling.LANCZOS)
                 plan = ImageEnhance.Contrast(plan).enhance(1.35)
-                for image in (roof, plan):
-                    emblems.stamp(image, family, key, turn)
+                emblems.stamp(roof, family, key, turn)
+                # On an ordinary shopping block the plan shows roofs, not
+                # separate signs for the single charity or three-cell hotel.
+                # Keep the actual model in its slot and its sign at close zoom.
+                if (family, key) not in ((7, 0), (3, 103)):
+                    emblems.stamp(plan, family, key, turn)
                 yield (family, key, turn), roof, plan
 
 

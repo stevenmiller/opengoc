@@ -4,7 +4,11 @@
 Set OPENGOC_GAME_DIR and OPENGOC_GAME_EXE to a private copy. With Blender, Cargo,
 Pillow and numpy available, run in a clean checkout:
 
-    python tools/art_review.py <private-parent> [--blender <exe>] [--jobs 2]
+    python tools/art_review.py <private-parent> [--blender <exe>] [--jobs 2] [--no-cache]
+
+Blender renders are kept in <private-parent>/.render-cache and reused while their
+scripts, data files, arguments and Blender version are unchanged. --no-cache renders
+everything and neither reads nor writes that folder.
 
 Sound is included. FFmpeg is found on PATH or, on this Windows PC, at
 %ProgramFiles%/Krita (x64)/bin/ffmpeg.exe. Override with --ffmpeg EXE.
@@ -12,7 +16,7 @@ Without FFmpeg the pack still includes effects but music is silent.
 
 Open <private-parent>/<short-commit>/index.html. The separate .work-* directory
 contains the pack, raw renders, logs and two synthetic save files. Keep it private;
-no previous work area is consulted. Use a different parent for a repeat run.
+no previous work area is consulted. A commit that already has a review needs another parent.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +32,7 @@ import tempfile
 from PIL import Image, ImageDraw
 
 import art_audit
+import render_cache
 
 ROOT = Path(__file__).resolve().parents[1]
 KITS = {
@@ -39,10 +44,11 @@ KITS = {
 FLAGS = {name: f'--{name}-pngs' for name in KITS}
 # The organiser tabs as the owner chose them (2026-12-20): the gang trio as a soft illustration (chest-up crop B),
 # the accountant in the same style (A); the counsel, rivals, options, newspaper and
-# statistics tabs painted as objects; all of them digitized at medium strength like the original's pictures.
+# statistics tabs painted as objects. Printed at full detail: the owner found the medium digitized print too blurry
+# in play (2026-12-20) and asked for the previous, undigitized tabs back.
 TABS = ['--tailored-trio', 'B', '--tailored-accountant', 'A', '--tailored-counsel', 'P1', '--tailored-rivals', 'P1',
         '--tailored-options', 'A', '--tailored-newspaper', 'B', '--tailored-stats', 'A',
-        '--tailored-map', '--digitized-tabs', 'medium']
+        '--tailored-map']
 MENUS = {
     'main': '', 'new-game': '320,99', 'details': '320,99;320,151', 'game-options': '320,99;320,345',
     'advanced': '320,99;320,345;320,451', 'scene-select': '320,99;320,345;320,54', 'load': '320,174',
@@ -82,30 +88,46 @@ def run(log, args, cwd=ROOT, env=None):
         raise RuntimeError(f'{log.stem} failed: see {log}')
 
 
-def render(work, blender, jobs):
+def render(work, blender, jobs, opus_tabs=False, opus_buildings=False, cache=None):
     def studio(script, target):
         return [blender, '-b', '--factory-startup', '-t', '2', '--python-exit-code', '1', '-P', script, '--', target]
+
+    def blend(step, script, target, *extra):
+        log = work/f'{step}.log'
+
+        def into(folder):
+            run(log, [*studio(script, folder), *extra])
+
+        if cache is None:
+            into(target)
+        # The arguments, without the Blender path and the work folder.
+        elif cache.render(step, target, into, [script], [*studio(script.name, 'OUT')[1:], *extra]):
+            log.write_text('Copied from the render cache.\n')
 
     def kit(name):
         script = ROOT / 'tools' / KITS[name]
         target = work / name
         if name == 'ui':
-            run(work/'enamel.log', [sys.executable, script.with_name('enamel.py'), blender, work/'portrait', work/'studio'])
-            command = [sys.executable, script, target, '--studio', work/'studio', '--portrait-pngs', work/'portrait']
+            reuse = [] if cache is None else ['--cache', cache.folder]
+            run(work/'enamel.log',
+                [sys.executable, script.with_name('enamel.py'), blender, work/'portrait', work/'studio', *reuse])
+            run(work/'ui.log', [sys.executable, script, target, '--studio', work/'studio', '--portrait-pngs', work/'portrait'])
+            blend('desk-props', ROOT/'tools/blender/office/desk_props.py', target)
         else:
-            command = studio(script, target)
-            if name == 'damage':
-                command.append('--damage')
-        run(work/f'{name}.log', command)
-        if name == 'ui':
-            run(work/'desk-props.log', studio(ROOT/'tools/blender/office/desk_props.py', target))
+            blend(name, script, target, *(['--damage'] if name == 'damage' else []))
         if name == 'cursor':
             run(work/'pointers.log', [sys.executable, ROOT/'tools/ui_art/cursors.py', target])
         if name == 'portrait':
             kit('ui')  # the studio needs the completed portrait strips
+            if opus_tabs:
+                blend('opus-tabs', ROOT/'tools/ui_art/tab_models.py', work/'opus-tabs')
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         tasks = [pool.submit(kit, name) for name in KITS if name != 'ui']
+        if opus_buildings:
+            # The Opus 5.6 street buildings (tools/blender/buildings_opus), packed over the ordinary building kit.
+            tasks.append(pool.submit(blend, 'opus-buildings', ROOT/'tools/blender/buildings_opus/render.py',
+                                     work/'opus-buildings'))
         for task in tasks:
             task.result()
 
@@ -119,13 +141,17 @@ def find_ffmpeg(exe=None):
     return path
 
 
-def pack(work, install, ffmpeg=None):
+def pack(work, install, ffmpeg=None, opus_tabs=False, opus_buildings=False):
     args = [sys.executable, ROOT/'tools/make_art_pack.py', work/'pack']
     for folder, flag in FLAGS.items():
         args.extend([flag, work/folder])
     # Review strict pictures with the same traffic placement and movement rules as the install.
     args.extend(['--font-metrics', install, '--traffic-layout', install/'Graphics/MEDMAP_VEHICLES.spr'])
     args.extend(TABS)
+    if opus_tabs:
+        args.extend(['--opus-tabs', work/'opus-tabs'])
+    if opus_buildings:
+        args.extend(['--opus-buildings', work/'opus-buildings'])
     args.append('--sound')
     encoder = find_ffmpeg(ffmpeg)
     if encoder:
@@ -232,7 +258,7 @@ def publish(work, output, head, music):
              'All flags on: ' + ' '.join(FLAGS.values()) + ' --font-metrics --traffic-layout --sound',
              'Six music tracks included.' if music else 'FFmpeg not found: --no-music, effects only.',
              'The private copy supplies font and traffic metrics and local simulation rules, not replacement pixels.',
-             'Kit source commits (last change, not cached renders):']
+             'Kit source commits (last change; an unchanged render may come from the cache):']
     for kit in KITS:
         paths = KIT_PATHS.get(kit, ['tools/' + Path(KITS[kit]).parent.as_posix()])
         lines.append(f"  {kit}: " + git('log', '-1', '--no-merges', '--format=%h', head, '--', *paths))
@@ -278,7 +304,21 @@ def main():
     parser.add_argument('output', type=Path, help='private parent directory outside git; creates a commit subdirectory')
     parser.add_argument('--blender', default='blender')
     parser.add_argument('--ffmpeg', help='FFmpeg executable with libmp3lame')
+    # The Opus 5.6 tab set (tab_models.py) is the default since the owner chose it on 2026-12-21;
+    # --tailored-tabs prints the earlier tailored set (TABS) instead.
+    parser.add_argument('--tailored-tabs', dest='opus_tabs', action='store_false',
+                        help='print the earlier tailored tab pictures (TABS) instead of the Blender set')
+    parser.add_argument('--opus-tabs', dest='opus_tabs', action='store_true', default=True,
+                        help='print the Blender tab pictures and Help (the default)')
+    # The Opus 5.6 street buildings are the default too (owner choice 2026-12-21); --classic-buildings prints the
+    # ordinary building kit alone.
+    parser.add_argument('--classic-buildings', dest='opus_buildings', action='store_false',
+                        help='print the ordinary street buildings instead of the Opus 5.6 set')
+    parser.add_argument('--opus-buildings', dest='opus_buildings', action='store_true', default=True,
+                        help='print the Opus 5.6 street buildings (the default)')
     parser.add_argument('--jobs', type=int, choices=range(1, 5), default=2)
+    parser.add_argument('--no-cache', dest='cache', action='store_false',
+                        help='render everything; neither read nor write <output>/.render-cache')
     args = parser.parse_args()
     head = revision()
     install = Path(os.environ['OPENGOC_GAME_DIR']).resolve(strict=True)
@@ -294,8 +334,9 @@ def main():
     print('Private work area:', work, flush=True)
     with ThreadPoolExecutor(max_workers=1) as pool:
         binaries = pool.submit(build, work)
-        render(work, args.blender, args.jobs)
-        music = pack(work, install, args.ffmpeg)
+        cache = render_cache.Cache(parent/'.render-cache', args.blender) if args.cache else None
+        render(work, args.blender, args.jobs, args.opus_tabs, args.opus_buildings, cache)
+        music = pack(work, install, args.ffmpeg, args.opus_tabs, args.opus_buildings)
         game, fixture = binaries.result()
     capture(work, game, fixture, install, game_exe)
     if head != revision():

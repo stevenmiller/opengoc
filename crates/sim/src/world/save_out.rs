@@ -1127,10 +1127,30 @@ pub fn sync_tick_map(w: &mut World, st: &crate::tick::TickState) {
 
 /// The World's street-tile flags `+0x2C` into the running game's tick map where they differ (the inverse of
 /// [`sync_tick_map`]): after the week's pending changes are on the World's tiles, the live map must hold them too
-/// (the original's single map does).
+/// (the original's single map does). The same for the blocks the week rebuilt: the lots built in the week and the
+/// block types rolled again (`crate::block_lots`) change a block's type `+0x64`, its density `+0x68` and its tiles,
+/// and the residents' idle acts read the type (`Civilian_maybe_act` 0x5DDDC0); such a block and its tiles come over
+/// whole, keeping the running street flags, which the loop below then sets.
 pub fn world_flags_into_map(w: &World, st: &mut crate::tick::TickState) {
     let from = w.place_map_shared();
     let (tw, th) = (w.game.city.blocks_w as i32 * 5, w.game.city.blocks_h as i32 * 5);
+    let bw = w.game.city.blocks_w as usize;
+    for bi in 0..from.blocks.len().min(st.map.blocks.len()) {
+        let (bx, by) = ((bi % bw) as i32 * 5, (bi / bw) as i32 * 5);
+        let tiles_differ = (0..25).any(|k| from.tile(bx + k % 5, by + k / 5).map(|t| t.kind) != st.map.tile(bx + k % 5, by + k / 5).map(|t| t.kind));
+        if from.blocks[bi] == st.map.blocks[bi] && !tiles_differ {
+            continue;
+        }
+        st.map.blocks[bi] = from.blocks[bi];
+        for k in 0..25 {
+            let (x, y) = (bx + k % 5, by + k / 5);
+            let (Some(a), Some(mut b)) = (from.tile(x, y).copied(), st.map.tile_mut(x, y)) else { continue };
+            *b = crate::map::Tile { flags2c: b.flags2c, ..a };
+        }
+    }
+    if st.map.moved_xy != from.moved_xy {
+        st.map.moved_xy.clone_from(&from.moved_xy);
+    }
     for y in 0..th {
         for x in 0..tw {
             let Some(a) = from.tile(x, y).map(|t| t.flags2c & 0xFF_FFFF) else { continue };

@@ -4,8 +4,8 @@ from math import acos, asin, atan2, cos, radians, sin, sqrt
 
 MODELS = ('suit', 'officer', 'coat', 'dress')
 # Each pose block holds VARIANTS rounds of the four slots, plain round first, so slot
-# k * 4 + n is variant k of MODELS[n]. The game picks a round per look, never a new slot.
-VARIANTS = 4
+# k * 4 + n is variant k of MODELS[n]. The game picks a round per person, never a new slot.
+VARIANTS = 12
 OUTFITS = tuple(m if k == 0 else f'{m}{k}' for k in range(VARIANTS) for m in MODELS)
 POSES = ('walk', 'stand', 'shoot', 'fall')
 DIRECTIONS, FRAMES = 8, 4

@@ -143,13 +143,12 @@ pub fn remove_destroyed(w: &mut World, bi: usize, k: usize) -> Removed {
         .collect();
     // 1. list unlink (kind 6: the other kind-6 tiles too, 0x52DD10; kinds 3 / 9: A and its parts): the lists hold
     // tiles, here their map positions (crate::tile_controller::list_pos)
-    if let Some(g) = list_gang.and_then(|g| w.gangs.iter().position(|s| s.boss == g)) {
-        let unlinked: Vec<usize> = match kind {
-            3 | 9 => std::iter::once(k).chain((0..25).filter(|&j| is_part_of(w, bi, j, ka, kb))).collect(),
-            _ => marked.clone(),
-        };
-        let xy: Vec<[u16; 2]> = unlinked.iter().map(|&j| crate::tile_controller::list_pos(w, bi, j)).collect();
-        let tl = &mut w.gangs[g].tiles;
+    let unlinked: Vec<usize> = match kind {
+        3 | 9 => std::iter::once(k).chain((0..25).filter(|&j| is_part_of(w, bi, j, ka, kb))).collect(),
+        _ => marked.clone(),
+    };
+    let xy: Vec<[u16; 2]> = unlinked.iter().map(|&j| crate::tile_controller::list_pos(w, bi, j)).collect();
+    if let Some(tl) = list_gang.and_then(|g| w.gang_tile_lists_mut(g)) {
         let lists: Vec<&mut Vec<[u16; 2]>> = match kind {
             2 => vec![&mut tl.tiles_1fc],
             6 => vec![&mut tl.tiles_23c],
@@ -205,8 +204,7 @@ pub fn remove_destroyed(w: &mut World, bi: usize, k: usize) -> Removed {
                 Class::Gang => Some((c, true)),
                 _ => w.tile_links.find(bi, k).and_then(|l| l.f_30.obj()).map(|o| (o, false)),
             };
-            if let Some((g, both)) = gang.and_then(|(g, b)| w.gangs.iter().position(|s| s.boss == g).map(|i| (i, b))) {
-                let tl = &mut w.gangs[g].tiles;
+            if let Some((tl, both)) = gang.and_then(|(g, both)| w.gang_tile_lists_mut(g).map(|t| (t, both))) {
                 let lists: Vec<&mut Vec<[u16; 2]>> = if both { vec![&mut tl.tiles_1dc, &mut tl.tiles_21c] } else { vec![&mut tl.tiles_21c] };
                 for l in lists {
                     if let Some(i) = l.iter().position(|q| *q == pos) {
@@ -227,8 +225,7 @@ pub fn remove_destroyed(w: &mut World, bi: usize, k: usize) -> Removed {
         // tile's vt `+0xAC`, after the look draws.
         if w.obj(c).class == Class::Gang {
             let pos = crate::tile_controller::list_pos(w, bi, k);
-            if let Some(g) = w.gangs.iter().position(|s| s.boss == c) {
-                let tl = &mut w.gangs[g].tiles;
+            if let Some(tl) = w.gang_tile_lists_mut(c) {
                 let l = match kind {
                     2 => &mut tl.tiles_1fc,
                     6 => &mut tl.tiles_23c,
@@ -265,8 +262,8 @@ pub fn remove_destroyed(w: &mut World, bi: usize, k: usize) -> Removed {
     {
         let freed: Vec<[u16; 2]> = marked.iter().map(|&j| crate::tile_controller::list_pos(w, bi, j)).collect();
         let fix = FIX_GX12.load(std::sync::atomic::Ordering::Relaxed);
-        for g in &mut w.gangs {
-            let l = &mut g.tiles.tiles_21c;
+        for tiles in w.all_gang_tile_lists_mut() {
+            let l = &mut tiles.tiles_21c;
             if fix {
                 l.retain(|p| !freed.contains(p));
             } else {

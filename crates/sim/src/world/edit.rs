@@ -192,6 +192,7 @@ impl World {
         let mut all = Vec::new();
         while let Some(o) = stack.pop() {
             if self.removed.insert(o) {
+                self.detached_gang_tiles.remove(&o);
                 // CrimeEvent_dtor 0x723040: a deleted police event clears its investigator's +0xC0
                 // (an FBI event clears +0xBC). The detective stays in his list.
                 let investigator = match &self.objects[o.index()].data {

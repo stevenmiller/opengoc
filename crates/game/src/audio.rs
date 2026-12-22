@@ -724,9 +724,9 @@ impl Audio {
         }
     }
 
-    /// The loading screen is gone: its construction noises end with it (owner report: the port's load is so short that
-    /// the clips otherwise play out into the game). TODO(verify): the original's release of the loading screen's
-    /// buffers.
+    /// The loading screen is gone: its construction noises end with it. Original 0x703BC0 stops the timer with
+    /// 0x702520 and then destroys its local sound owner (0x703E5C -> 0x702230), which releases every loaded buffer
+    /// through 0x733650. The port caches the decoded samples but stops their voices here (docs/status/todo-verify.md).
     pub fn construction_stop(&mut self) {
         for v in self.construction_voices.iter_mut().filter_map(Option::take) {
             self.out.stop(v);

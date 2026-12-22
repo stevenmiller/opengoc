@@ -113,11 +113,94 @@ def deck():
     return 586, 502
 
 
+def relief(outline, paint='db2018'):
+    """A single enamel casting on a dark undercut, centred in a 40-unit jig."""
+    kit.camera((0, 0, 2), (0, 0, 0), 55)
+    scene = bpy.context.scene
+    scene.camera.data.type, scene.camera.data.ortho_scale = 'ORTHO', .40
+    scene.render.film_transparent = True
+    n = len(outline)
+    for z, scale, colour in ((0, 1.10, '4c271a'), (3, 1, paint)):
+        vertices = [(x*scale, y*scale, z+h) for h in (0, 3) for x, y in outline]
+        faces = [list(range(n)), list(reversed(range(n, 2*n)))]
+        for i in range(n):
+            j = (i+1) % n
+            faces.append((i, i+n, j+n, j))
+        ob = t.mesh(None, vertices, faces, M(colour, .34, .13))
+        bevel = ob.modifiers.new('Rolled lip', 'BEVEL')
+        bevel.width, bevel.segments = .011, 4
+        bevel.harden_normals = True
+    area((-.6, .8, 1), (0, 0, 0), 28, (1, .92, .78), .65)
+    area((.7, -.6, 1), (0, 0, 0), 10, (.78, .86, 1), .8)
+    return 320, 320
+
+
+def turn():
+    return relief([(-8, -17), (8, -17), (8, 1), (17, 1), (0, 17), (-17, 1), (-8, 1)])
+
+
+def close():
+    # One casting, not two sticks with a raised seam at the intersection.
+    return relief([(-17, -11), (-11, -17), (0, -6), (11, -17), (17, -11), (6, 0),
+                   (17, 11), (11, 17), (0, 6), (-11, 17), (-17, 11), (-6, 0)])
+
+
+def tick():
+    return relief([(-17, 1), (-11, -5), (-4, 2), (11, -16), (17, -11),
+                   (-3, 16)], '197844')
+
+
+def corner_office(lit=False):
+    """A terracotta corner bank with a limestone parapet and glazed shop doors."""
+    kit.camera((3.6, -4.4, 3.4), (0, 0, .65), 50)
+    scene = bpy.context.scene
+    scene.camera.data.type, scene.camera.data.ortho_scale = 'ORTHO', 2.46
+    scene.render.film_transparent = True
+    scene.render.image_settings.color_mode = 'RGBA'
+    brick, stone, lintel = 'a25235', 'f6d39a', 'd48c52'
+    pane = M('ffc258', light=2.2) if lit else M('233449', .24, .25)
+    lobby = M('ffbf52', light=3 if lit else .75)
+    B(None, 0, 0, 64, 94, 86, 123, brick, 1)
+    for z, w, height, paint in ((3, 110, 6, '59443b'), (8, 101, 5, stone),
+                                (47, 102, 5, stone), (120, 100, 5, lintel),
+                                (126, 106, 7, stone), (130, 96, 2, '6b4a34')):
+        B(None, 0, 0, z, w, w-8, height, paint, 1)
+    for angle, span in ((0, 94), (-pi/2, 86)):
+        wall = G(None, a=angle)
+        edge = (180-span)/2
+        for x in (-span/2+4, span/2-4):
+            B(wall, x, edge, 64, 7, 6, 112, lintel, .8)
+        for x in (-24, 0, 24):
+            door = not angle and x == 0
+            for z in (28, 67, 101):
+                B(wall, x, edge, z, 18, 3, 29, '44281e', .6)
+                B(wall, x, edge+2, z, 12, 2, 24, lobby if z == 28 else pane)
+                B(wall, x, edge+3, z+5, 13, 1, 2, '6d4027')
+                B(wall, x, edge+2, z+14, 19, 5, 3, stone, .5)
+                if z > 28:
+                    B(wall, x, edge+2, z-13, 18, 6, 3, stone, .5)
+                elif door:
+                    B(wall, x, edge+5, 22, 18, 5, 27, '211f26')
+                    B(wall, x, edge+5, 38, 28, 17, 5, '70231c', 1)
+                    B(wall, x, edge+9, 10, 22, 13, 4, stone, 1)
+        B(wall, 0, edge+1, 135, span+5, 6, 9, stone, 1)
+        B(wall, 0, -edge-1, 135, span+5, 6, 9, stone, 1)
+    B(None, -26, -19, 141, 17, 19, 25, brick, 1)
+    B(None, -26, -19, 154, 21, 23, 5, stone, 1)
+    area((-.7, -3, 3.6), (0, 0, .6), 235, (1, .87, .68), 2)
+    area((3, .7, 2), (0, 0, .6), 96, (.68, .8, 1), 1.8)
+    return 384, 432
+
+
+def corner_lit():
+    return corner_office(lit=True)
+
+
 if __name__ == '__main__':
     folder, *names = sys.argv[sys.argv.index('--')+1:]
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    for draw in (informant, deck, frontage, vacant):
+    for draw in (informant, deck, frontage, vacant, turn, close, tick, corner_office, corner_lit):
         if names and draw.__name__ not in names:
             continue
         scene = kit.rig()

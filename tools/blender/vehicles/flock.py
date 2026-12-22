@@ -4,10 +4,11 @@ from math import radians
 
 SIZE = (32, 32)
 POSES = ('lift', 'spread', 'dip', 'fold')  # legacy single-view kit
-# Reach, elbow and tip height. Spread on the power stroke; fold on
-# recovery. Only the wing moves: the simulation already adds height drift.
-BEAT = ((.48, .21, .36), (.61, .18, .25), (.71, .08, .04), (.64, -.04, -.19),
-        (.51, -.10, -.28), (.40, .01, -.19), (.37, .10, .02), (.41, .17, .24))
+# Reach, elbow and tip height. Keep the pale leading edges close to
+# level, with a shallow downstroke and a slightly tucked recovery.
+# The body and the camera stay fixed across the whole loop.
+BEAT = ((.57, .11, .16), (.64, .09, .12), (.69, .05, .03), (.66, .01, -.06),
+        (.60, -.01, -.10), (.54, .01, -.06), (.51, .05, .03), (.52, .09, .12))
 FACINGS = 8
 
 

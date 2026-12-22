@@ -4,6 +4,33 @@
 //! Built from a parsed save (`formats::save::Save`) and the rules tables (`formats::tables::Tables`); no I/O.
 //! Spec: docs/systems/world.md.
 
+static FIX_GL8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// GL8 applies only when resuming a save. Existing case and event IDs stay intact.
+pub fn set_fix_gl8(on: bool) {
+    FIX_GL8.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+type ReservedEventIds = std::collections::BTreeSet<u32>;
+
+fn skip_reserved(start: u32, reserved: &ReservedEventIds) -> u32 {
+    let mut next = start;
+    while reserved.contains(&next) {
+        next = next.wrapping_add(1);
+    }
+    next
+}
+
+fn next_loaded_event_id(count: u32, ids: impl Iterator<Item = u32> + Clone) -> (u32, ReservedEventIds) {
+    match ids.clone().max() {
+        Some(u32::MAX) => {
+            let reserved = ids.collect();
+            (skip_reserved(count, &reserved), reserved)
+        }
+        highest => (count.max(highest.map_or(0, |id| id + 1)), ReservedEventIds::new()),
+    }
+}
+
 mod assets;
 mod build;
 mod edit;
@@ -210,6 +237,33 @@ impl TileLinks {
                 s
             })
             .contains(&id)
+    }
+}
+
+#[cfg(test)]
+mod loaded_id_tests {
+    use super::next_loaded_event_id;
+
+    #[test]
+    fn stored_events_and_cases_reserve_their_ids() {
+        let next = |count, ids: &[u32]| next_loaded_event_id(count, ids.iter().copied()).0;
+        assert_eq!(next(0, &[]), 0);
+        assert_eq!(next(3, &[0, 1, 2]), 3);
+        assert_eq!(next(3, &[1, 3, 8]), 9);
+        assert_eq!(next(3, &[1, 3, 8, 12]), 13);
+        assert_eq!(next(3, &[3, u32::MAX, 4]), 5);
+    }
+
+    #[test]
+    fn wrapped_allocations_skip_more_than_the_first_occupied_id() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = super::World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let (first, reserved) = next_loaded_event_id(3, [3, 5, u32::MAX].into_iter());
+        w.event_counter = first;
+        w.reserved_event_ids = Some(reserved);
+        assert_eq!(w.consume_event_id(w.event_counter), 4);
+        assert_eq!(w.consume_event_id(w.event_counter), 6);
     }
 }
 
@@ -572,6 +626,8 @@ pub struct World {
     pub lists: GameLists,
     /// Gangs 0–3.
     pub gangs: Vec<GangSlot>,
+    /// Property lists of gang objects no longer occupying a player slot (0x6CF840).
+    pub(crate) detached_gang_tiles: std::collections::HashMap<ObjId, GangTiles>,
     /// The game-object chunks (0–3, 11, 13, 16, 18–21, 23–25): economy (`game.economy`), city map
     /// (`game.city`), settings, last-week report …
     pub game: GameState,
@@ -723,6 +779,8 @@ pub struct World {
     /// its saved id overwrites `+8`, so after a load it is the number of loaded events (Week 25.011: 0x158, while
     /// the largest saved id is 0x239: new ids can repeat old ones, as in the original).
     pub event_counter: u32,
+    /// GL8: only populated when the ID space wraps. Until then the high-water mark suffices.
+    reserved_event_ids: Option<ReservedEventIds>,
     /// The informers' (type 0x24) `+0x9C[g]` (g = gang slot 0..4): how many hoods of gang g they can tell about, as
     /// 0x6317B0 last wrote it. Not saved: the constructor 0x630B30 zeroes it, and only the organiser's informer list
     /// 0x751230 (the player's slot) fills it, so absent = zeros after a load. Read by Obtain Info's informer branch
@@ -907,11 +965,16 @@ impl World {
             texts: chunk15.texts,
         };
         let map_markers = crate::map_markers::Markers::from_saved(&game.chunk19);
+        let mut detached_gang_tiles = std::mem::take(&mut b.gang_tiles);
+        for slot in &gangs {
+            detached_gang_tiles.remove(&slot.boss);
+        }
         let mut w = World {
             layout: game.layout,
             objects: b.into_objects().into(),
             lists,
             gangs,
+            detached_gang_tiles,
             rng: GameRng::after_load(game.city.seed),
             game,
             names_used,
@@ -959,6 +1022,7 @@ impl World {
             block_trouble: Vec::new(),
             order_serial: 0,
             event_counter: 0,
+            reserved_event_ids: None,
             informer_knows: Default::default(),
             wide_bits: Default::default(),
             hold_city: Default::default(),
@@ -990,10 +1054,32 @@ impl World {
     /// AA, emulated writer on `Week 25.011`). `TileBase::subs` holds the in-memory order (head first), as the new
     /// city and the rubble piles ([`crate::damage_looks::add_rubble`]) do.
     pub fn after_game_load(mut self) -> World {
+        if FIX_GL8.load(std::sync::atomic::Ordering::Relaxed) {
+            let (next, reserved) = next_loaded_event_id(self.event_counter, self.stored_event_ids());
+            self.event_counter = next;
+            self.reserved_event_ids = Some(reserved);
+        }
         self.repair_police_station();
         // run 82 ae: a Fan large city saved before FL1 / FL2 (no effect on any other city)
         self.heal_large_city();
         self.after_game_load_exact()
+    }
+
+    fn stored_event_ids(&self) -> impl Iterator<Item = u32> + Clone + '_ {
+        self.objects.iter().filter_map(|o| match &o.data {
+            ObjData::CrimeEvent(e) => Some(e.event_id),
+            _ => None,
+        }).chain(self.game.chunk16.iter().map(|c| c.v4))
+    }
+
+    /// Take the constructor's ID (GE4 can choose a later free one). With GL8 off this is the original post-increment.
+    pub(crate) fn consume_event_id(&mut self, id: u32) -> u32 {
+        let next = id.wrapping_add(1);
+        if self.reserved_event_ids.is_some() && (next == 0 || id < self.event_counter) {
+            self.reserved_event_ids = Some(self.stored_event_ids().collect());
+        }
+        self.event_counter = self.reserved_event_ids.as_ref().map_or(next, |used| skip_reserved(next, used));
+        id
     }
 
     /// [`World::after_game_load`] without the run 79 m station repair: what the original's loader does to a file
@@ -1123,16 +1209,40 @@ impl World {
             }
             out
         };
+        let normalize = |w: &World, t: &GangTiles| GangTiles {
+            tiles_1dc: keep(w, &t.tiles_1dc, &|k| k == 3 || k == 9),
+            tiles_1fc: keep(w, &t.tiles_1fc, &|k| k == 2),
+            tiles_21c: keep(w, &t.tiles_21c, &|k| k == 3 || k == 9),
+            tiles_23c: keep(w, &t.tiles_23c, &|k| k == 6),
+            tiles_25c: keep(w, &t.tiles_25c, &|k| k == 7),
+        };
         for gi in 0..self.gangs.len() {
-            let t = &self.gangs[gi].tiles;
-            let new = crate::world::GangTiles {
-                tiles_1dc: keep(self, &t.tiles_1dc, &|k| k == 3 || k == 9),
-                tiles_1fc: keep(self, &t.tiles_1fc, &|k| k == 2),
-                tiles_21c: keep(self, &t.tiles_21c, &|k| k == 3 || k == 9),
-                tiles_23c: keep(self, &t.tiles_23c, &|k| k == 6),
-                tiles_25c: keep(self, &t.tiles_25c, &|k| k == 7),
-            };
-            self.gangs[gi].tiles = new;
+            self.gangs[gi].tiles = normalize(self, &self.gangs[gi].tiles);
+        }
+        let detached = self.detached_gang_tiles.iter().map(|(&id, t)| (id, normalize(self, t))).collect();
+        self.detached_gang_tiles = detached;
+    }
+
+    pub(crate) fn gang_tile_lists(&self, gang: ObjId) -> Option<&GangTiles> {
+        self.gangs.iter().find(|s| s.boss == gang).map(|s| &s.tiles).or_else(|| self.detached_gang_tiles.get(&gang))
+    }
+
+    pub(crate) fn gang_tile_lists_mut(&mut self, gang: ObjId) -> Option<&mut GangTiles> {
+        if let Some(slot) = self.gangs.iter_mut().find(|s| s.boss == gang) {
+            return Some(&mut slot.tiles);
+        }
+        self.detached_gang_tiles.get_mut(&gang)
+    }
+
+    pub(crate) fn all_gang_tile_lists_mut(&mut self) -> impl Iterator<Item = &mut GangTiles> {
+        self.gangs.iter_mut().map(|g| &mut g.tiles).chain(self.detached_gang_tiles.values_mut())
+    }
+
+    pub(crate) fn store_gang_tile_lists(&mut self, gang: ObjId, tiles: GangTiles) {
+        if let Some(slot) = self.gangs.iter_mut().find(|s| s.boss == gang) {
+            slot.tiles = tiles;
+        } else {
+            self.detached_gang_tiles.insert(gang, tiles);
         }
     }
 

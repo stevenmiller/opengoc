@@ -1,6 +1,23 @@
-# OpenGOC 0.2.14
+# OpenGOC 0.2.15
 
-## What's new in 0.2.14
+## What's new in 0.2.15
+
+- **Individual fixes page:** the launcher's **Advanced** window has a new **Individual fixes** page that lists every bug fix and improvement by area (police and courts, rival gangs, street, interface and more), each with a one-line description, the recommended ones marked, and a Reset button. **Use original behavior** still turns them all back to the 1998 game in one click.
+- **Sharp text (new display option, off by default):** draws the game's words at your screen's own resolution instead of drawing them small and enlarging them, so text stays crisp on big screens. It covers the menus, the organiser, dialog boxes, tooltips, the message log and the newspaper's name, headline and stories. Turn it on with the **Sharp text** box in the launcher (thanks for the idea in issue #21).
+- **Fixes for your reports:**
+  - A cancelled or edited order gives its area of the map back at once, so it no longer stays greyed out (issue #18).
+  - Information bought from snitches can be used in the clipboard straight away, not only the next week (issue #19).
+  - A neutral hood who accepts a recruit order is no longer listed as **DESERTED** before you hire him. This bug was in the original too (`GU39`, issue #20).
+  - Kidnap, Assault and Kill orders on a boss whose hideout you have not found no longer mark the hideout on the map or move the map there; neither do Recruit orders on another gang's man, and the City Plan's people dots (key D) are a developer aid again (discussion #15).
+  - The person window's buttons (Cancel Order, Wait / Continue) are visible again, the building window shows the place's name, and the boss's chosen name is used on Most Wanted, the trial panel, the informer and the street balloons (discussion #15).
+- **Extended help:** the help window keeps the original's short line and adds a longer OpenGOC explanation for about 240 controls (`GU36`).
+- **Mouse wheel:** the wheel steps between the street view, the Rooftop view and the City Plan, centred on the pointer (turn it off under **Mouse wheel zoom** in the launcher's Advanced window); action messages are no longer drawn over the organiser book.
+- **Closer to the original, from our contributors (about 40 pull requests, #149 to #190):** rival gangs' diplomacy, attack plans, robberies, weapons, guards and patrols; police targets, patrols, witnesses and FBI escorts; blasts and fires, twin pistols, crossings, sightings and street squads; detectives' successors, prisoners after an FBI raid, vehicle sales, patrol positions, Rooftop kidnap picks and more, with new tests for juries, trials and verdicts. Each one that changes the original's behaviour has its own switch on the Individual fixes page; **GA16** (rival gangs can find businesses to rob) is off by default. Thank you to the contributors who found and fixed these.
+- **More exactness work:** long scenario runs now match the original to their natural endings, a rival gang taken over by a successor keeps its own property lists, the street caption is kept when a location lookup fails, your own gang's diplomacy offer is recorded, and the Resources page shows the team's name.
+- **Experimental replacement art (still off by default, still not in the download):** new organiser tabs, icons and keys, street buildings, lieutenant portraits, pointers, car models on the loading screens, recorded car horn, police siren, rain and city sounds. See `docs/art-pack-guide.md` to try it. The default game, with your own files, looks as before.
+- **Mods launcher left out for now:** the download no longer includes **OpenGOC Mods.exe** or the mods-enabled game. Run **OpenGOC.exe** as before; mods can still be built from the source (see the guide to mods).
+
+## Also in 0.2.14
 
 - **Game Rules screen:** New Game → Game Options → **Game Rules** puts the balance settings in one place, with presets **Classic (1998)**, **Standard**, **Easier**, **Harder** and **Custom**: how many detectives the police keep free, how readily passers-by become witnesses, and how fast rival gangs expand. The rules are saved with each game. Bug fixes are separate: **Use original behavior** in the launcher still turns the original's bugs back on and starts new games on Classic.
 - **Lists you could not reach:** every clipboard list (people, buildings, lieutenants, businesses, bribed officials) and the business picker now page by the rows you can actually see, show a count such as "1–10 of 15" and scroll with the mouse wheel. In the original the last entry of a page sat hidden under the page edge, so, for example, the last illegal business type could not be chosen (`GU33`).

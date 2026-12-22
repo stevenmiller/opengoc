@@ -919,8 +919,8 @@ fn front_end_button_labels_are_the_exe_strings() {
         m.open(page);
         for b in &m.buttons {
             let t = b.text;
-            // OpenGOC's Game Rules controls are checked against their own labels (game_rules_* tests).
-            if matches!(b.act, Act::GameRules | Act::Preset(_) | Act::Custom | Act::Detectives(_) | Act::Expansion(_) | Act::Witnesses(_)) {
+            // OpenGOC's own: the Game Rules controls (game_rules_* tests) and the Sharp Text button (sharp_text_button).
+            if matches!(b.act, Act::SharpText | Act::GameRules | Act::Preset(_) | Act::Custom | Act::Detectives(_) | Act::Expansion(_) | Act::Witnesses(_)) {
                 continue;
             }
             if t.is_empty() || t.contains('{') || t.contains('%') || fan.contains(&t) {
@@ -936,6 +936,33 @@ fn front_end_button_labels_are_the_exe_strings() {
     println!("front end: {checked} button labels checked, {missing} not found in the exe");
     assert!(checked >= 45, "labels checked ({checked})");
     assert_eq!(missing, 0, "labels missing on {pages_missing:?}");
+}
+
+/// The Sharp Text button of Game Options (docs/design/sharp-text.md): off at first, each click turns it, Cancel takes the
+/// page's change back, OK keeps it, Restore Defaults turns it off. It overlaps no other button.
+#[test]
+fn sharp_text_button() {
+    let Some((g, _art)) = setup() else { return };
+    let mut m = Menu::new(&g);
+    assert!(!m.sharp_text);
+    m.script("320,99;320,345");
+    let b = m.buttons.iter().position(|b| b.act == Act::SharpText).expect("the button");
+    let (x, y, w, h) = (m.buttons[b].x, m.buttons[b].y, m.buttons[b].w, m.buttons[b].h);
+    assert!(m.buttons.iter().enumerate().all(|(i, o)| i == b || o.x >= x + w || o.x + o.w <= x || o.y >= y + h || o.y + o.h <= y));
+    let label = |m: &Menu| m.buttons.iter().find(|b| b.act == Act::SharpText).map(|b| b.text);
+    assert_eq!(label(&m), Some("Sharp Text: Off"));
+    click(&mut m, x + w / 2, y + h / 2);
+    assert!(m.sharp_text && label(&m) == Some("Sharp Text: On"));
+    m.act(Act::Cancel);
+    assert!(!m.sharp_text, "Cancel");
+    m.open(Page::Options);
+    m.act(Act::SharpText);
+    m.act(Act::OptionsOk);
+    assert!(m.sharp_text, "OK");
+    m.open(Page::Options);
+    assert_eq!(label(&m), Some("Sharp Text: On"));
+    m.act(Act::RestoreDefaults);
+    assert!(!m.sharp_text && label(&m) == Some("Sharp Text: Off"));
 }
 
 /// `Sound_click` 0x6ABA10 on a button press (the window system 0x74DF90): `Menu::press` sets `clicked` only when an

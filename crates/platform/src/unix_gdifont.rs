@@ -60,6 +60,11 @@ fn find(bold: bool) -> Option<Vec<u8>> {
         })
 }
 
+/// The font file of the menu text, for the sharp text's outlines.
+pub fn font_file(bold: bool) -> Option<Vec<u8>> {
+    find(bold)
+}
+
 /// A glyph outline (y up, in pixels) fed to the rasterizer (y down) with the pen origin at `(0, base)`.
 struct Pen<'a> {
     r: &'a mut Rasterizer,

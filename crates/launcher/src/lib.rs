@@ -11,11 +11,14 @@
 //! - [`launch`] — the command line, the environment override the game already reads, the `--mods-supported`
 //!   probe and `CreateProcess`;
 //! - [`settings`] — the launcher's own small settings file (game folder, program, last profile);
+//! - [`fixes`] — the bug-fix choice (Use original behavior and the Advanced → Individual fixes page), from the
+//!   shared `fix_registry` list;
 //! - [`layout`] — the control geometry (pure, unit tested);
 //! - [`win32`] — the window itself (standard Win32 controls) and the off-screen self-test frame.
 //! - [`entry`] — the entry point both executables share.
 
 pub mod entry;
+pub mod fixes;
 pub mod layout;
 pub mod launch;
 pub mod safe_mode;
@@ -26,6 +29,7 @@ pub mod state;
 pub mod win32;
 
 pub use layout::{layout, Layout, Rect, MIN_H, MIN_W, SETTING_ROWS};
+pub use fixes::{FixChoice, Selection};
 pub use launch::{LaunchMode, LaunchPlan, ModSupport};
 pub use safe_mode::SafeModeNotice;
 pub use settings::LauncherSettings;

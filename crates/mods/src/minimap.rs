@@ -173,6 +173,15 @@ impl Minimap {
         (0x0F..=0x1B).contains(&a.class).then_some(CIVILIAN)
     }
 
+    /// Someone else's man inside a building: no dot. The game's own overhead map draws people on streets only
+    /// (0x756FE0), and a knot of dots indoors would pin a headquarters nobody has found.
+    fn hidden_indoors(a: &ActorSnapshot, snap: &WorldSnapshot) -> bool {
+        !a.is_vehicle
+            && (0x1A..=0x1F).contains(&a.class)
+            && (a.flags & 0x1F) as u8 != snap.player_gang
+            && snap.tiles.classify(i32::from(a.x), i32::from(a.y)) != TileClass::Street
+    }
+
     fn radius(&self) -> i32 {
         self.size.radius()
     }
@@ -274,6 +283,9 @@ impl Minimap {
 
         for a in &snap.actors {
             if !within_radius(a.x, a.y, cx, cy, r) {
+                continue;
+            }
+            if Self::hidden_indoors(a, snap) {
                 continue;
             }
             let Some(c) = Self::dot_colour(a, snap.player_gang) else { continue };
@@ -454,6 +466,30 @@ mod tests {
         assert_eq!(Minimap::dot_colour(&actor(0x0D, 0x3, true), 3), Some(VEHICLE));
         assert_eq!(Minimap::dot_colour(&actor(0x05, 0x0, false), 3), None, "a projectile gets no dot");
         assert_eq!(Minimap::dot_colour(&actor(0x06, 0x0, false), 3), None, "a bird flock gets no dot");
+    }
+
+    #[test]
+    fn a_rival_inside_a_building_gets_no_dot() {
+        let mut snap = street_snap((50, 60));
+        snap.player_gang = 3;
+        snap.tiles.kind[60 * 256 + 50] = 2;
+        let at = |class, flags, x| ActorSnapshot { x, y: 60, ..actor(class, flags, false) };
+        // a rival boss, his man and a man for hire: hidden indoors, drawn on the street next door
+        for (class, flags) in [(0x1E, 1), (0x1D, 1), (0x1D, 0xF)] {
+            assert!(Minimap::hidden_indoors(&at(class, flags, 50), &snap));
+            assert!(!Minimap::hidden_indoors(&at(class, flags, 51), &snap));
+        }
+        assert!(!Minimap::hidden_indoors(&at(0x1D, 3, 50), &snap), "the player's own man");
+        let dots = |snap: &WorldSnapshot| {
+            let mut ctx = MockCtx::default();
+            test_map().draw(&mut ctx, snap);
+            ctx.calls.len()
+        };
+        let empty = dots(&snap);
+        snap.actors = vec![at(0x1E, 1, 50)];
+        assert_eq!(dots(&snap), empty);
+        snap.actors = vec![at(0x1E, 1, 51)];
+        assert_eq!(dots(&snap), empty + 1);
     }
 
     #[test]

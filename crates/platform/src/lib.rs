@@ -7,6 +7,7 @@ pub mod display;
 pub mod pixel_filter;
 pub mod png;
 pub mod registry;
+pub mod sharptext;
 #[cfg(windows)]
 pub mod gdifont;
 #[cfg(unix)]

@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Help mode over the organiser: each control gives its own help number (`Organiser::help_at`, the organiser's slot 30
+//! 0x5FDEF0 = `+0x13BE`, which the hit tests set and clear, 0x58EFD0). The organiser's records lie in front of the map
+//! windows, so the order verbs painted over the Rooftop window's left side answer with their own entry, not the
+//! Rooftop window's 0x1F5; the Gangs page's five stance buttons answer 467..471 on every gang tab. They need the
+//! install and a saved game and report a skip without them.
+use super::reports::RepBtn;
+use super::*;
+
+/// The install's session on the Lieutenants / Gangs pages (the measured week-25 save when there, else a week-11 one).
+fn setup() -> Option<(Art, Session)> {
+    let g = formats::test_game_dir()?;
+    org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    crate::rooftop::init(&g);
+    let s = ["Week 25.011", "Week 11.011", "Week 12.012"].iter().find_map(|n| crate::testdata::has(&g, n).then(|| crate::testdata::session(&g, n)).flatten())?;
+    Some((Art::load(&g).ok()?, s))
+}
+
+fn centre(o: &Organiser, b: Btn) -> Option<(i32, i32)> {
+    o.buttons.iter().rev().find(|x| x.4 == b).map(|&(x, y, w, h, _)| (x + w / 2, y + h / 2))
+}
+
+fn press(o: &mut Organiser, s: &mut Session, f: &mut Frame, art: &Art, b: Btn) {
+    o.draw(f, art, s);
+    let (x, y) = centre(o, b).unwrap_or_else(|| panic!("{b:?} not drawn"));
+    o.click(s, x, y);
+    o.release(s, x, y);
+    o.draw(f, art, s);
+}
+
+/// Our text exists for the help number (GU36's file), so the window shows more than the original's line.
+fn has_more(id: i32) -> bool {
+    crate::help_more::more_in(crate::help_more::default_table(), id).is_some()
+}
+
+/// The order verbs of every category: each, enabled or greyed, gives its own entry (the order guide row of GU31, or
+/// the original's 182..193 / 384..396 with `--keep-bug GU31`) and never the Rooftop window's 0x1F5 behind it; the
+/// paper strip around them gives no help line (the group's background sets none); the Rooftop client further right
+/// still gives 0x1F5.
+#[test]
+fn order_verbs_give_their_own_help_not_the_rooftop_windows() {
+    let Some((art, mut s)) = setup() else { return };
+    if super::reports::recs().is_none() || crate::rooftop::art().is_none() {
+        return;
+    }
+    let mut o = Organiser::new();
+    o.page = Page::Lieutenants;
+    let mut f = Frame::new(800, 600);
+    o.draw(&mut f, &art, &s);
+    press(&mut o, &mut s, &mut f, &art, Btn::Rep(RepBtn::Orders));
+    let guide = crate::fixes::global().has("GU31");
+    let mut seen = 0;
+    for cat in 0..4u8 {
+        press(&mut o, &mut s, &mut f, &art, Btn::Rep(RepBtn::Cat(cat)));
+        let verbs: Vec<(u8, i32, i32)> = o
+            .buttons
+            .iter()
+            .filter_map(|&(x, y, w, h, b)| match b {
+                Btn::Rep(RepBtn::Verb(i)) => Some((i, x + w / 2, y + h / 2)),
+                _ => None,
+            })
+            .collect();
+        for (i, x, y) in verbs {
+            let id = o.help_at(&art, &s, x, y);
+            let ok = if guide { (0xE000..0xE000 + 61).contains(&id) } else { (182..=193).contains(&id) || (384..=396).contains(&id) };
+            assert!(ok, "category {cat} verb {i}: help {id:#x}");
+            assert!(has_more(id), "category {cat} verb {i}: help {id:#x} has no entry in help-more.md");
+            seen += 1;
+        }
+        // the strip's rectangle: a greyed verb (not a button, but its record is hit) gives its own entry, the rest no
+        // help line; never the Rooftop window's
+        let strip = o.buttons.iter().find(|b| b.4 == Btn::Rep(RepBtn::VerbStrip)).copied().expect("the verb strip");
+        let on_strip = (strip.0..strip.0 + strip.2).flat_map(|x| (strip.1..strip.1 + strip.3).map(move |y| (x, y))).filter(|&(x, y)| o.hit(x, y) == Some(Btn::Rep(RepBtn::VerbStrip)));
+        let ids: std::collections::BTreeSet<i32> = on_strip.map(|(x, y)| o.help_at(&art, &s, x, y)).collect();
+        assert!(ids.contains(&0), "category {cat}: strip help numbers {ids:?}");
+        assert!(ids.iter().all(|&id| id != 0x1F5 && id != 500), "category {cat}: strip help numbers {ids:?}");
+    }
+    assert!(seen >= 4, "verbs were not exercised");
+    // the Rooftop window itself, right of the strip
+    let (x, y, w, h) = o.buttons.iter().find(|b| b.4 == Btn::LtMap(super::ltmap::MapBtn::Client)).map(|&(x, y, w, h, _)| (x, y, w, h)).expect("the Rooftop window");
+    assert_eq!(o.help_at(&art, &s, x + w - 8, y + h / 2), 0x1F5);
+}
+
+/// The Gangs page: the five stance buttons give 467..471 on a rival's tab and on the player's own, and the
+/// unattached tab, which the original does not hit-test them on, gives none.
+#[test]
+fn stance_buttons_give_their_own_help_on_every_gang_tab() {
+    let Some((art, mut s)) = setup() else { return };
+    let mut o = Organiser::new();
+    o.page = Page::Gangs;
+    let mut f = Frame::new(800, 600);
+    let (me, me_obj) = (s.player(), player_gang(&s));
+    let (mut own, mut rival) = (0, 0);
+    for tab in 0..5u8 {
+        o.draw(&mut f, &art, &s);
+        if centre(&o, Btn::GangTab(tab)).is_none() {
+            continue;
+        }
+        press(&mut o, &mut s, &mut f, &art, Btn::GangTab(tab));
+        let buttons: Vec<(usize, i32, i32, bool)> = o
+            .buttons
+            .iter()
+            .filter_map(|&(x, y, w, h, b)| match b {
+                Btn::Offer(_, k) => Some((usize::from(k), x + w / 2, y + h / 2, false)),
+                Btn::OfferSelf(k) => Some((usize::from(k), x + w / 2, y + h / 2, true)),
+                _ => None,
+            })
+            .collect();
+        if tab == TAB_UNATTACHED {
+            assert!(buttons.is_empty(), "the unattached tab hit-tests no stance button");
+            continue;
+        }
+        for (k, x, y, is_own) in buttons {
+            assert_eq!(o.help_at(&art, &s, x, y), 467 + k as i32, "tab {tab} stance {k}");
+            assert!(has_more(467 + k as i32));
+            assert_eq!(is_own, gang_of_tab(tab) == me);
+            if is_own {
+                // 0x74EF40 writes the selected gang's offer slot, including the player's own slot.
+                let mut expected = s.world.clone();
+                actions::set_offer(&mut expected, me_obj, me as u8, k as u8);
+                o.click(&mut s, x, y);
+                o.release(&mut s, x, y);
+                assert_eq!(format!("{:?}", s.world.obj(me_obj).data), format!("{:?}", expected.obj(me_obj).data));
+                own += 1;
+            } else {
+                rival += 1;
+            }
+        }
+    }
+    assert!(own >= 5 && rival >= 5, "own {own}, rival {rival}");
+}

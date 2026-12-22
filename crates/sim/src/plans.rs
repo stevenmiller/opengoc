@@ -923,24 +923,59 @@ pub struct Arena {
     pub own: usize,
 }
 
+static FIX_GO1: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Compare distinct destinations when estimating which office to start from.
+pub fn set_fix_go1(on: bool) {
+    FIX_GO1.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn next_route_index(left: &[usize], at: Pos, nearest: bool, mut end: impl FnMut(usize) -> Pos) -> usize {
+    let mut best = 0;
+    for candidate in 1..left.len() {
+        // 0x499D30 reads the first plan twice. Both calls matter for area
+        // orders, whose endpoint search can advance the random state.
+        let current = end(left[best]);
+        let other = end(left[if nearest { candidate } else { best }]);
+        if nearest && other.x != -1 && (current.x == -1 || distance(at, other) < distance(at, current)) {
+            best = candidate;
+        }
+    }
+    best
+}
+
+#[test]
+fn route_comparison_can_choose_a_nearer_plan_and_keeps_ties_in_order() {
+    let pos = |x| Pos { x, y: 1, sx: 48, sy: 48 };
+    let stops = [pos(9), pos(2), pos(2)];
+    let mut visited = Vec::new();
+    let first = next_route_index(&[0, 1, 2], pos(1), false, |i| {
+        visited.push(i);
+        stops[i]
+    });
+    assert_eq!(first, 0);
+    assert_eq!(visited, [0, 0, 0, 0]);
+    assert_eq!(next_route_index(&[0, 1, 2], pos(1), true, |i| stops[i]), 1);
+    assert_eq!(next_route_index(&[0, 1, 2], pos(8), true, |i| stops[i]), 0);
+}
+
 /// `Lieutenant_route_start` 0x499820: the start of the round through `list` — the headquarters, or a gang
 /// office when the round from it is strictly shorter. The round visits the plans in list order (the
 /// nearest-first comparator 0x499D30 measures the same plan twice and never prefers another one), adding the
 /// distance from the current position to each end position ([`end_pos`]: drawn twice per comparison, twice per
 /// step). Leaves [`Lt::at`] at the start found.
 pub fn route_start(lt: &mut Lt, list: &[usize], a: &Arena, env: &mut Env) -> Pos {
+    // Without an alternative office the starting point is fixed. Preserve
+    // the original endpoint draws in that case, even with GO1 selected.
+    let nearest = FIX_GO1.load(std::sync::atomic::Ordering::Relaxed)
+        && lt.offices.iter().any(|&(x, y)| (x as i16, y as i16) != (lt.hq.x, lt.hq.y));
     let mut centres = Centres::default();
     let mut round = |lt: &mut Lt, env: &mut Env| -> i32 {
         let mut total = 0;
         let mut left: Vec<usize> = list.to_vec();
         while !left.is_empty() {
-            let first = left[0];
-            for _ in 1..left.len() {
-                // 0x499D30(first, other): two end positions of `first`; −1 or 0, never > 0
-                let _ = centres.end_pos(a, first, env.map, env.rng);
-                let _ = centres.end_pos(a, first, env.map, env.rng);
-            }
-            left.remove(0);
+            let index = next_route_index(&left, lt.at, nearest, |plan| centres.end_pos(a, plan, env.map, env.rng));
+            let first = left.remove(index);
             let e = centres.end_pos(a, first, env.map, env.rng);
             if e.x != -1 {
                 total += distance(lt.at, e);
@@ -1283,7 +1318,8 @@ pub struct Layout {
     /// Plans that take the whole week (`order_time == WEEK`): their own squad of `men` people each.
     pub full: Vec<usize>,
     /// One list per preferred person (his plans in [`cmp_person`] order).
-    pub groups: Vec<Vec<usize>>,
+    /// Keep each group’s own route start (group +0x50) for dispatch.
+    pub groups: Vec<(Vec<usize>, Pos)>,
     /// The four lists scheduled into the slots: (priority), (priority + wait), (none), (wait).
     pub lists: [Vec<usize>; 4],
     /// The schedule as the last [`schedule`] call left it (the check clears [`Lt::slots`] on success).
@@ -1472,7 +1508,7 @@ fn check_core(
             }
         }
     }
-    lay.groups = groups.iter().map(|g| g.list.clone()).collect();
+    lay.groups = groups.into_iter().map(|g| (g.list, g.start)).collect();
     let n = lt.squad - full_men - person_men + 1;
     if n < 0 {
         return -2;

@@ -1,15 +1,16 @@
 [package]
 name = "platform"
-description = "Minimal raw-Win32 window (no external crates) and frame presentation"
+description = "Minimal raw-Win32 window and frame presentation"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 
 [dependencies]
+# outlines and coverage for the sharp text (every platform) and the menu text on Linux
+skrifa = "0.31"
+ab_glyph_rasterizer = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 winit = "0.29.15"
 softbuffer = "0.4.6"
 minimp3 = "0.5"
-skrifa = "0.31"
-ab_glyph_rasterizer = "0.1"

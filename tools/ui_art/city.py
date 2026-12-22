@@ -8,6 +8,7 @@ import avenue
 import mixed
 import paintings
 import catalog
+import decisions
 import enamel
 import kit
 import layout
@@ -34,8 +35,8 @@ def street_mark(name, size):
                    'dollar': 'cash', 'hat': 'crew', 'gazette': 'poster', 'shop': 'members'}[name]
         number = paintings.KEYS.index(subject)
         image = paintings.cell('keys', '800', number)
-        if number < 11:
-            image = mixed.insert('skills', number, image)
+        if subject in paintings.MARKS:
+            image = mixed.insert('marks', paintings.MARKS.index(subject), image)
         elif 11 <= number <= 15:
             image = mixed.insert('reports', number-11, image)
         elif subject == 'members':
@@ -52,6 +53,9 @@ def key(name, state='n', size=24):
     mark = {'untag': 'tag', 'city': 'plan'}.get(name, name)
     if name in FILTERS[:4]:
         mark = 'fedora'
+    if name == 'cross':
+        face = pieces.tile(size, size, 913, None, state)
+        return decisions.print_on(face, muted=state == 'b')
     picture = street_mark(name, size)
     tile = pieces.tile(size, size, 913, None if picture else mark, state if state in ('p', 'b') else 'n')
     draw = ImageDraw.Draw(tile)

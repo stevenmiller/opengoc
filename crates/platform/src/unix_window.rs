@@ -33,6 +33,44 @@ pub fn key_held(vk: u32) -> bool {
     HELD.with(|h| h.borrow().get(vk as usize).copied().unwrap_or(false))
 }
 
+/// The X11 libraries the window loads at run time, with their Ubuntu/Debian package. winit opens them itself and
+/// panics without a readable message when an xkbcommon one is missing (seen on a minimal Ubuntu 24.04 image), so the
+/// window checks them first.
+const WINDOW_LIBRARIES: &[(&str, &str)] = &[
+    ("libX11.so.6", "libx11-6"),
+    ("libxkbcommon.so.0", "libxkbcommon0"),
+    ("libxkbcommon-x11.so.0", "libxkbcommon-x11-0"),
+];
+
+#[link(name = "dl")]
+unsafe extern "C" {
+    fn dlopen(name: *const std::ffi::c_char, flags: std::ffi::c_int) -> *mut std::ffi::c_void;
+    fn dlclose(handle: *mut std::ffi::c_void) -> std::ffi::c_int;
+}
+
+fn library_present(name: &str) -> bool {
+    let Ok(name) = std::ffi::CString::new(name) else { return false };
+    // SAFETY: a NUL-terminated name; RTLD_LAZY (1). The handle is closed again at once.
+    let handle = unsafe { dlopen(name.as_ptr(), 1) };
+    if handle.is_null() {
+        return false;
+    }
+    unsafe { dlclose(handle) };
+    true
+}
+
+/// The message for the window libraries `present` does not find, or `None` when all are there.
+fn missing_window_libraries(present: impl Fn(&str) -> bool) -> Option<String> {
+    let missing: Vec<_> = WINDOW_LIBRARIES.iter().filter(|(lib, _)| !present(lib)).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let libs: Vec<_> = missing.iter().map(|(lib, _)| *lib).collect();
+    let packages: Vec<_> = missing.iter().map(|(_, package)| *package).collect();
+    Some(format!("cannot open the game window: missing system libraries {}. On Ubuntu or Debian install them with: \
+        sudo apt install {}", libs.join(", "), packages.join(" ")))
+}
+
 pub struct TimerResolution;
 impl TimerResolution { pub fn new() -> Self { Self } }
 
@@ -42,6 +80,8 @@ struct State {
     surface: softbuffer::Surface<Arc<winit::window::Window>, Arc<winit::window::Window>>,
     events: Vec<Event>,
     frame: Vec<u32>,
+    /// The sharp text drawn over the scaled frame.
+    text: Option<crate::sharptext::Overlay>,
     frame_w: u32,
     frame_h: u32,
     view: Option<(i32, i32, i32, i32)>,
@@ -74,6 +114,9 @@ impl Window {
     fn create_inner(title: &str, frame_w: u32, frame_h: u32, client_w: u32, client_h: u32, fullscreen: bool, settings: Settings) -> Result<Self, String> {
         LOOP.with(|cell| {
             if cell.borrow().is_none() {
+                if let Some(message) = missing_window_libraries(library_present) {
+                    return Err(message);
+                }
                 let mut builder = EventLoopBuilder::<()>::with_user_event();
                 builder.with_x11();
                 let event_loop = builder.build().map_err(|e| format!("event loop: {e}"))?;
@@ -98,7 +141,7 @@ impl Window {
             let context = softbuffer::Context::new(window.clone()).map_err(|e| format!("create software context: {e}"))?;
             let surface = softbuffer::Surface::new(&context, window.clone()).map_err(|e| format!("create software surface: {e}"))?;
             let state = State {
-                window, _context: context, surface, events: Vec::new(), frame: vec![0; (frame_w as usize).saturating_mul(frame_h as usize)],
+                window, _context: context, surface, events: Vec::new(), frame: vec![0; (frame_w as usize).saturating_mul(frame_h as usize)], text: None,
                 frame_w, frame_h, view: None, settings, presenter: Presenter::default(), mouse: (0, 0), buttons: 0,
                 gate: ButtonGate::default(), wheel: false, ask_close: false, open: true, focused: true,
                 mods: ModifiersState::empty(),
@@ -109,8 +152,15 @@ impl Window {
 
     pub fn is_open(&self) -> bool { self.state.borrow().open }
     pub fn set_title(&self, title: &str) { self.state.borrow().window.set_title(title); }
-    pub fn present(&self, bgra: Vec<u32>, w: u32, h: u32) { self.state.borrow_mut().present(&bgra, w, h); }
-    pub fn present_px(&self, px: &[u32], w: u32, h: u32) -> bool { self.state.borrow_mut().present(px, w, h) }
+    pub fn present(&self, bgra: Vec<u32>, w: u32, h: u32) { self.state.borrow_mut().present(&bgra, w, h, None); }
+    pub fn present_px(&self, px: &[u32], w: u32, h: u32) -> bool { self.state.borrow_mut().present(px, w, h, None) }
+    pub fn present_text(&self, px: &[u32], w: u32, h: u32, text: Option<crate::sharptext::Overlay>) -> bool { self.state.borrow_mut().present(px, w, h, text) }
+    /// How many times larger than itself the window shows a whole `w`x`h` frame now.
+    pub fn enlargement(&self, w: u32, h: u32) -> f64 {
+        let state = self.state.borrow();
+        let size = state.window.inner_size();
+        display::enlargement(size.width as i32, size.height as i32, w as i32, h as i32, state.settings.mode)
+    }
     /// The Unix presenter crops first, then applies the regular layout to the view.
     pub fn screenshot_png(&self) -> Option<Vec<u8>> {
         let state = self.state.borrow();
@@ -122,7 +172,7 @@ impl Window {
             let i = row as usize * state.frame_w as usize + x as usize;
             state.frame[i..i + vw as usize].iter().copied()
         }).collect();
-        let px = display::shown(&src, vw as usize, vh as usize, w, h, &state.settings, false);
+        let px = display::shown_text(&src, vw as usize, vh as usize, w, h, &state.settings, false, (x, y), state.text.as_ref());
         Some(crate::png::encode(&px, w, h))
     }
     pub fn set_view(&self, view: Option<(i32, i32, i32, i32)>) { self.state.borrow_mut().view = view; }
@@ -173,12 +223,13 @@ impl State {
         let (x, y) = display::to_frame(layout, vw, vh, x, y);
         (x + ox, y + oy)
     }
-    fn present(&mut self, pixels: &[u32], w: u32, h: u32) -> bool {
+    fn present(&mut self, pixels: &[u32], w: u32, h: u32, text: Option<crate::sharptext::Overlay>) -> bool {
         if w == 0 || h == 0 { return false; }
         let needed = w as usize * h as usize;
         if pixels.len() < needed { return false; }
         self.frame_w = w; self.frame_h = h;
         self.frame.clear(); self.frame.extend_from_slice(&pixels[..needed]);
+        self.text = text;
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 { return false; }
         let (ox, oy, vw, vh) = self.current_view(w as i32, h as i32);
@@ -189,7 +240,8 @@ impl State {
             frame[start..start + vw as usize].iter().copied()
         }).collect();
         let sampling = self.settings.sampling();
-        let scaled = self.presenter.present(&src, vw as usize, vh as usize, layout.w as usize, layout.h as usize, sampling).to_vec();
+        let mut scaled = self.presenter.present(&src, vw as usize, vh as usize, layout.w as usize, layout.h as usize, sampling).to_vec();
+        if let Some(t) = &self.text { t.paint(&mut scaled, layout.w, layout.h, (ox, oy, vw, vh)); }
         if self.surface.resize(NonZeroU32::new(size.width).unwrap(), NonZeroU32::new(size.height).unwrap()).is_err() { return false; }
         let Ok(mut buffer) = self.surface.buffer_mut() else { return false; };
         buffer.fill(0);
@@ -321,6 +373,26 @@ fn sane_monitor_size(width: u32, height: u32) -> (u32, u32) {
         (640, 480)
     } else {
         (width, height)
+    }
+}
+
+#[cfg(test)]
+mod window_library_tests {
+    use super::{library_present, missing_window_libraries};
+
+    #[test]
+    fn names_each_missing_library_and_its_package() {
+        assert_eq!(missing_window_libraries(|_| true), None);
+        let message = missing_window_libraries(|lib| lib != "libxkbcommon-x11.so.0").unwrap();
+        assert!(message.contains("libxkbcommon-x11.so.0") && message.ends_with("sudo apt install libxkbcommon-x11-0"));
+        assert!(!message.contains("libX11.so.6"));
+        assert!(missing_window_libraries(|_| false).unwrap().ends_with("libx11-6 libxkbcommon0 libxkbcommon-x11-0"));
+    }
+
+    #[test]
+    fn probes_real_libraries() {
+        assert!(library_present("libc.so.6"));
+        assert!(!library_present("libopengoc-no-such-library.so.0"));
     }
 }
 

@@ -1,5 +1,7 @@
 # Optional mods and profiles
 
+> **Not in the download for now.** From 0.2.15 the release ZIP leaves out `OpenGOC Mods.exe` and the mods-enabled game. To try mods, build them from the source: `cargo build --release -p launcher` and `cargo build --release -p game --features mods`.
+
 OpenGOC's mods are optional presentation and utility features compiled into the mods-enabled game build. They are **not** downloaded add-ons or third-party code loaders: importing a profile only reads and validates configuration. It cannot install or execute code. Mods are off in the built-in **vanilla** profile, and a disabled mod is not constructed or asked to draw or handle input.
 
 ## The built-in mods

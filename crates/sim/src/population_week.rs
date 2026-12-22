@@ -629,6 +629,58 @@ fn idle_1d(w: &World, ti: &TileIndex, o: ObjId) -> bool {
     }
 }
 
+static FIX_GW1: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gw1(enabled: bool) {
+    FIX_GW1.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+// Keep the original first choice, including recently released staff. Only
+// consider a second pass when the game would otherwise create a professional.
+fn displaced_staff(kind: u8, wanted: u8, flags: u32, life: u8, housed: bool) -> bool {
+    matches!(wanted, 0x1A | 0x1B) && kind == wanted && life == 0 && flags & 0x9F == 0xF && !housed
+}
+
+fn staff_fallback(w: &World, ti: &TileIndex, wanted: u8, enabled: bool) -> Option<ObjId> {
+    if !enabled || !matches!(wanted, 0x1A | 0x1B) {
+        return None;
+    }
+    // A move updates both coordinates immediately. Never draw someone
+    // back out of a staffed building, including one filled earlier this week.
+    let housed = |x: i32, y: i32| match ti.get(w, x, y).map(|t| &t.body) {
+        Some(TileBody::Kind3 { k3, .. }) => housing(3, k3.b_44).is_some(),
+        Some(TileBody::Kind8 { b_44, .. }) => housing(8, *b_44).is_some(),
+        None => true,
+        _ => false,
+    };
+    w.lists.mixed_a.iter().copied().find(|&o| {
+        let obj = w.obj(o);
+        if obj.class.type_id() != Some(wanted) || w.is_removed(o)
+            || obj.link("+0x74").and_then(Ref::obj).is_some()
+            || obj.link("+0xA4").and_then(Ref::obj).is_some()
+        {
+            return false;
+        }
+        let Some(a) = obj.data.actor() else { return false };
+        let home = housed(i32::from(a.f_3e), i32::from(a.f_3f));
+        let here = housed(i32::from(a.base.pos.x), i32::from(a.base.pos.y));
+        displaced_staff(type_of(w, o), wanted, state_of(w, o), life_of(w, o), home || here)
+    })
+}
+
+#[test]
+fn gw1_a_displaced_professional_can_fill_only_one_vacancy() {
+    for kind in [0x1A, 0x1B] {
+        assert!(displaced_staff(kind, kind, 15, 0, false));
+        assert!(!displaced_staff(kind, kind, 15, 0, true));
+        assert!(!displaced_staff(kind, kind, 15, 1, false));
+        assert!(!displaced_staff(kind, kind, 0x8F, 0, false));
+        assert!(!displaced_staff(kind, kind, 1, 0, false));
+        assert!(!displaced_staff(kind, kind ^ 1, 15, 0, false));
+    }
+    assert!(!displaced_staff(0x1D, 0x1D, 15, 0, false));
+}
+
 /// The reuse test of the other buildings: type `t`, **not** for hire (`+0x84 & 0x1F != 0xF`), not arrested.
 /// (Every person of list `+0x124` in the saves is for hire, so these buildings create new people; a sacked accountant
 /// / lawyer keeps his old gang bits (`Accountant_released` 0x4C0A20 / `Lawyer_released` 0x760170) and is taken: run 34
@@ -702,6 +754,7 @@ fn run(w: &mut World, cx: &mut Ctx, rep: &mut PopulationWeek, fix_g7: bool) -> R
                     w.lists.mixed_a.iter().copied().find(|&o| idle_1d(w, &ti, o))
                 } else {
                     w.lists.mixed_a.iter().copied().find(|&o| idle_other(w, o, t))
+                        .or_else(|| staff_fallback(w, &ti, t, FIX_GW1.load(std::sync::atomic::Ordering::Relaxed)))
                 };
                 match found {
                     Some(o) => {
@@ -863,4 +916,37 @@ mod new_hood_tests {
         assert_eq!(made(&mut w, &tmpl), a);
         assert_eq!(a, crate::tick::people::flags64_to_saved(0x80018));
     }
+}
+#[test]
+fn gw1_moves_an_available_worker_once() {
+    let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+    let ti = TileIndex::new(&w);
+    let mut occ = Occupants::new(&w);
+    let Some(id) = w.lists.mixed_a.iter().copied().find(|&o| matches!(type_of(&w, o), 0x1A | 0x1B)) else { return };
+    let kind = type_of(&w, id);
+    let mut workplace = None;
+    let mut outside = None;
+    for (i, slot) in ti.at.iter().enumerate() {
+        if slot.is_none() { continue; }
+        let x = i as i32 % ti.w;
+        let y = i as i32 / ti.w;
+        match &ti.get(&w, x, y).unwrap().body {
+            TileBody::Kind3 { k3, .. } if housing(3, k3.b_44).is_some_and(|(_, k)| k == kind) => workplace = Some((x, y)),
+            TileBody::Kind3 { .. } | TileBody::Kind8 { .. } => {}
+            _ => outside = Some((x, y)),
+        }
+    }
+    let (Some((x, y)), Some((bx, by))) = (outside, workplace) else { return };
+    w.lists.mixed_a = vec![id];
+    let obj = w.obj_mut(id);
+    obj.links.retain(|l| !matches!(l.field, "+0x74" | "+0xA4"));
+    hood_base_mut(&mut obj.data).unwrap().flags = 15;
+    actor_mut(&mut obj.data).unwrap().bits_24b = 0;
+    house(&mut w, &mut occ, id, x as i16, y as i16);
+    assert_eq!(staff_fallback(&w, &ti, kind, false), None);
+    assert_eq!(staff_fallback(&w, &ti, kind, true), Some(id));
+    house(&mut w, &mut occ, id, bx as i16, by as i16);
+    assert_eq!(staff_fallback(&w, &ti, kind, true), None);
 }

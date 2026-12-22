@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Skill sorter: the raised rail and individual selected keys use the same paintings."""
+"""Skill sorter: the raised rail and individual selected keys use the same scenes."""
 from PIL import Image, ImageDraw
 
 import paintings
@@ -10,7 +10,7 @@ SCENES = paintings.KEYS[:11]
 
 
 def tile(index, side, pressed=False):
-    return paintings.key(SCENES[index], side, side, pressed)
+    return paintings.key(SCENES[index], side, side, pressed, rating=index)
 
 
 def rail(w, h):

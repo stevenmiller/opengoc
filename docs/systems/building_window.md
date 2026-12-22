@@ -5,6 +5,18 @@
 Rust: `sim::building_window` (view of one tile; test `crates/sim/tests/building_window_saves.rs`),
 `sim::buildings` (actions), front end `crates/game/src/building_win.rs` (opened by every map-tile click).
 
+## Title 0x6B3C90
+
+`BuildingWindow_title` 0x6B3C90 runs after the refresh and the text builder when the window gets its tile
+(`BuildingWindow_set_tile` 0x6B0900) and when its surface is rebuilt (0x6B0870). It sets the title with
+`Window_set_title` 0x7389C0(text, colour 3, align 1 = left). The text by the kind of the window's tile `+0x14C` (vt
+`+0x20`): kind 1 at a block centre (x % 5 = y % 5 = 2) that the player's gang does not know (vt `+0x90`): exe text
+0x7BC908; kind 2 not known: 0x7BC91C; kinds 3 and 6..10: the tile's name (vt `+0xF8`); kind 12: 0x7BC910; any other
+kind: 0x7BC924. When window `+0x1A0` is set (the refresh's `+0x150` branch: a tile that is not kind 2 and is the door
+`+0x56/+0x58` of its block's kind-2 centre tile) the exe suffix 0x7BC92C is appended. Rust:
+`sim::building_window::title`, `View::front`; drawn by `BuildingWin::draw_at` (it was stored but not drawn before;
+player photos, discussion #15 round 9). Test `building_win::run58c_tests::title_bar_shows_the_place_name`.
+
 ## Refresh 0x6B10A0 (window fields)
 
 | Window | Source | Meaning |

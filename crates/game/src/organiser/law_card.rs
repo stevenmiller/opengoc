@@ -776,10 +776,9 @@ impl Organiser {
         }
         if c.asked.is_some() {
             self.again_box(f, art);
-        } else if !c.msg.is_empty() {
-            let (x, y) = r.rows[3].at(f, ox, oy);
-            f.text(art, x, y + 40, &c.msg);
         }
+        // No text answer on the card (owner play-test 2026-12-21, as the job card, run 50 f4): `c.msg` stays for the
+        // tests; the refusal codes are answered by the lawyer's voice (`give_sample`, [`Organiser::voice`]), kept.
     }
 
     /// The Employ Police selection `+0x2DF8` (layer 4 of the right page's map).
@@ -1333,5 +1332,54 @@ mod tests {
         o.hot_key(&mut s, 0x70, false, false);
         assert_eq!(o.page, Page::Lieutenants);
         assert!(o.law.card.is_none(), "0x5B1B60(0) on the spread's nav tab");
+    }
+}
+
+/// Owner play-test 2026-12-21: the lawyer's and accountant's job cards print no refusal ("Not enough money.", "The
+/// lawyer cannot do that."); the card draws the same pixels with and without one.
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn cards_draw_no_refusal_text() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        if org_art::get().is_none() || super::super::jobcard::recs().is_none() {
+            return;
+        }
+        let art = Art::load(&g).unwrap();
+        let s = Session::new_game(&g, "Scene1.dat").unwrap();
+        let blank = Frame::new(800, 600).px;
+        let mut drawn = 0;
+        if let Some(law) = super::super::lawyer::lawyer(&s) {
+            for class in [0x19u8, 0x1A] {
+                let mut o = Organiser::new();
+                o.law_card_open(&s, law, class);
+                let mut a = Frame::new(800, 600);
+                o.law_card_draw(&mut a, &art, &s, false);
+                assert!(a.px != blank, "the lawyer's card {class:#x} was drawn");
+                o.law.card.as_mut().unwrap().msg = "Not enough money.".into();
+                let mut b = Frame::new(800, 600);
+                o.law_card_draw(&mut b, &art, &s, false);
+                assert!(a.px == b.px, "the lawyer's card {class:#x} printed its refusal");
+                drawn += 1;
+            }
+        }
+        if super::super::accountant::accountant(&s).is_some() {
+            let mut o = Organiser::new();
+            o.audit_open(&s);
+            let mut a = Frame::new(800, 600);
+            o.audit_card_draw(&mut a, &art, &s, false);
+            assert!(a.px != blank, "the audit card was drawn");
+            o.acc.card.as_mut().unwrap().msg = "The accountant cannot do that.".into();
+            let mut b = Frame::new(800, 600);
+            o.audit_card_draw(&mut b, &art, &s, false);
+            assert!(a.px == b.px, "the audit card printed its refusal");
+            drawn += 1;
+        }
+        eprintln!("refusal_tests: {drawn} card(s) compared");
     }
 }

@@ -1211,7 +1211,7 @@ pub fn reach(p: &Person, w: &mut World, r: &mut PeopleRun, to: Pos) -> bool {
         let ctx = r.ctx(w);
         goals::line_of_sight(&ctx, p.body.pos, to, false)
     };
-    engine::can_shoot(&w.tables.hit_table, weapon, super::point::distance(p.body.pos, to), in_sight)
+    engine::can_shoot_with_tables(&w.tables, weapon, super::point::distance(p.body.pos, to), in_sight)
 }
 
 /// After a new target was found: phases 0–2 stay; 3, 4 → AIM; 5 → DRAW; anything else ends the goal (`true`).

@@ -332,16 +332,19 @@ struct Frame {
     ox: i32,
     oy: i32,
     cropped: bool,
+    /// The sharp text to draw over the scaled frame.
+    text: Option<crate::sharptext::Overlay>,
 }
 
 thread_local! {
     static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
-    static FRAME: RefCell<Frame> = const { RefCell::new(Frame { bgra: Vec::new(), w: 0, h: 0, ox: 0, oy: 0, cropped: false }) };
+    static FRAME: RefCell<Frame> = const { RefCell::new(Frame { bgra: Vec::new(), w: 0, h: 0, ox: 0, oy: 0, cropped: false, text: None }) };
     /// The view set by [`Window::set_view`]: the part of the next frames the window shows.
     static VIEW: Cell<Option<(i32, i32, i32, i32)>> = const { Cell::new(None) };
     /// Bumped by every `present`: the key of the cached scaled frame.
     static FRAME_GEN: Cell<u64> = const { Cell::new(0) };
-    /// The last scaled frame: (frame generation, width, height, sampling) and its pixels.
+    /// The last scaled frame: (frame generation, width, height, sampling), and its picture with the sharp text (empty
+    /// without any: the presenter's own picture is shown).
     static SCALED: RefCell<(ScaledKey, Vec<u32>)> = const { RefCell::new(((u64::MAX, 0, 0, crate::display::Sampling::Sharp), Vec::new())) };
     /// The resampler / pixel-art filter (tables and buffers kept between frames).
     static SCALER: RefCell<Option<crate::display::Presenter>> = const { RefCell::new(None) };
@@ -486,12 +489,23 @@ unsafe fn paint(hdc: HDC, client: RECT) {
             SCALER.with(|r| {
                 let mut r = r.borrow_mut();
                 let p = r.get_or_insert_with(Default::default);
-                let px: &[u32] = if sc.0 != key {
-                    sc.0 = key;
-                    p.present(&f.bgra, w as usize, h as usize, l.w as usize, l.h as usize, sampling)
+                let (kept, texted) = &mut *sc;
+                let mut px: &[u32] = if *kept != key {
+                    *kept = key;
+                    let px = p.present(&f.bgra, w as usize, h as usize, l.w as usize, l.h as usize, sampling);
+                    // on a copy: the presenter works on from its own picture
+                    texted.clear();
+                    if let Some(t) = &f.text {
+                        texted.extend_from_slice(px);
+                        t.paint(texted, l.w, l.h, (f.ox, f.oy, w, h));
+                    }
+                    px
                 } else {
                     p.last()
                 };
+                if !texted.is_empty() {
+                    px = texted;
+                }
                 let bmi = BITMAPINFO {
                     bmi_header: BITMAPINFOHEADER {
                         bi_size: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -998,9 +1012,9 @@ impl Window {
                         let a = (y * w as i32 + vx) as usize;
                         out.extend_from_slice(&bgra[a..a + vw as usize]);
                     }
-                    Frame { bgra: out, w: vw as u32, h: vh as u32, ox: vx, oy: vy, cropped: true }
+                    Frame { bgra: out, w: vw as u32, h: vh as u32, ox: vx, oy: vy, cropped: true, text: None }
                 }
-                None => Frame { bgra, w, h, ox: 0, oy: 0, cropped: false },
+                None => Frame { bgra, w, h, ox: 0, oy: 0, cropped: false, text: None },
             }
         });
         FRAME_GEN.with(|g| g.set(g.get().wrapping_add(1)));
@@ -1018,6 +1032,12 @@ impl Window {
     /// same view, changes nothing and repaints nothing (the window still shows it; a still organiser page or street
     /// cost the scaling and the blit of the whole client area every frame). Returns whether it was a new picture.
     pub fn present_px(&self, px: &[u32], w: u32, h: u32) -> bool {
+        self.present_text(px, w, h, None)
+    }
+
+    /// [`Window::present_px`] with the frame's sharp text ([`crate::sharptext`]), drawn at the window's size over the
+    /// scaled frame. A frame with the same pixels and other words is a new picture.
+    pub fn present_text(&self, px: &[u32], w: u32, h: u32, text: Option<crate::sharptext::Overlay>) -> bool {
         assert_eq!(px.len(), (w * h) as usize, "frame size");
         let view = crate::display::clamp_view(VIEW.with(|v| v.take()), w as i32, h as i32);
         let (vx, vy, vw, vh) = view.unwrap_or((0, 0, w as i32, h as i32));
@@ -1025,7 +1045,7 @@ impl Window {
             let mut f = f.borrow_mut();
             let rows = || (vy..vy + vh).map(|y| &px[(y * w as i32 + vx) as usize..(y * w as i32 + vx + vw) as usize]);
             let same_place = (f.w, f.h, f.ox, f.oy, f.cropped) == (vw as u32, vh as u32, vx, vy, view.is_some()) && f.bgra.len() == (vw * vh) as usize;
-            if same_place && f.bgra.chunks_exact(vw as usize).zip(rows()).all(|(a, b)| a == b) {
+            if same_place && f.text == text && f.bgra.chunks_exact(vw as usize).zip(rows()).all(|(a, b)| a == b) {
                 return false;
             }
             f.bgra.clear();
@@ -1033,6 +1053,7 @@ impl Window {
                 f.bgra.extend_from_slice(r);
             }
             (f.w, f.h, f.ox, f.oy, f.cropped) = (vw as u32, vh as u32, vx, vy, view.is_some());
+            f.text = text;
             true
         });
         if !new {
@@ -1068,7 +1089,7 @@ impl Window {
             unsafe { set_fullscreen(self.hwnd, fullscreen) };
         }
         VIEW.with(|v| v.set(None));
-        FRAME.with(|f| *f.borrow_mut() = Frame { bgra: Vec::new(), w: 0, h: 0, ox: 0, oy: 0, cropped: false });
+        FRAME.with(|f| *f.borrow_mut() = Frame { bgra: Vec::new(), w: 0, h: 0, ox: 0, oy: 0, cropped: false, text: None });
         FRAME_GEN.with(|g| g.set(g.get().wrapping_add(1)));
         trace_window(&format!("set_frame_size {}x{}", size.0, size.1), self.hwnd);
         if self.is_open() {
@@ -1098,9 +1119,19 @@ impl Window {
             if w == 0 || h == 0 || f.bgra.is_empty() {
                 return None;
             }
-            let px = crate::display::shown(&f.bgra, f.w as usize, f.h as usize, w, h, &display_settings(), f.cropped);
+            let px = crate::display::shown_text(&f.bgra, f.w as usize, f.h as usize, w, h, &display_settings(), f.cropped, (f.ox, f.oy), f.text.as_ref());
             Some(crate::png::encode(&px, w, h))
         })
+    }
+
+    /// How many times larger than itself the window shows a whole `w`×`h` frame now ([`crate::display::enlargement`]).
+    pub fn enlargement(&self, w: u32, h: u32) -> f64 {
+        let mut client = RECT::default();
+        // SAFETY: live window handle, writable RECT.
+        if !self.is_open() || unsafe { GetClientRect(self.hwnd, &mut client) } == 0 {
+            return 1.0;
+        }
+        crate::display::enlargement(client.right, client.bottom, w as i32, h as i32, display_settings().mode)
     }
 
     /// Client coordinates (of the mouse events) → frame coordinates (crate::display::to_frame).
@@ -1291,6 +1322,32 @@ mod reuse_tests {
         assert_eq!(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_VISIBLE, 0, "test window stays hidden");
         drop(win);
         set_display_settings(old);
+    }
+
+    /// The sharp text goes over the scaled frame in the window's own size and into its screenshots; other words on the
+    /// same pixels are a new picture, the same words are not, and a plain frame after it has none.
+    #[test]
+    fn sharp_text_is_presented_and_in_the_screenshot() {
+        use crate::sharptext::{Face, Glyph, Log, Text};
+        let win = Window::create_with_visibility("OpenGOC hidden text test", 320, 240, 2, 1, false, false).unwrap();
+        let size = win.enlargement(320, 240);
+        assert!(size > 1.0, "{size}");
+        let px = vec![0xFFFFFFu32; 320 * 240];
+        let words = |ink: u32| {
+            let glyphs: Vec<Glyph> = b"Hamburg".iter().enumerate().map(|(i, &code)| Glyph { code, x: 20 + 7 * i as i32, w: 6, first: i == 0 }).collect();
+            let mut log = Log::new(320, 240, size);
+            assert!(log.add(Text { face: Face::Window, ink, base: 40, size: 9.0, clip: (0, 0, 320, 240), glyphs: &glyphs }));
+            Some(log.overlay())
+        };
+        assert!(win.present_px(&px, 320, 240));
+        let plain = win.screenshot_png().unwrap();
+        assert!(win.present_text(&px, 320, 240, words(0)), "new words on the same pixels");
+        let black = win.screenshot_png().unwrap();
+        assert!(!win.present_text(&px, 320, 240, words(0)), "nothing changed");
+        assert!(win.present_text(&px, 320, 240, words(0xFF0000)), "another colour");
+        assert!(black != plain && win.screenshot_png().unwrap() != black);
+        assert!(win.present_px(&px, 320, 240), "the words are gone");
+        assert!(win.screenshot_png().unwrap() == plain);
     }
 
     #[test]

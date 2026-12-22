@@ -1206,11 +1206,19 @@ fn add_crates(w: &mut World, at: At, good: usize, n: i32) {
     }
 }
 
+static FIX_G6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Prevent a closed or otherwise ineligible building from receiving the previous allocation.
+pub fn set_fix_g6(on: bool) {
+    FIX_G6.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What one `GoodsWeek` storage run carries from pass to pass: `v` = the register EDI (the amount of the last
 /// building looked at; a pass starts with the previous pass's value), `rem` = what is left to store
 /// (`[ESP + 0x10]`), `bonus` = the remainder of the proportional split (`[ESP + 0x1C]`).
 struct Storage {
     gi: usize,
+    fix_g6: bool,
     v: i32,
     rem: i32,
     bonus: i32,
@@ -1248,6 +1256,11 @@ impl Storage {
         // a building looked at again for ever (a store that leaves room, `FillAgain`) would hang the original
         let mut guard = 0u32;
         while i < n {
+            // 0x41E260 retains the previous allocation when the next slot fails
+            // its eligibility test, even when the next pass is for another good.
+            if self.fix_g6 {
+                self.v = 0;
+            }
             if let Some(at) = list[i] {
                 if qualifies(w, at) && filter(w, at) {
                     let x = space(w, at);
@@ -1301,6 +1314,40 @@ impl Storage {
     }
 }
 
+#[test]
+fn an_ineligible_slot_does_not_charge_the_previous_fill_again() {
+    let Some(dir) = formats::test_game_dir() else { return };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let tables = formats::tables::Tables::load(&dir).unwrap();
+    let mut w = World::from_save(save, tables);
+    let sites: Vec<_> = w.game.city.blocks.iter().enumerate().flat_map(|(bi, block)| {
+        (0..block.tiles.len()).map(move |k| (bi, k))
+    }).filter(|&at| k2(&w, at).is_some()).take(2).collect();
+    let [open, closed] = sites[..] else { panic!("expected two illegal businesses") };
+    let manager = w.gang(0).child_list("t1c")[0];
+    for (bi, k) in [open, closed] {
+        crate::tile_controller::set_controller(&mut w, bi, k, Some(manager));
+        let TileBody::Kind2 { building, k2 } = &mut w.game.city.blocks[bi].tiles[k].body else { unreachable!() };
+        k2.b_54 = 12;
+        k2.w_62[3] = 0;
+        building.bits_38_a = 0;
+        building.bits_38_b = if (bi, k) == open { crate::buildings::OPEN } else { 0 };
+    }
+    w.game.economy.illegal[12].b_50[0] = 1;
+    assert!(qualifies(&w, open) && !qualifies(&w, closed));
+    for (fix_g6, expected) in [(false, -5), (true, 0)] {
+        let mut w = w.clone();
+        w.gangs[0].stats[ledger(0x40)] = 5;
+        w.gangs[0].stats[ledger(0x64)] = 0;
+        let mut storage = Storage { gi: 0, fix_g6, v: 0, rem: 5, bonus: 0 };
+        storage.pass(&mut w, &[Some(open), Some(closed)], 0, &any, &|_, _| 5, Walk::Fill);
+        assert_eq!(storage.rem, expected);
+        assert_eq!(w.gangs[0].stats[ledger(0x64)] as i32, expected);
+        assert_eq!(k2(&w, open).unwrap().w_62[3], 500);
+        assert_eq!(k2(&w, closed).unwrap().w_62[3], if fix_g6 { 0 } else { 500 });
+    }
+}
+
 /// The storage passes of `GoodsWeek` 0x41E260 on gang `gi`'s ledger (after the deliveries were counted): the
 /// pending goods (`+0x40 / +0x64` liquor, `+0x44 / +0x68` stolen, `+0x48 / +0x6C` counterfeit, in crates) go into
 /// the gang's buildings. Per good, with `total` = both pending counters and `sum` = the room (nothing when either
@@ -1331,7 +1378,7 @@ pub fn goods_week_storage(w: &mut World, gi: usize) {
     };
     let cf_types = |w: &World, at: At| matches!(kind2_type(w, at), Some(1 | 4 | 6 | 7 | 9 | 11 | 12 | 14));
     let speak = of_type(0x0C);
-    let mut s = Storage { gi, v: 0, rem: 0, bonus: 0 };
+    let mut s = Storage { gi, fix_g6: FIX_G6.load(std::sync::atomic::Ordering::Relaxed), v: 0, rem: 0, bonus: 0 };
     let walk = |s: &mut Storage, total: i32, sum: i32, again: bool| {
         if total < sum {
             s.bonus = sum.wrapping_rem(total);

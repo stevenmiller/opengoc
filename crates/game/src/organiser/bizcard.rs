@@ -139,6 +139,22 @@ pub fn type_name(w: &World, ty: i32, group: u8) -> String {
     }
 }
 
+/// 0x5B3F59: the size of a viewed Set up business order (0x541E60), even when that
+/// footprint is no longer available in the picker.
+pub(super) fn plan_size(w: &World, group: u8, ty: u8) -> u8 {
+    let e = &w.game.economy;
+    let base = match group {
+        2 => return 1,
+        3 => 0,
+        6 => e.group_first[3],
+        7 => e.group_first[5],
+        8 => e.group_first[6],
+        9 => e.group_first[7],
+        _ => return 0,
+    };
+    e.businesses.get(base as usize + usize::from(ty)).map_or(0, |b| b.b_3c[4])
+}
+
 /// 0x541280 (0x541400 + 0x541510 + the qsorts): the five category lists for the largest size `max` and the illegal
 /// flag.
 pub fn entries(w: &World, max: i32, illegal: bool) -> [Vec<BizEntry>; 5] {
@@ -827,18 +843,25 @@ impl CardSel {
     /// 0x4EE080's (and 0x756A60's) footprints of size `sub` at (x, y); false (no message 0x12) when a size-3 one
     /// does not fit or the size has none.
     fn footprint(&mut self, sub: u8, x: i32, y: i32) -> bool {
+        if sub == 3 && !gbit(&self.layer1, x, y) {
+            return false;
+        }
+        Self::mark_footprint(&mut self.sel, sub, x, y)
+    }
+
+    /// The same shapes when viewing a plan (0x5B0C40), without a picker availability test.
+    pub(super) fn mark_footprint(sel: &mut formats::save::objects::BitGrid, sub: u8, x: i32, y: i32) -> bool {
         let (mx, my) = (x % 5, y % 5);
         match sub {
-            1 => gset(&mut self.sel, x, y),
+            1 => gset(sel, x, y),
             3 => {
-                let l1 = gbit(&self.layer1, x, y);
-                if mx == 2 && (my == 1 || my == 3) && l1 {
+                if mx == 2 && (my == 1 || my == 3) {
                     for d in -1..=1 {
-                        gset(&mut self.sel, x + d, y);
+                        gset(sel, x + d, y);
                     }
-                } else if (mx == 1 || mx == 3) && my == 2 && l1 {
+                } else if (mx == 1 || mx == 3) && my == 2 {
                     for d in -1..=1 {
-                        gset(&mut self.sel, x, y + d);
+                        gset(sel, x, y + d);
                     }
                 } else {
                     return false;
@@ -849,7 +872,7 @@ impl CardSel {
                 for dy in -1..=1 {
                     for dx in -1..=1 {
                         if sub == 9 || dx != 0 || dy != 0 {
-                            gset(&mut self.sel, cx + dx, cy + dy);
+                            gset(sel, cx + dx, cy + dy);
                         }
                     }
                 }
@@ -1152,7 +1175,9 @@ impl Organiser {
                     self.buttons.push((bx.0, bx.1, bx.2, bx.3, Btn::Biz(BizBtn::Level(d))));
                 }
             }
-            org_rec::draw_spr(f, oa, r.gauge, c.level.clamp(0, 4) as u8, ox, oy);
+            // 0x471673 -> 0x629C20: the low byte of the level offsets the gauge's base sprite, even in GU34
+            // original mode. The widened sum and bounded lookup avoid the original's invalid sprite reads.
+            org_rec::draw_spr(f, oa, r.gauge, c.level as u8, ox, oy);
         }
         if c.cost {
             self.cost_panel_draw(f, s, c.price);
@@ -1338,8 +1363,8 @@ impl CardSel {
     /// with no bound (0x5B1600 0x5B1938..0x5B1942 / 0x5B1A21..0x5B1A31 test nothing before the store); the pressed
     /// arrow is disabled (2) only when the level is exactly 0 / 4, and the other arrow's disabled state is cleared.
     /// A level outside 0..4 shows no level text in row 4 (the original passes a stale stack slot, `TODO(verify)`
-    /// what that shows) and the gauge is drawn at the nearest end (the original's out-of-range sprite index is not
-    /// known, `TODO(verify)`).
+    /// what that shows). The gauge uses its base sprite plus the low byte of the level (0x471673 / 0x629C20;
+    /// 18 synthetic emulator cases checked). A missing sprite is safely omitted, not read past the bank.
     pub(super) fn level_step_unbounded(&mut self, d: i8) {
         if !self.level_panel {
             return;

@@ -53,6 +53,10 @@ mod hotkeys;
 #[cfg(test)]
 mod ui_order_tests;
 #[cfg(test)]
+mod help_hit_tests;
+#[cfg(test)]
+mod parity73_tests;
+#[cfg(test)]
 mod bribe_detective;
 mod emu78i;
 mod emu80g;
@@ -224,6 +228,10 @@ enum Btn {
     Scroll(i32),
     Act(Act),
     Offer(u8, u8),
+    /// The Gangs page's stance button k on the player's own gang's tab: the original's hit test
+    /// (`Org_hit_diplomacy_left` 0x592C60) finds the five buttons on every gang tab, so help mode and the cursor see
+    /// them; the port makes no offer to the own gang (the click does nothing).
+    OfferSelf(u8),
     /// A nav tab 0..7 (zones 700..707).
     Nav(u8),
     /// Resources page: the holder (lieutenant, accountant or lawyer) shown on the left page.
@@ -412,6 +420,7 @@ pub struct Organiser {
     /// Run 78 j: the squad row under the mouse (0x5E6C20 sets record `+0x21` of the hovered zone 0x79..0x81 every
     /// frame, while the organiser is the hovered window `+0xC`): 0x46FD00 draws that row in ink mode 1.
     squad_hover: Option<ObjId>,
+    streets_hover: bool,
     /// Run 78 e: the mode group's Pool state `+0x3ADC` = 2 latch of 0x5E6C20 (Orders on with a category open, left
     /// page 3), cleared there once no category is open and the gang has pool hoods ([`Self::lt_cat_update`]).
     pool_lock: bool,
@@ -580,8 +589,9 @@ pub struct Organiser {
     biz_front: (i32, i32),
     /// `+0x3144`: the job card's price as last set in this organiser. The card open 0x5B1D70 does not clear it, so a
     /// new card starts with the previous card's price until its own pick sets one (seen in the emulated original:
-    /// a second Buy premises card opens with the first card's quote). Value before the first write in a visit:
-    /// TODO(verify) (taken as 0).
+    /// a second Buy premises card opens with the first card's quote). The card constructor 0x5A9340 leaves
+    /// `+0x3144` unchanged (two different synthetic prefilled words survived an emulator call, without stubs).
+    /// Before the first price write the original therefore has heap residue; the port uses a deterministic 0.
     card_price: i32,
     /// `+0x2E08`: the job card's selectable grid as last left in this organiser. Every class but Set up business
     /// rebuilds it when its card opens (0x5AB150); Set up business (class 2) does not, so its card opens showing the
@@ -1019,10 +1029,7 @@ struct Snitch {
 
 /// First name and surname of a person (virtuals +0x70(0xF) / +0x74(0xF), the name tables as [`crate::names::person`]).
 fn first_last(w: &World, id: ObjId) -> (String, String) {
-    let Some(a) = w.obj(id).data.actor() else { return Default::default() };
-    let Some((sex, group)) = sim::new_game::sex_and_group(w.layout, a) else { return Default::default() };
-    let n = |i, which| crate::names::get(i, group, which, sex).unwrap_or("").to_string();
-    (n(a.face, 1), n(a.face_part, 2))
+    crate::names::first_last(w, id).map(|(f, l)| (f.into_owned(), l.into_owned())).unwrap_or_default()
 }
 
 /// The informer's text of 0x751370 (exe strings 0x7C10F0..0x7C11A4): `name` = "First Last"; nothing ticked: "%s asks
@@ -1077,7 +1084,7 @@ fn lt_tab_texts(s: &Session) -> Vec<String> {
         .flat_map(|l| go.child_list(l).iter().copied())
         .take(8)
         .map(|id| {
-            let (first, nick, last) = crate::names::parts(w, id).unwrap_or(("", "", ""));
+            let (first, nick, last) = crate::names::parts(w, id).unwrap_or_default();
             let team = match &w.obj(id).data {
                 ObjData::T1F(p) => p.blob.0.iter().take_while(|&&b| b != 0).map(|&b| char::from(b)).collect(),
                 _ => String::new(),
@@ -1181,6 +1188,36 @@ fn card_text(f: &mut Frame, art: &Art, rec: crate::org_rec::Pair<crate::org_rec:
     }
 }
 
+/// Align both columns and their tips to the printed ruling (ui_art/fittings.py).
+/// The install uses its own per-row records, including its irregular steps.
+fn skill_line(f: &mut Frame, art: &Art, oa: &org_art::OrgArt, origin: (i32, i32), panel: CardSprite,
+              label: &(crate::org_rec::Pair<crate::org_rec::TextRec>, String), row: usize, value: Option<u8>,
+              stars: (&[CardSprite], &[CardSprite]), tips: bool) {
+    let (ox, oy) = origin;
+    let mut rec = label.0;
+    let right = panel.r800.sprite == 53;
+    let top = panel.r800.y + if right { 12 } else { 18 } + row as i32 * 16;
+    let compact = panel.r640.y + if right { 5 } else { 13 } + row as i32 * 13;
+    if art.print_ui {
+        rec.r800.y = top - 1;
+        rec.r640.y = compact + 3; // TextRec::at subtracts three in this bank.
+    }
+    art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
+    let (x, y) = rec.at(f, ox, oy);
+    f.text(art, x, y, &label.1);
+    let Some(value) = value else { return };
+    if tips { crate::order_skills::Topic::Rating(row).label(f, rec, ox, oy); }
+    let align = |mut slot: CardSprite| {
+        if art.print_ui {
+            slot.r800.y = top;
+            slot.r640.y = compact;
+        }
+        slot
+    };
+    let slots = stars.0.iter().copied().map(align).zip(stars.1.iter().copied().map(align));
+    rating(f, oa, ox, oy, value, tips.then_some(row), slots);
+}
+
 /// The original only draws filled slots. The kit also prints a thin outline under the unfilled part.
 fn rating(f: &mut Frame, oa: &org_art::OrgArt, ox: i32, oy: i32, value: u8,
           topic: Option<usize>, slots: impl Iterator<Item = (CardSprite, CardSprite)>) {
@@ -1243,6 +1280,7 @@ impl Organiser {
             skills_btn: 0,
             lt_slots: [LtSlot::OPEN; 8],
             squad_hover: None,
+            streets_hover: false,
             pool_lock: false,
             pool_on: false,
             pending: None,
@@ -1801,8 +1839,14 @@ impl Organiser {
                         self.acc_enter(s);
                     }
                     if p == Page::Lawyer && self.page != p {
+                        // The tab on left page 3 asks for (8, 2) even if the plan isn't open
+                        // (0x5E6629). Only a missing lawyer forces right page 8 (0x414C46).
+                        let show_plan = self.left_page3() && lawyer::lawyer(s).is_some();
                         self.page = p;
                         self.law_enter(s);
+                        if show_plan {
+                            self.set_right(lawyer::RIGHT_MAP);
+                        }
                     }
                     // set_pages(0xE, 0xE): right page 0xE, `+0x4500` = 0
                     if p == Page::Gangs && self.page != p {
@@ -1938,6 +1982,7 @@ impl Organiser {
                 let me = s.player();
                 if let Some(sn) = self.snitch(&s.world, me) {
                     sim::informer::buy(&mut s.world, &sn.listed, sn.knows, self.ticks, me, sn.price);
+                    self.refresh_informer_targets(s);
                     self.msg = format!("Paid ${} to {} {}.", sn.price, sn.first, sn.last);
                 }
                 self.informer = None;
@@ -2010,6 +2055,13 @@ impl Organiser {
                 let g = player_gang(s);
                 actions::set_offer(&mut s.world, g, target, stance);
                 self.msg = format!("Offer to {}: {}", gang_name(&s.world, target as usize), STANCES[stance as usize]);
+            }
+            // 0x750D70 -> 0x686A90 -> 0x74EF40 has no self-target exclusion: the own tab writes the own offer
+            // slot too. Keep the write, even though it does not make a rival offer (docs/status/todo-verify.md).
+            Btn::OfferSelf(stance) => {
+                let g = player_gang(s);
+                let target = s.player() as u8;
+                actions::set_offer(&mut s.world, g, target, stance);
             }
         }
         Click::None
@@ -2654,8 +2706,8 @@ impl Organiser {
     /// `+0x94` (0x5E4500 keeps it at the press's zone, `+0xD4`, while the button is down, and reopens the gate
     /// `+0x2648` every frame after 300 ms), so a held arrow takes the level past Zero / Very high. With GU34 on (the
     /// default) the level stops at 0 / 4; `--keep-bug GU34` steps on without a bound
-    /// (`CardSel::level_step_unbounded`). TODO(verify): in the running original, what a level outside 0..4 shows in
-    /// row 4 and on the gauge.
+    /// (`CardSel::level_step_unbounded`). The gauge offsets its base sprite by the level's low byte (0x471673 /
+    /// 0x629C20). TODO(verify): in the running original, what the stale stack value outside 0..4 shows in row 4.
     fn hold_repeat(&mut self, now: u64) {
         let Some((step, from)) = self.hold else { return };
         if now < from {
@@ -3183,6 +3235,12 @@ impl Organiser {
         self.box_draw(f, art);
     }
 
+    // Both book banks have a second frame. Light the office on hover and
+    // through the press that opens the confirmation, without moving its hit box.
+    fn streets_state(&self, art: &Art) -> u8 {
+        u8::from(art.print_ui && (self.streets_hover || self.flow.leave == 4))
+    }
+
     fn draw_pages(&mut self, f: &mut Frame, art: &Art, s: &Session) {
         self.buttons.clear();
         self.team_card = None;
@@ -3287,13 +3345,14 @@ impl Organiser {
             // 109 / 108.
             match crate::org_rec::common() {
                 Some(c) => {
-                    let (bx, by, bw, bh) = crate::org_rec::draw_btn_b4(f, oa, c.streets, 0, ox, oy);
+                    let (bx, by, bw, bh) = crate::org_rec::draw_btn_b4(f, oa, c.streets, self.streets_state(art), ox, oy);
                     self.buttons.push((bx, by, bw, bh, Btn::HitStreets));
                     let (bx, by, bw, bh) = crate::org_rec::draw_btn_b4(f, oa, c.help, 0, ox, oy);
                     self.buttons.push((bx, by, bw, bh, Btn::Help));
                 }
                 None => {
-                    let (bx, by, bw, bh) = oa.draw(f, org_art::file::LT_RIGHT, 123, ox + 747, oy + 555);
+                    let face = 123 + u16::from(self.streets_state(art));
+                    let (bx, by, bw, bh) = oa.draw_keyed(f, org_art::file::LT_RIGHT, face, 123, ox + 747, oy + 555, &oa.rgb);
                     self.buttons.push((bx, by, bw, bh, Btn::HitStreets));
                 }
             }
@@ -3354,19 +3413,12 @@ impl Organiser {
         }
         // the map windows not drawn in this frame close (ltmap.rs)
         self.map_frame_end();
-        // Only action feedback belongs here. Keep the edge clear under either clipboard panel.
-        if !self.msg.is_empty() && org_art::get().is_some() && !self.clip.open && !self.biz_panel_open() {
-            let (ox, oy) = (self.ox, self.oy);
-            // kept on the left page (a long message ran under the binder rings)
-            f.set_clip(ox + 60, oy + 548, ox + 372, oy + 580);
-            if let Some((l1, l2)) = self.msg.split_once('\n') {
-                // two lines (the snitch's place, run 81 b)
-                f.text(art, ox + 66, oy + 551, l1);
-                f.text(art, ox + 66, oy + 565, l2);
-            } else {
-                f.text(art, ox + 66, oy + 558, &self.msg);
-            }
-        }
+        // The book has no status line: the line at the left page's bottom edge was the port's own front end, not
+        // the original's (0x46FD00 draws no record there; TODO(verify) whether any original routine shows these
+        // confirmations elsewhere). `self.msg` ("Explosives given.",
+        // "... hired for $...", "Order given.", "Saved ...") is kept for the tests (failures also go to stderr) and drawn only
+        // by the plain front end above (no organiser art). Owner play-test 2026-12-20 22:59: the line lay over the
+        // book's bottom edge on the Resources page.
         f.reset_clip();
         f.small = false;
     }
@@ -3584,7 +3636,8 @@ impl Organiser {
             // debug prefix for positioning only; reveal the controls once swap is active.
             if swap_rows && org_art::get().is_some() && !self.clip.open && !self.biz_panel_open() {
                 let (ox, oy) = (self.ox, self.oy);
-                let status = format!("Week {} - cash ${}   {}", s.shown_week(), s.cash(), self.msg);
+                // (without the action message, which is not drawn: the target must not move with hidden text)
+                let status = format!("Week {} - cash ${}", s.shown_week(), s.cash());
                 // The pack's compact font advances in physical pixels. Convert
                 // back before placing the next row and its clickable area.
                 let compact = f.small && art.compact_type();
@@ -3760,15 +3813,18 @@ impl Organiser {
             crate::org_rec::draw_number(f, oa, c.digits, c.digit_pos[k], c.digit_size[k], ox, oy, v);
         }
         // the team name: left page 3's edit box `+0x14B4` (teamname.rs; the Lieutenants and Recruit pages), a window
-        // drawn after the whole page (`team_draw_shown`). The Resources page's card draws *no* team text: measured on
-        // the original's own page (Week 10.012, 800 x 600) the record `+0x70`'s rect (95, 50, 195 x 21) is plain page
-        // there, where drawing the text cost 250 pixels - 0x531030 / 0x531170 are `Org_draw_lieutenants_left`
-        // 0x46FD00's calls, and the Resources draw 0x4766B0 does not make them (`TODO(verify)`: whether the record is
-        // drawn at all elsewhere).
+        // drawn after the whole page (`team_draw_shown`). Resources uses static text instead: 0x531030 / 0x531170
+        // load the holder's team name into +0x3B4C, and 0x4766B0 draws it using record +0x70 at 0x476D92. The older
+        // blank-strip measurement did not establish that this text object had been populated (docs/status/todo-verify.md).
         if !disabled && matches!(self.page, Page::Lieutenants | Page::Recruit) {
             self.team_card = Some(id);
         }
         let mut texts = Vec::new();
+        if self.page == Page::Resources && t1f.is_some() {
+            if let (Some(rec), Some(name)) = (teamname::res_rec(), teamname::stored(w, id)) {
+                texts.push((rec, name.into_iter().map(char::from).collect()));
+            }
+        }
         if let Some((first, nick, last)) = crate::names::parts(w, id) {
             texts.push((c.first, first.to_string()));
             texts.push((c.nick, format!("`{nick}'")));
@@ -4189,14 +4245,9 @@ impl Organiser {
         crate::org_rec::draw_spr(f, oa, c.skill_panel, 0, ox, oy);
         let vals = skill_bars(&s.world, id);
         let prev = art.ink.get();
-        for (k, (rec, label)) in c.skill_labels.iter().enumerate() {
-            art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
-            let (x, y) = rec.at(f, ox, oy);
-            f.text(art, x, y, label);
-            let Some(&v) = vals.get(k) else { continue };
-            if self.skill_tips { crate::order_skills::Topic::Rating(k).label(f, *rec, ox, oy); }
+        for (k, label) in c.skill_labels.iter().enumerate() {
             let (full, half) = &c.stars[k];
-            rating(f, oa, ox, oy, v, self.skill_tips.then_some(k), full.iter().copied().zip(half.iter().copied()));
+            skill_line(f, art, oa, (ox, oy), c.skill_panel, label, k, vals.get(k).copied(), (full, half), self.skill_tips);
         }
         art.ink.set(prev);
     }
@@ -4732,6 +4783,8 @@ impl Organiser {
             let (x, y, bw, bh) = draw_btn_b4(f, oa, b, 0, ox, oy);
             if g != me && g < n {
                 self.buttons.push((x, y, bw, bh, Btn::Offer(g as u8, k as u8)));
+            } else if g == me {
+                self.buttons.push((x, y, bw, bh, Btn::OfferSelf(k as u8)));
             }
         }
         // The Unattached tab (4): panel and buttons only (0x4785D0 skips the card for `+0x42B4` = 4).
@@ -5062,13 +5115,6 @@ impl Organiser {
                 }
             }
             let v = skill_bars(w, id).get(skill).copied().unwrap_or(0);
-            if art.print_ui {
-                if let (Some(first), Some(last)) = (c.stars.first(), c.stars.last()) {
-                    let (x, y) = first.at(f, ox, oy);
-                    let right = last.at(f, ox, oy).0;
-                    f.fill(x - 2, y, right - x + 23, 17, oa.ink(192));
-                }
-            }
             rating(f, oa, ox, oy, v, self.skill_tips.then_some(skill), c.stars.iter().copied().zip(c.half.iter().copied()));
         }
         draw_spr(f, oa, p.panel, 0, ox, oy);
@@ -5090,14 +5136,9 @@ impl Organiser {
         }
         if let Some(id) = self.sel.filter(|id| shown.contains(id)) {
             let bars = skill_bars(w, id);
-            for (k, (rec, label)) in p.labels.iter().enumerate() {
-                art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
-                let (x, y) = rec.at(f, ox, oy);
-                f.text(art, x, y, label);
-                let Some(&v) = bars.get(k) else { continue };
-                if self.skill_tips { crate::order_skills::Topic::Rating(k).label(f, *rec, ox, oy); }
+            for (k, label) in p.labels.iter().enumerate() {
                 let (full, half) = &p.stars[k];
-                rating(f, oa, ox, oy, v, self.skill_tips.then_some(k), full.iter().copied().zip(half.iter().copied()));
+                skill_line(f, art, oa, (ox, oy), p.panel, label, k, bars.get(k).copied(), (full, half), self.skill_tips);
             }
             // 0x5E7990: the selected card's +0x23 (hood `+0x84` bit 0x80, arrested, when 0x80000 is clear) or +0x24
             // (bit 0x80000 = kidnapped: the kidnap order sets `+0x84 |= 0x80080` on the victim and his hoods,
@@ -6373,6 +6414,29 @@ mod frontend15_tests {
         }
     }
 
+    /// Owner play-test 2026-12-20 22:59: "Explosives given." was printed over the book's bottom edge. No action
+    /// message is drawn on the book, on any page.
+    #[test]
+    fn action_message_is_not_drawn_on_the_book() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        if org_art::get().is_none() {
+            return;
+        }
+        let art = Art::load(&g).unwrap();
+        let s = Session::new_game(&g, "Scene1.dat").unwrap();
+        for page in [Page::Resources, Page::Lieutenants, Page::Recruit, Page::Accountant, Page::Lawyer] {
+            let mut o = Organiser::new();
+            o.page = page;
+            let mut f = Frame::new(800, 600);
+            o.draw(&mut f, &art, &s);
+            let plain = f.px.clone();
+            o.msg = "Explosives given.".into();
+            o.draw(&mut f, &art, &s);
+            assert!(plain == f.px, "{page:?}: the action message was drawn");
+        }
+    }
+
     /// GU3 must not leave a swap target over the right page's map.
     #[test]
     fn gu3_swap_row_on_the_left_status_line() {
@@ -6805,33 +6869,49 @@ mod frontend15_tests {
         }
     }
 
-    /// The Resources page's lieutenant card draws no team text: the record `+0x70`'s rect (95, 50, 195 x 21) is
-    /// plain page in the original's own frame (Week 10.012, 800 x 600); drawing the text there cost 250 pixels.
-    /// `0x531030` / `0x531170` are `Org_draw_lieutenants_left` 0x46FD00's calls.
+    /// 0x531030 / 0x531170 populate the static team-name object and 0x4766B0 draws it at record +0x70.
+    /// Use installed scenario data and a synthetic name, not an optional private save that silently skips.
     #[test]
-    fn resources_card_draws_no_team_text() {
+    fn resources_card_draws_the_selected_holders_team_text() {
         use crate::gfx::{Art, Frame};
-        let Ok(g) = formats::GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]) else { return };
-        if !g.has_executable() {
+        let Some(g) = formats::test_game_dir() else {
+            eprintln!("skipped: needs installed scenario and interface data");
             return;
-        }
+        };
         crate::org_art::init(&g);
         crate::portrait::init(&g);
         crate::names::init(&g);
-        let Ok(mut s) = crate::session::Session::load(&g, "Week 10.012") else { return };
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let mut s = crate::session::Session::new_game(&g, &tables.scenarios[1].file).unwrap();
+        let gang = super::player_gang(&s);
+        let holder = s.world.obj(gang).child_list("t1f_a")[0];
         let art = Art::load(&g).unwrap();
-        let mut o = super::Organiser::new();
-        o.page = super::Page::Resources;
-        let mut f = Frame::new(800, 600);
-        o.draw(&mut f, &art, &s);
-        let ink = crate::org_art::get().unwrap().rgb[0x15];
-        let mut n = 0;
-        for y in 50..71usize {
-            for x in 95..290usize {
-                n += usize::from(f.px[y * f.w as usize + x] == ink);
+        let render = |s: &crate::session::Session| {
+            let mut o = super::Organiser::new();
+            o.page = super::Page::Resources;
+            o.holder = Some(holder);
+            let mut f = Frame::new(800, 600);
+            o.draw(&mut f, &art, s);
+            f
+        };
+        if let sim::world::ObjData::T1F(p) = &mut s.world.obj_mut(holder).data {
+            p.blob.0.clear();
+        }
+        let empty = render(&s);
+        if let sim::world::ObjData::T1F(p) = &mut s.world.obj_mut(holder).data {
+            p.blob.0 = b"Synthetic team\0".to_vec();
+        }
+        let named = render(&s);
+        let rec = super::teamname::res_rec().unwrap().r800;
+        let mut changed = 0;
+        for (i, (a, b)) in empty.px.iter().zip(&named.px).enumerate() {
+            if a != b {
+                let (x, y) = ((i % 800) as i32, (i / 800) as i32);
+                assert!((rec.x..rec.x + rec.w).contains(&x) && (rec.y..rec.y + rec.h).contains(&y), "unexpected difference at {x},{y}");
+                changed += 1;
             }
         }
-        assert_eq!(n, 0, "no team text ink in the record +0x70's rect");
+        assert!(changed > 0, "the original's static team-name record must draw text");
     }
 
     /// The Resources page's right page is the book picture (the printed page of `Newspaper.bmp`), not the paper

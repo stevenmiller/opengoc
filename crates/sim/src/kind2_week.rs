@@ -309,8 +309,7 @@ fn racket_event(w: &mut World, bi: usize, k: usize, c: ObjId, out: &mut Kind2Wee
     }
     let Some(kind) = racket_event_type(ty) else { return };
     let inv = w.tables.crimes.get(usize::from(kind)).map_or(0, |c| c.investigation);
-    let id = w.event_counter;
-    w.event_counter = w.event_counter.wrapping_add(1);
+    let id = w.consume_event_id(w.event_counter);
     let ev = formats::save::objects::person::CrimeEvent {
         pos: formats::save::objects::Pos { x: x as i16, y: y as i16, f_4: 0x30, f_5: 0x30 },
         crime_type: kind,

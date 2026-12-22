@@ -27,6 +27,7 @@
 //! With no `--view-size` the module is inert: [`Scale::none`] has `logical == frame`, no UI layer is allocated and
 //! every drawing call is the same call as before, so the parity renders are unchanged.
 
+use platform::sharptext::{self, Map};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// The minimum logical frame for a whole-factor UI scale: 800x600 is the organiser's fixed-size art and the baseline
@@ -251,8 +252,9 @@ std::thread_local! {
 }
 
 /// Run `draw` on the UI layer for a `w` x `h` logical frame, then hand it to `blit` (which receives the layer and the
-/// destination frame) while it is still borrowed: the layer is reused next frame.
-pub fn with_ui_layer<R>(w: i32, h: i32, f: &mut crate::gfx::Frame, draw: impl FnOnce(&mut crate::gfx::Frame), blit: impl FnOnce(&mut crate::gfx::Frame, &crate::gfx::Frame) -> R) -> R {
+/// destination frame) while it is still borrowed: the layer is reused next frame. `map`: how `blit` places the layer
+/// (for its sharp text, docs/design/sharp-text.md).
+pub fn with_ui_layer<R>(w: i32, h: i32, map: Map, f: &mut crate::gfx::Frame, draw: impl FnOnce(&mut crate::gfx::Frame), blit: impl FnOnce(&mut crate::gfx::Frame, &crate::gfx::Frame) -> R) -> R {
     LAYER.with(|cell| {
         let mut slot = cell.borrow_mut();
         let layer = match slot.as_mut() {
@@ -263,8 +265,14 @@ pub fn with_ui_layer<R>(w: i32, h: i32, f: &mut crate::gfx::Frame, draw: impl Fn
             }
         };
         layer.clear();
+        let scale = f64::from(map.den.1) / f64::from(map.num.1.max(1));
+        layer.sharp = f.sharp.is_some().then(|| Box::new(sharptext::Log::new(w, h, scale * sharptext::shown())));
         draw(layer);
-        blit(f, layer)
+        let r = blit(f, layer);
+        if let (Some(log), Some(under)) = (layer.sharp.take(), &mut f.sharp) {
+            under.put_layer(map, *log, layer.mask.as_deref().unwrap_or(&[]));
+        }
+        r
     })
 }
 
@@ -273,10 +281,13 @@ pub fn with_ui_layer<R>(w: i32, h: i32, f: &mut crate::gfx::Frame, draw: impl Fn
 pub fn draw_scaled(f: &mut crate::gfx::Frame, pass: impl FnOnce(&mut crate::gfx::Frame)) {
     let s = runtime();
     if s.fractional && s.frame == (f.w, f.h) {
-        with_ui_layer(s.logical.0, s.logical.1, f, pass, |f, layer| f.blit_resampled(layer, smooth()));
+        with_ui_layer(s.logical.0, s.logical.1, Map::over(s.logical, s.frame), f, pass, |f, layer| f.blit_resampled(layer, smooth()));
     } else if s.k > 1 {
         let k = s.k;
-        with_ui_layer(f.w / k, f.h / k, f, pass, |f, layer| f.blit_scaled(layer, k, smooth()));
+        let (w, h) = (f.w / k, f.h / k);
+        // (`Frame::blit_scaled` centres the blocks)
+        let map = Map::whole(k, ((f.w - w * k).div_euclid(2), (f.h - h * k).div_euclid(2)));
+        with_ui_layer(w, h, map, f, pass, |f, layer| f.blit_scaled(layer, k, smooth()));
     } else {
         pass(f);
     }

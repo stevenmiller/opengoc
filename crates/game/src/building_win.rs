@@ -182,17 +182,11 @@ impl BuildingWin {
         if self.mode != Mode::Pay && self.view.as_ref().is_some_and(|v| v.active) {
             self.wage = self.view.as_ref().and_then(|v| v.hood_wage).map_or(0, i32::from);
         }
-        // The title (0x6B10A0 -> Window_set_title 0x7389C0): the tile's *name*, virtual `+0xF8` 0x5268E0
-        // ([`sim::news::tile_name`]), or the special tiles' text; the five phrase forms (`+0xFC`) are the header's and
-        // the body's, not the title's (measured: the original's title carries no article, the phrases' form 1 does).
-        let mut t = match self.view.as_ref().and_then(|v| v.special) {
-            Some(sp) => sp.text().to_string(),
-            None => sim::news::tile_name(&s.world, i32::from(self.x), i32::from(self.y)),
-        };
-        if t.is_empty() {
-            t = format!("Tile {},{}", self.x, self.y);
-        }
-        self.title = t;
+        // The title (`BuildingWindow_title` 0x6B3C90 -> `Window_set_title` 0x7389C0): the tile's *name*, virtual `+0xF8`
+        // 0x5268E0 ([`sim::news::tile_name`]), or the exe texts for unknown, alley and other tiles, and the front suffix
+        // ([`bwin::title`]); the five phrase forms (`+0xFC`) are the header's and the body's, not the title's (measured:
+        // the original's title carries no article, the phrases' form 1 does).
+        self.title = self.view.as_ref().map_or_else(String::new, |v| bwin::title(&s.world, v, player));
     }
 
     /// The body text (a measuring/printing aid: the original's tab bytes are shown as spaces).
@@ -254,7 +248,7 @@ impl BuildingWin {
             let hood = o.data.entity().is_some_and(|e| (0x1A..=0x1F).contains(&e.kind));
             let known = hood
                 && o.data.actor().is_some_and(|a| crate::organiser::tile_known_here(w, s.player(), i32::from(a.f_3e), i32::from(a.f_3f)));
-            let (first, last) = crate::names::first_last(w, id).unwrap_or(("", ""));
+            let (first, last) = crate::names::first_last(w, id).unwrap_or_default();
             p.name_line = match crate::names::parts(w, id).filter(|_| known) {
                 Some((f, n, l)) => format!("{f} \"{n}\" {l}"),
                 None => format!("{first} {last}"),
@@ -492,6 +486,10 @@ impl BuildingWin {
         } else {
             f.rect(x, top, cw, h, EDGE);
         }
+        // The title bar (0x736FA0 with the text of `Window_set_title` 0x7389C0(title, 3, 1) from 0x6B3C90): palette
+        // colour 3, left-aligned. Player photos of the original show the place's name there; the port had stored the
+        // title but never drawn it.
+        crate::winframe::draw_title(f, art, fx, fy, cw, 2, &self.title, 3, 1);
         if strip {
             // 0x736FA0's strip, then 0x6B09B0's state frames (0x737990 with zone 100 + i for byte 1, 0x68 + i for 2)
             crate::winframe::draw_strip(f, &art.rgb, &art.icons, STRIP, fx, fy, cw, None);
@@ -1783,5 +1781,79 @@ mod run58c_tests {
                 assert!(!head.starts_with("Don't know"), "({x}, {y}) kind {} claimed by the player: {head}", t.kind);
             }
         }
+    }
+
+    /// Player photos of the original (discussion #15 round 9) show each building window's title bar with the place's
+    /// name; the port stored the title but never drew it. `BuildingWindow_title` 0x6B3C90 sets it with
+    /// `Window_set_title` 0x7389C0(text, 3, 1): a known business shows its tile name, an alley tile the exe text at
+    /// 0x7BC910, a kind-2 place the player's gang does not know the exe text at 0x7BC91C. The drawn title bar has the
+    /// text's colour-3 pixels. Runs on any install save; skips without one.
+    #[test]
+    fn title_bar_shows_the_place_name() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        if !g.has_executable() {
+            return;
+        }
+        let Some(name) = ["Week 11.011", "Scene1.dat", "Tutorial1.dat"].into_iter().find(|n| crate::testdata::has(&g, n)) else {
+            let _ = crate::testdata::absent("no saved game or scenario in the install");
+            return;
+        };
+        crate::names::init(&g);
+        let art = Art::load(&g).unwrap();
+        let Some(mut s) = crate::testdata::session(&g, name) else { return };
+        let player = s.player();
+        let city = &s.world.game.city;
+        let (wd, ht) = (city.blocks_w as i16 * 5, city.blocks_h as i16 * 5);
+        let (mut named, mut alleys, mut unknown, mut fronts) = (None, 0, 0, 0);
+        for y in 0..ht {
+            for x in 0..wd {
+                let Some(v) = sim::building_window::view(&mut s.world, x, y, player) else { continue };
+                let t = sim::building_window::title(&s.world, &v, player);
+                let tail = if v.front { formats::tables::ui_text::exe(0x7BC92C) } else { "" };
+                fronts += usize::from(v.front);
+                match v.kind {
+                    3 if named.is_none() && !v.front => named = Some((x, y, t.clone())),
+                    12 => {
+                        assert_eq!(t, format!("{}{tail}", formats::tables::ui_text::exe(0x7BC910)), "alley ({x}, {y})");
+                        alleys += 1;
+                    }
+                    2 => {
+                        let (bi, k) = sim::building_window::tile_index(&s.world, x, y).unwrap();
+                        let b = &s.world.game.city.blocks[bi].tiles[k];
+                        let known = match &b.body {
+                            formats::save::city::TileBody::Kind2 { building, .. } => building.bits_28 >> player & 1 != 0,
+                            _ => true,
+                        };
+                        if !known {
+                            assert_eq!(t, formats::tables::ui_text::exe(0x7BC91C), "unknown kind 2 ({x}, {y})");
+                            unknown += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (x, y, t) = named.expect("a kind-3 business");
+        assert_eq!(t, sim::news::tile_name(&s.world, i32::from(x), i32::from(y)));
+        let mut b = BuildingWin::open(&mut s, x, y).unwrap();
+        assert_eq!(b.title(), t);
+        let mut f = Frame::new(800, 600);
+        b.draw(&mut f, &art, &s);
+        // the same window without its title text: the title bar differs only by the text's colour-3 pixels
+        let mut plain = Frame::new(800, 600);
+        let mut c = BuildingWin::open(&mut s, x, y).unwrap();
+        c.title.clear();
+        c.draw(&mut plain, &art, &s);
+        let at = b.place();
+        let ink = art.rgb[3];
+        let bar = (at.x..at.x + at.w + 8).flat_map(|xx| (at.y..at.y + crate::winframe::TOP).map(move |yy| ((yy * 800 + xx) as usize)));
+        let (mut title_px, mut other) = (0, 0);
+        for i in bar {
+            if f.px[i] != plain.px[i] {
+                if f.px[i] == ink { title_px += 1 } else { other += 1 }
+            }
+        }
+        assert!(title_px > 20 && other == 0, "title bar: {title_px} colour-3 pixels, {other} other changes");
+        eprintln!("{name}: title {t:?} at ({x}, {y}): {title_px} ink pixels; {alleys} alleys, {unknown} unknown kind-2 places, {fronts} fronts");
     }
 }

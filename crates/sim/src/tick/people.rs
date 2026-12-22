@@ -1483,6 +1483,8 @@ pub struct PeopleOptions {
     pub fix_gq10: bool,
     /// BUGS.md GQ4: generic arrest/body markers include every member of a squad leader.
     pub fix_gq4: bool,
+    /// BUGS.md GU39: accepting a neutral recruit is not a death or desertion.
+    pub fix_gu39: bool,
     /// BUGS.md GL9 (a gameplay improvement, not a confirmed original defect): a civilian in sight of a crime becomes
     /// a witness when his hostility minus fear toward the criminal's gang is above this value; `None` = the
     /// original's 64 (`crime_commit::WITNESS_MIN`) unless `witness_by_rule`. Set only by test tools.

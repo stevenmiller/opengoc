@@ -11,7 +11,8 @@
 //! People and vehicles: the original draws **none** (run 35 N5, the whole of 0x4EE5B0 read: its only per-object
 //! sprite is the gang-building mark of [`gang_mark`]; 0x4F01D0 is the toolbar's overlay buttons, not tagged
 //! characters). The front end's own dots ([`markers`]: every person as a `Dots.spr` dot, vehicles as squares) are a
-//! watching aid, off by default (key D, `--people`).
+//! watching aid for development (`--people`, then key D); an ordinary game cannot show them, since they pin the men in
+//! every gang's headquarters, found or not.
 
 use crate::gfx::{Art, Frame};
 use sim::world::{Class, ObjData, ObjId, World};

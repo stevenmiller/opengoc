@@ -792,7 +792,11 @@ fn recruit_person(p: &mut Person, w: &mut World, r: &mut PeopleRun, t: ObjId) {
             if let Some(g) = my_gang(w, p) {
                 add_candidate(w, g, t);
             }
-            add_found_report(w, t);
+            // GU39: this record also feeds the deaths/desertions card. A neutral has left no gang;
+            // a reservation's gang bits (or a later hire) must not turn acceptance into desertion.
+            if !r.opts.fix_gu39 || tgang.is_some() {
+                add_found_report(w, t);
+            }
             if let Some(h) = super::people::hood_base_mut(&mut w.obj_mut(t).data) {
                 h.flags = (h.flags | 0x10_0000) & !0x20_0000;
             }
@@ -1705,6 +1709,68 @@ mod tests {
         p.order = Some(o);
         let got = recruit_pick(&mut w, &r, &p);
         assert_eq!((got.x, got.y), a, "the other one is at {b:?}");
+    }
+
+    /// Synthetic overlap: an area visit reserved a neutral before a named visit reaches him.
+    /// The original 0x4CF0A0 adds a kind-1 report even though he has never joined or left a gang.
+    #[test]
+    fn gu39_neutral_acceptance_is_not_a_desertion() {
+        use super::*;
+        use crate::tick::{people::TickData, TickState};
+        let Some(dir) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let loc = formats::locations::parse_locations(&dir.read("Graphics/Map Graphics/locations.dat").unwrap()).unwrap();
+        let heads = formats::heads::parse(&dir.read("Graphics/Interface/640/Heads.dat").unwrap()).unwrap();
+        let names = formats::names::parse(&formats::pack::unpack(&dir.read("Data/Names/Names.dat").unwrap()).unwrap()).unwrap();
+        let assets = crate::world::GameAssets::from_files(&loc, &heads, &[], &names);
+        let base = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load().with_assets(assets);
+        let gang = base.gangs[0].boss;
+        let recruiter = base.obj(gang).child_list("t1f_a")[0];
+        let target = base.lists.mixed_a.iter().chain(&base.lists.hoods).copied()
+            .find(|&o| base.obj(o).class == crate::world::Class::Hood
+                && base.obj(o).link("+0x74").and_then(Ref::obj).is_none()).unwrap();
+        let gi = crate::actions::gang_index(&base, gang);
+        let mut results = Vec::new();
+        for fix in [false, true] {
+            let mut w = base.clone();
+            crate::last_week_report::clear_entries(&mut w);
+            // The area form reserves a hood without employing him or writing an old-gang link.
+            w.list_remove(GameList::MixedA, target);
+            add_candidate(&mut w, gang, target);
+            crate::patrol::officer::set_link(&mut w, target, "+0x74", None);
+            crate::patrol::officer::set_link(&mut w, target, "+0x78", None);
+            super::super::people::hood_base_mut(&mut w.obj_mut(target).data).unwrap().flags = u32::from(gi);
+            w.obj_mut(target).data.actor_mut().unwrap().hostility[usize::from(gi)] = 0;
+            super::super::people::hood_base_mut(&mut w.obj_mut(recruiter).data).unwrap().intelligence = u8::MAX;
+            let mut state = TickState::new(&w);
+            let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+            let data = TickData { map, anims, actions, sin, vehicle_anims };
+            let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+            r.opts.fix_gu39 = fix;
+            let mut p = r.load(&w, recruiter).unwrap();
+            p.order = Some(super::super::people::new_order(r.next_order_id));
+            set_flags(&mut p, 0x400);
+            recruit_person(&mut p, &mut w, &mut r, target);
+            r.store(&mut w, &p);
+            let reports = w.game.report.entries.iter().filter(|e| e.kind == 1).count();
+            assert_eq!(reports, usize::from(!fix));
+            assert!(w.obj(gang).child_list("any").contains(&target));
+            assert!(w.obj(target).link("+0x74").and_then(Ref::obj).is_none());
+            assert!(w.obj(target).link("+0x78").and_then(Ref::obj).is_none());
+            let kit = w.person_kit().unwrap();
+            crate::objects_week::hood_week_no_gang(&mut w, target, &kit.map, &kit.territory);
+            assert_eq!(hood_flags(&w, target) & 0x10_0000, 0);
+            results.push((w.rng.seed, hood_flags(&w, target), w.obj(target).data.life_state()));
+            // A real departure still produces its own report; only neutral acceptance is suppressed.
+            crate::actions::hire(&mut w, gang, target, crate::actions::Hire::Pool).unwrap();
+            super::super::people::hood_base_mut(&mut w.obj_mut(target).data).unwrap().flags |= 0x10_0000;
+            let mut booked = Default::default();
+            crate::takings::member_week(&mut w, target, &mut booked);
+            assert_eq!(booked.left, 1);
+            assert_eq!(w.game.report.entries.iter().filter(|e| e.kind == 1).count(), reports + 1);
+            assert_eq!(w.obj(target).link("+0x78").and_then(Ref::obj), Some(gang));
+        }
+        assert_eq!(results[0], results[1], "report correction must not change the recruit or random stream");
     }
 
     #[test]

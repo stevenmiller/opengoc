@@ -411,8 +411,17 @@ def mansard_roof(m, seed=1):
     stack(m, 60 + Random(seed).randrange(10), 56, 10, 10, 8, 1)
 
 
-def lantern_roof(m):
-    street.roof(m)
+def courtyard(m, seed):
+    # The recessed centre of a shopping or residential block. Keep the
+    # paving visible at every address, regardless of the variant chosen.
+    slabs(m, 0, 0, 96, 96)
+    rng = Random(seed)
+    for x, y, w, d in ((0, 0, 4, 96), (92, 0, 4, 96), (4, 0, 88, 4), (4, 92, 88, 4)):
+        m.box('mortar', x, y, G, w, d, rng.randint(15, 23))
+    # A drain by one corner of the court.
+    m.box('iron', 10, 10, G + 3, 10, 10, 1)
+    for x in (12, 16):
+        m.box('lead', x, 11, G + 4, 2, 8, 1)
 
 
 def shed_roof(m, seed=1):
@@ -481,7 +490,7 @@ RECIPES = {
     'slate_y': lambda m, s: gable(m, 'slate', 'y', s),
     'clay_x': lambda m, s: gable(m, 'clay', 'x', s),
     'mansard': mansard_roof,
-    'lantern': lambda m, s: lantern_roof(m),
+    'court': courtyard,
     'hall': lambda m, s: hall_roof(m),
     'shed': shed_roof,
     'yard': yard,
@@ -495,7 +504,7 @@ RECIPES = {
 BUILDING_ROOFS = {
     57: ('hall', 1, 0), 58: ('slate_y', 2, 0), 59: ('tar', 3, 0), 60: ('tar', 4, 2), 61: ('elevated', 1, 0),
     62: ('slate_x', 5, 0), 63: ('shed', 6, 0), 64: ('elevated', 2, 0), 65: ('elevated', 3, 0),
-    66: ('gable_x', 7, 1), 67: ('yard', 8, 0), 68: ('tar_blank', 9, 0), 69: ('lantern', 10, 0),
+    66: ('gable_x', 7, 1), 67: ('yard', 8, 0), 68: ('tar_blank', 9, 0), 69: ('court', 10, 0),
     70: ('tar1', 11, 2), 71: ('chimney', 12, 0), 72: ('chimney', 13, 1), 73: ('mansard', 14, 0),
     74: ('gable_x', 15, 0), 75: ('tar_stack', 16, 0), 76: ('dock', 17, 0), 77: ('spire', 18, 0),
     78: ('tower', 19, 0), 79: ('gable_x', 20, 0), 80: ('tar', 21, 1), 81: ('tar1', 22, 3),
@@ -518,8 +527,8 @@ def alternate(m, n, variant):
         # Only the fourth look of a slate pitch can be warm. roof_variant
         # selects that slot on one checkerboard parity, never on adjoining lots.
         choices = ('slate_y', 'mansard', 'clay_x' if recipe.startswith('slate') else 'gable_x')
-    elif recipe == 'lantern':
-        choices = ('monitor', 'tar', 'tank')
+    elif recipe == 'court':
+        choices = ('court',) * 3
     else:
         choices = ('tank', 'tar1', 'monitor') if seed % 2 else ('tar_stack', 'chimney', 'tar')
     m.turns = (turns + variant + 1) % 4
@@ -648,9 +657,9 @@ def sawtooth(m, x, y, w, d, top, axis='y', bays=5):
             m.box('sky', x, by + d / bays * 0.55, top + 1, w, d / bays * 0.3, 1.4)
 
 
-def building(m, x, y, w, d, style, rng):
-    top = G + 7
-    m.box('mortar', x, y, G, w, d, 7)
+def building(m, x, y, w, d, style, rng, height=7):
+    top = G + height
+    m.box('mortar', x, y, G, w, d, height)
     if style == 'tar':
         roof_slab(m, x, y, w, d, rng.choice(('slate', 'slate', 'lead')), top)
         sw, sd = max(5.0, w * 0.3), max(5.0, d * 0.26)
@@ -664,9 +673,8 @@ def building(m, x, y, w, d, style, rng):
         m.box('iron', x+w*.2, y+d*.31, top+1.2, w*.5, d*.26, 1.5)
         m.box('zinc', x+w*.24, y+d*.34, top+2.7, w*.42, d*.2, .7)
     elif style == 'pitch':
-        # Only one corner of a court is eligible. Keep the same four-way
-        # draw so the seeded shapes, alleys and skylights do not move.
-        accent = 'clay' if (x, y) == (8, 8) else 'slate'
+        # Only one corner of a court is eligible for the warm accent.
+        accent = 'clay' if (x, y) == (12, 12) else 'slate'
         gable_strips(m, rng.choice(('tile', accent, 'lead', 'zinc')), x, y, w, d, top, rng.choice('xy'))
     elif style == 'lantern':
         roof_slab(m, x, y, w, d, 'iron', top, False)
@@ -681,16 +689,14 @@ def building(m, x, y, w, d, style, rng):
 def city_block(m, seed, tone):
     rng = Random(seed)
     ring(m, seed)
-    # Stagger rear courts and alleys so the blocks do not read as one grid.
-    split = rng.choice((38, 48, 58))
-    for x, width in ((8, split - 11), (split + 3, 85 - split)):
-        cut = rng.choice((36, 48, 60))
-        for y, depth in ((8, cut - 11), (cut + 3, 85 - cut)):
-            if depth >= 36 and rng.random() < 0.55:
-                for dy in (0, depth/2 + 1.5):
-                    building(m, x, y + dy, width, depth/2 - 1.5, rng.choice(tone), rng)
-            else:
-                building(m, x, y, width, depth, rng.choice(tone), rng)
+    # One common plinth, with the pavement and its shadow outside the
+    # replaceable court. Vary the roof finish, never the plot boundaries.
+    m.box('iron', 10, 10, G, 76, 76, 4)
+    m.box('paver', 36, 36, G + 4, 24, 24, 0.5)
+    unit = 96 / PLAN_SIZE
+    side = 7.5 * unit  # leave half a pixel for the seam between eight-pixel plots
+    for x, y in layout.court_plots():
+        building(m, x * unit, y * unit, side, side, rng.choice(tone), rng, height=rng.choice((7, 9, 12)))
 
 
 def lot(m, edges, seed=3, inset=3):

@@ -7,7 +7,7 @@ other art flags keeps its hand-painted subjects. Reductions are shared between s
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 import catalog
 from . import layout
@@ -16,6 +16,36 @@ from . import layout
 # Ground-level and assembled street renders. A modular-only render still works.
 FRONTS = ('shop', 'works', 'cafe', 'hall', 'bank', 'depot', 'rowhouse')
 MODELS = (265, 267, 268, 245, 293, 263, 269, 253, 294, 273, 307, 264, 295)
+
+
+def fit_building_switch(image, res, index):
+    """The page ends partway through the lower key. Keep the live rectangle
+    and fit a complete miniature and rim above the page edge, after insetting.
+    """
+    small = res == '640'
+    strip = index == 247
+    if strip:
+        x, y, n = catalog.sockets(*image.size, 26247, 2)[1]
+        tile = image.crop((x, y, x+n, y+n))
+    else:
+        tile = image
+    # Both the resting strip and the two overlays have their own bearings.
+    origins = ({247: (5, 116), 249: (0, 1), 251: (0, 0)} if small else
+               {247: (4, 56), 249: (2, 2), 251: (0, 0)})
+    x, y = origins[index]
+    w, h = (32, 18) if small else (40, 24)
+    pad = int(min(tile.size)*.055+1)
+    art = tile.crop((pad, pad, tile.width-pad, tile.height-pad))
+    icon = ImageOps.contain(art, (h-4, h-4), Image.Resampling.LANCZOS)
+    key = Image.new('RGBA', (w, h), '#ecd8b6')
+    d = ImageDraw.Draw(key)
+    d.rectangle((0, 0, w-1, h-1), outline='#473526')
+    d.rectangle((1, 1, w-2, h-2), outline='#b51f16' if index == 249 else '#fff4d3')
+    key.alpha_composite(icon, ((w-icon.width)//2, 2))
+    result = image.copy()
+    result.paste('#806145', (0, y if strip else 0, image.width, image.height))
+    result.paste(key, (x, y))
+    return result
 
 
 def decorate(pictures, portraits, buildings, stock=None):

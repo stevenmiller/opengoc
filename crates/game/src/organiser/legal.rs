@@ -340,6 +340,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chosen_boss_names_reach_person_presentations_after_reload() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        crate::names::init(&game);
+        let mut s = Session::new_game(&game, "Scene2.dat").unwrap();
+        let me = s.player();
+        let g = sim::week::gang_data_mut(&mut s.world, me);
+        g.first_name.fill(0);
+        g.nick_name.fill(0);
+        g.second_name.fill(0);
+        g.first_name[..3].copy_from_slice(b"Zed");
+        g.nick_name[..3].copy_from_slice(b"Zip");
+        g.second_name[..3].copy_from_slice(b"D\xEDx");
+        let check = |w: &World| {
+            let boss = w.gangs[me].boss;
+            assert_eq!(crate::names::person(w, boss).as_deref(), Some("Zed Díx"));
+            let (first, nick, last) = crate::names::parts(w, boss).unwrap();
+            assert_eq!((&*first, &*nick, &*last), ("Zed", "Zip", "Díx"));
+            assert_eq!(person_name(w, boss), "Zed `Zip' Díx");
+            assert_eq!(super::super::first_last(w, boss), ("Zed".into(), "Díx".into()));
+            assert_eq!(crate::street_balloons::names(w, boss), ("Zed".into(), "Díx".into()));
+            assert_eq!(super::super::clipboard::row_name(w, boss).as_deref(), Some("Díx, Zed"));
+            let news = sim::news::Ctx::new(w, crate::names::all());
+            assert!(news.person_name(boss).contains("Zed"));
+            assert!(news.person_name(boss).contains("Díx"));
+        };
+        check(&s.world);
+        let bytes = crate::save_out::file_bytes(&mut s).unwrap();
+        check(&World::from_save(formats::save::parse(&bytes).unwrap(), s.world.tables.clone()));
+    }
+
+    #[test]
+    #[ignore = "requires copied installation and D15_SAVE; does not write the supplied save"]
+    fn external_save_boss_name_audit() {
+        let game = formats::test_game_dir().expect("copied installation");
+        crate::names::init(&game);
+        let s = Session::load(&game, &std::env::var("D15_SAVE").expect("D15_SAVE")).unwrap();
+        let w = &s.world;
+        let boss = w.gangs[s.player()].boss;
+        let g = sim::week::gang_data(w, s.player());
+        let first = super::super::gang_header(&g.first_name);
+        let nick = super::super::gang_header(&g.nick_name);
+        let last = super::super::gang_header(&g.second_name);
+        let full = format!("{first} `{nick}' {last}");
+        assert_eq!(person_name(w, boss), full);
+        assert_eq!(crate::names::person(w, boss).unwrap(), format!("{first} {last}"));
+        assert_eq!(crate::street_balloons::names(w, boss), (first.clone(), last.clone()));
+        assert_eq!(super::super::first_last(w, boss), (first.clone(), last.clone()));
+        assert_eq!(super::super::clipboard::row_name(w, boss).unwrap(), format!("{last}, {first}"));
+        let mut cards = 0;
+        let art = Art::load(&game).unwrap();
+        let mut o = Organiser::new();
+        o.page = super::super::Page::Lawyer;
+        o.legal_open(&s);
+        for k in 0..o.law.legal.len() {
+            let n = &o.law.legal[k];
+            if n.person == Some(boss) {
+                let text = card_text(w, s.player(), n).0;
+                assert!(text.contains(&full), "{text}");
+                eprintln!("boss case: {text}");
+                cards += 1;
+            } else if n.status == 3 {
+                let people = sim::court_week::linked(w, n.event, "+0x10");
+                if let Some(i) = people.iter().position(|&p| p == boss) {
+                    o.law.legal_cur = k;
+                    o.law.legal_who = i;
+                    let (_, panel) = o.legal_rows(&art, &s, 300);
+                    assert_eq!(panel.unwrap().0, format!("{first} {last}"));
+                    cards += 1;
+                }
+            }
+        }
+        eprintln!("legal nodes={}", o.law.legal.len());
+        eprintln!("boss presentations use {full}; case cards checked={cards}");
+    }
+
+    #[test]
     fn texts() {
         assert_eq!(case_status(3, 2), formats::tables::ui_text::exe(0x7BD0F0));
         assert_eq!(case_status(0, 9), formats::tables::ui_text::exe(0x7BD088));

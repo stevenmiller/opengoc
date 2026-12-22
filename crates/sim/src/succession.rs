@@ -1277,7 +1277,10 @@ pub fn gang_end(w: &mut World, g: ObjId, slot: Option<usize>) -> GangEnd {
 
 /// [`gang_end`] with the old gang's own property lists given (0x6D1410: they were taken out of the slot, which the
 /// successor holds now): its tiles that it still controls get none ([`crate::tile_controller::gang_end_tiles`]).
-fn gang_end_with(w: &mut World, g: ObjId, slot: Option<usize>, own: Option<&crate::world::GangTiles>) -> GangEnd {
+fn gang_end_with(w: &mut World, g: ObjId, _slot: Option<usize>, own: Option<&crate::world::GangTiles>) -> GangEnd {
+    if let Some(tiles) = own {
+        w.store_gang_tile_lists(g, tiles.clone());
+    }
     let mut r = GangEnd::default();
     for field in ["t1a", "t1b", "t1f_a", "t1f_b", "t1c"] {
         for p in w.obj(g).child_list(field).to_vec() {
@@ -1291,20 +1294,10 @@ fn gang_end_with(w: &mut World, g: ObjId, slot: Option<usize>, own: Option<&crat
         crate::vehicle_retire::retire_vehicle(w, v, true);
         r.vehicles_removed += 1;
     }
-    if let Some(s) = slot {
-        // the four controller lists: tiles the gang itself controls get none (run 40 B)
-        if w.gangs[s].boss == g {
-            crate::tile_controller::gang_end_lists(w, g);
-        }
-        // 0x6E03B4..0x6E0611 clears the four controller lists, not the owner list +0x21C.
-        // The map scan below removes entries actually owned by this gang's index. Stale entries naming
-        // another owner's tiles survive (Multiplayer 6 week 34), so do not blanket-clear the slot.
-    }
-    if let Some(t) = own {
-        // run 44 E (emulator succ case): the old gang's gangster business tiles (made its own at the gangsters'
-        // conversion) end with no controller, `+0x28` bit 4 and `+0x34` = 4
-        crate::tile_controller::gang_end_tiles(w, g, t);
-    }
+    // 0x6E03B4..0x6E0611 frees the four controller lists, not the owner list +0x21C.
+    // These belong to the gang object even after a successor takes its player slot.
+    // The map scan below removes actual owned tiles; stale entries for other owners survive.
+    crate::tile_controller::gang_end_lists(w, g);
     for field in ["hoods_a", "hoods_b"] {
         for p in w.obj(g).child_list(field).to_vec() {
             release_member(w, g, p);
@@ -1409,6 +1402,66 @@ mod tests {
         assert_eq!(w.gang_week_crimes[2], 5, "the other gangs keep theirs");
         crate::goods_ledger::ledger_step(&mut w, slot);
         assert_eq!(w.gangs[slot].stats_88.obj(), Some(new));
+    }
+
+    /// A synthetic succession keeps the old object's stale owner entry, including across a reload.
+    #[test]
+    fn retired_gang_keeps_its_own_property_lists_after_succession() {
+        use formats::save::{objects::chunks::Object as SavedObject, refs::{GangRefs, ObjectRefs}, Save};
+
+        fn retired_refs(save: &Save, game_id: u32) -> &GangRefs {
+            let index = save.objects.chunk15.objects.iter().position(|o| {
+                matches!(o, SavedObject::Gang(g) if g.base.base.base.base.game_id == game_id)
+            }).expect("the old gang is saved among the retired objects") as u32;
+            match &save.refs.objects.iter().find(|(i, _)| *i == index).expect("retired gang references").1 {
+                ObjectRefs::Gang(r) => r,
+                _ => panic!("expected gang references"),
+            }
+        }
+
+        let Ok(dir) = formats::GameDir::locate(&[]) else {
+            eprintln!("skipped: installed scenario required for synthetic succession");
+            return;
+        };
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let raw = save.raw.clone();
+        let mut w = World::from_save(save, tables.clone());
+        crate::new_game::to_saved_layout(&mut w);
+        let slot = 1;
+        let old = w.gangs[slot].boss;
+        let old_id = w.obj(old).game_id.unwrap();
+        let xy = w.gangs[0].tiles.tiles_21c[0];
+        let mut tiles = crate::world::GangTiles::default();
+        tiles.tiles_21c.push(xy);
+        tiles.tiles_1dc.push(xy);
+
+        let mut heir_data = w.obj(old).data.clone();
+        heir_data.actor_mut().unwrap().game_id = w.new_game_id();
+        let heir = w.add_object(crate::world::Class::Gang, heir_data, None);
+        w.gangs[slot].boss = heir;
+        w.gangs[slot].tiles = Default::default();
+        gang_end_with(&mut w, old, None, Some(&tiles));
+        retire_gang(&mut w, old);
+
+        let saved = w.to_save(raw);
+        let refs = retired_refs(&saved, old_id);
+        assert_eq!(refs.tiles_21c, [xy], "the stale owner entry belongs to the old object, not its heir's slot");
+        assert!(refs.tiles_1dc.is_empty(), "the controller list is freed by Gang_end");
+        let chunks = formats::save::write_chunks::chunks(&saved);
+        let packed = formats::save::write::write_packed(&chunks).unwrap();
+        let loaded = formats::save::parse(&packed).unwrap();
+        let raw = loaded.raw.clone();
+        let loaded = World::from_save(loaded, tables).after_game_load();
+        assert_eq!(retired_refs(&loaded.to_save(raw), old_id).tiles_21c, [xy]);
+        let [x, y] = xy.map(usize::from);
+        let bi = (y / 5) * w.game.city.blocks_w as usize + x / 5;
+        let k = (y % 5) * 5 + x % 5;
+        assert!(matches!(crate::building_remove::remove_destroyed(&mut w, bi, k), crate::building_remove::Removed::Done(_)));
+        assert_eq!(w.gang_tile_lists(old).unwrap().tiles_21c, [crate::building_remove::FREED_TILE],
+            "the deleted tile must not alias its replacement through the retired object's list");
+        w.remove_object(old);
+        assert!(w.gang_tile_lists(old).is_none(), "freeing the object also frees its property lists");
     }
 
     #[test]

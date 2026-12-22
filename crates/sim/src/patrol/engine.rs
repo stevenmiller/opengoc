@@ -311,6 +311,12 @@ pub fn can_shoot(hit: &formats::tables::combat::WeaponTable, weapon: u8, distanc
     in_sight && crate::combat::gun_row(weapon).is_some_and(|r| crate::combat::hit_chance(hit, r, distance / 0x60) > 0)
 }
 
+/// Keep target selection and the eventual shot on the same weapon row.
+pub(crate) fn can_shoot_with_tables(tables: &formats::tables::Tables, weapon: u8, distance: i32, in_sight: bool) -> bool {
+    in_sight && crate::combat::firearm_row(&tables.hit_table, &tables.damage_table, weapon)
+        .is_some_and(|row| crate::combat::hit_chance(&tables.hit_table, row, distance / 0x60) > 0)
+}
+
 /// The die goal (kind 4) when the fall animation has ended the first time (goal `+0xA` = 0, not burning): the
 /// body lies in a diagonal-free facing — `dir = (dir >> 1)·2`, plus 1 unless the action was 0x17..0x1A — with
 /// `dir2 = dir + 4 & 7`, action 0xD (lying), frame 0, and `+0xA` = 1. Returns (dir, dir2).

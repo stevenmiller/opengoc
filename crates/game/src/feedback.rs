@@ -16,6 +16,7 @@
 //! into the report folder (a folder inside the install is refused), so the live game is not touched at all.
 
 use crate::gfx::{Art, Frame};
+use platform::sharptext::{Map, Overlay};
 use platform::window::Event;
 use std::path::{Path, PathBuf};
 
@@ -400,9 +401,11 @@ impl FeedbackBox {
         }
     }
 
-    /// The box drawn in its own pixels ([`BOX_W`] x [`BOX_H`]); `ms` makes the caret blink.
-    pub fn draw(&self, art: &Art, ms: u64) -> Frame {
+    /// The box drawn in its own pixels ([`BOX_W`] x [`BOX_H`]); `ms` makes the caret blink; `scale`: how large it will
+    /// be in the frame ([`layout`]).
+    pub fn draw(&self, art: &Art, ms: u64, scale: i32) -> Frame {
         let mut f = Frame::new(BOX_W, BOX_H);
+        f.start_text(f64::from(scale));
         with_plain_text(art, || {
             f.fill(0, 0, BOX_W, BOX_H, C_PANEL);
             f.rect(0, 0, BOX_W, BOX_H, C_EDGE);
@@ -442,9 +445,10 @@ impl FeedbackBox {
 }
 
 /// The notice after the report: `Feedback saved` and the folder's name (or why it failed).
-pub fn draw_notice(art: &Art, title: &str, detail: &str) -> Frame {
+pub fn draw_notice(art: &Art, title: &str, detail: &str, scale: i32) -> Frame {
     let (w, h) = (BOX_W, 84);
     let mut f = Frame::new(w, h);
+    f.start_text(f64::from(scale));
     with_plain_text(art, || {
         f.fill(0, 0, w, h, C_PANEL);
         f.rect(0, 0, w, h, C_EDGE);
@@ -541,9 +545,29 @@ fn compose(shot: &[u32], w: i32, h: i32, f: &Frame) -> Vec<u32> {
     px
 }
 
+/// The sharp text of [`compose`]'s picture: the shot's, dimmed as its pixels and hidden under the panel, then the
+/// panel's own.
+fn compose_text(shot: Option<&Overlay>, w: i32, h: i32, f: &Frame) -> Option<Overlay> {
+    f.sharp.as_ref()?;
+    let (k, ox, oy) = layout(w, h, f.w, f.h);
+    let mut text = shot.cloned().unwrap_or_default();
+    text.recolour(|c| (c >> 1) & 0x7F7F7F);
+    text.hide((ox, oy, f.w * k, f.h * k));
+    if let Some(l) = &f.sharp {
+        text.push(l.overlay_through(Map::whole(k, (ox, oy))));
+    }
+    Some(text)
+}
+
 /// The box's frame, for a headless look at it (the play-script step writes it next to the report).
-pub fn preview(art: &Art, shot: &[u32], w: i32, h: i32, b: &FeedbackBox) -> Vec<u32> {
-    compose(shot, w, h, &b.draw(art, 0))
+pub fn preview(art: &Art, shot: &Frame, b: &FeedbackBox) -> Vec<u32> {
+    let (w, h) = (shot.w, shot.h);
+    let f = b.draw(art, 0, layout(w, h, BOX_W, BOX_H).0);
+    let mut px = compose(&shot.px, w, h, &f);
+    if let Some(t) = compose_text(shot.text_overlay().as_ref(), w, h, &f) {
+        t.paint(&mut px, w, h, (0, 0, w, h));
+    }
+    px
 }
 
 /// What a text box run ended with.
@@ -559,6 +583,8 @@ pub enum Outcome {
 /// Windows arrow outside the box (the game hides it and draws its own pointer, which the box would not move).
 fn run_box(win: &platform::win32::Window, art: &Art, frame: &Frame, game_running: bool, mut pending: Vec<Event>) -> Outcome {
     let (shot, w, h) = (&frame.px, frame.w, frame.h);
+    let shot_text = frame.text_overlay();
+    let scale = layout(w, h, BOX_W, BOX_H).0;
     let mut b = FeedbackBox::new(game_running);
     win.set_system_cursor(true);
     let started = std::time::Instant::now();
@@ -594,8 +620,9 @@ fn run_box(win: &platform::win32::Window, art: &Art, frame: &Frame, game_running
         if !win.is_open() {
             break Outcome::Closed;
         }
-        let px = compose(shot, w, h, &b.draw(art, started.elapsed().as_millis() as u64));
-        win.present_px(&px, w as u32, h as u32);
+        let f = b.draw(art, started.elapsed().as_millis() as u64, scale);
+        let px = compose(shot, w, h, &f);
+        win.present_text(&px, w as u32, h as u32, compose_text(shot_text.as_ref(), w, h, &f));
         platform::win32::sleep_ms(15);
     };
     win.set_system_cursor(!game_running);
@@ -626,12 +653,15 @@ fn run_box(win: &platform::win32::Window, art: &Art, frame: &Frame, game_running
 }
 
 /// The "Feedback saved" notice for about a second and a half (the window's input is read and dropped meanwhile).
-fn show_notice(win: &platform::win32::Window, art: &Art, shot: &[u32], w: i32, h: i32, title: &str, detail: &str, ms: u64) {
-    let px = compose(shot, w, h, &draw_notice(art, title, detail));
+fn show_notice(win: &platform::win32::Window, art: &Art, shot: &Frame, title: &str, detail: &str, ms: u64) {
+    let (w, h) = (shot.w, shot.h);
+    let f = draw_notice(art, title, detail, layout(w, h, BOX_W, 84).0);
+    let px = compose(&shot.px, w, h, &f);
+    let text = compose_text(shot.text_overlay().as_ref(), w, h, &f);
     let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
     while win.is_open() && std::time::Instant::now() < until {
         let _ = win.poll_events(false);
-        win.present_px(&px, w as u32, h as u32);
+        win.present_text(&px, w as u32, h as u32, text.clone());
         platform::win32::sleep_ms(15);
     }
 }
@@ -650,7 +680,7 @@ impl Screen<'_> {
             Self::Game(s, ui) => (game_context(&taken, s, ui, size, mouse), Some(crate::save_out::file_bytes_copy(s)?)),
             Self::Menu(page) => (menu_context(&taken, page, size, mouse), None),
         };
-        let png = screenshot.unwrap_or_else(|| platform::png::encode(&frame.px, frame.w as usize, frame.h as usize));
+        let png = screenshot.unwrap_or_else(|| platform::png::encode(&frame.picture(), frame.w as usize, frame.h as usize));
         let context = ctx.to_json();
         let report = Report { png: &png, note, context: &context, save: save.as_deref() };
         write_report(inbox, &taken, &report, Some(g.root()))
@@ -668,7 +698,7 @@ impl Screen<'_> {
             Ok(dir) => ("Feedback saved", dir.file_name().unwrap_or_default().to_string_lossy().into_owned()),
             Err(e) => ("Feedback NOT saved", e),
         };
-        show_notice(win, art, &frame.px, frame.w, frame.h, title, &detail, 1500);
+        show_notice(win, art, frame, title, &detail, 1500);
     }
 }
 
@@ -676,7 +706,7 @@ impl Screen<'_> {
 /// without a window).
 pub(crate) fn box_png(art: &Art, frame: &Frame, game_running: bool, typed: &str) -> Vec<u8> {
     let b = typed_box(game_running, typed);
-    let px = preview(art, &frame.px, frame.w, frame.h, &b);
+    let px = preview(art, frame, &b);
     platform::png::encode(&px, frame.w as usize, frame.h as usize)
 }
 

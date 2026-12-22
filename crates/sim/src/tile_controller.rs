@@ -99,8 +99,7 @@ pub fn list_pos(w: &World, bi: usize, k: usize) -> [u16; 2] {
 
 /// The gang's tile list for a tile of `kind` (controller lists), or the owner list `+0x21C` with `owner`.
 fn gang_list(w: &mut World, g: ObjId, kind: u8, owner: bool) -> Option<&mut Vec<[u16; 2]>> {
-    let s = w.gangs.iter_mut().find(|s| s.boss == g)?;
-    let t = &mut s.tiles;
+    let t = w.gang_tile_lists_mut(g)?;
     Some(match (kind, owner) {
         (3 | 9, true) => &mut t.tiles_21c,
         (_, true) => return None,
@@ -204,10 +203,9 @@ pub fn set_owner(w: &mut World, bi: usize, k: usize, gang: Option<ObjId>) {
 /// the list entries are taken as the tiles themselves, which is the same: run 49 d5 probe, all 904 `+0x23C` /
 /// `+0x25C` entries of 487 saves are their own anchor (`path::tile_anchor`).
 pub fn gang_end_lists(w: &mut World, g: ObjId) {
-    let Some(si) = w.gangs.iter().position(|s| s.boss == g) else { return };
-    let t = w.gangs[si].tiles.clone();
+    let Some(t) = w.gang_tile_lists(g).cloned() else { return };
     gang_end_tiles(w, g, &t);
-    let t = &mut w.gangs[si].tiles;
+    let Some(t) = w.gang_tile_lists_mut(g) else { return };
     for l in [&mut t.tiles_1dc, &mut t.tiles_23c, &mut t.tiles_25c, &mut t.tiles_1fc] {
         l.clear();
     }
@@ -401,6 +399,11 @@ pub fn set_controller_on(w: &mut World, map: Option<&crate::map::Map>, bi: usize
                     _ => {}
                 }
                 set_actor_place(w, n, x as i16, y as i16, crate::map_size::pos16(x), crate::map_size::pos16(y));
+                // the place handed to vt +4 is a fresh position (0x52573A, `Pos_ctor` 0x606340: sub-tile 0x30, 0x30) with
+                // only x and y written (0x5260CB): he stands in the middle of the tile
+                if let Some(a) = crate::actions::hb_mut(&mut w.obj_mut(n).data) {
+                    (a.base.base.base.base.pos.f_4, a.base.base.base.base.pos.f_5) = (0x30, 0x30);
+                }
             }
             new_gang = gang;
         }
@@ -458,5 +461,30 @@ mod tests {
     fn known_bits() {
         assert_eq!(1u8.checked_shl(3).unwrap_or(0) & 0x0F, 8);
         assert_eq!(1u8.checked_shl(15).unwrap_or(0) & 0x0F, 0);
+    }
+}
+
+#[cfg(test)]
+mod manager_tests {
+    use super::*;
+
+    /// A gangster or lieutenant who takes over a business stands in the middle of its tile afterwards (0x525710).
+    #[test]
+    fn a_new_manager_stands_in_the_middle_of_the_tile() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = crate::world::World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let lt = (0..w.gangs.len()).find_map(|g| w.obj(w.gangs[g].boss).child_list("t1f_a").first().copied()).unwrap();
+        let (bi, k) = (0..w.game.city.blocks.len())
+            .flat_map(|bi| (0..25).map(move |k| (bi, k)))
+            .find(|&(bi, k)| w.game.city.blocks[bi].tiles[k].base.b_7 == 2)
+            .unwrap();
+        if let Some(a) = crate::actions::hb_mut(&mut w.obj_mut(lt).data) {
+            (a.base.base.base.base.pos.f_4, a.base.base.base.base.pos.f_5) = (0x11, 0x49);
+        }
+        assert!(set_controller_on(&mut w, None, bi, k, Some(lt)));
+        let p = w.obj(lt).data.entity().unwrap().pos.clone();
+        let t = &w.game.city.blocks[bi].tiles[k].base;
+        assert_eq!((p.x, p.y, p.f_4, p.f_5), (t.b_4 as i16, t.b_5 as i16, 0x30, 0x30));
     }
 }

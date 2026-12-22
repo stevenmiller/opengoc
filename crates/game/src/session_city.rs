@@ -344,6 +344,9 @@ mod tests {
         let mut s = Session::new_city(&g, &setup, &leader, 1).expect("new city");
         eprintln!("new city: {} gangs, {} objects", s.world.gangs.len(), s.world.objects.len());
         assert_eq!(s.world.gangs.len(), 4);
+        // A cold start marks exactly the predefined records used by population refill, not the template's marks.
+        assert_eq!(s.world.lists.hoods.len(), 10);
+        assert_eq!(s.world.names_used.tail.iter().filter(|&&v| v != 0).count(), s.world.lists.hoods.len());
         // the set-up in game +0x25A8 (objective, territory target) and the leader's name on the local boss
         assert_eq!(s.world.game.settings.g_25a8[..2], [1, 300]);
         assert_eq!(s.world.game.settings.g_25a8[5] >> 8 & 0xFF, 1);
@@ -360,6 +363,13 @@ mod tests {
         let (t1c, lts, pool) = (go.child_list("t1c"), go.child_list("t1f_a"), go.child_list("hoods_a"));
         assert_eq!((t1c.len(), lts.len(), pool.len()), (1, 1, 3), "HQ gangster, lieutenant, pool");
         assert_eq!(s.world.obj(lts[0]).child_list("hoods_a").len(), 1, "the lieutenant's squad");
+        // The HQ manager controls a building but is absent from its occupant list.
+        // Otherwise he may fight a visiting squad during a peaceful order.
+        for gang in &s.world.gangs {
+            let manager = s.world.obj(gang.boss).child_list("t1c")[0];
+            let pos = &s.world.obj(manager).data.entity().unwrap().pos;
+            assert!(!s.world.tile_people.at(pos.x, pos.y).contains(&manager));
+        }
         for _ in 0..200 {
             s.tick();
         }

@@ -3,8 +3,10 @@
 
 Source GPL-3.0-or-later; compositions and synthesized audio CC0-1.0.
 The blast slots share one CC0 or CC BY recording, slot 4A is a CC0 window break, the car and
-truck engines (slots 2, 3, 5) are CC0 recordings and the loading construction cues are cut from CC BY 3.0 and CC BY 4.0
-recordings. See third_party/ATTRIBUTION.md.
+truck engines (slots 2, 3, 5) are CC0 recordings, the car horn (slot 4), the rain street bed (slot A) and the
+police siren (slot 45) are CC BY 4.0 recordings, the other places in the city (PLACE_CLIPS) are cut from CC0 and
+CC BY 4.0 recordings and the loading construction cues are cut from CC BY 3.0 and CC BY 4.0 recordings. See
+third_party/ATTRIBUTION.md.
 """
 from pathlib import Path
 import struct
@@ -21,7 +23,8 @@ UNUSED = {0x0F, 0x13, 0x14, 0x1B, 0x26, 0x2F, 0x3B, 0x3F, 0x49}
 MOTORS = {0, 2, 3, 5, 6, 0x11, 0x12}
 LOOPS = MOTORS | {0x2A, 0x3C, 0x2E, 0x45}
 ROAD = MOTORS | {1, 4, 0x0E, 0x10, 0x15, 0x45}
-# Auditory scenery, not assertions about the installed recordings.
+# The street-bank places (map_sample). The slot set decides the mix settings below; the names are the first
+# scenery labels, kept unchanged. What each slot plays: PLACE_CLIPS and rain().
 PLACES = {
     7: 'breeze', 8: 'birds', 9: 'street', 10: 'rain', 11: 'wings',
     12: 'till', 13: 'shutter', 0x16: 'bottles', 0x17: 'leaves', 0x18: 'finch',
@@ -29,6 +32,20 @@ PLACES = {
     0x1E: 'lathe', 0x1F: 'press', 0x20: 'shop', 0x21: 'boiler', 0x22: 'cups',
     0x23: 'freight', 0x24: 'crane', 0x25: 'slipway', 0x46: 'harbour',
     0x47: 'pulleys', 0x48: 'workbench',
+}
+# Recorded places (owner request 2026-12-21: the synthesized ones were bad and did not fit): cuts of CC0 and CC BY
+# recordings in third_party/places (third_party/ATTRIBUTION.md), chosen for the site the game plays each slot at
+# (docs/status/sound-inventory.md). File and length in frames; one-shots that start and end at zero.
+PLACE_CLIPS = {
+    0x07: ('07_sparrows.pcm', 70560), 0x08: ('08_robin.pcm', 66150), 0x09: ('09_cardinal.pcm', 70560),
+    0x0B: ('0b_dog_bark.pcm', 22050), 0x0C: ('0c_cash_register.pcm', 61739),
+    0x0D: ('0d_shop_door_bell.pcm', 130095), 0x16: ('16_roulette.pcm', 44100),
+    0x17: ('17_church_bell_tolls.pcm', 110250), 0x18: ('18_church_bell.pcm', 70560),
+    0x19: ('19_platen_press.pcm', 59535), 0x1A: ('1a_gavel.pcm', 39690), 0x1C: ('1c_hospital_trolley.pcm', 77175),
+    0x1D: ('1d_ticker_tape.pcm', 52920), 0x1E: ('1e_bubbling.pcm', 52920), 0x1F: ('1f_bubbles.pcm', 52920),
+    0x20: ('20_newspaper_press.pcm', 55125), 0x21: ('21_boxing_bell.pcm', 70560), 0x22: ('22_morse.pcm', 55125),
+    0x23: ('23_hand_bell.pcm', 121275), 0x24: ('24_chalk.pcm', 52920), 0x25: ('25_saloon_piano.pcm', 132300),
+    0x46: ('46_bed_creaks.pcm', 50714), 0x47: ('47_coins.pcm', 52920), 0x48: ('48_dice.pcm', 52920),
 }
 
 
@@ -55,71 +72,6 @@ def pipe(rng, hz, seconds, chord):
     return (np.tanh(y*.76) + .057*band(rng, t, hz, hz*6))*wind
 
 
-def machines(rng, name):
-    t = clock(2.4)
-    if name in ('lathe', 'saw', 'crane', 'pulleys'):
-        hz = {'lathe': 360, 'saw': 720, 'crane': 127, 'pulleys': 211}[name]
-        cycle = np.sin(np.pi*t/2.4)**2
-        p = TAU*hz/RATE*np.cumsum(.72+.33*cycle+.02*tone(6, t))
-        whine = np.sin(p) + .47*np.sin(3*p) + .19*np.sin(5*p)
-        return (.49*whine+band(rng, t, hz, hz*4))*(.6+.4*tone(11, t))*cycle
-    if name in ('bulldozer', 'excavator', 'freight'):
-        rev = {'bulldozer': 19, 'excavator': 27, 'freight': 14}[name]
-        p = TAU*rev/RATE*np.cumsum(1+.24*tone(.37, t))
-        y = np.tanh(1.3*np.sin(p)+np.sin(p*4)+.44*np.cos(7*p))
-        y += band(rng, t, 67, 397)*(.4+.32*np.cos(p))
-        for at in np.arange(.09, 2.36, 2/rev):
-            put(y, at, .83*contact(rng, rng.uniform(310, 720)))
-        return y*np.sin(np.pi*t/2.4)
-    period, hz = {'hammering': (.44, 309), 'press': (.71, 82), 'jackhammer': (.077, 120),
-                  'workbench': (.28, 575), 'typewriter': (.13, 1470), 'shutter': (.054, 420)}[name]
-    y = np.zeros_like(t)
-    for at in np.arange(.025, 2.21, period):
-        put(y, at+rng.uniform(0, period*.14), contact(rng, hz*rng.uniform(.92, 1.08), .17))
-        put(y, at+.039, .35*contact(rng, hz*1.7))
-    if name == 'typewriter':
-        put(y, 2.07, .8*bell(1275, .33))
-    return y
-
-
-def scenery(rng, name):
-    if name == 'till':
-        return fx.till(rng)
-    if name == 'harbour':
-        return pipe(rng, 104, 2.3, (1, 1.49))
-    if name in ('clock', 'shop', 'bell'):
-        return bell({'clock': 318, 'shop': 1260, 'bell': 551}[name], 2.1)
-    if name in ('cups', 'bottles'):
-        y = np.zeros_like(clock(1.9))
-        for at in sorted(rng.uniform(.02, 1.44, 7)):
-            put(y, at, bell(rng.uniform(1090, 1920) if name == 'cups' else rng.uniform(460, 760), .36))
-        return y
-    if name == 'piano':
-        y = np.zeros_like(clock(2.7))
-        for i, hz in enumerate([330, 392, 494, 587, 523, 494, 392, 330]):
-            put(y, .276*i, bell(hz, .77))
-        return y
-    if name in ('finch', 'birds'):
-        y = np.zeros_like(clock(2.6))
-        for at in [.062, .24, .59, 1.47, 1.62, 1.82]:
-            t = clock(.15)
-            p = rng.uniform(1700, 2900)*(t+.004*tone(7, t))
-            put(y, at, np.sin(TAU*p)*np.sin(np.pi*t/.15)**2)
-        return y
-    if name in ('breeze', 'leaves', 'rain', 'street', 'wings', 'slipway', 'boiler'):
-        lo, hi, flutter = {'breeze': (85, 420, .54), 'leaves': (670, 2700, 1.25),
-                           'rain': (610, 6700, .33), 'street': (120, 720, .9),
-                           'wings': (160, 2520, 6), 'slipway': (110, 1880, .65),
-                           'boiler': (1650, 6900, .22)}[name]
-        t = clock(3.2)
-        y = band(rng, t, lo, hi)*(.56+.42*tone(flutter, t))*np.sin(np.pi*t/3.2)
-        if name in ('rain', 'slipway'):
-            for at in rng.uniform(0, 3, 79):
-                put(y, at, .64*contact(rng, rng.uniform(660, 1910), .055))
-        return y
-    return machines(rng, name)
-
-
 def recorded(name):
     """A 3.5-second engine loop cut from a CC0 recording (third_party/ATTRIBUTION.md), blended across the join;
     ready-to-mix PCM."""
@@ -130,22 +82,52 @@ def recorded(name):
 
 
 def car():
-    """An old car pulling away slowly, cut where the pitch holds steady."""
+    """A pitch-stabilized loop from a recording of an old car pulling away."""
     return recorded('car.pcm')
+
+
+def clip(name, frames):
+    """A cut of a CC0 or CC BY recording (third_party/ATTRIBUTION.md); ready-to-mix PCM."""
+    x = np.fromfile(Path(__file__).with_name('third_party')/name, dtype='<i2')
+    if len(x) != frames:
+        raise ValueError(f'unexpected length of {name}')
+    return x
+
+
+def horn():
+    """A short car horn honk with the start of its ring."""
+    return clip('horn.pcm', 20948)
+
+
+def siren():
+    """One wail of an old motor-driven police siren, rising from 400 Hz to about 790 and falling back; the end
+    is blended into the start, so it loops without a seam."""
+    return clip('siren.pcm', 67465)
+
+
+def rain():
+    """Six seconds of steady rain on a driveway, faded in over one second and out over one and a half."""
+    return clip('rain.pcm', 132300)
+
+
+def place(slot):
+    """The recorded sound of a place in the city (PLACE_CLIPS)."""
+    name, frames = PLACE_CLIPS[slot]
+    return clip('places/' + name, frames)
 
 
 def tram(rng):
     """An electric streetcar on the move: gear and motor whine over the hum of wheels on rails, with no wheel-joint
     beat (the train's sound). Every part repeats a whole number of times in the four seconds, so the loop joins."""
     t = clock(4)
-    # Speed sways a little, twice per loop; the gear whine and the motor below it follow.
-    phase = TAU*(465*t - 465*.004*2/TAU*np.cos(TAU*t/2))
+    # Stay at cruising speed instead of winding the motor up and down every two seconds.
+    phase = TAU*465*t
     gear = np.sin(phase) + .35*np.sin(2*phase) + .12*np.sin(3*phase)
     motor = np.sin(phase/3) + .4*np.sin(2*phase/3)
-    whine = (.8 + .2*np.sin(TAU*t/4))*(.32*gear + .22*motor)
+    whine = .8*(.32*gear + .22*motor)
     wheels = band(rng, t, 60, 380)
-    rails = .16*band(rng, t, 900, 1500)*(.8 + .2*np.cos(TAU*t/2))
-    wire = .05*band(rng, t, 3000, 6500)*(1 + .3*np.sin(TAU*t/4))
+    rails = .128*band(rng, t, 900, 1500)
+    wire = .05*band(rng, t, 3000, 6500)
     return wheels + rails + wire + whine
 
 
@@ -157,44 +139,13 @@ def gong(hz, seconds):
     return y
 
 
-def klaxon(rng, seconds=.86):
-    """A 1920s electric motor horn, "ah-oo-gah".
-
-    A toothed wheel on the motor shaft slaps the steel diaphragm once per tooth,
-    so the pitch follows the motor: a quick run-up, a short hold at the top,
-    then the motor coasts down when the button is let go. The trumpet's fixed
-    resonances turn the sweep into the vowel; a little rattle rides on top.
-    """
-    t = clock(seconds)
-    rise = 1 - np.exp(-t/.12)
-    coast = np.clip((t-.55)/(seconds-.55), 0, 1)
-    hz = 160 + 300*rise - 170*coast**1.3
-    phase = TAU*np.cumsum(hz*(1 + .006*band(rng, t, 20, 90)))/RATE
-    buzz = sum(np.sin(n*phase)/n**.55*(n*hz < .45*RATE) for n in range(1, 48))
-    buzz = np.tanh(1.4*buzz/np.max(np.abs(buzz)))
-    f = np.fft.rfftfreq(len(t), 1/RATE)
-    bell = sum(g/(1 + ((f-hz0)/width)**2) for hz0, g, width in ((640, 1, 170), (1250, .75, 260), (2500, .4, 520)))
-    shape = bell/(1 + (230/np.maximum(f, 1))**4)/(1 + (f/5200)**6)
-    y = np.fft.irfft(np.fft.rfft(buzz)*shape, n=len(t))
-    y += .025*np.max(np.abs(y))*band(rng, t, 1800, 5200)*(.5 + .5*np.sin(phase))
-    return y*(1 - np.exp(-t/.012))*np.clip((seconds-t)/.2, 0, 1)**1.5
-
-
 def transport(rng, slot):
     if slot == 0:
         return tram(rng)
     if slot == 1:
         return gong(702, 1.4)
-    if slot == 4:
-        # The car horn: an "ah-oo-gah" motor horn of the period (owner play-test 2026-12-20: the old two-pipe
-        # tone sounded like a fart).
-        return klaxon(rng)
     if slot == 0x10:
         return pipe(rng, 326, 1.42, (1, 1.22, 1.5))
-    if slot == 0x45:
-        t = clock(3)
-        phase = TAU*520*t - 438*np.cos(TAU*t/3)
-        return np.sin(phase)+.49*np.sin(2*phase)+.12*np.sin(4*phase)
     if slot in (0x0E, 0x15):
         t = clock(.88)
         hz = 530 if slot == 0x0E else 1240
@@ -230,16 +181,28 @@ def sample(slot, explosion='a'):
     rng = np.random.default_rng(8900 + slot)
     if slot == 2:
         return car()
+    if slot == 4:
+        # The car horn: a recorded 1964 Chrysler honk, CC BY 4.0 (owner choice 2026-12-21; it replaced the
+        # synthesized "ah-oo-gah" motor horn, which replaced a two-pipe tone that sounded like a fart).
+        return horn()
+    if slot == 0x45:
+        # The police car's siren: a recorded old motor siren, CC BY 4.0 (owner choice 2026-12-21; it replaced a
+        # synthesized three-second wail).
+        return siren()
     if slot in (3, 5):
-        # A large old truck in very low gear: two stretches of one recording, for the two moving states.
-        return recorded(f'truck{slot:02}.pcm')
+        # Keep the engine note unchanged when the truck changes moving state.
+        return recorded('truck.pcm')
     if slot == 0:
         # Held to the loudness of the other vehicle loops; the whine is brighter than their rumble.
         return pcm(tram(rng), .38, True)
     if slot in ROAD:
         return pcm(transport(rng, slot), .56, slot in LOOPS)
-    if slot in PLACES:
-        return pcm(scenery(rng, PLACES[slot]), .45)
+    if slot == 10:
+        # One of the street beds: a recorded rain, CC BY 4.0 (owner choice 2026-12-21; it replaced synthesized
+        # filtered noise with drops).
+        return rain()
+    if slot in PLACE_CLIPS:
+        return place(slot)
     if slot in (0x27, 0x28):
         return fx.blast(short_tail=slot == 0x28, explosion=explosion)
     if slot in (0x2A, 0x2B, 0x3C, 0x3D):

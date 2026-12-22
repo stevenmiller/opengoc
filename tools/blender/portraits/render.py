@@ -28,10 +28,13 @@ def paint(colour):
     material = bpy.data.materials.new(colour)
     material.use_nodes = True
     shader = material.node_tree.nodes.get('Principled BSDF')
-    rgb = tuple((x / 255) ** 2.2 for x in bytes.fromhex(colour))
+    # Give the combed waves a satin highlight without polishing brows,
+    # moustaches or garments made with the same swatch.
+    hair = colour.startswith('hair:')
+    rgb = tuple((x / 255) ** 2.2 for x in bytes.fromhex(colour.removeprefix('hair:')))
     shader.inputs['Base Color'].default_value = (*rgb, 1)
-    shader.inputs['Roughness'].default_value = .58
-    shader.inputs['Specular IOR Level'].default_value = .19
+    shader.inputs['Roughness'].default_value = .43 if hair else .58
+    shader.inputs['Specular IOR Level'].default_value = .42 if hair else .19
     return material
 
 

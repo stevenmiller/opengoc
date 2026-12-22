@@ -24,7 +24,7 @@
 //! goal, so the sub list runs into his own list). Reached when the leader leaves the car (e.g. `Tail_walk_to` within
 //! 10 tiles) while a hood walks to the door. Here the first goal and the car goal are both taken out (counted stub):
 //! the same live goals as the original until the hood's walk reaches the dangling block, which the port cannot
-//! model; no switch. Run 49 a4 lead: the leader's own case
+//! model. GQ6 optionally removes only the vehicle goal. Run 49 a4 lead: the leader's own case
 //! needs a car goal past phase 1 behind other goals, which no writer makes (`Gangster_drive` puts the walks in front
 //! of a phase-1 car goal, the phase only moves on with the car goal at the head, later pushes in front clear the sub
 //! list first or need a walk head); the member loop does not test the phase first, so a hood still walking to the
@@ -34,6 +34,12 @@ use std::collections::VecDeque;
 use super::goals::Goal;
 use super::people::{self, Person, PeopleRun};
 use crate::world::World;
+
+static FIX_GQ6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gq6(enabled: bool) {
+    FIX_GQ6.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// The part of 0x5E0780 on the goal list: `Some(car handle)` (0 = none) when the answer is 1.
 pub fn leave_goal(goals: &mut VecDeque<Goal>, quirk: &mut bool) -> Option<u32> {
@@ -70,6 +76,13 @@ pub fn member_leave(goals: &mut VecDeque<Goal>, quirk: &mut bool) {
 
 /// `GoalList_pop_head` of the sub list where the original means goal `i`.
 fn take(sub: &mut VecDeque<Goal>, i: usize, quirk: &mut bool) -> Goal {
+    take_with(sub, i, quirk, FIX_GQ6.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn take_with(sub: &mut VecDeque<Goal>, i: usize, quirk: &mut bool, preserve_walk: bool) -> Goal {
+    if preserve_walk {
+        return sub.remove(i).expect("car goal");
+    }
     if i > 0 {
         *quirk = true;
         sub.pop_front();
@@ -192,6 +205,26 @@ mod tests {
         member_leave(&mut l, &mut q);
         assert_eq!(l.iter().map(Goal::kind).collect::<Vec<_>>(), vec![10, 6]);
         assert!(l[1].sub.is_empty());
+    }
+
+    #[test]
+    fn gq6_preserves_walks_around_the_removed_vehicle() {
+        for phase in [1, 3] {
+            for i in 0..=2 {
+                for fixed in [false, true] {
+                    let mut sub = VecDeque::from([Goal::new(2), Goal::new(2)]);
+                    sub[0].set_u32(8, 11);
+                    sub[1].set_u32(8, 12);
+                    sub.insert(i, car_goal(phase, 9));
+                    let mut quirk = false;
+                    let car = take_with(&mut sub, i, &mut quirk, fixed);
+                    assert_eq!((car.kind(), car.u32(8), car.b[0xC]), (10, 9, phase));
+                    assert_eq!(quirk, !fixed && i > 0);
+                    let walks = sub.iter().map(|g| g.u32(8)).collect::<Vec<_>>();
+                    assert_eq!(walks, if quirk { vec![12] } else { vec![11, 12] });
+                }
+            }
+        }
     }
 
     #[test]

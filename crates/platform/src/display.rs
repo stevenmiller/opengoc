@@ -784,9 +784,19 @@ enum Last {
 /// frame (`view`: a cropped view, [`view_layout`]): the headless `--shown WxH` snapshots.
 #[allow(clippy::too_many_arguments)]
 pub fn shown(src: &[u32], fw: usize, fh: usize, cw: usize, ch: usize, s: &Settings, view: bool) -> Vec<u32> {
+    shown_text(src, fw, fh, cw, ch, s, view, (0, 0), None)
+}
+
+/// [`shown`] with the frame's sharp text over it. `at`: where the picture's top-left lies in the whole frame (a
+/// cropped view).
+#[allow(clippy::too_many_arguments)]
+pub fn shown_text(src: &[u32], fw: usize, fh: usize, cw: usize, ch: usize, s: &Settings, view: bool, at: (i32, i32), text: Option<&crate::sharptext::Overlay>) -> Vec<u32> {
     let l = if view { view_layout(cw as i32, ch as i32, fw as i32, fh as i32, s.mode) } else { layout(cw as i32, ch as i32, fw as i32, fh as i32, s.mode) };
     let mut pic = Vec::new();
     Presenter::default().run(src, fw, fh, l.w as usize, l.h as usize, s.sampling(), &mut pic);
+    if let Some(t) = text {
+        t.paint(&mut pic, l.w, l.h, (at.0, at.1, fw as i32, fh as i32));
+    }
     let mut out = vec![0u32; cw * ch];
     if pic.len() == (l.w * l.h) as usize {
         for (y, row) in pic.chunks_exact(l.w as usize).enumerate() {
@@ -797,6 +807,12 @@ pub fn shown(src: &[u32], fw: usize, fh: usize, cw: usize, ch: usize, s: &Settin
         }
     }
     out
+}
+
+/// How many times larger than itself a `fw`x`fh` frame is shown in a `cw`x`ch` client area.
+pub fn enlargement(cw: i32, ch: i32, fw: i32, fh: i32, mode: ScaleMode) -> f64 {
+    let l = layout(cw, ch, fw, fh, mode);
+    (f64::from(l.w) / f64::from(fw.max(1))).max(f64::from(l.h) / f64::from(fh.max(1)))
 }
 
 /// [`Scaler::run`] with a throw-away scaler.

@@ -4,6 +4,21 @@ The game loads its art and data at runtime from the player's own installation; t
 
 The Rust toolchain, Windows SDK, and C library used for building are not redistributed with this project.
 
+## Sharp text fonts (built into the program)
+
+The **Sharp text** display option draws the game's text with these fonts. They are in `third_party/fonts/` with their
+licences, unchanged, and are built into the game program. All four are under the
+SIL Open Font License 1.1 (`LICENSES/OFL-1.1-fonts.txt`, also in the release packages). No art pack contains them.
+Sources, checksums and settings: [third_party/fonts/ATTRIBUTION.md](third_party/fonts/ATTRIBUTION.md).
+
+- Open Sans, copyright 2020 The Open Sans Project Authors: dialog boxes, windows, lists and tooltips.
+- Anton, copyright 2020 The Anton Project Authors: newspaper headline.
+- Manufacturing Consent, copyright 2019 The Manufacturing Consent Project Authors: newspaper masthead.
+- Barlow Condensed SemiBold, copyright 2017 The Barlow Project Authors: newspaper sub-headline and article.
+
+`skrifa` (MIT OR Apache-2.0) and `ab_glyph_rasterizer` (Apache-2.0) read and draw them on every system.
+The menu text uses the system's own Arial (on Linux an installed font of the same widths); it is not shipped.
+
 ## Shopfront lettering (optional art build)
 
 [League Gothic](https://github.com/theleagueof/league-gothic), copyright 2010 The League Gothic

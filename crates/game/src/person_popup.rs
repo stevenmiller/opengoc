@@ -87,6 +87,15 @@ fn strip_size(art: &Art) -> (i32, i32) {
     art.icons.get(STRIP - 1).map_or((128, 24), |s| (i32::from(s.w), i32::from(s.h)))
 }
 
+/// The strip's height for the layout (frame 3's, 24; 0 without the strip).
+fn strip_h() -> i32 {
+    if strip_on() {
+        24
+    } else {
+        0
+    }
+}
+
 /// Star glyphs of the abilities panel (0x4ABAF0): 0x8E a whole star, 0x8D a half one.
 const STAR: char = '\u{8E}';
 const HALF: char = '\u{8D}';
@@ -215,6 +224,7 @@ impl HudPortrait {
                 let (fx, fy) = (x + cx, y + cy);
                 if fx >= 0 && fy >= 0 && fx < f.w && fy < f.h {
                     f.px[(fy * f.w + fx) as usize] = pal[usize::from(self.canvas.px[(cy * self.canvas.w + cx) as usize])];
+                    f.cover((fy * f.w + fx) as usize);
                 }
             }
         }
@@ -547,18 +557,22 @@ impl PersonPopup {
         }
     }
 
-    /// Client top-left (frame + (4, 21)). The strip does **not** shrink the client: measured against the original's own
-    /// popup, its street draw (StreetDraw_region 0x5C5400) gets the rectangle (8, 68, 124, 155) - the frame top plus
-    /// 21 with the whole client height - and the strip's 24 pixels are drawn *over* the client's top rows. With the
-    /// client 24 pixels shorter (and centred on the person) the port's street picture sat 12 pixels lower (the same
-    /// picture, a 1.000 match at dy = 12).
+    /// Client top-left: frame + (4, 21) and, with the strip, below it. The base draw 0x736FA0 (called first by the
+    /// popup's draw 0x4A8D10) sets the drawing origin `+0xBC` to the frame top + title + the strip sprite's height
+    /// when `+0x40` is set, and 0x4A8D10 draws the status line and the map from there; the base layout 0x736B90 puts
+    /// the client top `+0xAC` there too (d15 round 9, static reading). The 2026-11-25 render-oracle round had
+    /// measured its popup with the map at the title bar's bottom: that harness popup drew no strip buttons (the
+    /// strip was not in effect there), so its measurement does not describe a popup opened by `Popups_add_person`.
+    /// With the client at the title bar's bottom the status line and the map covered the strip's buttons (player
+    /// report: no Cancel Order or Wait / Continue button visible).
     pub fn client(&self) -> (i32, i32) {
-        (self.place.x + winframe::LEFT, self.place.y + winframe::TOP)
+        (self.place.x + winframe::LEFT, self.place.y + winframe::TOP + strip_h())
     }
 
-    /// The client height (slot 0x6C), the strip included.
+    /// The client height (slot 0x6C = 0x737E30: the client height `+0x5C` minus the strip sprite's height when
+    /// `+0x40` is set); the scroll 0x4A9380 centres on it.
     fn content_h(&self) -> i32 {
-        self.place.h
+        self.place.h - strip_h()
     }
 
     fn strip_states(&self) -> [u8; 3] {
@@ -699,6 +713,7 @@ impl PersonPopup {
                     let (px, py) = (cx + xx, cy + sh + yy);
                     if px >= f.clip.0 && py >= f.clip.1 && px < f.clip.2 && py < f.clip.3 {
                         f.px[(py * f.w + px) as usize] = pal[usize::from(v)];
+                        f.cover((py * f.w + px) as usize);
                     }
                 }
             }
@@ -975,6 +990,68 @@ mod tests {
             assert!(press_hud_control(&mut hud, id, button));
             assert_eq!(crate::save_out::file_bytes(&mut hud).unwrap(), crate::save_out::file_bytes(&mut popup).unwrap());
         }
+    }
+
+    /// Player report (d15 round 9): the hood window showed no Cancel Order or Wait / Continue button because the
+    /// status line and the map were drawn over the button strip. The base draw 0x736FA0 starts the client below the
+    /// strip (`+0xBC`) and 0x737E30 gives the client height minus the strip, so: the strip's lit Change View face is
+    /// still on screen after the popup's draw, and the status line starts right below the strip. Runs on any install
+    /// save or scenario with one of the player's hoods on the map; skips without an install.
+    #[test]
+    fn strip_stays_visible_above_the_status_line() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        if !g.has_executable() {
+            return;
+        }
+        let Some(name) = ["Week 11.011", "Scene1.dat", "Tutorial1.dat"].into_iter().find(|n| crate::testdata::has(&g, n)) else {
+            let _ = crate::testdata::absent("no saved game or scenario in the install");
+            return;
+        };
+        crate::names::init(&g);
+        let art = Art::load(&g).unwrap();
+        let Some(mut s) = crate::testdata::session(&g, name) else { return };
+        let st = Street::new(&g, &s, 800, 575).unwrap();
+        let w = &s.world;
+        let gang = player_gang(&s);
+        let Some(id) = (0..w.objects.len())
+            .map(|i| ObjId(i as u32))
+            .find(|&id| !w.is_removed(id) && (0x1C..=0x1F).contains(&kind(w, id)) && w.obj(id).data.life_state() == Some(0) && f84(w, id) & 0x1F == gang && f84(w, id) & 0x80 == 0 && map_point(w, id).is_some())
+        else {
+            let _ = crate::testdata::absent("no hood of the player's gang on the map");
+            return;
+        };
+        set_strip(true);
+        let mut pp = Popups::default();
+        assert!(pp.open(&art, &mut s, id, &[], (800, 600)));
+        let mut f = Frame::new(800, 600);
+        pp.draw(&mut f, &art, &s, &st);
+        let p = &pp.list[0];
+        let (fx, fy) = (p.place.x, p.place.y);
+        let (_, sh) = strip_size(&art);
+        assert_eq!(p.client(), (fx + winframe::LEFT, fy + winframe::TOP + sh), "the client starts below the strip");
+        assert_eq!(p.content_h(), p.place.h - sh);
+        // the lit Change View face (street mode) is still there after the status line and the map were drawn
+        let lit = winframe::strip_button(STRIP, 0x65).unwrap();
+        let sp = &art.icons[lit.0];
+        let mut only = Frame::new(800, 600);
+        let (bx, by) = (fx + winframe::LEFT + 24 * lit.1, fy + winframe::TOP);
+        only.sprite(&art.rgb, sp, bx, by);
+        let (mut drawn, mut kept) = (0, 0);
+        for y in by..by + i32::from(sp.h) {
+            for x in bx..bx + i32::from(sp.w) {
+                let v = only.px[(y * 800 + x) as usize];
+                if v != 0 {
+                    drawn += 1;
+                    kept += usize::from(f.px[(y * 800 + x) as usize] == v);
+                }
+            }
+        }
+        assert!(drawn > 0 && kept * 10 >= drawn * 9, "Change View face: {kept} of {drawn} pixels on screen");
+        // the status line (own hood) fills the client's first row, below the strip
+        let (cx, cy) = p.client();
+        let fill = (cx..cx + p.place.w).filter(|&x| f.px[(cy * 800 + x) as usize] == art.rgb[STATUS_FILL]).count();
+        assert!(fill * 2 > p.place.w as usize, "status line fill in the client's first row: {fill}");
+        eprintln!("{name}: Change View face {kept} of {drawn} pixels kept, status fill {fill}");
     }
 
     /// 0x4A9380's flip rule and scroll.

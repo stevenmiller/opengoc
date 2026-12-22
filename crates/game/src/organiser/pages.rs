@@ -166,7 +166,7 @@ impl SpText {
         let small = f.small;
         f.small = false;
         for (i, (l, gap)) in self.lines.iter().enumerate() {
-            f.sp_text(g, sp, rgb, x + self.dx, y + i as i32 * self.line_h, l, *gap);
+            f.sp_text(font, g, sp, rgb, x + self.dx, y + i as i32 * self.line_h, l, *gap);
         }
         f.small = small;
     }
@@ -1097,7 +1097,8 @@ impl Organiser {
         oa.draw(f, NEWS1, 13, ox + 745, oy + 48);
         oa.draw(f, NEWS1, 11, ox + 57, oy + 575);
         // The newspaper's own streets button (+0x20: (747, 555), file 18 #27, zone 400).
-        let (bx, by, bw, bh) = oa.draw(f, NEWS, 27, ox + 747, oy + 555);
+        let face = 27 + u16::from(self.streets_state(art));
+        let (bx, by, bw, bh) = oa.draw_keyed(f, NEWS, face, 27, ox + 747, oy + 555, &oa.rgb);
         self.buttons.push((bx, by, bw, bh, Btn::HitStreets));
         let n = self.news.take().unwrap();
         let counts: Vec<usize> = n.pages.iter().map(Vec::len).collect();
@@ -1230,7 +1231,17 @@ impl Organiser {
         self.rec_btn(f, oa, GRAPH, [27, 28, 29], 560, 481, usize::from(!all), Some(PgBtn::GraphAll(false)));
         self.rec_btn(f, oa, GRAPH, [30, 31, 32], 604, 481, usize::from(all), Some(PgBtn::GraphAll(true)));
         let (_, title) = GRAPH_CATS[cat];
-        f.text(art, ox + 146 + (511 - Frame::text_width(art, title)) / 2, oy + 70, title);
+        let width = Frame::text_width(art, title);
+        if art.print_ui {
+            // The compact spread is inset differently and glyph advances are
+            // physical pixels, unlike the mapped start of the text run.
+            let width = if f.small { Frame::unmap(width, 0).0 } else { width };
+            let centre = if f.small { 397 } else { 401 };
+            let top = if f.small { 73 } else { 69 };
+            f.text(art, ox + centre - width / 2, oy + top, title);
+        } else {
+            f.text(art, ox + 146 + (511 - width) / 2, oy + 70, title);
+        }
         // Legend: the gangs' names in the boxes (74 + 167 c, 543) by gang colour (game +0x214 + slot).
         let w = &s.world;
         // Fan, more than four gangs (run 82 aa): two gangs per box, each half (80 x 27 inside the box's frame at
@@ -1460,7 +1471,9 @@ impl Organiser {
         self.rec_btn(f, oa, SAVE, [16, 17, 18], 655, 61, st(p == OptPanel::Save), Some(PgBtn::OptPanel(OptPanel::Save)));
         // No available saves: face 21 is the disabled face, matching the measured fresh organiser at 800 x 600 and
         // 1024 x 768 (0 page pixels differed); state 0 differed in 16,450 pixels in the button itself (ui-parity.md).
-        // TODO(verify): compare the original's drawer state with populated install saves.
+        // Populated state: original 0x703A20 sets +0x41AD to 2 only when save count +0x4228 is zero, otherwise 0.
+        // Emulator checks with synthetic counts 0, 1 and 12 matched (docs/status/todo-verify.md); the folder tests
+        // below check both install and user saves. This is state parity, not a populated screenshot comparison.
         // Its faces come from the button record of the resolution in use (`Org_draw_button_rec` 0x629870 reads the
         // record's sprite bytes and its position): the 640 set numbers the faces differently from the 800 set
         // (`rec_btn_rec`).

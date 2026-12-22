@@ -9,7 +9,7 @@
 //!
 //! The city plan of a loaded save with the simulation running: the clock ticks every 30 ms, the weekly turn runs
 //! when the week ends. Keys: arrows (or the mouse at the window edge) scroll, H centres on the player's
-//! headquarters, P pause, +/- speed, E skip to the end of the week, Enter closes the week-end box, D the front end's people dots on/off (off as in the original; `--people`),
+//! headquarters, P pause, +/- speed, E skip to the end of the week, Enter closes the week-end box, D the front end's people dots on/off (only with `--people` or `--debug-info`),
 //! T / L territory / land value overlay, O organiser (opens after the week-end box; the streets button closes it),
 //! left click shows the info panel, right click / Esc closes it, Esc again (or Ctrl+Q, the close box) opens the quit
 //! box. F11 / Alt+Enter fullscreen, Ctrl+F11 the display scaling (fit / integer / stretch), Shift+F11 sharp / smooth / linear scaling (Fan: also the pixel-art filter, docs/fan_pixel_filter.md); F9 in the street view (Fan) the street zoom 1x / 2x, F9 in the organiser (Fan) its size original / 1.25x / fill
@@ -70,12 +70,15 @@ mod stress_tests;
 #[cfg(test)]
 mod screen_audit_tests;
 #[cfg(test)]
+mod sharp_text_tests;
+#[cfg(test)]
 mod shell_tests;
 #[cfg(test)]
 mod editor_build_tests;
 #[cfg(all(test, feature = "mods"))]
 mod mods_shell_tests;
 mod gameover;
+mod help_more;
 mod help_win;
 mod order_skills;
 mod hires;
@@ -132,6 +135,7 @@ mod toolbar;
 mod tooltip;
 mod video;
 mod view_keys;
+mod wheel_zoom;
 mod weekproc;
 mod windrag;
 mod winframe;
@@ -177,14 +181,21 @@ impl Ui {
 /// but at the client's bottom-right pixel (width, height); code-read, not run), divides each coordinate by 0x60 (C
 /// division) and passes the tile to `Loc_describe` 0x70A8A0 (`sim::news::location`, verified there); a text goes to
 /// `Window_set_title`(text, colour 0xFF, align 0 = centred). The text format is the exe's own (street names of the
-/// save). TODO(verify): when 0x70A8A0 gives no text the bar keeps the last title (here: empty); the cache at
-/// `+0x194 / +0x198` is never written in the draw routine, so the text is found again every frame.
-fn street_title(s: &session::Session, st: &street_ui::Street) -> String {
+/// save). Code-read at 0x7074E0: only a successful lookup calls `Window_set_title`, so a failed lookup retains
+/// the previous caption. The cache at `+0x194 / +0x198` is not written in the draw routine.
+fn street_title(s: &session::Session, st: &mut street_ui::Street) -> String {
     let (w, h) = st.size;
     let (x, y) = st.view.map_at(w, h);
     let kinds: Vec<u32> = s.world.game.city.blocks.iter().map(|b| b.v_64).collect();
     let loc = sim::news::LocInput::of(&s.world, &kinds);
-    sim::news::location(&loc, x / 0x60, y / 0x60).unwrap_or_default()
+    retain_street_caption(&mut st.caption, sim::news::location(&loc, x / 0x60, y / 0x60));
+    st.caption.clone()
+}
+
+fn retain_street_caption(previous: &mut String, location: Option<String>) {
+    if let Some(location) = location {
+        *previous = location;
+    }
 }
 
 /// [`Ui::title`] from the notice (as stamped), the pause state (and when it changed) and the frame time.
@@ -202,6 +213,20 @@ fn title_text(message: &str, notice: &(String, u64), paused: bool, pause_seen: (
 #[cfg(test)]
 mod title_tests {
     use super::*;
+
+    #[test]
+    fn failed_location_lookup_retains_the_street_caption() {
+        let mut caption = String::new();
+        retain_street_caption(&mut caption, None);
+        assert!(caption.is_empty());
+        retain_street_caption(&mut caption, Some("synthetic location A".into()));
+        retain_street_caption(&mut caption, None);
+        assert_eq!(caption, "synthetic location A");
+        retain_street_caption(&mut caption, Some("synthetic location B".into()));
+        assert_eq!(caption, "synthetic location B");
+        retain_street_caption(&mut caption, Some(String::new()));
+        assert!(caption.is_empty(), "an empty successful lookup still replaces the title");
+    }
 
     /// Run 33 play-test: the street view's title kept the last notice ("Hood selected (Ctrl adds more)") for good
     /// and never showed "Paused". Now a notice lasts NOTICE_MS and the newer of notice / pause wins.
@@ -229,7 +254,11 @@ struct Ui {
     /// `--debug-info`: the front end's Block / Tile / owner panel after a map click (not in the original)
     debug_info: bool,
     sel: Option<Selection>,
+    /// The front end's dots of every person and vehicle on the City Plan (not in the original).
     people: bool,
+    /// `--people` / `--debug-info`: key D may switch the dots. They pin the men inside every gang's headquarters,
+    /// found or not, so an ordinary game has no key for them.
+    people_aid: bool,
     /// The views' overlay flags (a bit set as the original's `+0x1C8` / `+0x200`, plan.rs `Overlays`).
     overlay: plan::Overlays,
     paused: bool,
@@ -360,17 +389,39 @@ fn end_pick(s: &Session, ui: &mut Ui, hit: Option<((i32, i32), Option<sim::world
     }
 }
 
+/// `--shown WxH`: the client size of the window a headless snapshot stands for.
+fn shown_size(args: &[String]) -> Option<(usize, usize)> {
+    let (a, b) = arg(args, "--shown")?.split_once(['x', 'X'])?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
+/// The sharp text option for this run (docs/design/sharp-text.md): the command line, `opengoc.toml`, else the player's
+/// stored choice; a headless run ignores the stored one, so its pictures do not depend on the PC.
+fn sharp_text_choice(args: &[String], toml: Option<&str>, headless: bool) -> bool {
+    platform::sharptext::parse(args, toml)
+        .unwrap_or_else(|| !headless && platform::registry::read_dword(DISPLAY_KEY, platform::sharptext::VALUE) == Some(1))
+}
+
+/// Headless: the enlargement `--shown WxH` gives a `w` x `h` frame (1 without it), for the sharp text.
+fn headless_enlargement(args: &[String], w: i32, h: i32) -> f64 {
+    shown_size(args).map_or(1.0, |(cw, ch)| platform::display::enlargement(cw as i32, ch as i32, w, h, platform::win32::display_settings().mode))
+}
+
 /// The PNG of a headless snapshot: the frame, or with `--shown WxH` the picture a window with that client size
 /// shows: the Fan organiser's view (`view`, edition::organiser_view) and the display settings (scale mode, sharp /
 /// smooth / the Fan pixel-art filter; platform::display::shown), with the presenter's time per frame printed
 /// (run 79 b).
-fn snapshot_png(args: &[String], px: &[u32], w: usize, h: usize, view: Option<(i32, i32, i32, i32)>) -> Vec<u8> {
-    let Some((cw, ch)) = arg(args, "--shown").and_then(|v| v.split_once(['x', 'X'])).and_then(|(a, b)| Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?))) else {
-        return platform::png::encode(px, w, h);
+fn snapshot_png(args: &[String], frame: &Frame, view: Option<(i32, i32, i32, i32)>) -> Vec<u8> {
+    let (w, h) = (frame.w as usize, frame.h as usize);
+    let Some((cw, ch)) = shown_size(args) else {
+        return platform::png::encode(&frame.picture(), w, h);
     };
+    let px = &frame.px[..];
+    let text = frame.text_overlay();
     // the view's pixels, as Window::present crops them
     let view = platform::display::clamp_view(view, w as i32, h as i32);
     let cropped = view.is_some();
+    let at = view.map_or((0, 0), |v| (v.0, v.1));
     let (px, w, h) = match view {
         Some((vx, vy, vw, vh)) => {
             let rows = (vy..vy + vh).flat_map(|y| &px[y as usize * w + vx as usize..y as usize * w + (vx + vw) as usize]);
@@ -388,7 +439,7 @@ fn snapshot_png(args: &[String], px: &[u32], w: usize, h: usize, view: Option<(i
         let _ = std::fs::write(path, b);
     }
     let s = platform::win32::display_settings();
-    let pic = platform::display::shown(&px, w, h, cw, ch, &s, cropped);
+    let pic = platform::display::shown_text(&px, w, h, cw, ch, &s, cropped, at, text.as_ref());
     let l = if cropped { platform::display::view_layout(cw as i32, ch as i32, w as i32, h as i32, s.mode) } else { platform::display::layout(cw as i32, ch as i32, w as i32, h as i32, s.mode) };
     // the time per frame: every row new (the frame and the frame scrolled by a pixel in turn, as a scrolling
     // street), and the same frame again (a still organiser page)
@@ -406,6 +457,23 @@ fn snapshot_png(args: &[String], px: &[u32], w: usize, h: usize, view: Option<(i
         p.run(&px, w, h, l.w as usize, l.h as usize, s.sampling(), &mut out);
     }
     let same = t.elapsed().as_secs_f64() * 100.0;
+    if let Some(o) = &text {
+        // the sharp text's own time: writing it out of the log, and drawing it on a copy of the picture
+        let (tw, th) = (l.w.max(1), l.h.max(1));
+        let time = |f: &mut dyn FnMut()| {
+            let t = std::time::Instant::now();
+            (0..10).for_each(|_| f());
+            t.elapsed().as_secs_f64() * 100.0
+        };
+        let list = time(&mut || drop(std::hint::black_box(frame.text_overlay())));
+        let mut copy = Vec::new();
+        let paint = time(&mut || {
+            copy.clear();
+            copy.extend_from_slice(p.last());
+            o.paint(&mut copy, tw, th, (at.0, at.1, w as i32, h as i32));
+        });
+        println!("sharp text: {} runs, {list:.2} ms to list, {paint:.2} ms to draw per new frame", o.runs().len());
+    }
     println!("shown {cw}x{ch} ({w}x{h}{} at {}x{}, {}): {new:.2} ms per new frame, {same:.2} ms per unchanged frame", if cropped { " view" } else { "" }, l.w, l.h, s.sampling().name());
     platform::png::encode(&pic, cw, ch)
 }
@@ -520,6 +588,10 @@ fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 fn pair(s: &str) -> Option<(i32, i32)> {
     let (a, b) = s.split_once(',')?;
     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
+fn people_key(ui: &mut Ui) {
+    ui.people = ui.people_aid && !ui.people;
 }
 
 fn hq_centre(s: &Session, ui: &mut Ui) {
@@ -678,6 +750,7 @@ fn render_live(f: &mut Frame, art: &Art, s: &mut Session, ui: &mut Ui, marks: &[
 }
 
 fn render(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker]) {
+    f.start_text(1.0);
     #[cfg(feature = "mods")]
     {
         // the clock and the HUD are on the UI layer ([`uiscale`]): its size
@@ -805,8 +878,11 @@ fn draw_ui(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker])
     let mut title = ui.title();
     // The street view's own title (`StreetView_draw` 0x7074E0): the location text 0x70A8A0 of the tile at the view's
     // bottom-right client corner; a front-end notice / "Paused" (not in the original) takes the bar first.
-    if let (true, true, Some(st)) = (title.is_empty(), ui.in_street, &ui.street) {
-        title = street_title(s, st);
+    if let (true, Some(st)) = (ui.in_street, &mut ui.street) {
+        let caption = street_title(s, st);
+        if title.is_empty() {
+            title = caption;
+        }
     }
     toolbar::draw(f, art, kind, &l, &title, &lit, ui.tb_pressed, &toolbar::greyed(&s.world, kind), &msgs);
     // info panel (front end debug aid, `--debug-info` only), below the toolbar
@@ -1605,6 +1681,186 @@ fn wheel_on_street(s: &Session, ui: &Ui, art: &Art, w: i32, h: i32, mx: i32, my:
         && ui.orders.col.hit(mx, my).is_none()
 }
 
+/// The wheel zoom's rung under frame point (mx, my) (wheel_zoom.rs): the street view's map ([`wheel_on_street`]), the
+/// Rooftop view's client or the City Plan's, with nothing over it (no organiser, box, capture, pick of an order
+/// target, held button, window, clock panel or strip).
+fn wheel_level(s: &Session, ui: &Ui, art: &Art, w: i32, h: i32, mx: i32, my: i32) -> Option<wheel_zoom::Level> {
+    use wheel_zoom::Level;
+    if ui.left_held || ui.picking.is_some() {
+        return None;
+    }
+    if wheel_on_street(s, ui, art, w, h, mx, my) {
+        return Some(Level::Street);
+    }
+    if ui.in_street || ui.organiser.is_some() || ui.quit.is_some() || ui.week_proc.is_some() || captured(ui) {
+        return None;
+    }
+    let level = match &ui.roof {
+        Some(r) => r.on_client(mx, my).then_some(Level::Rooftop)?,
+        None => ui.view.to_plan(mx, my).map(|_| Level::Plan)?,
+    };
+    // the map's bounds are physical; the controls above it are hit in the UI layer
+    let (ux, uy) = uiscale::to_logical((mx, my));
+    let (lw, lh) = uiscale::to_logical((w, h));
+    let clear = ui.clock.hit(s, ux, uy) == 0
+        && window_at(s, ui, art, ux, uy).is_none()
+        && toolbar::hit(&toolbar_layout(art, ui, lw, lh).1, art.sprites.get(7).map_or(4, |sp| i32::from(sp.h)), ux, uy) == 0;
+    clear.then_some(level)
+}
+
+/// One rung of the wheel zoom (wheel_zoom.rs) from `level`, `dir` > 0 in, < 0 out: the next view opens centred on
+/// the map point under frame point (fx, fy), through the same switches as the strip buttons (street view ->
+/// Rooftop [`open_rooftop`], Rooftop -> City Plan as [`rooftop_to_plan`], City Plan -> Rooftop, Rooftop -> street
+/// view [`rooftop_to_street`]). Returns whether the view changed.
+fn wheel_view_zoom(s: &Session, ui: &mut Ui, art: &Art, level: wheel_zoom::Level, (fx, fy): (i32, i32), dir: i32) -> bool {
+    use wheel_zoom::Level;
+    let Some(to) = level.step(dir, ui.street.is_some()) else { return false };
+    let at = match level {
+        Level::Street => ui.street.as_ref().map(|st| st.map_under(fx, fy)),
+        Level::Rooftop => ui.roof.as_ref().map(|r| r.map_at(fx, fy)),
+        Level::Plan => ui.view.to_plan(fx, fy).map(|(px, py)| (px * 480 / plan::BLOCK, py * 480 / plan::BLOCK)),
+    };
+    let Some((x, y)) = at else { return false };
+    match to {
+        // mode 4: centred there without the flash of the street view's rectangle (as the City Plan's Rooftop pick)
+        Level::Rooftop => open_rooftop(s, ui, art, x, y, 4),
+        Level::Plan => {
+            ui.roof = None;
+            ui.view.centre(x * plan::BLOCK / 480, y * plan::BLOCK / 480, &s.world);
+            ui.plan_pick = None;
+        }
+        Level::Street => rooftop_to_street(s, ui, x, y),
+    }
+    ui.message = match to {
+        Level::Street => "Street view (mouse wheel)",
+        Level::Rooftop => "Rooftop view (mouse wheel)",
+        Level::Plan => "City Plan (mouse wheel)",
+    }
+    .into();
+    true
+}
+
+/// The window loop's wheel memory: the Fan street zoom's and the organiser lists' part notches, and the wheel zoom's
+/// notch / cooldown latches for the main views and the organiser's map windows (wheel_zoom.rs).
+#[derive(Default)]
+struct WheelState {
+    street_acc: i32,
+    org_acc: i32,
+    views: wheel_zoom::Notches,
+    org_map: wheel_zoom::Notches,
+}
+
+/// A wheel turn of `d` (120 a notch, > 0 towards the player) at frame point (fx, fy), as the window loop handles it
+/// (`--png` scripts too): the organiser's lists first (GU33), then the organiser's map windows, then the Fan street
+/// zoom (1x .. 3x) and the wheel zoom between the views; an enabled mod that asked for the wheel gets the turn over
+/// the Legacy street view's map. `now`: the front end's clock (ms). Returns a line saying what happened, if anything.
+fn wheel_turn(s: &Session, ui: &mut Ui, art: &Art, (w, h): (i32, i32), (fx, fy): (i32, i32), d: i32, now: u64, ws: &mut WheelState) -> Option<String> {
+    let fan = edition::running_fan();
+    let zoom = wheel_zoom::enabled();
+    // GU33: over the organiser's clipboard or business type panel the wheel scrolls its list (UI-layer point)
+    let (ux, uy) = uiscale::to_logical((fx, fy));
+    // GU36: over a help window whose text is taller than the screen the wheel scrolls it
+    if let Some(h) = ui.help_win.as_mut().filter(|h| h.zone(ux, uy).is_some()) {
+        ws.org_acc += d;
+        let n = ws.org_acc / 120;
+        ws.org_acc -= n * 120;
+        return (n != 0 && h.wheel(n)).then(|| "help text scrolled".to_string());
+    }
+    if ui.organiser.as_ref().is_some_and(|o| o.biz_panel_shown() || o.clip_is_open()) {
+        ws.org_acc += d;
+        let n = ws.org_acc / 120;
+        ws.org_acc -= n * 120;
+        if n == 0 {
+            return None;
+        }
+        if ui.organiser.as_mut().is_some_and(|o| o.list_wheel(ux, uy, n)) {
+            let o = ui.organiser.as_ref()?;
+            return Some(match o.biz_top() {
+                Some(top) => format!("business list top {top}"),
+                None => format!("clipboard list top {}", o.clip_top().unwrap_or(0)),
+            });
+        }
+    } else {
+        ws.org_acc = 0;
+    }
+    // the organiser's map windows: Rooftop window <-> City Plan window
+    if let Some(o) = ui.organiser.as_mut() {
+        ws.street_acc = 0;
+        ws.views.reset();
+        if !zoom || ui.left_held {
+            return None;
+        }
+        let dir = ws.org_map.turn(d, now)?;
+        if o.map_wheel(s, ux, uy, dir) {
+            ws.org_map.stepped(now);
+            return Some(format!("organiser map {}", if dir > 0 { "in" } else { "out" }));
+        }
+        return None;
+    }
+    ws.org_map.reset();
+    let level = wheel_level(s, ui, art, w, h, fx, fy);
+    let over_street = level == Some(wheel_zoom::Level::Street);
+    #[cfg(feature = "mods")]
+    {
+        // a mod screen or modal mod is up: the wheel is its
+        if mods_glue::blocks_input() {
+            return None;
+        }
+        // the Fan edition keeps its own path (the two never run together); otherwise an enabled mod that asked for
+        // the wheel gets the turn over the street view's map
+        if over_street && !fan && mods_glue::wants_wheel() {
+            mods_glue::wheel(d, (fx, fy));
+            return Some("mods".into());
+        }
+    }
+    if !zoom {
+        return None;
+    }
+    // run 81 a (Fan): the street pixel zoom first, one level a notch; from 1x a notch out leaves the street view
+    if over_street && fan {
+        ws.street_acc += d;
+        let n = ws.street_acc / 120;
+        ws.street_acc -= n * 120;
+        if n == 0 {
+            return None;
+        }
+        let q0 = edition::street_zoom_now();
+        let q = street_ui::zoom_step_fan(q0, n);
+        if q != q0 {
+            if ui.headless {
+                // a `--png` script: the zoom without writing it to the registry
+                edition::set_street_zoom(q);
+                if let Some(st) = &mut ui.street {
+                    let (cw, ch) = st.size;
+                    st.zoom_at(q, &art.rgb, (cw, ch), (fx - st.at.0, fy - st.at.1), s);
+                }
+            } else {
+                wheel_street_zoom(s, ui, art, (w, h), (fx, fy), n);
+            }
+            // a fast spin stops at 1x before it leaves the street view
+            ws.views.stepped(now);
+            return Some(format!("street zoom {}", edition::street_zoom_name(q)));
+        }
+        if n > 0 || ws.views.cooling(now) {
+            return None;
+        }
+        return wheel_view_zoom(s, ui, art, wheel_zoom::Level::Street, (fx, fy), -1).then(|| {
+            ws.views.stepped(now);
+            ui.message.clone()
+        });
+    }
+    ws.street_acc = 0;
+    let Some(level) = level else {
+        ws.views.reset();
+        return None;
+    };
+    let dir = ws.views.turn(d, now)?;
+    wheel_view_zoom(s, ui, art, level, (fx, fy), dir).then(|| {
+        ws.views.stepped(now);
+        ui.message.clone()
+    })
+}
+
 /// The week-end box: centred on the screen (`screen` = the frame size) as `Week_end` 0x65FA00 does right after
 /// `Window_open`(0, 0x12, 0, 0, 200, 60) (it calls `Window_center` 0x4A6010 on the new window; the box has its
 /// text by then, `WeekEndDialog_open` runs inside `Window_open`); where the player dragged it, there.
@@ -2016,10 +2272,11 @@ fn esc(s: &mut Session, ui: &mut Ui) {
 /// `UI_open_help` 0x738F00: the help text `id` in the open help window, or a new one (help_win.rs).
 fn open_help(ui: &mut Ui, id: i32) {
     let Some(g) = org_art::game_dir() else { return };
-    let text = help_win::text(g, id);
+    // GU36: OpenGOC's longer text under the original line (help_more.rs)
+    let (text, more) = help_win::content(g, id);
     match &mut ui.help_win {
-        Some(h) => h.set_text(text),
-        None => ui.help_win = Some(help_win::HelpWin::new(text)),
+        Some(h) => h.set_content(text, more),
+        None => ui.help_win = Some(help_win::HelpWin::with_more(text, more)),
     }
 }
 
@@ -3104,6 +3361,8 @@ fn apply_edition(args: &[String], e: edition::Edition, display_toml: Option<&str
     sim::gang_difficulty::set_enabled(edition::gang_difficulty_on(e, args, display_toml));
     edition::set_collect_taken(edition::collect_taken_on(e, args, display_toml));
     sim::order_issue::set_lawyer_multi(edition::lawyer_multi_on(e, args, display_toml));
+    // the launcher's "Mouse wheel zoom" (wheel_zoom.rs; drawing only, the simulation never sees it)
+    wheel_zoom::set_enabled(wheel_zoom::from_args(args));
     street_zoom
 }
 
@@ -3117,6 +3376,52 @@ fn early_output(args: &[String]) -> Option<String> {
         Some(format!("{}\n", diagnostics::version_line(APP_NAME, env!("CARGO_PKG_VERSION"), BUILD_ID)))
     } else {
         None
+    }
+}
+
+/// Owner play-test 2026-12-20 23:03 (wheel_zoom.rs): the window loop's wheel walks the views one rung a notch,
+/// centred on the map point under the mouse, with the cooldown and the launcher's switch.
+#[cfg(test)]
+mod wheel_zoom_view_tests {
+    use super::*;
+
+    #[test]
+    fn the_wheel_walks_street_rooftop_plan_and_back() {
+        let Some(g) = formats::test_game_dir() else { return };
+        let Ok(art) = Art::load(&g) else { return };
+        let s = Session::new_game(&g, "Scene1.dat").unwrap();
+        let mut ui = shell_tests::ui(&g, &art, &s, 1);
+        // a point well inside the map at any UI scale (other tests may change the process's scale meanwhile)
+        let p = (400, 300);
+        let mut ws = WheelState::default();
+        let view = |ui: &Ui| if ui.in_street { "street" } else if ui.roof.is_some() { "rooftop" } else { "plan" };
+        let under = ui.street.as_ref().unwrap().map_under(p.0, p.1);
+        assert_eq!(wheel_turn(&s, &mut ui, &art, (800, 600), p, 120, 1_000, &mut ws), None, "nothing nearer than the street");
+        assert!(wheel_turn(&s, &mut ui, &art, (800, 600), p, -120, 2_000, &mut ws).is_some());
+        assert_eq!(view(&ui), "rooftop");
+        let (cx, cy) = ui.roof.as_ref().unwrap().centre();
+        assert!((cx - under.0).abs() <= 480 && (cy - under.1).abs() <= 480, "centred on the mouse: {cx},{cy} vs {under:?}");
+        // a fast spin: the next notch inside the cooldown is dropped
+        assert_eq!(wheel_turn(&s, &mut ui, &art, (800, 600), p, -120, 2_050, &mut ws), None);
+        assert_eq!(view(&ui), "rooftop");
+        assert!(wheel_turn(&s, &mut ui, &art, (800, 600), p, -120, 2_000 + wheel_zoom::COOLDOWN_MS, &mut ws).is_some());
+        assert_eq!(view(&ui), "plan");
+        assert_eq!(wheel_turn(&s, &mut ui, &art, (800, 600), p, -120, 4_000, &mut ws), None, "nothing past the plan");
+        // finer wheels add up to a notch
+        assert_eq!(wheel_turn(&s, &mut ui, &art, (800, 600), p, 60, 5_000, &mut ws), None);
+        assert!(wheel_turn(&s, &mut ui, &art, (800, 600), p, 60, 5_001, &mut ws).is_some());
+        assert_eq!(view(&ui), "rooftop");
+        assert!(wheel_turn(&s, &mut ui, &art, (800, 600), p, 120, 6_000, &mut ws).is_some());
+        assert_eq!(view(&ui), "street");
+        // over the toolbar the wheel does nothing
+        assert_eq!(wheel_turn(&s, &mut ui, &art, (800, 600), (200, 5), -120, 7_000, &mut ws), None);
+        assert_eq!(view(&ui), "street");
+        // the launcher's switch off: no zoom
+        wheel_zoom::set_enabled(false);
+        let off = wheel_turn(&s, &mut ui, &art, (800, 600), p, -120, 8_000, &mut ws);
+        wheel_zoom::set_enabled(true);
+        assert_eq!(off, None);
+        assert_eq!(view(&ui), "street");
     }
 }
 
@@ -3278,6 +3583,7 @@ fn main() {
         platform::win32::set_display_settings(edition::display_settings(e, platform::win32::display_settings(), &args, display_toml.as_deref()))
     };
     set_display(edition);
+    platform::sharptext::set_on(sharp_text_choice(&args, display_toml.as_deref(), headless));
     let mode = std::env::var("OPENGOC_ASSET_MODE").ok();
     let pack = std::env::var_os("OPENGOC_ASSET_PACK");
     let g = match game_directory(&args, mode.as_deref(), pack.as_deref()) {
@@ -3461,6 +3767,7 @@ fn main() {
         sel: None,
         // the original draws no people / vehicles on the City Plan (plan.rs); the dots are a watching aid
         people: args.iter().any(|a| a == "--people"),
+        people_aid: args.iter().any(|a| a == "--people" || a == "--debug-info"),
         // `--overlay a,b,...`: each set in turn (the exclusions of `plan::Overlays::set` apply)
         overlay: arg(&args, "--overlay").map_or(plan::Overlays::NONE, |v| {
             let mut o = plan::Overlays::NONE;
@@ -3545,6 +3852,9 @@ fn main() {
     }
     hq_centre(&s, &mut ui);
     let mut frame = Frame::new(w, h);
+    if headless {
+        platform::sharptext::set_shown(headless_enlargement(&args, w, h));
+    }
     if args.iter().any(|a| a == "--demo-msg") {
         // debug: one under-attack and one fight message from the player's boss at his position
         let boss = s.world.gangs[usize::from(s.world.values.g_505)].boss;
@@ -3633,7 +3943,7 @@ fn main() {
                 mod_keys(&args, &mut frame, &mut no_marks, &mut s, &mut ui, &art, (w, h), mouse);
                 mods_glue::draw_over_street(&mut frame, &art, &s, &st, &ui.orders.sel, mouse);
             }
-            std::fs::write(out, snapshot_png(&args, &frame.px, w as usize, h as usize, None)).unwrap_or_else(|e| fail(format!("{out}: {e}")));
+            std::fs::write(out, snapshot_png(&args, &frame, None)).unwrap_or_else(|e| fail(format!("{out}: {e}")));
             println!("street view -> {out}: scroll {},{}", st.view.sx, st.view.sy);
             return;
         }
@@ -4070,7 +4380,7 @@ fn main() {
         if let Some(n) = arg(&args, "--bench-frames").and_then(|v| v.parse::<u32>().ok()) {
             bench_frames(&args, &mut frame, &art, &mut s, &mut ui, &marks, n, view, edition);
         }
-        std::fs::write(out, snapshot_png(&args, &frame.px, w as usize, h as usize, view)).unwrap_or_else(|e| fail(format!("{out}: {e}")));
+        std::fs::write(out, snapshot_png(&args, &frame, view)).unwrap_or_else(|e| fail(format!("{out}: {e}")));
         println!(
             "{} -> {out}: week {}, {} people / vehicles on the map, view at {},{}",
             s.source.display(),
@@ -4113,11 +4423,11 @@ fn main() {
         }
     };
     // GU33 (an OpenGOC improvement, every edition): the wheel scrolls the organiser's clipboard and business type lists
-    if edition == edition::Edition::Fan || wheel_for_mods || fixes::global().has("GU33") {
+    // and the wheel zoom between the views (owner play-test 2026-12-20 23:03; on unless `--no-wheel-zoom`)
+    if edition == edition::Edition::Fan || wheel_for_mods || fixes::global().has("GU33") || wheel_zoom::enabled() {
         win.enable_wheel();
     }
-    let mut wheel_acc = 0;
-    let mut org_wheel_acc = 0;
+    let mut wheel_state = WheelState::default();
     // the game draws its own cursor (cursor.rs; `WM_SETCURSOR` shows no Windows cursor in game)
     win.set_system_cursor(false);
     // run 35 J / 36 G: the loading animation of `App_start_game` 0x72BA90: `Video\City<res>.smk` frames 1 and 2 at
@@ -4506,7 +4816,7 @@ fn main() {
                     0x0D => enter_key(&mut s, &mut ui),
                     0x48 => hq_centre(&s, &mut ui),
                     0x50 => ui.paused = !ui.paused,
-                    0x44 => ui.people = !ui.people,
+                    0x44 => people_key(&mut ui),
                     // front-end keys for the overlay buttons (each toggles its flag as the button does)
                     0x54 => ui.overlay.toggle(plan::Overlay::Territory),
                     0x4C => ui.overlay.toggle(plan::Overlay::LandValue),
@@ -4646,37 +4956,12 @@ fn main() {
                 // run 81 a (Fan): the wheel over the street view's map zooms it (120 a notch; finer wheels add up).
                 // Mod layer: the Fan edition keeps its own path (the two never run together); otherwise an enabled
                 // mod that asked for the wheel (`Mod::wants_wheel`) gets the turn over the street view's map.
+                // Owner play-test 2026-12-20 23:03: the wheel also zooms between the views (wheel_zoom.rs; the
+                // launcher's "Mouse wheel zoom", `--no-wheel-zoom` off). [`wheel_turn`] keeps the order: lists, the
+                // organiser's map windows, the Fan street zoom, a mod that wants the wheel, the views.
                 Event::Wheel(x, y, d) => {
                     let (fx, fy) = win.to_frame(x, y);
-                    let over = wheel_on_street(&s, &ui, &art, w, h, fx, fy);
-                    // GU33: over the organiser's clipboard or business type panel the wheel scrolls its list (UI-layer
-                    // point)
-                    let (ux, uy) = uiscale::to_logical((fx, fy));
-                    let org_over = ui.organiser.as_ref().is_some_and(|o| o.biz_panel_shown() || o.clip_is_open());
-                    if org_over {
-                        org_wheel_acc += d;
-                        let n = org_wheel_acc / 120;
-                        org_wheel_acc -= n * 120;
-                        if n == 0 || ui.organiser.as_mut().is_some_and(|o| o.list_wheel(ux, uy, n)) {
-                            continue;
-                        }
-                    } else {
-                        org_wheel_acc = 0;
-                    }
-                    if over && edition == edition::Edition::Fan {
-                        wheel_acc += d;
-                        let n = wheel_acc / 120;
-                        wheel_acc -= n * 120;
-                        if n != 0 {
-                            wheel_street_zoom(&s, &mut ui, &art, (w, h), (fx, fy), n);
-                        }
-                    } else {
-                        wheel_acc = 0;
-                        #[cfg(feature = "mods")]
-                        if over {
-                            mods_glue::wheel(d, (fx, fy));
-                        }
-                    }
+                    let _ = wheel_turn(&s, &mut ui, &art, (w, h), (fx, fy), d, street_balloons::now_ms(), &mut wheel_state);
                 }
                 _ => {}
             }
@@ -4970,6 +5255,7 @@ fn main() {
         }
         // the UI layer follows the display's sampling as Shift+F11 changes it ([`uiscale::smooth`])
         uiscale::set_smooth(platform::win32::display_settings().smooth);
+        platform::sharptext::set_shown(win.enlargement(w as u32, h as u32));
         render_live(&mut frame, &art, &mut s, &mut ui, &marks);
         // the mod layer's post-frame draw hook (compiled out without the `mods` feature; a no-op when no
         // mod is enabled and the manager screen is closed)
@@ -4995,7 +5281,7 @@ fn main() {
             p.mark(2);
         }
         // run 79 o: a frame equal to the shown one is not scaled and blitted again (`present_px`)
-        win.present_px(&frame.px, w as u32, h as u32);
+        win.present_text(&frame.px, w as u32, h as u32, frame.text_overlay());
         if let Some(p) = &mut perf {
             p.mark(3);
         }

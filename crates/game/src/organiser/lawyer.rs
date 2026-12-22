@@ -389,16 +389,28 @@ pub fn gang_ink(w: &World, p: ObjId) -> u8 {
     }
 }
 
+/// The three portrait labels of 0x6C7390. A boss supplies his own strings rather than name-pool indices.
+fn wanted_labels(w: &World, p: ObjId) -> [String; 3] {
+    if let ObjData::Gang(g) = &w.obj(p).data {
+        return [super::gang_header(&g.first_name), format!("`{}'", super::gang_header(&g.nick_name)), super::gang_header(&g.second_name)];
+    }
+    let (first, nick, last) = crate::names::parts(w, p).unwrap_or_else(|| {
+        let (first, last) = crate::names::first_last(w, p).unwrap_or_default();
+        (first, "".into(), last)
+    });
+    [first.into(), format!("`{nick}'"), last.into()]
+}
+
 /// An election candidate's name and colour (0x6C9560): type 0x15 "Judge %s" (surname), 0x20 "Mayor %s", else
 /// "'%s' %s" (nickname, surname) in the gang colour.
 pub fn cand_name(w: &World, p: ObjId) -> (String, u8) {
     let ty = w.obj(p).class.type_id().unwrap_or(0);
-    let last = crate::names::first_last(w, p).map_or("", |(_, l)| l);
+    let last = crate::names::first_last(w, p).map(|(_, l)| l).unwrap_or_default();
     match ty {
         0x15 => (format!("Judge {last}"), 0),
         0x20 => (format!("Mayor {last}"), 0),
         _ => {
-            let nick = crate::names::parts(w, p).map_or("", |(_, n, _)| n);
+            let nick = crate::names::parts(w, p).map(|(_, n, _)| n).unwrap_or_default();
             (format!("'{nick}' {last}"), gang_ink(w, p))
         }
     }
@@ -925,16 +937,9 @@ impl Organiser {
                 let (px, py) = b.portrait.at(f, ox, oy);
                 self.faces.draw(f, &oa.rgb, w, p, px, py);
                 let ink = gang_ink(w, p);
-                let (first, nick, last) = match crate::names::parts(w, p) {
-                    Some((a, n, l)) => (a, format!("`{n}'"), l),
-                    None => {
-                        let (a, l) = crate::names::first_last(w, p).unwrap_or_default();
-                        (a, "`'".to_string(), l)
-                    }
-                };
-                text(f, art, oa, b.texts[0], ink, ox, oy, first);
-                text(f, art, oa, b.texts[1], ink, ox, oy, &nick);
-                text(f, art, oa, b.texts[2], ink, ox, oy, last);
+                for (rec, label) in b.texts.iter().zip(wanted_labels(w, p)) {
+                    text(f, art, oa, *rec, ink, ox, oy, &label);
+                }
             }
         }
         if self.law.elect {
@@ -974,6 +979,28 @@ mod tests {
         crate::portrait::init(&g);
         crate::names::init(&g);
         Some((Art::load(&g).ok()?, crate::testdata::session(&g, "Week 25.011")?))
+    }
+
+    #[test]
+    fn wanted_boss_labels_survive_a_save() {
+        let Some(game) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+        crate::names::init(&game);
+        let mut s = Session::new_game(&game, "Scene2.dat").unwrap();
+        let me = s.player();
+        let boss = s.world.gangs[me].boss;
+        let g = sim::week::gang_data_mut(&mut s.world, me);
+        g.first_name[..4].copy_from_slice(b"Zed\0");
+        g.nick_name[..4].copy_from_slice(b"Zip\0");
+        g.second_name[..4].copy_from_slice(b"D\xEDx\0");
+        sim::week_people::set_most_wanted(&mut s.world, &[boss]);
+        let check = |w: &World| {
+            let p = sim::week_people::most_wanted(w)[0];
+            assert_eq!(p, w.gangs[me].boss);
+            assert_eq!(wanted_labels(w, p), ["Zed", "`Zip'", "Díx"]);
+        };
+        check(&s.world);
+        let bytes = crate::save_out::file_bytes(&mut s).unwrap();
+        check(&World::from_save(formats::save::parse(&bytes).unwrap(), s.world.tables.clone()));
     }
 
     fn find(o: &Organiser, b: Btn) -> Option<(i32, i32)> {

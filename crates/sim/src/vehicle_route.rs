@@ -1027,6 +1027,37 @@ pub fn route(r: &RoadMap, rng: &mut GameRng, q: &mut Vec<Waypoint>, from: Pos, t
     route_shaped(r, rng, q, from, to, kind, kdx, kdy).map(|(res, _)| res)
 }
 
+static FIX_GR4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gr4(enabled: bool) {
+    FIX_GR4.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+// A failed forward search only appends waypoints. Use the same failure
+// path as an exhausted slow search, before any lane or corner processing.
+fn finish_main(q: &mut Vec<Waypoint>, prefix: usize, result: i32, fixed: bool) -> Option<()> {
+    if fixed && result == 0 {
+        q.truncate(prefix);
+        return None;
+    }
+    Some(())
+}
+
+#[test]
+fn gr4_only_discards_the_unfinished_leg() {
+    let start = straight(OFF_MAP, 1, 0);
+    let turn = straight(OFF_MAP, 0, 1);
+    for fixed in [false, true] {
+        for result in [0, 1] {
+            let mut q = vec![start, turn, start, turn];
+            let rejected = fixed && result == 0;
+            assert_eq!(finish_main(&mut q, 1, result, fixed).is_none(), rejected);
+            assert_eq!(q.len(), if rejected { 1 } else { 4 });
+            assert_eq!(q[0].dx, 1);
+        }
+    }
+}
+
 /// Which router made the straight way-points of a [`route`] (the order they took their way-point pool blocks in,
 /// [`PoolLog::set_destination`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1060,7 +1091,9 @@ pub fn route_shaped(r: &RoadMap, rng: &mut GameRng, q: &mut Vec<Waypoint>, from:
             route_slow(r, q, from, *to, &mut d, false)?;
         } else {
             shape = RouteShape::Main;
-            route_main(r, q, from, to, kind, kdx, kdy);
+            let prefix = q.len();
+            let result = route_main(r, q, from, to, kind, kdx, kdy);
+            finish_main(q, prefix, result, FIX_GR4.load(std::sync::atomic::Ordering::Relaxed))?;
         }
         1
     } else if let Some(b) = route_bridge(r, from, *to) {

@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The bug-fix switches of the game (docs/BUGS.md), in one table: the id, the area a player finds it under, a
+//! one-line plain description, and whether it is on by default.
+//!
+//! This is the single list. The game builds its switch list (`game::fixes::SWITCHES`) from it, and the launcher's
+//! **Advanced → Individual fixes** page shows one row per player switch from it, so a new fix is added here once,
+//! with its line and its area (a missing line or area does not compile; an empty one fails a test).
+//!
+//! - [`Kind::Recommended`]: on by default, `--keep-bug ID` turns it off; the launcher lists it under its area.
+//! - [`Kind::Experimental`]: off by default, for corrections whose intended behaviour is speculative;
+//!   `--fix-bug ID` turns it on; the launcher lists it under **Experimental** whatever its area.
+//! - [`Kind::Optional`]: off by default although the correction itself is certain, because turning it on changes
+//!   the balance players know from the original (GA16: rival robberies, owner choice 2026-12-21); `--fix-bug ID`
+//!   turns it on and the launcher lists it under its area like a recommended fix.
+//! - [`Kind::Rule`]: an id the game keeps for tools but that is not a player switch (GL9, now a Game Rules
+//!   setting); the launcher does not list it and **Use original behavior** leaves it as the game decides.
+
+/// Where a fix is listed for players.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Group {
+    AiGangs,
+    Combat,
+    Economy,
+    GangsAndHoods,
+    PoliceAndCourts,
+    Street,
+    CityAndBuildings,
+    Interface,
+    GameAndSaves,
+}
+
+impl Group {
+    /// Every area, in the order the launcher shows them.
+    pub const ALL: [Group; 9] = [
+        Group::Combat,
+        Group::PoliceAndCourts,
+        Group::Economy,
+        Group::Interface,
+        Group::AiGangs,
+        Group::Street,
+        Group::GangsAndHoods,
+        Group::CityAndBuildings,
+        Group::GameAndSaves,
+    ];
+
+    /// The area's name for players.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Group::AiGangs => "AI gangs",
+            Group::Combat => "Combat",
+            Group::Economy => "Economy",
+            Group::GangsAndHoods => "Gangs and hoods",
+            Group::PoliceAndCourts => "Police and courts",
+            Group::Street => "Street",
+            Group::CityAndBuildings => "City and buildings",
+            Group::Interface => "Interface",
+            Group::GameAndSaves => "Game and saves",
+        }
+    }
+}
+
+/// The name of the launcher's group for [`Kind::Experimental`] fixes.
+pub const EXPERIMENTAL_LABEL: &str = "Experimental";
+
+/// What a switch is by default (see the module comment).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Recommended,
+    Experimental,
+    Optional,
+    Rule,
+}
+
+/// One switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fix {
+    /// The docs/BUGS.md id (upper case), as `--keep-bug` / `--fix-bug` take it.
+    pub id: &'static str,
+    pub group: Group,
+    /// One plain sentence for players: what the fix changes (no game text, no table values).
+    pub line: &'static str,
+    pub kind: Kind,
+}
+
+impl Fix {
+    /// On when the player changes nothing.
+    pub const fn on_by_default(&self) -> bool {
+        !matches!(self.kind, Kind::Experimental | Kind::Optional)
+    }
+
+    /// Offered in the launcher's list (every kind but [`Kind::Rule`]).
+    pub const fn player_switch(&self) -> bool {
+        !matches!(self.kind, Kind::Rule)
+    }
+
+    pub const fn experimental(&self) -> bool {
+        matches!(self.kind, Kind::Experimental)
+    }
+
+    /// The launcher group's name: the area, or [`EXPERIMENTAL_LABEL`].
+    pub const fn group_label(&self) -> &'static str {
+        if self.experimental() {
+            EXPERIMENTAL_LABEL
+        } else {
+            self.group.label()
+        }
+    }
+}
+
+const fn on(id: &'static str, group: Group, line: &'static str) -> Fix {
+    Fix { id, group, line, kind: Kind::Recommended }
+}
+
+/// An opt-in fix, off by default.
+const fn experimental(id: &'static str, group: Group, line: &'static str) -> Fix {
+    Fix { id, group, line, kind: Kind::Experimental }
+}
+
+/// A certain correction that is off by default because it changes the original's balance.
+const fn optional(id: &'static str, group: Group, line: &'static str) -> Fix {
+    Fix { id, group, line, kind: Kind::Optional }
+}
+
+const fn rule(id: &'static str, group: Group, line: &'static str) -> Fix {
+    Fix { id, group, line, kind: Kind::Rule }
+}
+
+use Group::*;
+
+/// Every switch, in the game's registry order (docs/BUGS.md "Switches (front end)" lists them in this order).
+pub const FIXES: &[Fix] = &[
+    on("GA1", AiGangs, "Rival gangs base their diplomacy on how the other gang really feels about them."),
+    on("GN1", AiGangs, "Rival gangs measure the distance to another gang's territory correctly."),
+    on("GL1", PoliceAndCourts, "A trial that ends without a verdict releases the accused instead of jailing him."),
+    on("G4", GameAndSaves, "A free game checks the right rival gangs when it tests for a loss."),
+    on("G5", Interface, "The Hall of Fame wealth table has its mistyped entry corrected."),
+    experimental("G1", GangsAndHoods, "New hoods get the skills named by the original display-order character table."),
+    on("G7", GangsAndHoods, "New gang members get their fear from the fear setting, not from hostility."),
+    on("GC1", Combat, "Blasts and fires also reach people on the neighbouring tiles, once each."),
+    experimental("GC2", Combat, "Twin pistols use their own hit and damage tables when available."),
+    on("K7", Economy, "One business kind uses its own record for its extra costs and profit shares."),
+    experimental("GJ1", Street, "Cars use their own lane to claim a crossing on multi-lane roads."),
+    on("GS1", Street, "Hoods look around for targets on time, as their goal intends."),
+    on("GT1", GangsAndHoods, "Gang hoods in one particular state still get their regular update."),
+    on("GB2", Street, "Hoods stop adding sightings once their list of four is full."),
+    experimental("GQ1", Street, "When a street squad splits, its new leader can keep the original rally point."),
+    on("GB3", Street, "A hood who loses sight of someone updates the right gang's count."),
+    on("GO5", PoliceAndCourts, "Intimidating a witness can really scare him off the case."),
+    on("GP4", PoliceAndCourts, "Police can pick a lone ordinary hood as a target."),
+    on("GL8", PoliceAndCourts, "New crimes after loading a save no longer reuse existing case numbers."),
+    on("GP5", PoliceAndCourts, "Areas shared by several gangs keep the police patrols already sent there."),
+    experimental("GX2", PoliceAndCourts, "FBI escorts without an assigned case check FBI cases for the prisoner and squad."),
+    on("GP6", PoliceAndCourts, "A dead FBI leader's car is handed on only once."),
+    on("GU3", Interface, "Swap mode on the organiser's lieutenants page works."),
+    on("GA2", AiGangs, "Rival gangs hire guards by the same skill they choose them by."),
+    on("GA3", AiGangs, "A rival gang no longer plans to attack itself."),
+    on("GA4", AiGangs, "Rival gangs pick one attack plan that matches their stance."),
+    experimental("GA29", AiGangs, "Legal business setup quotes use the running cost of the business being built."),
+    on("GA5", AiGangs, "A rival gang's robbery plan can no longer crash the game when targets are few."),
+    on("GA6", AiGangs, "Rival gangs get the weapons they pay for and hand them out correctly."),
+    on("GA7", AiGangs, "Rival gangs decide whether they need money from the full amounts."),
+    on("GA10", AiGangs, "Rival gangs count the men their territory gives them correctly."),
+    on("GA12", AiGangs, "Rival gangs rank and staff the jobs they plan correctly."),
+    on("GA15", AiGangs, "Rival gangs give their best weapons to their most exposed members first."),
+    // Off by default (owner, 2026-12-21): with it, rivals raid far more than in the original (discussion 15).
+    optional("GA16", AiGangs, "Rival gangs can find businesses to rob."),
+    on("GA17", AiGangs, "Rival gangs also look at the blocks on the map's first row and column."),
+    on("GA22", AiGangs, "Rival gangs search for information near their target, not in the map corner."),
+    on("GA23", AiGangs, "Rival gangs' patrols also cover the map's first column."),
+    on("GO3", AiGangs, "Rival gangs really retry an area order that did not work."),
+    on("G9", Economy, "High casino earnings no longer turn into a loss."),
+    on("G8", Economy, "A gangster running a business no longer skims last week's amount again."),
+    on("GE1", CityAndBuildings, "A newspaper office hides only the nearby news, not a whole side of the map."),
+    on("GE6", CityAndBuildings, "The newspaper's crime column lists each killing once."),
+    on("GP1", PoliceAndCourts, "Detectives keep the witnesses who would testify."),
+    on("GP2", PoliceAndCourts, "Detectives check every witness, not every other one."),
+    on("GA14", AiGangs, "Rival gangs no longer set up a goal they already have."),
+    on("GA19", AiGangs, "Rival gangs check that a new headquarters or hideaway is unknown to others."),
+    on("GA21", AiGangs, "Rival gangs no longer add a new protection goal every turn."),
+    on("GX4", CityAndBuildings, "Docks check the right block when testing whether an area is covered."),
+    on("GX5", CityAndBuildings, "Each inner tile of a big building gets its own map position."),
+    on("GL2", PoliceAndCourts, "Closing a court case releases every accused, not every other one."),
+    on("GL3", PoliceAndCourts, "A convicted lieutenant or gangster really goes to jail."),
+    experimental("GW7", GameAndSaves, "Police routes forget deleted cars at week end instead of waiting for a reload."),
+    on("GW5", GameAndSaves, "Deleted crime events are cleared from gang lists, so a reload plays on the same."),
+    on("OD1", Economy, "A finished order credits the gang with the takings actually handed over."),
+    on("GU4", Interface, "Squad hood cards show the prison and captive marks."),
+    on("GP7", PoliceAndCourts, "Detectives listed after a dissolved one still do their weekly work."),
+    experimental("GA25", AiGangs, "Rivals judge illegal business profits independently of unrelated legal businesses."),
+    on("GA26", AiGangs, "Rival gangs explore the whole map height when they plan a business attack."),
+    on("GU5", Interface, "The first map pick for a job card that wants a person is kept."),
+    on("GL4", PoliceAndCourts, "A judge elected mayor no longer costs another judge his candidacy."),
+    on("GA27", AiGangs, "A rival gang's week-long plan without a leader can no longer crash the week start."),
+    experimental("GB9", Street, "FBI escort cars turn to face the direction they drive."),
+    on("GM3", Street, "Line of sight uses the right coordinates for its target."),
+    on("GX7", PoliceAndCourts, "An FBI arrest team stays in its truck until it reaches its stop."),
+    on("GZ1", GangsAndHoods, "A prisoner who is killed is taken out of his gang."),
+    on("GU2", Interface, "The sounds of women's organiser actions play."),
+    on("GU9", Interface, "Retrying a bomb order takes the bomb correctly, and cancelling returns it."),
+    on("GU10", Interface, "Interrogating a prisoner who knows nothing shows an empty list safely."),
+    on("G6", Economy, "Goods deliveries no longer repeat the previous allocation at a closed business."),
+    on("GU12", Interface, "Each of the accountant's order cards shows its own order."),
+    experimental("GW8", Street, "Attacks on buildings under construction no longer leave a block stuck in full view."),
+    on("GY1", Street, "A gang group no longer sends a busy member to a crime scene."),
+    experimental("GO1", GangsAndHoods, "Lieutenants consider nearer destinations first when choosing a starting office."),
+    on("GA9", AiGangs, "A rival gang's jury tampering picks a real juror."),
+    on("GX9", GangsAndHoods, "A breakaway gang takes the first free gang slot."),
+    on("GX10", PoliceAndCourts, "FBI leaders listed after a dissolved one still do their weekly work."),
+    on("GX11", Combat, "A killed person is removed from the tile he is really listed on."),
+    on("GL5", PoliceAndCourts, "Officials answer your lawyer's bribe with the right reply."),
+    on("GX12", Economy, "A demolished business with no manager leaves its owner's property list."),
+    on("NC1", CityAndBuildings, "New cities: a refused civic building no longer upsets the later spacing."),
+    on("NC2", CityAndBuildings, "New cities: the FBI head's fear of each gang is set as intended."),
+    on("GW10", GangsAndHoods, "When a gangster is dropped, his squad goes back to the gang's pool."),
+    on("GU13", Interface, "Protection job cards show the level stored with the order."),
+    on("GU14", Interface, "You can no longer buy information about your own gang."),
+    on("GX13", PoliceAndCourts, "Elections count a lieutenant-run illegal business for the right gang."),
+    experimental("GE4", PoliceAndCourts, "A guilty plea closes its own case and leaves the other suspects under investigation."),
+    on("GU15", Interface, "The recruit list for the second hood category is complete and correct."),
+    on("GU16", Interface, "The recruit-to-team button no longer stays drawn pressed."),
+    on("GU18", Interface, "Typing in a list selects the first entry that matches."),
+    on("GU19", Interface, "The building window's pay editor keeps a wage within its range."),
+    on("GU20", Interface, "Hidden staff buttons on another gang's business no longer work."),
+    on("GL6", PoliceAndCourts, "An official your lawyer drops leaves your payroll."),
+    on("GP8", PoliceAndCourts, "The FBI also investigates the illegal businesses it used to ignore."),
+    experimental("GW1", GangsAndHoods, "Vacancies can go to available lawyers and accountants who have lost their workplace."),
+    on("GW12", GangsAndHoods, "A hood hired by one gang leaves every other gang's recruit list."),
+    on("GU22", Interface, "City plan buttons are no longer left pressed after a map spread."),
+    on("GU23", Interface, "The business set-up panel works while a map spread is open."),
+    on("GU24", Interface, "A squad portrait that is not shown can no longer be dragged."),
+    on("GU25", Interface, "Clipboard lists refresh while the organiser is open."),
+    on("GU27", Interface, "The recruit page's category tab matches the candidate cards."),
+    on("GU28", Interface, "The lieutenant panel matches the selected report tab."),
+    on("GZ3", GameAndSaves, "Saves made while an arrest is under way stay readable by the original game."),
+    on("GA11", AiGangs, "Rival gangs price a prosecutor's bribe as the prosecutor's, not the judge's."),
+    on("GA13", AiGangs, "Rival gangs no longer skip a plan step right after another one finishes."),
+    on("GB4", Street, "Hoods no longer count a person they already know again and again."),
+    experimental("GB6", Street, "Hoods can find a target on foot even if their gang recently spotted them."),
+    on("GB7", Combat, "A gangster who spots another gang judges that gang, not himself."),
+    on("GB8", Combat, "A gangster whose hood dies faces the officer there, not the dead hood."),
+    on("GW6", GangsAndHoods, "Every squad member gets his weekly pay and loyalty check after a desertion."),
+    on("GM2", Street, "Route planning reports no route when the starting building has no usable door."),
+    on("GK1", Street, "Passers-by walk to their fourth stop instead of a random place."),
+    on("GX1", GangsAndHoods, "A breakaway gang inherits all the remaining vehicles, not just one."),
+    on("GQ10", Combat, "A shot or an attack no longer stalls the rest of the squad for a moment."),
+    experimental("GQ6", Street, "Leaving a car preserves the walking steps queued before the vehicle goal."),
+    on("GQ4", Street, "A squad joins and leaves an arrest or body scene together with its leader."),
+    experimental("GR4", Street, "Vehicles reject unfinished routes that would send them in circles at the map edge."),
+    on("GT2", GameAndSaves, "The week can end even if the game clock wraps around during it."),
+    rule("GL9", PoliceAndCourts, "The witness bar follows the Game Rules page (a rule, not a player switch)."),
+    on("GL10", PoliceAndCourts, "A prisoner named in an open police case is tried instead of released."),
+    on("GL11", PoliceAndCourts, "Your lawyer can bribe the detectives working on your gang's cases."),
+    on("GU30", Interface, "The kill card says whether a rival hood is a lieutenant or a gangster."),
+    on("GE5", CityAndBuildings, "Court news names the accused and the victim separately."),
+    on("GU31", Interface, "Hovering an order or skill explains which ratings it uses."),
+    on("GU32", Interface, "In a wide view the interface fills the screen's height (UI scale Auto)."),
+    on("GU33", Interface, "Long clipboard and business lists page fully, show a count and scroll."),
+    on("GU34", Interface, "A held protection level arrow stops at the lowest and highest level."),
+    on("GU35", Interface, "The clipboard's list of businesses that refused protection shows last week."),
+    on("GU36", Interface, "Help windows add OpenGOC's longer explanation below the original line."),
+    on("GU39", Interface, "Accepting a neutral recruit is not reported as a desertion."),
+];
+
+/// The ids of [`FIXES`], in its order (the game's `SWITCHES`).
+pub const IDS: [&str; FIXES.len()] = {
+    let mut out = [""; FIXES.len()];
+    let mut i = 0;
+    while i < FIXES.len() {
+        out[i] = FIXES[i].id;
+        i += 1;
+    }
+    out
+};
+
+/// The switch with this id (case-insensitive).
+pub fn find(id: &str) -> Option<&'static Fix> {
+    FIXES.iter().find(|f| f.id.eq_ignore_ascii_case(id.trim()))
+}
+
+/// The longest player line the launcher's list is sized for (characters).
+pub const MAX_LINE_CHARS: usize = 90;
+
+/// The launcher's groups for a list of fixes: each area of [`Group::ALL`] that has a player switch (registry order
+/// inside), then [`EXPERIMENTAL_LABEL`] with every experimental fix whatever its area (empty when there is none).
+pub fn player_groups(fixes: &'static [Fix]) -> Vec<(&'static str, Vec<&'static Fix>)> {
+    let mut out: Vec<(&'static str, Vec<&'static Fix>)> = Group::ALL
+        .iter()
+        .map(|g| {
+            let rows = fixes.iter().filter(|f| f.player_switch() && !f.experimental() && f.group == *g).collect();
+            (g.label(), rows)
+        })
+        .filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty())
+        .collect();
+    out.push((EXPERIMENTAL_LABEL, fixes.iter().filter(|f| f.experimental()).collect()));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn every_fix_has_a_unique_id_a_line_and_an_area() {
+        let mut seen = BTreeSet::new();
+        for f in FIXES {
+            assert!(seen.insert(f.id), "{} is registered twice", f.id);
+            assert!(!f.id.is_empty() && f.id.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()), "{:?}", f.id);
+            let line = f.line.trim();
+            assert!(!line.is_empty(), "{} has no player line", f.id);
+            assert_eq!(line, f.line, "{}: no leading or trailing spaces", f.id);
+            assert!(!line.contains(['\n', '\r', '\t']), "{}: one line", f.id);
+            assert!(line.chars().count() <= MAX_LINE_CHARS, "{}: the line is longer than {MAX_LINE_CHARS}", f.id);
+            assert!(line.ends_with('.'), "{}: a sentence ends with a full stop", f.id);
+            assert!(line.chars().next().is_some_and(char::is_uppercase), "{}: a sentence starts with a capital", f.id);
+            assert!(Group::ALL.contains(&f.group), "{}: its area is not shown", f.id);
+            assert!(!f.group.label().is_empty());
+            assert_eq!(find(&f.id.to_ascii_lowercase()).map(|g| g.id), Some(f.id));
+        }
+        assert_eq!(IDS.len(), FIXES.len());
+        assert!(IDS.iter().zip(FIXES).all(|(id, f)| *id == f.id));
+        assert!(find("ZZ9").is_none());
+    }
+
+    /// Off by default: the experimental fixes and the optional ones (GA16 only); GL9 is the one id that is not a
+    /// player switch.
+    #[test]
+    fn defaults_and_player_switches() {
+        assert!(FIXES.iter().all(|f| f.on_by_default() == !(f.experimental() || f.kind == Kind::Optional)));
+        let optional: Vec<_> = FIXES.iter().filter(|f| f.kind == Kind::Optional).map(|f| f.id).collect();
+        assert_eq!(optional, ["GA16"]);
+        let ga16 = find("GA16").unwrap();
+        assert!(!ga16.on_by_default() && ga16.player_switch() && ga16.group_label() == AiGangs.label());
+        let rules: Vec<_> = FIXES.iter().filter(|f| !f.player_switch()).map(|f| f.id).collect();
+        assert_eq!(rules, ["GL9"]);
+        assert!(find("GC2").unwrap().experimental());
+    }
+
+    #[test]
+    fn experimental_fixes_land_in_their_own_group() {
+        static TEST: &[Fix] = &[
+            on("AA1", Combat, "A."),
+            experimental("AA2", Combat, "B."),
+            on("AA3", Interface, "C."),
+            rule("AA4", Combat, "D."),
+            experimental("AA5", Street, "E."),
+        ];
+        let groups = player_groups(TEST);
+        let names: Vec<_> = groups.iter().map(|(n, rows)| (*n, rows.iter().map(|f| f.id).collect::<Vec<_>>())).collect();
+        assert_eq!(names, [("Combat", vec!["AA1"]), ("Interface", vec!["AA3"]), (EXPERIMENTAL_LABEL, vec!["AA2", "AA5"])]);
+        assert!(!TEST[1].on_by_default() && TEST[1].player_switch() && TEST[1].group_label() == EXPERIMENTAL_LABEL);
+        assert!(TEST[3].on_by_default() && !TEST[3].player_switch());
+        // the real table: every player switch is in exactly one group, the experimental group is last
+        let groups = player_groups(FIXES);
+        assert_eq!(groups.last().map(|(n, _)| *n), Some(EXPERIMENTAL_LABEL));
+        let listed: usize = groups.iter().map(|(_, rows)| rows.len()).sum();
+        assert_eq!(listed, FIXES.iter().filter(|f| f.player_switch()).count());
+    }
+}

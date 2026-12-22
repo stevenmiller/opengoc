@@ -12,6 +12,9 @@ def catalogue():
         0x7BBC34: "Beyond the town limits.", 0x7BBC54: "Civic property.",
         0x7BBC88: "A service lane.", 0x7BBD34: "The firm is insolvent.",
         0x7BBDA8: "Storage depot.", 0x7BBE10: "Community dining hall.",
+        # Building window titles (unexplored site, lane, other, front suffix).
+        0x7BC908: "Unexplored", 0x7BC910: "Side lane", 0x7BC91C: "Unexplored", 0x7BC924: "Unexplored",
+        0x7BC92C: " (cover)",
         0x7BBCC4: "Close the doors for good?", 0x7A2804: "a criminal charge",
         0x7A2884: "unpaid taxes", 0x7A2860: "bribery allegations", 0x7A28A4: "illicit trade",
         0x7A1268: "Robin", 0x7A12A0: "Quay", 0x7A12D8: "Skipper",

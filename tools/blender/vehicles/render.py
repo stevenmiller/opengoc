@@ -265,7 +265,7 @@ def build(name, body):
 
 
 def build_classic(model, body):
-    """Earlier bodies for the comparison studio and loading scene."""
+    """Earlier bodies, kept for the comparison studio only."""
     enamel = dark if model in ('sedan', 'police', 'delivery', 'taxi', 'van') else body
     extra = 0.46 if model in TRUCKS else 0
     mid = -extra / 2
@@ -528,8 +528,9 @@ def render_furniture(output):
 
 
 def tram(body, street=False):
-    # Compact double-ended streetcar, cream window band, paired folding
-    # doors and raised clerestory. The lit end is the direction of travel.
+    if street:
+        return coachwork.streetcar(sys.modules[__name__], body)
+    # The separate overhead icon needs only the roof outline.
     block((0, 0, .38), (6.15, 1.74, .24), dark)
     block((0, 0, .79), (6.22, 1.98, .78), body, .12)
     block((0, 0, 1.12), (6.26, 2, .09), brass)
@@ -538,16 +539,6 @@ def tram(body, street=False):
     block((0, 0, 2.07), (6.30, 2.08, .15), cast_iron, .07)
     block((0, 0, 2.18), (4.9, 1.28, .15), timber)
     block((0, 0, 2.27), (5, 1.36, .11), zinc, .05)
-    if street:
-        for x in (-1.8, -.6, .6, 1.8):
-            block((x, 0, 2.36), (.43, .75, .11), cast_iron)
-            for dx in (-.11, .11):
-                block((x+dx, 0, 2.42), (.06, .58, .03), dark)
-        for s in (-1, 1):
-            block((0, s*1.01, .57), (4.27, .05, .09), cast_iron)
-            for i in range(-3, 4):
-                block((i*.56, s*1.012, .82), (.5, .04, .34), body)
-                block((i*.56, s*.99, 1.7), (.55, .05, .06), zinc)
     for side in (-1, 1):
         for i in range(-4, 5):
             block((i*.52, side*.97, 1.50), (.08, .06, .72), ivory)

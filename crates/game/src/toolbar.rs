@@ -352,7 +352,7 @@ mod tests {
             // strip must leave those four columns as this reference draw left them
             let mut frame = Frame::new(800, 600);
             crate::winframe::draw(&mut frame, &art.rgb, &art.sprites, 0, 0, l.client_w(), l.sh - crate::winframe::TOP - crate::winframe::LEFT, STYLE);
-            let mut f = Frame { w: frame.w, h: frame.h, px: frame.px.clone(), clip: frame.clip, small: frame.small, mask: None, row_dirty: None };
+            let mut f = Frame { w: frame.w, h: frame.h, px: frame.px.clone(), clip: frame.clip, small: frame.small, mask: None, row_dirty: None, sharp: None };
             let msgs = Messages { blink: [true; 4], held: Some(3), filtered: [true; 4], blink_on: true, override_on: true };
             draw(&mut f, &art, kind, &l, "", &[0x6C, 0x74], Some(0x6D), &[0x6A], &msgs);
             for y in 21..45 {

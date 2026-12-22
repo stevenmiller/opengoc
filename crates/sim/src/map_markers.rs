@@ -280,11 +280,39 @@ fn count(w: &mut World, x: i16, y: i16, d: i8) {
     }
 }
 
+static FIX_GW8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gw8(enabled: bool) {
+    FIX_GW8.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+// The constructor increments only when assigning a script. The script ids
+// survive save/load and do not change as the marker advances.
+fn count_after_marker(counter: u8, script: [i32; 2], fixed: bool) -> u8 {
+    if fixed && script == [-1, -1] {
+        return counter;
+    }
+    crate::lifecycle::remove_marker(counter)
+}
+
+#[test]
+fn gw8_only_balances_markers_that_were_counted() {
+    for count in [0u8, 1, 2, 255] {
+        assert_eq!(count_after_marker(count, [-1, -1], false), count.wrapping_sub(1));
+        assert_eq!(count_after_marker(count, [-1, -1], true), count);
+        for scripts in [[0, -1], [1, 1]] {
+            for fixed in [false, true] {
+                assert_eq!(count_after_marker(count.wrapping_add(1), scripts, fixed), count);
+            }
+        }
+    }
+}
+
 /// `MapMarker_remove` 0x51CE40: the marker's block counter `+0x78` − 1 (wrapping; [`crate::lifecycle::remove_marker`]).
 fn remove(w: &mut World, m: &MapMarker) {
     if let Some(b) = m.tile.and_then(|(x, y)| block_of(w, x, y)) {
         let c = &mut w.game.city.blocks[b].b_78;
-        *c = crate::lifecycle::remove_marker(*c);
+        *c = count_after_marker(*c, m.script, FIX_GW8.load(std::sync::atomic::Ordering::Relaxed));
     }
 }
 

@@ -506,6 +506,13 @@ pub fn join_tiles_in_creation_order(w: &mut World) {
     order.sort();
     let ids: Vec<ObjId> = order.into_iter().map(|(_, id)| id).collect();
     w.build_tile_people_in(&ids);
+    // The HQ setup (0x6D8DA7) leaves each new manager in charge of the
+    // building but off the tile lists. A later move can put him on the map.
+    for i in 0..w.gangs.len() {
+        for id in w.gang(i).child_list("t1c").to_vec() {
+            w.unlink_until_moved(id);
+        }
+    }
 }
 
 /// Step 16b: the mayor (`Type20_ctor` 0x4C2E20, game `+0x2A4`; init 0x4C2FD0 = [`super::steps::mayor_init`]) on the

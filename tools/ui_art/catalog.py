@@ -78,7 +78,7 @@ L[0] = {
 
 # File 1: the left page's cards, notes, digits and gauges.
 L[1] = {
-    1: ('photo', False), 2: ('paper', True, None), 3: ('star', False), 4: ('star', True),
+    1: ('clear',), 2: ('paper', True, None), 3: ('star', False), 4: ('star', True),
     **_tender(5, 'offer'), **_seq(16, 'digit', '+-%', 'ink'), 19: ('paper', False, 'left'), 20: ('paper', False, 'right'),
     21: ('paper', True, None), 22: ('bar',), 23: ('clear',), 24: ('scene', 'house'), 25: ('card',), 26: ('card',),
     27: ('panel',), 28: ('paper', True, 'right'), 29: ('card', True), **{30 + k: ('pie', k, 12) for k in range(13)},
@@ -230,7 +230,7 @@ L[16] = {
     **_seq(7, 'arrow', ['up'] * 3 + ['down'] * 3),
     **{start+i: ('side', name, state) for name, start in zip(WEAPONS, (22, 13, 19, 16, 28, 25))
        for i, state in enumerate(('normal', 'pressed', 'disabled'))},
-    **_tiles(31, ['tommy', 'document', 'tommy', 'tommy']),
+    **_trip(31, 'give_weapon'), **_trip(34, 'return_weapon'),
     **{37+2*k+i: ('side', name, state) for k, name in enumerate(WEAPONS)
        for i, state in enumerate(('inactive', 'lit'))},
     # Holder and pool pictures alternate unlit/lit; the market uses button triples.

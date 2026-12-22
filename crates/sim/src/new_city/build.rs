@@ -273,8 +273,10 @@ pub fn build_with_clock(
     }
     // The 40 `Hoods.txt` records' "entered" bytes (`NamesUsed::tail`, read by `Hood_from_record` 0x6A24C0 and
     // `Population_week` step 1) are not the template's: 0 in a fresh program, those of the game before when one is
-    // replaced (`Game_clear` 0x653560 leaves them). Measured (emulated seed 1): the original marks 13 of the 40; the port marked 23 = the template's 13 plus
-    // its own 10. TODO(verify) the three the original marks besides step 1's ten (an AI hiring path).
+    // replaced (`Game_clear` 0x653560 leaves them). Fresh-process seed 1: 13 calls of 0x6A24C0 address only ten
+    // distinct records, all from population refill (return 0x6611EB); three calls retry used rows. A final-table
+    // probe found ten marked records, not thirteen. The port's cold-start save also has ten. Do not carry the
+    // template's marks or invent three extra AI marks (docs/status/todo-verify.md).
     for (k, b) in scenario.names_used.tail.iter_mut().enumerate() {
         *b = settings.entered.get(k).copied().unwrap_or(0);
     }

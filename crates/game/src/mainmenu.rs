@@ -330,6 +330,8 @@ enum Act {
     FanRes,
     /// Run 72 a, Fan edition only: the UI scale button (Auto / 1x / 2x / 3x).
     UiScale,
+    /// OpenGOC's **Sharp Text** button (docs/design/sharp-text.md): on / off.
+    SharpText,
     Economy(u8),
     Opponents(u8),
     RestoreDefaults,
@@ -543,6 +545,9 @@ pub struct Menu {
     pub edition: crate::edition::Edition,
     pub ui: Option<crate::edition::UiScale>,
     ui_saved: Option<crate::edition::UiScale>,
+    /// The sharp text option, and its copy for Cancel.
+    pub sharp_text: bool,
+    sharp_text_saved: bool,
     short_saved: Setup,
     /// Fan (run 81 f, docs/fan_gang_difficulty.md): each rival gang's difficulty (`None`: the game's Opponents; rival
     /// k = the k-th gang slot after the player's), the copy Game Options' Cancel restores and the one of the Rival
@@ -653,6 +658,10 @@ const RULES_W: i32 = 514;
 /// note. Drawn darkened over the background so the text reads on both art sets ([`shade_panel`]).
 pub const RULES_PANELS: [(i32, i32, i32, i32); 3] = [(54, 34, 532, 70), (54, 110, 532, 216), (54, 394, 532, 28)];
 
+fn sharp_text_label(on: bool) -> &'static str {
+    if on { "Sharp Text: On" } else { "Sharp Text: Off" }
+}
+
 /// The gold of the chosen Game Rules button's frame (the printed interface's selected-swatch rim).
 const RULES_CHOSEN: u32 = 0xF2CE83;
 
@@ -674,6 +683,7 @@ fn shade_panel(f: &mut Frame, x: i32, y: i32, w: i32, h: i32) {
             let mix = |sh: u32, base: u32| (((p >> sh) & 0xFF) * 26 / 100 + base) << sh;
             let edge = yy == y || yy == y + h - 1 || xx == x + c || xx == x + w - 1 - c;
             f.px[i] = if edge { 0x887760 } else { mix(16, 14) | mix(8, 12) | mix(0, 10) };
+            f.cover(i);
         }
     }
 }
@@ -764,6 +774,8 @@ impl Menu {
             edition: crate::edition::Edition::Legacy,
             ui: None,
             ui_saved: None,
+            sharp_text: platform::sharptext::on(),
+            sharp_text_saved: false,
             short_saved: Setup::default(),
             rivals: vec![None; RIVALS],
             rivals_saved: vec![None; RIVALS],
@@ -1042,6 +1054,9 @@ impl Menu {
                 }
                 if let Some(u) = self.ui_on() {
                     self.button(0x1C0, 0x18A, 0x80, 0x18, u.label(), MID, Act::UiScale);
+                } else {
+                    // OpenGOC's own, in the same free place
+                    self.button(0x1C0, 0x18A, 0x80, 0x18, sharp_text_label(self.sharp_text), MID, Act::SharpText);
                 }
                 // run 81 f: the Fan edition's Rival Gangs page, in the middle of that row (under Restore Defaults)
                 if self.rivals_shown() {
@@ -2062,6 +2077,7 @@ impl Menu {
                 self.setup_saved = self.setup;
                 self.fan_saved = self.fan;
                 self.ui_saved = self.ui;
+                self.sharp_text_saved = self.sharp_text;
                 self.open(Page::Options);
             }
             // Start Game: launch mode 2 with the set-up and the leader (0x63C0B2 page 4, `+0x1A48`)
@@ -2083,6 +2099,7 @@ impl Menu {
                     self.gang_merger = self.merger_saved;
                     self.fan = self.fan_saved;
                     self.ui = self.ui_saved;
+                    self.sharp_text = self.sharp_text_saved;
                     self.open(Page::NewGame);
                 }
                 Page::ShortGame => {
@@ -2152,6 +2169,10 @@ impl Menu {
                 }
                 self.btn_focus = None;
             }
+            Act::SharpText => {
+                self.set_sharp_text(!self.sharp_text);
+                self.btn_focus = None;
+            }
             Act::Economy(e) => {
                 self.setup.economy = e;
                 self.sync_options();
@@ -2170,6 +2191,7 @@ impl Menu {
             }
             Act::RestoreDefaults => {
                 self.setup.restore_defaults();
+                self.set_sharp_text(false);
                 // run 82 j: the Fan city size: Original
                 if self.edition == crate::edition::Edition::Fan {
                     self.huge = false;
@@ -2292,6 +2314,14 @@ impl Menu {
         None
     }
 
+    /// The sharp text option and its button's words.
+    fn set_sharp_text(&mut self, on: bool) {
+        self.sharp_text = on;
+        for b in self.buttons.iter_mut().filter(|b| b.act == Act::SharpText) {
+            b.text = sharp_text_label(on);
+        }
+    }
+
     /// The Change Details page drawn again after a change, keeping the edit focus.
     fn reopen_details(&mut self) {
         let (focus, caret, anchor) = (self.focus, self.caret, self.anchor);
@@ -2337,6 +2367,12 @@ impl Menu {
     }
 
     pub fn render(&self, f: &mut Frame, art: &Art) {
+        f.start_text(1.0);
+        self.draw_page(f, art);
+    }
+
+    /// [`Menu::render`] into a frame whose text log is the caller's.
+    pub(crate) fn draw_page(&self, f: &mut Frame, art: &Art) {
         f.reset_clip();
         f.fill(0, 0, f.w, f.h, 0);
         if let Some(b) = self.backgrounds.get(&self.bg_path) {
@@ -2625,6 +2661,7 @@ impl Menu {
         let inv = self.rgb[idx ^ 0xFF];
         // without a page palette (no game files) the colour itself is inverted
         *p = if self.rgb.iter().all(|&c| c == 0) { !*p & 0xFFFFFF } else { inv };
+        f.cover((y * f.w + x) as usize);
     }
 
     /// The list box (0x644A60: class "listbox", style 0x50200001 = child, visible, `WS_VSCROLL`, `LBS_NOTIFY`; no
@@ -2822,6 +2859,42 @@ thread_local! {
     static GDI_BOLD: (Option<platform::gdifont::GdiFont>, Option<platform::gdifont::GdiFont>) =
         (platform::gdifont::GdiFont::create_weight("Arial", 100, 700), platform::gdifont::GdiFont::create_weight("Arial", 80, 700));
     static MASKS: std::cell::RefCell<std::collections::HashMap<(bool, bool, String), Mask>> = Default::default();
+    /// The cells of the strings drawn as sharp text (x and width of each letter from the string's start).
+    static CELLS: std::cell::RefCell<std::collections::HashMap<(bool, bool, String), Cells>> = Default::default();
+}
+
+/// The letters of a GDI string: code, x, width, first of a word.
+type Cells = std::rc::Rc<Vec<platform::sharptext::Glyph>>;
+
+/// [`gdi_text_w`] as sharp text (docs/design/sharp-text.md): false when it has to be drawn.
+fn gdi_write_down(f: &mut Frame, small: bool, bold: bool, x: i32, y: i32, s: &str, ink: u32) -> bool {
+    use platform::sharptext::{Face, Glyph, Text};
+    if !f.sharp.as_ref().is_some_and(|l| l.is_on()) {
+        return false;
+    }
+    let key = (small, bold, s.to_string());
+    let cached = CELLS.with(|c| c.borrow().get(&key).cloned());
+    let cells = cached.unwrap_or_else(|| {
+        let width = |t: &str| gdi_b(small, bold, |g| g.width(t)).unwrap_or(0);
+        let mut v: Vec<Glyph> = Vec::new();
+        let mut first = true;
+        for (i, ch) in s.char_indices() {
+            if ch != ' ' {
+                let (a, b) = (width(&s[..i]), width(&s[..i + ch.len_utf8()]));
+                v.push(Glyph { code: u8::try_from(u32::from(ch)).unwrap_or(b'?'), x: a, w: b - a, first });
+            }
+            first = ch == ' ';
+        }
+        let v = Cells::new(v);
+        CELLS.with(|c| c.borrow_mut().insert(key, v.clone()));
+        v
+    });
+    let Some(ascent) = gdi_b(small, bold, |g| g.ascent) else { return false };
+    let glyphs: Vec<Glyph> = cells.iter().map(|g| Glyph { x: g.x + x, ..*g }).collect();
+    // `lfHeight` of the two sizes (gdifont.rs): the em
+    let size = if small { 10.0 } else { 13.0 };
+    let text = Text { face: if bold { Face::ArialBold } else { Face::Arial }, ink, base: y + ascent, size, clip: f.clip, glyphs: &glyphs };
+    f.sharp.as_mut().is_some_and(|l| l.add(text))
 }
 
 fn gdi<R>(small: bool, f: impl FnOnce(&platform::gdifont::GdiFont) -> R) -> Option<R> {
@@ -2861,6 +2934,10 @@ fn gdi_text_w(f: &mut Frame, small: bool, bold: bool, x: i32, y: i32, s: &str, i
     if s.is_empty() {
         return;
     }
+    let sharp = gdi_write_down(f, small, bold, x, y, s, ink);
+    if sharp && !f.sharp.as_ref().is_some_and(|l| l.keeps_pixels()) {
+        return;
+    }
     let key = (small, bold, s.to_string());
     let cached = MASKS.with(|c| c.borrow().get(&key).cloned());
     let Some(m) = cached.or_else(|| {
@@ -2880,7 +2957,12 @@ fn gdi_text_w(f: &mut Frame, small: bool, bold: bool, x: i32, y: i32, s: &str, i
         for xx in 0..w {
             let pxx = x + xx;
             if px[(yy * w + xx) as usize] != 0 && pxx >= cx0.max(0) && pxx < cx1.min(f.w) {
+                if sharp {
+                    f.keep(pxx, py, ink);
+                    continue;
+                }
                 f.px[(py * f.w + pxx) as usize] = ink;
+                f.cover((py * f.w + pxx) as usize);
             }
         }
     }
@@ -2923,6 +3005,8 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
         menu.ui = Some(crate::edition::UiScale::from_code(platform::registry::read_dword(fan_key, crate::edition::VALUE_UI_SCALE)));
     }
     let mut ui_stored = menu.ui;
+    // the sharp text option: as the program started with it (the command line, or the stored choice)
+    menu.sharp_text = platform::sharptext::on();
     // the music: `MainMenu_init` 0x634B20 calls `CD_next_track(0)` when there is a CD player (Advanced Options'
     // "Enable CD", read at program start) and nothing plays; a track's end plays the next one for layer 0 (0x704E10).
     // It stops when the menu hands over (`App_start_game` 0x72BA90 stops the CD, then plays the current track).
@@ -2933,7 +3017,10 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
     let owned = if reuse.is_none() {
         match Window::create(crate::APP_NAME, w as u32, h as u32, 1, false) {
             Ok(win) => Some(win),
-            Err(_) => return Launch::Quit,
+            Err(e) => {
+                eprintln!("{e}");
+                return Launch::Quit;
+            }
         }
     } else {
         None
@@ -3115,8 +3202,20 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
             }
             ui_stored = menu.ui;
         }
+        if menu.sharp_text != platform::sharptext::on() {
+            platform::sharptext::set_on(menu.sharp_text);
+            if !platform::registry::write_dwords(fan_key, &[(platform::sharptext::VALUE, u32::from(menu.sharp_text))]) {
+                eprintln!("settings: could not write HKEY_CURRENT_USER\\{fan_key}");
+            }
+        }
+        platform::sharptext::set_shown(win.enlargement(w as u32, h as u32));
         menu.render(&mut frame, art);
-        win.present(frame.px.clone(), w as u32, h as u32);
+        match frame.text_overlay() {
+            text @ Some(_) => {
+                win.present_text(&frame.px, w as u32, h as u32, text);
+            }
+            None => win.present(frame.px.clone(), w as u32, h as u32),
+        }
         platform::win32::sleep_ms(15);
     }
     Launch::Quit
@@ -3313,11 +3412,13 @@ pub fn start(g: &GameDir, l: Launch, seed: Option<u32>, clock: Option<fn() -> u3
 pub fn snapshot(mut menu: Menu, art: &Art, clicks: &str, out: &str) -> Result<Option<Launch>, String> {
     let launch = menu.script(clicks);
     let mut f = Frame::new(640, 480);
+    let args: Vec<String> = std::env::args().collect();
+    platform::sharptext::set_shown(crate::headless_enlargement(&args, f.w, f.h));
     menu.render(&mut f, art);
     if std::env::args().any(|a| a == "--menu-rects") {
         menu.dump_rects();
     }
-    std::fs::write(out, platform::png::encode(&f.px, 640, 480)).map_err(|e| format!("{out}: {e}"))?;
+    std::fs::write(out, crate::snapshot_png(&args, &f, None)).map_err(|e| format!("{out}: {e}"))?;
     // `--feedback-note TEXT` (needs OPENGOC_FEEDBACK_DIR): the Ctrl+F1 report of this menu page (feedback.rs)
     let note = std::env::args().skip_while(|a| a != "--feedback-note").nth(1);
     if let (Some(note), Some(inbox)) = (note, crate::feedback::inbox()) {

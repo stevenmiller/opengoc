@@ -163,7 +163,54 @@ pub struct CharacterGeneration {
     pub types: Vec<HoodType>,
 }
 
+static FIX_G1: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_g1(enabled: bool) {
+    FIX_G1.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl CharacterGeneration {
+    pub(super) fn for_game(data: &[u8], legacy_source: bool) -> Result<Self> {
+        let mut table = Self::parse(data)?;
+        if legacy_source && FIX_G1.load(std::sync::atomic::Ordering::Relaxed) {
+            table.align_legacy_rows(data);
+        }
+        Ok(table)
+    }
+
+    // Only the fully labelled display-order layout is known to need this.
+    // Validate the whole file before changing even one type.
+    fn align_legacy_rows(&mut self, data: &[u8]) {
+        let text = String::from_utf8_lossy(data);
+        let mut rows = text.lines().filter_map(|line| {
+            let (values, label) = line.split_once('#')?;
+            let mut cells = values.split_whitespace();
+            cells.next()?.parse::<i32>().ok()?;
+            cells.next()?.parse::<i32>().ok()?;
+            cells.next().is_none().then_some(label.trim())
+        });
+        for _ in &self.types {
+            if !rows.next().is_some_and(|s| s.eq_ignore_ascii_case("intelligence")) {
+                return;
+            }
+            for slot in HOODS_FILE_ROW_SLOT {
+                if !rows.next().is_some_and(|s| s.eq_ignore_ascii_case(SKILL_SLOTS[slot])) {
+                    return;
+                }
+            }
+        }
+        if rows.next().is_some() {
+            return;
+        }
+        for t in &mut self.types {
+            let (mins, ranges) = (t.skill_min, t.skill_range);
+            for (i, slot) in HOODS_FILE_ROW_SLOT.into_iter().enumerate() {
+                t.skill_min[slot] = mins[i];
+                t.skill_range[slot] = ranges[i];
+            }
+        }
+    }
+
     pub fn parse(data: &[u8]) -> Result<CharacterGeneration> {
         let mut r = TextReader::new(data);
         let n = r.int()?;
@@ -351,5 +398,31 @@ mod tests {
         assert_eq!((t.skill_min[0], t.skill_range[0]), (0, 40));
         assert_eq!(c.types[17].skill_range[9], 32); // last value read (record +0x5C)
         assert_eq!(c.total_weight, c.types.iter().map(|t| t.weight).sum::<i32>());
+    }
+}
+
+#[test]
+fn g1_aligns_only_complete_legacy_tables() {
+    let make = |order: [usize; 10]| {
+        let mut text = String::from("1\n1\n3 4 # intelligence\n");
+        for (i, slot) in order.into_iter().enumerate() {
+            text.push_str(&format!("{} {} # {}\n", i, i + 1, SKILL_SLOTS[slot]));
+        }
+        text
+    };
+    let legacy = make(HOODS_FILE_ROW_SLOT);
+    let mut table = CharacterGeneration::parse(legacy.as_bytes()).unwrap();
+    assert_eq!(table.types[0].skill_min[0], 0);
+    table.align_legacy_rows(legacy.as_bytes());
+    assert_eq!(table.types[0].intelligence_min, 3);
+    for (i, slot) in HOODS_FILE_ROW_SLOT.into_iter().enumerate() {
+        assert_eq!(table.types[0].skill_min[slot], i as i32);
+        assert_eq!(table.types[0].skill_range[slot], i as i32 + 1);
+    }
+    for text in [make(std::array::from_fn(|i| i)), legacy.replace("Stealth", "unknown")] {
+        let mut table = CharacterGeneration::parse(text.as_bytes()).unwrap();
+        let before = table.clone();
+        table.align_legacy_rows(text.as_bytes());
+        assert_eq!(table, before);
     }
 }

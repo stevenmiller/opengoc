@@ -17,6 +17,7 @@ const T12_LISTS: [&str; 5] = ["type12.0", "type12.1", "type12.2", "type12.3", "t
 #[derive(Default)]
 pub(super) struct Builder {
     slots: Vec<Option<Object>>,
+    pub(super) gang_tiles: std::collections::HashMap<ObjId, GangTiles>,
 }
 
 /// Collects the links of one object.
@@ -461,6 +462,7 @@ impl Builder {
         children.push(self.list(id, "any", std::mem::take(&mut g.any.0), r.map(|r| r.any.as_slice()), |b, x, r, o| b.any_hood(x, r, o)));
         children.push(self.list(id, "vehicles", std::mem::take(&mut g.vehicles), r.map(|r| r.vehicles.as_slice()), |b, x, r, o| b.road_vehicle(x, r, o)));
         self.put(id, Class::Gang, owner, ObjData::Gang(Box::new(g)), children, l);
+        self.gang_tiles.insert(id, tiles.clone());
         (id, tiles)
     }
 

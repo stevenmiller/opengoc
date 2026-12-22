@@ -58,6 +58,7 @@ player folder without copying from the player's install. It copies only an allow
 ```text
 game.exe                 plain build
 launcher.exe             optional Windows launcher (included in this package)
+OpenGOC Mods.exe         only with -IncludeMods (left out of releases from 0.2.15)
 mods/game.exe            only with -IncludeMods; select it in the launcher's Game program field
 README.md
 QUICKSTART.txt
@@ -65,6 +66,7 @@ LICENSE
 AUTHORS.md
 NOTICE
 LICENSES/MIT-original-source.txt
+LICENSES/OFL-1.1-fonts.txt
 ```
 
 The script builds the plain game and launcher, optionally builds the mod-enabled game into a separate target folder,
@@ -123,6 +125,24 @@ asserts the local bare branch/tag remain unchanged. Measured 2026-11-28: the tes
 candidate; package and extracted ZIP checks passed; fake GH received the draft command; no network or push). Do not
 treat a successful dry run as closing the owner, developer or legal gates. The repo's visibility remains an owner
 decision.
+
+## Sounds page for each release and test build
+
+Every release (and every private test build) gets a fresh page that lists every sound the game plays with the
+sound pack that ships with it, so a player's "what was that noise?" can be answered by listening. After the pack is
+built (`tools/make_art_pack.py ... --sound`), run:
+
+```sh
+python tools/sound_catalog.py <pack folder> <build folder>/sounds --install "<path to your own game install>"
+```
+
+It writes `sounds/index.html` and `sounds/media/`: one row per sound (every slot of the street bank, the interface
+and loading sounds, the music, the voices), with a player for the pack's own sound, the file or slot, what plays it
+and where (from [the sound inventory](status/sound-inventory.md) and the code), the pack's source and licence (from
+`tools/sound_samples/third_party/ATTRIBUTION.md` and the pack manifest) and which sounds still use the original
+game's recording (the pack has no file there). Nothing from the install is copied: the install is only asked which
+files exist. The page holds the pack's sounds, so it goes with the build, never into the repository. Add one line
+about it to the build's README. `python -m unittest test_sound_catalog` (from `tools/`) checks the tool.
 
 ## 1. The gates (all must pass before anything is published)
 

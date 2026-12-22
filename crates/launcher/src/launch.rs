@@ -231,6 +231,15 @@ pub fn plan_scaled(
     }
 }
 
+/// The game's switch that turns the mouse-wheel zoom off (the Advanced page's **Mouse wheel zoom** unticked; the game
+/// reads it in `wheel_zoom::from_args`).
+pub const NO_WHEEL_ZOOM: &str = "--no-wheel-zoom";
+
+/// The arguments for the Mouse wheel zoom setting: nothing when on (the game's default), `--no-wheel-zoom` when off.
+pub fn wheel_zoom_args(on: bool) -> Vec<String> {
+    if on { Vec::new() } else { vec![NO_WHEEL_ZOOM.to_string()] }
+}
+
 /// Quotes one argument the way Windows' `CommandLineToArgvW` splits it back (backslashes before a quote
 /// are doubled, a closing quote terminates the run of backslashes doubled).
 fn push_arg(out: &mut String, arg: &str) {

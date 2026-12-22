@@ -173,6 +173,7 @@ def lips(m, f, k, skin, hair, woman, front):
 def hairdo(m, f, k, colour, woman, age):
     # A continuous cap with comb channels sweeping back from a side part.
     # Roll the sides down over the temples, leaving room for the ears.
+    colour = 'hair:' + colour
     direction = 1 if k % 2 else -1
     rows = []
     for i in range(25):
@@ -181,16 +182,23 @@ def hairdo(m, f, k, colour, woman, age):
         for j in range(128):
             angle = tau*j/128
             a, b = sin(angle), cos(angle)
-            part = exp(-((a-.51*direction)/.085)**2)*max(b, 0)
-            edge = 60.8 + 2.2*age + f.hairline - (10+3*woman)*(1-b) - 5*a*a
-            edge += 1.3*direction*a + 1.45*part - (1.3+.43*f.hairline)*cos(5*angle+k)
+            # Comb across the forehead, not straight up the dome. Let
+            # several broad waves catch the key even at 64 pixels.
+            sweep = direction*(.24+.06*k)*sin(pi*t)
+            comb = angle + sweep
+            part = exp(-((sin(comb)-.49*direction)/.09)**2)*max(b, 0)
+            edge = 61.5 + 2.2*age + f.hairline - (10+3*woman)*(1-b) - 4*a*a
+            edge += 1.3*direction*a - (1.3+.43*f.hairline)*cos(5*angle+k)
+            # Leave clear skin around the independent eye and brow cuts.
+            if b > 0:
+                edge = max(edge, 56 - 76*max(0, abs(a)-.78))
             lat = (edge-55)/18
             arc = lat + (pi/2-lat)*t
-            wave = .27*cos(27*angle+direction*5*t) - .65*part
+            wave = .55*cos(14*comb) + .19*cos(29*comb+k) - 1.15*part
             radius = (1+.02*woman)*cos(arc)
             x = (17+wave)*a*radius - direction*1.15*t
             y = 2 - (19+wave)*b*radius
-            z = 55 + (18.4+woman-age)*sin(arc) + (1-a*direction)*sin(pi*t)
+            z = 55 + (18.4+woman-age)*sin(arc) + (1-a*direction+.65*wave)*sin(pi*t)
             row.append((x, y, z))
         rows.append(row)
     # Roll the leading edge into the scalp so the part casts a narrow shadow.

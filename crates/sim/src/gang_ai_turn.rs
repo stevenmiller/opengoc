@@ -1534,9 +1534,11 @@ pub struct AiPlan {
     pub not_done: Vec<&'static str>,
 }
 
-/// `Order_end_pos` 0x5674D0 of a goal-tree order (its place, area; no target is set by the ported handlers).
-fn ai_order_end_pos(o: &AiOrder, map: &crate::map::Map, rng: &mut crate::rng::GameRng) -> Pos {
+/// `Order_end_pos` 0x5674D0 of a goal-tree order: its place, its area or, for the orders against a person, where that
+/// person (`+0x20`) stands now (0x5675C4).
+fn ai_order_end_pos(o: &AiOrder, target: Option<Pos>, map: &crate::map::Map, rng: &mut crate::rng::GameRng) -> Pos {
     let mut p = crate::plans::Plan::new(o.kind, o.pos);
+    p.target = target;
     p.men = o.men;
     if let Some(a) = &o.area {
         p.area = a.clone();
@@ -1593,17 +1595,22 @@ fn fix_ga26() -> bool {
 
 /// A job's orders sorted by `JobOrders_sort` 0x6E78A0 (comparator 0x6DA270: AI priority, then distance of the end
 /// position from the gang's HQ position `+0x2D0`; random pivots, and the end-position search may draw too).
-fn sorted_job_orders(w: &mut World, gi: usize, orders: &[AiOrder], list: &[usize], prio: &[u8]) -> Vec<usize> {
+fn sorted_job_orders(w: &mut World, gi: usize, orders: &[AiOrder], list: &[usize], prio: &[u8], targets: &std::collections::HashMap<usize, ObjId>) -> Vec<usize> {
     use crate::gang_ai_plan::{job_order_cmp, rand_sort_rng};
     let g = crate::week::gang_data(w, gi);
     let hq = Pos { x: g.pos_2d0.x, y: g.pos_2d0.y, sx: g.pos_2d0.f_4 as i8, sy: g.pos_2d0.f_5 as i8 };
     let map = w.place_map_shared();
     let pr = |i: usize| prio.get(usize::from(orders[i].kind)).copied().unwrap_or(0);
+    let stands: std::collections::HashMap<usize, Pos> = list
+        .iter()
+        .filter_map(|&i| Some((i, w.obj(*targets.get(&i)?).data.entity()?.pos.clone())))
+        .map(|(i, p)| (i, Pos { x: p.x, y: p.y, sx: p.f_4 as i8, sy: p.f_5 as i8 }))
+        .collect();
     let mut out = list.to_vec();
     rand_sort_rng(&mut out, &mut w.rng, &mut |rng, a, b| {
         job_order_cmp(pr(a), pr(b), &mut || {
-            let da = crate::plans::distance(hq, ai_order_end_pos(&orders[a], &map, rng));
-            let db = crate::plans::distance(hq, ai_order_end_pos(&orders[b], &map, rng));
+            let da = crate::plans::distance(hq, ai_order_end_pos(&orders[a], stands.get(&a).copied(), &map, rng));
+            let db = crate::plans::distance(hq, ai_order_end_pos(&orders[b], stands.get(&b).copied(), &map, rng));
             (da, db)
         })
     });
@@ -1646,7 +1653,7 @@ fn recruit_more(w: &mut World, gi: usize, opp: Opponents, prio: &[u8], next_orde
     *next_order_id = w.order_serial;
     let idx: Vec<usize> = (0..orders.len()).collect();
     note_orders(w, &orders, &idx);
-    let mut list = sorted_job_orders(w, gi, &orders, &idx, prio);
+    let mut list = sorted_job_orders(w, gi, &orders, &idx, prio, &Default::default());
     let keep = crate::gang_ai::recruit_orders_kept(list.len() as i32, opp).max(0) as usize;
     list.truncate(keep);
     let g = w.gangs[gi].boss;
@@ -1920,7 +1927,7 @@ pub fn ai_plan_with(w: &mut World, gi: usize, fixes: AiPlanFixes) -> AiPlan {
             out.squad_men += 1;
         }
         note_orders(w, &orders, &jobs[j].orders);
-        let job_orders = sorted_job_orders(w, gi, &orders, &jobs[j].orders, &prio);
+        let job_orders = sorted_job_orders(w, gi, &orders, &jobs[j].orders, &prio, &targets);
         // The job's order list is walked with a cursor: a failed order taken back with a car or a bomb failure is
         // removed (0x6E7730) and appended again (0x4B9D60), so it is tried once more after the others. With a single
         // order the removal leaves the cursor null (0x6E7730: cursor = previous node, else the then empty head) and
@@ -2094,6 +2101,31 @@ fn set_business_card(card: &mut crate::plans::world::OrderCard, business: &crate
 #[cfg(test)]
 mod hire_tests {
     use super::*;
+
+    /// Two kill orders are tried by how far their targets are from the headquarters now, not by the place noted in the
+    /// order (0x6DA270, 0x5675C4).
+    #[test]
+    fn kill_orders_are_sorted_by_where_the_targets_stand() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let hq = crate::week::gang_data(&w, 1).pos_2d0.clone();
+        let far = |p: &formats::save::objects::Pos| (i32::from(p.x) - i32::from(hq.x)).abs() + (i32::from(p.y) - i32::from(hq.y)).abs();
+        let mut people: Vec<ObjId> = w.lists.residents.iter().copied().filter(|&p| w.obj(p).data.entity().is_some_and(|e| e.pos.x > 0)).collect();
+        people.sort_by_key(|&p| far(&w.obj(p).data.entity().unwrap().pos));
+        let men = [people[0], *people.last().unwrap()];
+        let at = |w: &World, p: ObjId| { let e = &w.obj(p).data.entity().unwrap().pos; Pos { x: e.x, y: e.y, sx: e.f_4 as i8, sy: e.f_5 as i8 } };
+        let order = |pos: Pos| AiOrder { node: 1, kind: crate::gang_ai_handlers3::KILL, men: 1, bonus: 0, pos, area: None, serial: [0; 2] };
+        let here = [at(&w, men[0]), at(&w, men[1])];
+        let rng = w.rng;
+        let mut sort = |notes: [Pos; 2]| {
+            w.rng = rng;
+            let targets = [(0, men[0]), (1, men[1])].into();
+            sorted_job_orders(&mut w, 1, &[order(notes[0]), order(notes[1])], &[0, 1], &[], &targets)
+        };
+        let right = sort(here);
+        assert_eq!(sort([here[1], here[0]]), right, "the places in the orders do not count");
+    }
 
     #[test]
     #[ignore = "requires the installed Scene1 scenario"]

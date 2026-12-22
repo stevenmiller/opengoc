@@ -416,7 +416,7 @@ pub(super) fn running_text(s: &Session, card: &sim::plans::world::OrderCard) -> 
             return Some(say(0x7A4418, &[&f, &n, &l]));
         }
     }
-    let (f, l) = crate::names::first_last(w, ctl).unwrap_or(("", ""));
+    let (f, l) = crate::names::first_last(w, ctl).unwrap_or_default();
     Some(say(0x7A4450, &[&f, &l]))
 }
 
@@ -1026,6 +1026,10 @@ impl Organiser {
         if yes {
             self.card_again_yes(s, g, lt, id, edit_of, bomb, retry);
         } else {
+            // No removes the pending copy with the placement card still shown.
+            if sim::plans::world::find_plan(&s.world, lt, id).is_some() {
+                self.change_card_tiles(super::targets::TileChange::Release);
+            }
             // 0x5BA550 -> 0x5BA630 returns a bomb by the card class (`+0x2DD0` = 0x15), the class the Retry Order
             // took its bomb by (bug GU9), not by the plan's type
             let _ = s.with_serial(|w, n| sim::plans::world::cancel_plan_with(w, g, lt, id, n, bomb));
@@ -1101,7 +1105,10 @@ impl Organiser {
                 self.page = Page::News;
                 self.msg.clear();
             }
-            Err(e) => self.msg = format!("New city failed: {e}"),
+            Err(e) => {
+                eprintln!("new city failed: {e}");
+                self.msg = format!("New city failed: {e}");
+            }
         }
         Click::None
     }
@@ -1118,7 +1125,10 @@ impl Organiser {
                 self.page = Page::News;
                 self.msg.clear();
             }
-            Err(e) => self.msg = format!("Restart failed: {e}"),
+            Err(e) => {
+                eprintln!("restart failed: {e}");
+                self.msg = format!("Restart failed: {e}");
+            }
         }
     }
 
@@ -1157,7 +1167,10 @@ impl Organiser {
                         *s = ns;
                         self.new_world(s);
                     }
-                    Err(e) => self.msg = format!("Load failed: {e}"),
+                    Err(e) => {
+                eprintln!("load failed: {e}");
+                self.msg = format!("Load failed: {e}");
+            }
                 }
                 self.open_box(Ask::Note, corrupt_text(), W_LOAD, 9000, None);
             }

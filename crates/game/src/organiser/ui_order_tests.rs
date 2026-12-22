@@ -8,6 +8,46 @@ use crate::gfx::{Art, Frame};
 use sim::order_issue as oi;
 use sim::resources as res;
 
+#[test]
+fn lawyer_tab_keeps_the_open_city_plan() {
+    let Some(g) = formats::test_game_dir() else {
+        eprintln!("skipped lawyer navigation test without scenario data");
+        return;
+    };
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let tables = formats::tables::Tables::load(&g).unwrap();
+    let mut s = tables.scenarios.iter().find_map(|sc| {
+        let s = Session::new_game(&g, &sc.file).ok()?;
+        lawyer::lawyer(&s).map(|_| s)
+    }).expect("a scenario with a lawyer");
+    let mut o = Organiser::new();
+    o.page = Page::Lieutenants;
+    o.set_right(2);
+    let mut f = Frame::new(800, 600);
+    o.draw(&mut f, &art, &s);
+    let before = o.acc.view.expect("right-hand plan");
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Nav(2)));
+    o.draw(&mut f, &art, &s);
+    assert_eq!(o.page, Page::Lawyer);
+    assert_eq!(o.law.right, lawyer::RIGHT_MAP);
+    let after = o.acc.view.expect("plan still open");
+    assert_eq!((after.sx, after.sy), (before.sx, before.sy));
+
+    // From the rooftop the same tab opens a plan instead of showing plain paper.
+    let mut o = Organiser::new();
+    o.page = Page::Lieutenants;
+    o.set_right(4);
+    o.draw(&mut f, &art, &s);
+    assert!(o.acc.view.is_none());
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Nav(2)));
+    o.draw(&mut f, &art, &s);
+    assert_eq!((o.page, o.law.right), (Page::Lawyer, lawyer::RIGHT_MAP));
+    assert!(o.acc.view.is_some());
+}
+
 /// Discussion 15 (issue #98) item 3: reporters (types 0x23 and their people 0x19) at tick 0 of every starting
 /// scenario and of new random cities: life state, removal, the graveyard, a tile, the Kill list.
 #[test]
@@ -1842,6 +1882,48 @@ fn discussion15_witness_weeks() {
     }
 }
 
+/// Compare the rival gangs' raid case counts from one copied planning save, changing
+/// only the business-candidate fix. Count before weekly cleanup, not every week a
+/// case stays on the books. Do not write back to the supplied file.
+#[test]
+#[ignore = "requires copied installation and D15_SAVE; 13 live weeks per run"]
+fn discussion15_rival_raid_weeks() {
+    let g = formats::test_game_dir().expect("copied installation");
+    let file = std::env::var("D15_SAVE").expect("planning save");
+    for corrected in [false, true] {
+        crate::crt::set_main(Default::default());
+        let mut s = Session::load(&g, &file).unwrap();
+        let fixes = crate::fixes::FixSet::recommended();
+        s.opts = fixes.week_options();
+        s.tick.opts = fixes.tick_options();
+        s.opts.ai.ga16 = corrected;
+        s.world.rng = sim::rng::GameRng::new(1);
+        s.world.crt.holdrand = 0x1234_5678;
+        let mut seen = std::collections::HashSet::new();
+        let census = |w: &World, seen: &mut std::collections::HashSet<ObjId>| {
+            let mut by_gang = vec![0; w.gang_count()];
+            for &e in w.obj(w.lists.t21.unwrap()).child_list("events") {
+                let ObjData::CrimeEvent(d) = &w.obj(e).data else { continue };
+                if d.crime_type == 21 && seen.insert(e) {
+                    if let Some(n) = by_gang.get_mut(usize::from(d.room & 0x1f)) { *n += 1; }
+                }
+            }
+            by_gang
+        };
+        census(&s.world, &mut seen);
+        for _ in 0..13 {
+            s.hit_the_streets();
+            for _ in 0..24_000 {
+                crate::crt::on_sim(&mut s.world, |w| sim::tick::run_tick(w, &mut s.tick));
+            }
+            eprintln!("raid cases: fix={corrected} week={} by gang={:?}", s.shown_week(), census(&s.world, &mut seen));
+            s.end_week();
+            if s.game_over.is_some() { break; }
+            s.close_week_box();
+        }
+    }
+}
+
 /// Discussion 15 round 6 item 2: the Business Owners clipboard's won't-pay list (builder list 24, 0x502C40)
 /// holds the controller of a business the player's gang owns whose tile flag word (vt `+0x88`) has bit 3, the mark
 /// the Collect Protection act sets on a refusal (0x4CD730, `tick::order_business`). `World_cleanup_week` 0x663A00
@@ -1933,4 +2015,88 @@ fn gu35_wont_pay_list_shows_last_weeks_refusals() {
     assert!(super::clipboard::build_lists(&s.world, me)[24].is_empty());
     s.record_refusals();
     assert!(shown(&s).is_empty(), "the next week end replaces last week's refusals");
+}
+
+/// Discussion 15 round 13: an order on a man in a headquarters the player has not found gives its place away nowhere
+/// on the planning pages. For every card that can take such a man, the drawn map (City Plan, Rooftop View and their
+/// spreads) is the same picture whichever gang's hideout he sits in: while he is picked, after Confirm, on the viewed
+/// card and on Edit Order.
+#[test]
+fn an_order_on_a_hidden_man_draws_the_same_map_whoever_he_is() {
+    let Some(g) = formats::test_game_dir() else { eprintln!("skip: needs a game install"); return };
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    crate::rooftop::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_city(&g, &Default::default(), &Default::default(), 1).unwrap();
+    let me = s.player();
+    let gang = player_gang(&s);
+    let lt = s.world.obj(gang).child_list("t1f_a")[0];
+    // a gun for the Kill order (an ordinary first-week team may have none)
+    if let sim::world::ObjData::T1F(t) = &mut s.world.obj_mut(lt).data {
+        t.f_18c = 1;
+    }
+    if let sim::world::ObjData::Gang(d) = &mut s.world.obj_mut(gang).data {
+        d.stock_weapon2 = 1;
+    }
+    let lists = targets::TargetLists::build(&s.world, me);
+    let mut f = Frame::new(800, 600);
+    let (mut pictures, mut kinds) = (0, 0);
+    for kind in [0x14u8, 0x18, 0x1A, 0xF] {
+        // one listed man of each undiscovered headquarters, the bosses first
+        let list = &lists.lists[targets::class_list(reports::card_class(kind), 0x1D).unwrap()];
+        let bosses = s.world.gangs.iter().map(|x| x.boss).filter(|b| list.contains(b));
+        let mut men: Vec<(ObjId, (i32, i32))> = Vec::new();
+        for p in bosses.chain(list.iter().copied()) {
+            let Some(at) = targets::obj_pos(&s.world, p) else { continue };
+            if cardsel::kind(&s.world, at.0, at.1) == 2 && !tile_known_here(&s.world, me, at.0, at.1) && men.iter().all(|m| m.1 != at) {
+                men.push((p, at));
+            }
+        }
+        assert!(men.len() > 1, "order {kind:#x}: {men:?}");
+        kinds += 1;
+        for right in [2, 4] {
+            let mut first: Vec<Vec<u32>> = Vec::new();
+            for &(p, at) in &men {
+                let mut o = Organiser::new();
+                o.page = Page::Lieutenants;
+                o.lt = Some(lt);
+                o.set_lt_right(right);
+                o.draw(&mut f, &art, &s);
+                let mut step = 0;
+                let mut same = |o: &mut Organiser, s: &Session, what: &str| {
+                    o.draw(&mut f, &art, s);
+                    let l = o.map_layers(&s.world);
+                    assert!([&l.l1, &l.l2, &l.l4].iter().all(|v| !v.contains(&at)), "order {kind:#x}, right page {right}, {what}: marked");
+                    // the part of the right page and of a spread that is map only (right of the job card)
+                    let map: Vec<u32> = (60..560).flat_map(|y| (450..730).map(move |x| (x, y))).map(|(x, y)| f.px[(y * f.w + x) as usize]).collect();
+                    match first.get(step) {
+                        Some(m) => assert!(*m == map, "order {kind:#x}, right page {right}, {what}: the map shows whose hideout it is"),
+                        None => first.push(map),
+                    }
+                    step += 1;
+                    pictures += 1;
+                };
+                o.ord_open_kind(&s, kind);
+                o.card_open(&s, kind, None);
+                same(&mut o, &s, "new card");
+                assert!(o.card_person(&mut s, p));
+                same(&mut o, &s, "picked");
+                o.ord_click(&mut s, OrdBtn::Give);
+                assert!(o.ord.view.is_some(), "order {kind:#x} not given: {}", o.ord.msg);
+                same(&mut o, &s, "given");
+                o.page = Page::Maps;
+                same(&mut o, &s, "spread");
+                o.page = Page::Lieutenants;
+                o.view_open(&s, lt, 0);
+                same(&mut o, &s, "viewed");
+                o.ord_click(&mut s, OrdBtn::Edit);
+                same(&mut o, &s, "edit");
+                assert!(oi::plan_lines(&s.world, lt).is_empty(), "Edit takes the plan back");
+            }
+        }
+    }
+    assert_eq!(kinds, 4);
+    eprintln!("{pictures} map pictures, none depends on the hidden place");
 }

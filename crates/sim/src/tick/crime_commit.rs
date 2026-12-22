@@ -136,8 +136,7 @@ pub(crate) fn tile_anchor(map: &crate::map::Map, x: i16, y: i16) -> (i16, i16) {
 fn new_police_event(w: &mut World, kind: u8) -> Option<ObjId> {
     let police = w.lists.t21?;
     let (susp, inv) = w.tables.crimes.get(usize::from(kind)).map_or((0, 0), |c| (c.suspicion, c.investigation));
-    let id = w.event_counter;
-    w.event_counter = w.event_counter.wrapping_add(1);
+    let id = w.consume_event_id(w.event_counter);
     let ev = formats::save::objects::person::CrimeEvent {
         pos: formats::save::objects::Pos { x: -1, y: -1, f_4: 0x30, f_5: 0x30 },
         crime_type: kind,

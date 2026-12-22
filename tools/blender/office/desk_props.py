@@ -102,6 +102,8 @@ def timepiece(p):
 
 def notes(p):
     q = G(p, 0, 0, 0, -.32)
+    # Keep the face and wrapper in proportion to a 15.6 by 6.6 cm bill.
+    q.scale.y = (150 * 6.6 / 15.6) / 65
     paper = M('b9bc91', grit=95)
     ink, cream = M('234535'), M('ebe4bd')
     for i in range(12):
@@ -143,7 +145,9 @@ def ashtray(p):
     for _ in range(56):
         x, y = rng.gauss(-13, 7), rng.gauss(8, 6)
         B(p, x, y, 9, 3, rng.uniform(1, 4), 2, rng.choice(('29221d', '968c7f', '52473f')), .6, x)
-    cigar = G(p, 15, -10, 28, -.56)
+    cigar = G(p, 15, -10, 27, -.56)
+    # 14 cm long, 1.7 cm gauge on the 14.5 cm dish.
+    cigar.scale = (1, .73, .73)
     cigar.rotation_euler.y = -.16
     axis = G(cigar)
     axis.rotation_euler.y = pi/2
@@ -198,6 +202,8 @@ def render(folder, name, models):
 
 if __name__ == '__main__':
     from office.desk_clutter import CLUTTER
+    from office.desk_extras import EXTRAS
     folder = Path(sys.argv[sys.argv.index('--')+1]).resolve() / '800'
     render(folder, 'desk-props.png', [(coffee, 96), (pen, 32), (timepiece, 68), (notes, 98), (ashtray, 96)])
     render(folder, 'desk-clutter.png', CLUTTER)
+    render(folder, 'desk-extras.png', EXTRAS)

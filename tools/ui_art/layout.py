@@ -10,6 +10,8 @@ import pathlib
 
 import catalog
 
+# File 2: the rail of attribute keys and its eleven pressed frames.
+ATTRIBUTES = range(66, 78)
 SETS = ('800', '640')
 # The 640 set draws the same design at 4/5 of the 800 size.
 SCALE = {'800': 1.0, '640': 0.8}
@@ -20,21 +22,29 @@ DESK_WIDE = (1792, 768)
 # model span (before rotation) to set the physical scale; take centred
 # crops in *book* pixels including space for the shadows. See org_art.rs.
 # (width, height, studio units, centimetres)
+DESK_BOOK_CM = 40
 DESK_PROPS = (
     (408, 408, 140, 15),     # saucer
     (108, 320, 168, 14),     # pen, cap to nib
     (188, 248, 64, 5),       # watch case
     (404, 312, 150, 15.6),   # banknote
-    (368, 344, 124, 12),     # tray
+    (368, 344, 124, 14.5),   # tray
 )
 DESK_CLUTTER = (
-    (448, 456, 110, 13),          # spectacle frame
+    (532, 536, 150, 21),          # folder with 13 cm spectacles
     (704, 536, 165, 30),          # folded paper
-    (192, 192, 43, 4),            # matchbook
+    (208, 220, 43, 4),            # matchbook with 6.3 by 8.9 cm card
     (132, 192, 22, 2.4),          # coin
     (268, 336, .77 * 98, 8),      # glass, not coaster
-    (500, 472, .92 * 131, 15),    # telephone base
+    (660, 560, .92 * 131, 20),    # telephone base
     (332, 388, 147, 15),          # pad, long side
+)
+DESK_EXTRAS = (
+    (392, 536, 104, 14),     # folded 14 by 21 cm letters with reading glasses
+    (668, 654, 111, 20),     # extension base
+    (400, 408, 108, 15),     # brass ashtray
+    (200, 200, 102, 8),      # tumbler
+    (224, 232, 72, 6.6),     # folded bills
 )
 DESK_AT = (112, 84)
 
@@ -124,6 +134,13 @@ def flags_covered():
     return any('flags' in catalog.GROUPS[g] for g in COVERED)
 
 
+def map_socket(res, width, row):
+    """Left, top and side of a resting key in either City Plan tool strip."""
+    scale = SCALE[res]
+    side = round(29*scale)
+    return (width-side)//2, round((10+36*row)*scale), side
+
+
 def page_sprites(res):
     """(file, index) -> (w, h, x, y) of every catalog-drawn sprite of the set (not the toolbar and page sheets)."""
     files = set(covered_files())
@@ -154,6 +171,7 @@ DESK_NAME = '800/desk.png'
 DESK_WIDE_NAME = '800/desk-wide.png'
 DESK_PROPS_NAME = '800/desk-props.png'
 DESK_CLUTTER_NAME = '800/desk-clutter.png'
+DESK_EXTRAS_NAME = '800/desk-extras.png'
 MENU_MAIN_NAME = 'menu/main.png'
 MENU_PAGE_NAME = 'menu/page.png'
 
@@ -220,6 +238,8 @@ def size_of(name):
         return 416 * len(DESK_PROPS), 416
     if name == DESK_CLUTTER_NAME:
         return 416 * len(DESK_CLUTTER), 416
+    if name == DESK_EXTRAS_NAME:
+        return 416 * len(DESK_EXTRAS), 416
     if name == DESK_NAME:
         return DESK
     if name in (MENU_MAIN_NAME, MENU_PAGE_NAME) or name in map(menu_page_name, MENU_PAGES.values()):
@@ -235,3 +255,43 @@ def size_of(name):
     f, i = (int(v) for v in rest[1:-4].split('-'))
     w, h, _, _ = SPRITES[res].get((f, i)) or SIZES[res, f, i]
     return w, h
+
+
+def rail_key(res, bank, bg, row, cover=None):
+    """Left, top and side of a rail key: on the rail itself, or on one of its loose covers."""
+    small, right, team = res == '640', bank in (2, 11), bg == 114
+    side, pitch = (28, 34) if small else (36, 43)
+    if cover is not None:
+        x, y = (16, 17) if small else (20, 20)
+        if right and team:
+            x, y = (16, 16) if small else (22, 22)
+    else:
+        if not right:
+            x, y = (33, 56) if small else (40, 71)
+        elif team:
+            x, y = (36, 117) if small else (45, 133)
+        else:
+            x, y = (42, 23) if small else (47, 29)
+        y += row*pitch - int(small and not right and row == 0)
+    dx, dy = SIZES[res, bank, bg if cover is None else cover][2:]
+    return x-dx-side//2, y-dy-side//2, side
+
+
+def round_key(res, first, state):
+    """Left, top and side of the round report (35), order (38) and clipboard (99) keys."""
+    small = res == '640'
+    if first == 99:
+        return (4, 7, 30) if small else (5, 8, 38)
+    # A shared seat measured from the button origin, not the centre of each differently
+    # cropped pressed/empty frame. Keep the left rim off the lieutenant's wider card.
+    dx, dy = SIZES[res, 0, first+state][2:]
+    x = (6 if small else 7) if first == 35 else (9 if small else 10)
+    y = 2 if small else 5 + int(first == 38)
+    return x-dx, y-dy, 20 if small else 26
+
+
+def side_slots(w, h, count):
+    """Left, top, width and height of the tabs down the edge of a spread: 8 lieutenants or 5 gangs."""
+    step = round(h/(count+.2)) if count == 8 else round(h/count)
+    for i in range(count):
+        yield 4, 3+i*step, w-4, step-1

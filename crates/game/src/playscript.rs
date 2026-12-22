@@ -15,7 +15,9 @@
 //! | `pick N` / `pick near` | the job card's map pick: the map window centred on its N-th selectable tile (`near`: the one nearest the lieutenant), a press there (a drag over it in the territory modes) |
 //! | `street` / `plan` / `lt N` / `target ID|near` / `popup ID` / `hover X,Y` | as the `--in-street`, `--select-lieutenant`, `--target-hood`, `--popup`, `--hover` options |
 //! | `hudselect ID` | headless mod-layout aid: select an existing person and show the original order column docked, without changing the world (requires Bottom HUD) |
+//! | `helpat X,Y` | the help number a help-mode press at X,Y would open (the city layer or the organiser) |
 //! | `popmove X,Y` | the last person window moved to X,Y |
+//! | `shot FILE` | the frame to a file as the window of `--shown WxH` shows it (scaling, filter, sharp text) |
 //! | `png FILE` / `status` | the frame to a file / a status line (week, cash, open windows, the organiser's message box, title text) |
 //! | `wait MS` | the front end's frame clock `Ui::ms` on by MS (each step adds 100 ms, a tick 30 ms): notices expire |
 //! | `frames N` | N frames: the organiser's update states (organiser/confirm.rs) step N times, the frame drawn each time |
@@ -28,7 +30,7 @@
 //! | `drag X,Y>X2,Y2` | a left press, the held mouse moved in 2-pixel steps with a frame drawn at each (the organiser's Volume knobs follow the mouse only while it is on them), the release |
 //! | `hold X,Y>X2,Y2` / `up X,Y` | `drag` without the release (the button stays down: a `png` shows the Resources page's dragged item) / the release |
 //! | `sound` | the sound settings (prefs.rs: volumes, mutes, CD player, Advanced Options) and the registry values they would be stored as; the panels' requests to the sound device are printed after each step (`RestartMusic` advances the CD player as `CD_next_track(1)` does) |
-//! | `wheel X,Y N` | the mouse wheel N notches (> 0 in, < 0 out) at X,Y over the street view's map: the Fan street zoom, or the mod layer's when an enabled mod wants the wheel, as the window loop (run 81 h fuzz; the registry is not written); over the organiser's clipboard or business type panel its list scrolls N rows up (GU33) |
+//! | `wheel X,Y N` | the mouse wheel N notches (> 0 in, < 0 out) at X,Y as the window loop (`main::wheel_turn`): over the organiser's clipboard or business type panel its list scrolls N rows up (GU33); over an organiser map window the Rooftop / City Plan window swap (wheel zoom); over the street view's map the Fan street zoom or the mod layer's when an enabled mod wants the wheel (run 81 h fuzz; the registry is not written); over a map view the wheel zoom's one rung street view / Rooftop / City Plan (wheel_zoom.rs, off with `--no-wheel-zoom`) |
 //! | `modclick X,Y` / `moddrag X,Y>X2,Y2` | a left press (a drag in 4-pixel steps, then the release) through the mod layer's pointer path, as the window loop feeds it (the minimap's panel) |
 //! | `feedback [@X,Y] TEXT` / `feedbackbox FILE [TEXT]` | the in-game feedback report of Ctrl+F1 (feedback.rs; needs `OPENGOC_FEEDBACK_DIR`; `\n` = new line) from the frame drawn now / a PNG of its text box over that frame |
 //! | `reload` | the save -> reload check (`crate::reload_check`; loads without `after_game_load` as the soaks do, because the loader's draws move the seed) on the running world as the organiser's Save writes it (`World::game_save` on a copy): prints `reload ok` or `RELOAD FAIL` |
@@ -760,7 +762,8 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
             "press" => {
                 render(f, art, s, ui, marks);
                 let hit = ui.organiser.as_ref().and_then(|o| o.button_list().into_iter().find(|b| b.contains(arg)));
-                match hit.and_then(|b| b.split(' ').next().and_then(pair)) {
+                // the list is in UI-layer points, a click in frame pixels ([`crate::uiscale`])
+                match hit.and_then(|b| b.split(' ').next().and_then(pair)).map(crate::uiscale::to_physical) {
                     Some((x, y)) => {
                         street_balloons::advance(ui.orders.dbl.time + 1);
                         ui.left_held = true;
@@ -867,42 +870,31 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 let (pt, notches) = arg.split_once(' ').unwrap_or((arg, "1"));
                 let Some((x, y)) = pair(pt) else { return Err(format!("line {}: bad point", n + 1)) };
                 let notches: i32 = notches.trim().parse().map_err(|e| format!("line {}: {e}", n + 1))?;
-                #[cfg_attr(not(feature = "mods"), allow(unused_mut))]
-                let mut mods_took = false;
-                // GU33: over the organiser's clipboard or business type panel the wheel scrolls its list (as the
-                // window loop)
-                let org_took = ui.organiser.as_mut().is_some_and(|o| o.list_wheel(x, y, notches));
-                if org_took {
-                    let o = ui.organiser.as_ref();
-                    match o.and_then(|o| o.biz_top()) {
-                        Some(top) => println!("    wheel {notches} at {x},{y}: business list top {top}"),
-                        None => println!("    wheel {notches} at {x},{y}: clipboard list top {}", o.and_then(|o| o.clip_top()).unwrap_or(0)),
-                    }
-                } else if crate::wheel_on_street(s, ui, art, w, h, x, y) {
-                    #[cfg(feature = "mods")]
-                    if !crate::edition::running_fan() && crate::mods_glue::wants_wheel() {
-                        crate::mods_glue::wheel(notches * 120, (x, y));
-                        crate::dispatch_mod_requests(s, ui, art, (w, h), (x, y));
-                        mods_took = true;
-                    }
-                    if !mods_took {
-                        let q = crate::street_ui::zoom_step_fan(crate::edition::street_zoom_now(), notches);
-                        if q != crate::edition::street_zoom_now() {
-                            crate::edition::set_street_zoom(q);
-                            if let Some(st) = &mut ui.street {
-                                let (cw, ch) = st.size;
-                                st.zoom_at(q, &art.rgb, (cw, ch), (x - st.at.0, y - st.at.1), s);
-                            }
-                        }
-                    }
+                // the window loop's own path (`wheel_turn`: lists, the organiser's map windows, the Fan street
+                // zoom, a mod, the wheel zoom between the views), each script line after the wheel zoom's cooldown
+                crate::street_balloons::advance(crate::wheel_zoom::COOLDOWN_MS);
+                let mut ws = crate::WheelState::default();
+                let did = crate::wheel_turn(s, ui, art, (w, h), (x, y), notches * 120, crate::street_balloons::now_ms(), &mut ws);
+                #[cfg(feature = "mods")]
+                if did.as_deref() == Some("mods") {
+                    crate::dispatch_mod_requests(s, ui, art, (w, h), (x, y));
                 }
                 render(f, art, s, ui, marks);
-                if !org_took { println!(
-                    "    wheel {notches} at {x},{y}: street zoom {} (view {}), mods {}",
+                let view = if ui.organiser.is_some() {
+                    "organiser"
+                } else if ui.in_street {
+                    "street"
+                } else if ui.roof.is_some() {
+                    "rooftop"
+                } else {
+                    "plan"
+                };
+                println!(
+                    "    wheel {notches} at {x},{y}: {} - view {view}, street zoom {} (view {})",
+                    did.as_deref().unwrap_or("nothing"),
                     crate::edition::street_zoom_name(crate::edition::street_zoom_now()),
                     ui.street.as_ref().map_or("none".to_string(), |st| crate::edition::street_zoom_name(st.q())),
-                    mods_took
-                ) }
+                );
             }
             // `modclick X,Y` / `moddrag X,Y>X2,Y2`: a left press (and a drag in 4-pixel steps, then the
             // release) through the mod layer's own pointer path, as the window loop feeds it (the minimap's
@@ -938,6 +930,17 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 render(f, art, s, ui, marks);
                 println!("    mod {} at {x},{y}{} taken {took}", if b.is_some() { "drag" } else { "click" }, b.map_or(String::new(), |bb| format!(" > {bb}")));
             }
+            // `helpat X,Y`: the help number a help-mode press at X,Y would open (0 = the "no help" line, `none` = the
+            // organiser takes no press there: help mode would stay on)
+            "helpat" => {
+                let Some((x, y)) = pair(arg) else { return Err(format!("line {}: bad point", n + 1)) };
+                render(f, art, s, ui, marks);
+                match &ui.organiser {
+                    Some(o) if !o.takes_mouse(art, s, x, y) => println!("    help at {x},{y}: none"),
+                    Some(o) => println!("    help at {x},{y}: {}", o.help_at(art, s, x, y)),
+                    None => println!("    help at {x},{y}: {}", crate::help_at(s, ui, art, x, y)),
+                }
+            }
             "hover" => {
                 let Some((x, y)) = pair(arg) else { return Err(format!("line {}: bad point", n + 1)) };
                 if let Some(o) = &mut ui.organiser {
@@ -957,7 +960,14 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 render(f, art, s, ui, marks);
                 #[cfg(feature = "mods")]
                 crate::draw_mods(f, art, s, ui, (0, 0));
-                std::fs::write(arg, platform::png::encode(&f.px, w as usize, h as usize)).map_err(|e| format!("{arg}: {e}"))?;
+                std::fs::write(arg, platform::png::encode(&f.picture(), w as usize, h as usize)).map_err(|e| format!("{arg}: {e}"))?;
+            }
+            // the frame as the window of `--shown WxH` shows it
+            "shot" => {
+                ui.log.update(s, art);
+                render(f, art, s, ui, marks);
+                let args: Vec<String> = std::env::args().collect();
+                std::fs::write(arg, crate::snapshot_png(&args, f, None)).map_err(|e| format!("{arg}: {e}"))?;
             }
             "status" => {}
             // the in-game feedback report (Ctrl+F1, feedback.rs) from the frame as drawn now: `feedback [@X,Y] TEXT`
@@ -988,7 +998,8 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 render(f, art, s, ui, marks);
                 let want = format!(", {})", arg.trim());
                 let hit = ui.organiser.as_ref().and_then(|o| o.button_list().into_iter().filter(|b| b.contains("BoxBtn(") && b.ends_with(&want)).last());
-                match hit.and_then(|b| b.split(' ').next().and_then(pair)) {
+                // the list is in UI-layer points, a click in frame pixels ([`crate::uiscale`])
+                match hit.and_then(|b| b.split(' ').next().and_then(pair)).map(crate::uiscale::to_physical) {
                     Some((x, y)) => {
                         ui.left_held = true;
                         click(s, ui, art, marks, x, y);

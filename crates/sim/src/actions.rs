@@ -525,7 +525,7 @@ pub(crate) fn hood_left_while_arrested(w: &mut World, p: ObjId) {
                     remove_perp(w, e, q);
                     match state {
                         1..=4 => {
-                            event_copy_closed(w, owner, e, p, g);
+                            event_copy_closed(w, owner, e, p, g, FIX_GE4.load(std::sync::atomic::Ordering::Relaxed));
                             made = true;
                         }
                         5 => {
@@ -568,13 +568,37 @@ fn remove_perp(w: &mut World, e: ObjId, q: ObjId) {
     }
 }
 
+static FIX_GE4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Keep a closed plea from resolving to the earlier investigation.
+pub fn set_fix_ge4(on: bool) {
+    FIX_GE4.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn free_plea_id(w: &World) -> u32 {
+    // A loaded save can have IDs ahead of its counter even with this fix enabled.
+    let mut id = w.event_counter;
+    while crate::court_week::has_case(w, id)
+        || crate::court_week::find_event(w, true, id).is_some()
+        || crate::court_week::find_event(w, false, id).is_some()
+    {
+        id = id.wrapping_add(1);
+    }
+    id
+}
+
 /// The new state-7 copy of event `e` of `owner` for the released person `p` (gang bits `g`) and its closed court
 /// case ([`hood_left_while_arrested`] step 2).
-fn event_copy_closed(w: &mut World, owner: ObjId, e: ObjId, p: ObjId, g: u8) {
+fn event_copy_closed(w: &mut World, owner: ObjId, e: ObjId, p: ObjId, g: u8, fix_ge4: bool) {
     let ObjData::CrimeEvent(src) = &w.obj(e).data else { return };
     let mut ev = (**src).clone();
-    // CrimeEvent_new's own id (the counter moves on) is overwritten by the copy; the room +0x40 is 0xF until the perp
-    w.event_counter = w.event_counter.wrapping_add(1);
+    // 0x722F80 overwrites the new ID with the source event's ID. The original
+    // lookup then finds that earlier entry before it reaches the plea.
+    if fix_ge4 {
+        ev.event_id = w.consume_event_id(free_plea_id(w));
+    } else {
+        w.consume_event_id(w.event_counter);
+    }
     ev.room = 0xF;
     ev.bits_14a = 7;
     let police = ev.owner == 0;
@@ -623,11 +647,17 @@ pub(crate) fn convert_to_hood_with(w: &mut World, id: ObjId, retire_old: bool) -
     let current = w.obj(id).data.civilian().is_some_and(|c| c.base.route.is_some());
     w.order_serial = w.order_serial.wrapping_add(queued as i16 + i16::from(current));
     h.base.base.base.base.base.kind = 0x1D;
-    let links = copied_links(w, id, &["+0x74", "+0x78", "+0xBC", "+0xC0"]);
+    let mut links = copied_links(w, id, &["+0x74", "+0x78", "+0xBC", "+0xC0"]);
+    // the order and the queue are copied whole (Order_copy 0x568CF0: the head with its target `+0x1C`, then every goal
+    // with Goal_copy 0x5617B0), so the copy's goals point at the same people
+    links.extend(w.obj(id).links.iter().filter(|l| l.field.starts_with("route.") || l.field.starts_with("routes_88.")).cloned());
     if retire_old {
         retire(w, id);
     }
     let new = w.add_object(Class::Hood, ObjData::Hood(Box::new(h)), None);
+    // Entity_copy (0x7128B0) places the copy immediately, before the next
+    // squad member joins the same tile. Building fights use this list order.
+    w.place_on_map(new);
     copy_flags64(w, new);
     w.obj_mut(new).links.extend(links);
     w.reindex();
@@ -768,6 +798,12 @@ fn retire_with(w: &mut World, id: ObjId, later: bool) {
     });
     if let Some(c) = w.obj_mut(id).data.civilian_mut() {
         c.base.route = None;
+    }
+    // Agent retirement (0x429A60) drops the leader link and the pending
+    // orders. A promotion has already copied those orders to the new leader.
+    if let ObjData::T13(agent) = &mut w.obj_mut(id).data {
+        agent.routes.clear();
+        w.obj_mut(id).links.retain(|l| l.field != "+0x88" && !l.field.starts_with("routes_78."));
     }
     // HoodBase 0x4633C0, after the Civilian dtor 0x5DC040: the order queue `+0x88` is freed (`OrderQueue_dtor`
     // 0x569230: head / tail / count = 0). A retired hood / gangster / lieutenant / accountant / lawyer saves an
@@ -1384,6 +1420,9 @@ fn new_lieutenant(w: &mut World, from: ObjId, from_lt: bool) -> Option<ObjId> {
     // old object's vt `+8` right after: it stays as a retired state-3 copy (run 14 retire2).
     retire(w, from);
     let new = w.add_object(Class::T1F, ObjData::T1F(Box::new(lt)), None);
+    // Entity_copy (0x7128B0) places the copy immediately, before the next
+    // squad member joins the same tile. Building fights use this list order.
+    w.place_on_map(new);
     copy_flags64(w, new);
     w.obj_mut(new).links.extend(links);
     crate::patrol::officer::set_link(w, new, "+0xC0", Some(new));
@@ -1545,6 +1584,48 @@ pub fn set_offer(w: &mut World, g: ObjId, target: u8, stance: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_rank_places_the_copy_at_the_head_of_its_tile() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = w.list(GameList::Hoods).iter().chain(w.list(GameList::MixedA)).copied()
+            .find(|&id| w.obj(id).class == Class::Hood && w.tile_people.tile_of(id).is_some()).expect("a hood on the map");
+        let (x, y) = w.tile_people.tile_of(id).unwrap();
+        let lt = make_lieutenant(&mut w, id).unwrap();
+        assert_eq!(w.tile_people.at(x, y).first(), Some(&lt));
+        assert!(!w.tile_people.at(x, y).contains(&id));
+        let hood = convert_to_hood(&mut w, lt).unwrap();
+        assert_eq!(w.tile_people.at(x, y).first(), Some(&hood));
+        assert!(!w.tile_people.at(x, y).contains(&lt));
+    }
+
+    #[test]
+    fn plea_can_resolve_to_its_own_event_even_after_a_reload() {
+        use formats::save::objects::person::CrimeEvent;
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        for fix in [false, true] {
+            let mut w = World::from_save(save.clone(), tables.clone());
+            let police = w.lists.t21.unwrap();
+            let person = w.gangs[0].boss;
+            let id = free_plea_id(&w);
+            let event = CrimeEvent {
+                pos: w.obj(person).data.entity().unwrap().pos.clone(), crime_type: 1, event_id: id,
+                bits_14a: 2, bits_14b: 0, bits_14c: 0, evidence: 0, weeks_left: 1, owner: 0, f_07: 0, room: 0,
+            };
+            let original = w.add_object(Class::CrimeEvent, ObjData::CrimeEvent(Box::new(event)), Some((police, "events")));
+            w.event_counter = id;
+            event_copy_closed(&mut w, police, original, person, 0, fix);
+            let copy = *w.obj(police).child_list("events").last().unwrap();
+            assert_ne!(copy, original);
+            let case = w.game.chunk16.len() - 1;
+            assert_eq!(crate::court_week::case_event(&w, case), Some(if fix { copy } else { original }));
+            assert_eq!(crate::court_week::find_event(&w, true, id), Some(original));
+        }
+    }
 
     /// A copied person gets copies of his queued orders and of his current one (0x569660, 0x4A4610), and each copy
     /// takes an order serial, also when the copy is a new lieutenant.
@@ -1839,6 +1920,31 @@ mod tests {
         let tables = formats::tables::Tables::load(&g).ok()?;
         let bytes = std::fs::read(g.path("Saved Games").join("Week 25.011")).ok()?;
         Some(World::from_save(formats::save::parse(&bytes).ok()?, tables))
+    }
+
+    /// A gangster who becomes a plain hood keeps his order, his goals and whom they aim at (`Person_copy` 0x4A4610).
+    #[test]
+    fn a_converted_gangster_keeps_the_targets_of_his_goals() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let lt = (0..w.gangs.len()).find_map(|g| w.obj(w.gangs[g].boss).child_list("t1f_a").first().copied()).unwrap();
+        let aim = w.lists.residents[0];
+        let mut serial = w.order_serial;
+        let mut head = crate::tick::people::new_order(&mut serial);
+        head.f_10 = 3;
+        let goal = || formats::save::objects::person::Step { kind: 3, args: formats::save::objects::person::StepArgs::C { f_0c: 0, f_0d: 0, pos: formats::save::objects::Pos { x: 5, y: 5, f_4: 0, f_5: 0 } }, f_4: 0 };
+        hb_mut(&mut w.obj_mut(lt).data).unwrap().base.base.route = Some(formats::save::objects::person::Route { head: head.clone(), steps: vec![goal()] });
+        hb_mut(&mut w.obj_mut(lt).data).unwrap().routes = vec![formats::save::objects::person::Route { head, steps: vec![goal()] }];
+        let aims = [("route.step", [0, 0, 0]), ("route.+0x1C", [0; 3]), ("routes_88.step", [0, 0, 0]), ("routes_88.+0x1C", [0; 3])];
+        w.obj_mut(lt).links.retain(|l| !l.field.starts_with("route"));
+        for (field, at) in aims {
+            w.obj_mut(lt).links.push(crate::world::Link { field, at, target: crate::world::Ref::To(aim) });
+        }
+        let h = convert_to_hood(&mut w, lt).unwrap();
+        for (field, at) in aims {
+            assert!(w.obj(h).links.iter().any(|l| l.field == field && l.at == at && l.target == crate::world::Ref::To(aim)), "{field}");
+        }
     }
 
     /// `Gangster_hoods_to_pool` 0x4D9720's tail (decompiled at the end of the `+0x114` move loop): every moved hood

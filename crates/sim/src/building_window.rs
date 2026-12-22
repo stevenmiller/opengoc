@@ -96,6 +96,40 @@ pub struct View {
     /// hoods (the round buttons are drawn); without it (a rival's hood or gang, or a neutral controller) the hit test
     /// 0x6B0CF0 still gives the round buttons' zones 0x198..0x19A, undrawn (bug GU20, run 72 m).
     pub round: bool,
+    /// Window `+0x1A0` (0x6B10A0, in its `+0x150` branch): the player's gang controls the tile, it is not kind 2, and
+    /// its block's centre tile is kind 2 (not 4) whose door `+0x56/+0x58` is this (virtual) tile: the front of an
+    /// illegal business. The title gets the exe suffix at 0x7BC92C ([`title`]).
+    pub front: bool,
+}
+
+/// The window title (`BuildingWindow_title` 0x6B3C90, called after the refresh 0x6B10A0 and the text 0x6B1840 when the
+/// window is given its tile, 0x6B0900, and when its surface is rebuilt, 0x6B0870; set by `Window_set_title` 0x7389C0
+/// with colour 3, left-aligned). By the kind of the window's tile (virtual `+0x20` of `+0x14C`):
+/// - 1: the exe text at 0x7BC908 when the tile is its block's centre (x % 5 = y % 5 = 2) and the player's gang does
+///   not know it (virtual `+0x90`, `Tile_gang_knows`), else the tile's name (virtual `+0xF8`);
+/// - 2: the exe text at 0x7BC91C when the player's gang does not know the tile, else its name;
+/// - 3 and 6..10: the name; 12: the exe text at 0x7BC910;
+/// - anything else (4, 5, 11, and the kinds outside 1..12): the exe text at 0x7BC924.
+///
+/// Then the exe suffix at 0x7BC92C when window `+0x1A0` is set ([`View::front`]). The texts are read from the install.
+pub fn title(w: &World, v: &View, player: usize) -> String {
+    let name = || crate::news::tile_name(w, i32::from(v.x), i32::from(v.y));
+    let known = || {
+        crate::buildings::building(&w.game.city.blocks[v.vbi].tiles[v.vk].body)
+            .is_some_and(|b| crate::gang_bits::knows(w, v.vbi, v.vk, b.bits_28, player))
+    };
+    let exe = formats::tables::ui_text::exe;
+    let mut t = match v.kind {
+        1 if v.vx % 5 == 2 && v.vy % 5 == 2 && !known() => exe(0x7BC908).to_string(),
+        2 if !known() => exe(0x7BC91C).to_string(),
+        1..=3 | 6..=10 => name(),
+        12 => exe(0x7BC910).to_string(),
+        _ => exe(0x7BC924).to_string(),
+    };
+    if v.front {
+        t.push_str(exe(0x7BC92C));
+    }
+    t
 }
 
 /// `0x6B10A0`: the star level from the hood's skill bytes `+0xAF` and `+0xB5`: table `[1,2,2,3,3,4,4,5,6,7,8,8,8,9,10,10]`
@@ -200,6 +234,12 @@ pub fn view(w: &mut World, x: i16, y: i16, player: usize) -> Option<View> {
         TileBody::Kind2 { k2, .. } | TileBody::Kind4 { k2, .. } => k2.rec_56.a as i16 == vx && k2.rec_56.b as i16 == vy,
         _ => false,
     });
+    // `+0x1A0`: the same centre tile, kind 2 only, for a tile that is not kind 2 itself (`+0x190` clear)
+    let front_door = kind != 2
+        && tile_index(w, cx, cy).is_some_and(|(cb, ck)| {
+            let t = &w.game.city.blocks[cb].tiles[ck];
+            matches!(&t.body, TileBody::Kind2 { k2, .. } if t.kind == 2 && k2.rec_56.a as i16 == vx && k2.rec_56.b as i16 == vy)
+        });
     let value = if b.is_some() { value(w, bi, k) } else { 0 };
     let owner_gang = owner.obj().and_then(|o| w.gangs.iter().position(|g| g.boss == o));
     // virtual +0x64 0x61FBB0 (forwarded) on the tile's position
@@ -261,7 +301,7 @@ pub fn view(w: &mut World, x: i16, y: i16, player: usize) -> Option<View> {
     // `+0x2D0/+0x2D2`, read through the same pointer: no match when shifted, as `fields`)
     let boss = w.gangs.get(player).map(|g| g.boss).filter(|_| intact);
     let round = special.is_none() && ((ctrl.obj().is_some() && ctrl.obj() != boss) || (hq && intact));
-    Some(View { x, y, bi, k, vbi, vk, vx, vy, kind, special, state, flags, works, ctrl, owner, ctrl_gang, owner_gang, players, hood_wage, value, office, active: mine, buttons, staff, hq, stars, round })
+    Some(View { x, y, bi, k, vbi, vk, vx, vy, kind, special, state, flags, works, ctrl, owner, ctrl_gang, owner_gang, players, hood_wage, value, office, active: mine, buttons, staff, hq, stars, round, front: mine && front_door })
 }
 
 /// The window fields of 0x6B10A0 that the text builder ([`text::build`]) reads, from the save. The person's

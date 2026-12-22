@@ -58,6 +58,8 @@ pub struct Layout {
     pub view_combo: Rect,
     /// The hi-res view's UI scale (1x / 2x), beside the view size.
     pub ui_scale_combo: Rect,
+    /// **Sharp text**, at the end of the view row.
+    pub sharp_text: Rect,
     pub dir_label: Rect,
     pub dir_edit: Rect,
     pub dir_browse: Rect,
@@ -68,6 +70,10 @@ pub struct Layout {
     pub check_updates: Rect,
     pub update_line: Rect,
     pub update_button: Rect,
+    /// **Advanced...**: opens the Individual fixes page (right end of the update row).
+    pub advanced: Rect,
+    /// The fix selection in a few words ("Fixes: Custom (3 changed)"), left of Advanced.
+    pub fix_summary: Rect,
     pub close_after: Rect,
     pub original_bugs: Rect,
     pub play_vanilla: Rect,
@@ -95,6 +101,7 @@ impl Layout {
             ("view_label", self.view_label),
             ("view_combo", self.view_combo),
             ("ui_scale_combo", self.ui_scale_combo),
+            ("sharp_text", self.sharp_text),
             ("dir_label", self.dir_label),
             ("dir_edit", self.dir_edit),
             ("dir_browse", self.dir_browse),
@@ -105,6 +112,8 @@ impl Layout {
             ("check_updates", self.check_updates),
             ("update_line", self.update_line),
             ("update_button", self.update_button),
+            ("advanced", self.advanced),
+            ("fix_summary", self.fix_summary),
             ("close_after", self.close_after),
             ("original_bugs", self.original_bugs),
             ("play_vanilla", self.play_vanilla),
@@ -151,6 +160,8 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
 
     let update_line = Rect { x: m, y: status.y - gap - row, w: s(280), h: row };
     let update_button = Rect { x: update_line.right() + gap, y: update_line.y, w: s(120), h: row };
+    let advanced = Rect { x: w - m - s(130), y: update_line.y, w: s(130), h: row };
+    let fix_summary = Rect { x: advanced.x - gap - s(190), y: update_line.y, w: s(190), h: row };
     let prog_label = Rect { x: m, y: update_line.y - gap - row, w: s(150), h: row };
     let prog_edit = Rect { x: prog_label.right() + gap, y: prog_label.y, w: 0, h: row };
     let prog_browse = Rect { x: w - m - s(90), y: prog_label.y, w: s(90), h: btn };
@@ -166,7 +177,8 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
     let view_label = Rect { x: m, y: dir_label.y - gap - row, w: s(150), h: row };
     let view_combo = Rect { x: view_label.right() + gap, y: view_label.y, w: s(170), h: row };
     let ui_scale_combo = Rect { x: view_combo.right() + gap, y: view_combo.y, w: s(70), h: row };
-    let check_updates = Rect { x: ui_scale_combo.right() + gap, y: view_combo.y, w: s(230), h: row };
+    let sharp_text = Rect { x: ui_scale_combo.right() + 2 * gap, y: view_combo.y, w: s(100), h: row };
+    let check_updates = Rect { x: sharp_text.right() + gap, y: view_combo.y, w: s(210), h: row };
 
     let hint = Rect { x: m, y: view_label.y - gap - s(30), w: w - 2 * m, h: s(30) };
 
@@ -203,6 +215,7 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
         view_label,
         view_combo,
         ui_scale_combo,
+        sharp_text,
         dir_label,
         dir_edit,
         dir_browse,
@@ -213,6 +226,8 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
         check_updates,
         update_line,
         update_button,
+        advanced,
+        fix_summary,
         close_after,
         original_bugs,
         play_vanilla,
@@ -228,6 +243,62 @@ pub fn setting_parts(band: Rect, dpi: u32) -> (Rect, Rect, Rect) {
     let choice = Rect { x: label.right() + s(6), y: band.y, w: band.w.min(s(240)), h: band.h };
     let check = Rect { x: label.right() + s(6), y: band.y, w: band.w.min(s(260)), h: band.h };
     (label, choice, check)
+}
+
+/// The smallest client size of the Individual fixes window (logical pixels at 96 dpi).
+pub const FIXES_MIN_W: i32 = 900;
+pub const FIXES_MIN_H: i32 = 560;
+
+/// The Individual fixes window's controls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixesLayout {
+    /// "Fix selection: Recommended / Original behavior / Custom (n ...)".
+    pub summary: Rect,
+    /// Two lines of help.
+    pub help: Rect,
+    pub original: Rect,
+    pub reset: Rect,
+    pub list: Rect,
+    pub close: Rect,
+    /// A setting beside the fixes, on the Close row: the Mouse wheel zoom check box.
+    pub wheel_zoom: Rect,
+    /// The list's column widths: fix (check box, id or area heading), what it changes, recommended.
+    pub columns: [i32; 3],
+}
+
+impl FixesLayout {
+    pub fn rects(&self) -> Vec<(&'static str, Rect)> {
+        vec![
+            ("summary", self.summary),
+            ("help", self.help),
+            ("original", self.original),
+            ("reset", self.reset),
+            ("list", self.list),
+            ("close", self.close),
+            ("wheel_zoom", self.wheel_zoom),
+        ]
+    }
+}
+
+/// Lays out the Individual fixes window for a client of `w` x `h` physical pixels at `dpi` (below the minimum it is
+/// laid out as the minimum, like the main window).
+pub fn fixes_layout(w: i32, h: i32, dpi: u32) -> FixesLayout {
+    let s = |n: i32| -> i32 { ((i64::from(n) * i64::from(dpi.max(48)) + 48) / 96) as i32 };
+    let (w, h) = (w.max(s(FIXES_MIN_W)), h.max(s(FIXES_MIN_H)));
+    let (m, gap, row, btn) = (s(10), s(6), s(24), s(30));
+    let summary = Rect { x: m, y: m, w: w - 2 * m, h: row };
+    let help = Rect { x: m, y: summary.bottom() + gap / 2, w: w - 2 * m, h: s(40) };
+    let original = Rect { x: m, y: help.bottom() + gap, w: s(220), h: btn };
+    let reset = Rect { x: original.right() + gap, y: original.y, w: s(180), h: btn };
+    let close = Rect { x: w - m - s(110), y: h - m - btn, w: s(110), h: btn };
+    let list_y = original.bottom() + gap;
+    let list = Rect { x: m, y: list_y, w: w - 2 * m, h: (close.y - gap - list_y).max(s(120)) };
+    let wheel_zoom = Rect { x: m, y: close.y, w: close.x - gap - m, h: btn };
+    let first = s(150);
+    let last = s(130);
+    // the middle column takes the rest, less the vertical scroll bar and the borders
+    let middle = (list.w - first - last - s(34)).max(s(300));
+    FixesLayout { summary, help, original, reset, list, close, wheel_zoom, columns: [first, middle, last] }
 }
 
 #[cfg(test)]
@@ -255,9 +326,11 @@ mod tests {
                 assert!(l.play_vanilla.right() <= l.play.x);
                 assert!(l.close_after.right() <= l.original_bugs.x);
                 assert!(l.original_bugs.right() <= l.play_vanilla.x);
-                assert!(l.ui_scale_combo.right() <= l.check_updates.x);
+                assert!(l.ui_scale_combo.right() <= l.sharp_text.x && l.sharp_text.right() <= l.check_updates.x);
                 assert!(l.update_line.right() <= l.update_button.x);
                 assert!(l.update_button.bottom() <= l.status.y);
+                assert!(l.update_button.right() <= l.fix_summary.x && l.fix_summary.right() <= l.advanced.x);
+                assert!(l.advanced.bottom() <= l.status.y && l.advanced.y >= l.prog_browse.bottom());
                 assert!(l.profile_delete.right() <= l.profile_reset.x);
                 assert!(l.profile_reset.right() <= l.profile_export.x);
                 assert!(l.profile_export.right() <= l.profile_import.x);
@@ -279,5 +352,27 @@ mod tests {
         let small = layout(200, 200, 96);
         let min = layout(MIN_W, MIN_H, 96);
         assert_eq!(small, min, "a window smaller than the minimum lays out like the minimum");
+    }
+
+    #[test]
+    fn the_fixes_window_fits_and_its_list_is_usable() {
+        for dpi in [96u32, 120, 144, 192] {
+            for (w, h) in [(FIXES_MIN_W, FIXES_MIN_H), (1200, 800), (1920, 1080)] {
+                let (d, e) = ((w as i64 * dpi as i64 / 96) as i32, (h as i64 * dpi as i64 / 96) as i32);
+                let l = fixes_layout(d, e, dpi);
+                let client = Rect { x: 0, y: 0, w: d, h: e };
+                for (name, r) in l.rects() {
+                    assert!(r.w > 0 && r.h > 0 && client.contains(&r), "{name} at {dpi} dpi: {r:?}");
+                }
+                assert!(l.summary.bottom() <= l.help.y && l.help.bottom() <= l.original.y);
+                assert!(l.original.right() <= l.reset.x && l.original.bottom() <= l.list.y);
+                assert!(l.list.bottom() <= l.close.y);
+                assert!(l.list.bottom() <= l.wheel_zoom.y && l.wheel_zoom.right() <= l.close.x, "the wheel box sits beside Close");
+                assert!(l.wheel_zoom.w >= (400 * dpi as i32) / 96, "the wheel box keeps room for its text");
+                assert!(l.columns.iter().sum::<i32>() <= l.list.w, "the columns fit the list at {dpi} dpi");
+                assert!(l.list.h >= (200 * dpi as i32) / 96, "the list keeps a usable height");
+            }
+        }
+        assert_eq!(fixes_layout(100, 100, 96), fixes_layout(FIXES_MIN_W, FIXES_MIN_H, 96));
     }
 }

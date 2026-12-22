@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Render the kit's own reliefs once and reuse each sitting at both resolutions.
 
-python tools/ui_art/enamel.py <blender> <portrait-png-directory> <studio-directory>
+python tools/ui_art/enamel.py <blender> <portrait-png-directory> <studio-directory> [--cache <folder>]
+
+With --cache, a Blender render whose inputs have not changed is copied from the folder
+(render_cache.py): one entry per script, and one per sitting of scene_models.py.
 """
 from pathlib import Path
 import subprocess
@@ -15,6 +18,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 ALIASES = {24: 'fist', 25: 'bomb', 28: 'fire', 'bust_hat': 'hat', 'bust': 'bare', 'shop': 'house', 'crowd': 'trio'}
 SOLIDS = {'fire', 'bomb', 'fist', 'pistol', 'dollar', 'zoom', 'zoom_in', 'scales', 'blank', 'watch', 'bottle', 'ingots', 'vase'}
 PORTRAITS = {'hat', 'bust_hat', 'bare', 'bust', 'uniform', 'trio', 'crowd'}
+TRANSFERS = {'give_weapon', 'return_weapon'}
 OFFICE_CREDIT = None
 ART = {}
 WEAPON_ART = {}
@@ -54,7 +58,7 @@ def stamps():
                 names.update(args[0])
             elif kind in ('tile', 'round'):
                 names.add(catalog.CARD_STOCK.get(args[0], args[0]))
-    for name in sorted(names - SOLIDS - PORTRAITS - set(ALIASES) - {None, 'shop'}, key=str):
+    for name in sorted(names - SOLIDS - PORTRAITS - TRANSFERS - set(ALIASES) - {None, 'shop'}, key=str):
         # The punch is our own vector drawing. Encode four materials, leaving a clear border.
         p = kit.Pic(96, 96)
         pieces.icon(p, name, 3, 3, 90, (0,0,150), (250,0,0), (255,255,255))
@@ -90,22 +94,66 @@ def sitting(portraits, model, suit, hat=None, uniform=False):
     return result
 
 
-def generate(blender, portraits, out):
+def studio(blender, out, script, cache, step, extra=(), scripts=()):
+    """Run one Blender script into `out`, or take its earlier output from the cache."""
+    flags = ['-b', '--factory-startup', '-t', '2', '--python-exit-code', '1']
+
+    def render(folder):
+        subprocess.run([blender, *flags, '-P', script, '--', folder, *extra], check=True)
+
+    if cache is None:
+        render(out)
+    else:
+        cache.render(step, out, render, [script, *scripts], [*flags, script.name, *extra])
+
+
+def scenes(blender, out, cache=None, sittings=None):
+    """The later sittings of painted keys. Cached one sitting at a time, so an interrupted run resumes."""
+    here = Path(__file__).resolve().parent
+    if cache is None and sittings is None:
+        studio(blender, out, here / 'scene_models.py', None, 'scenes')
+        return
+    import scene_plan
+    for plan in scene_plan.SITTINGS:
+        if sittings is None or plan.tag in sittings:
+            studio(blender, out, here / 'scene_models.py', cache, 'scenes-' + plan.tag, ['--sitting', plan.tag],
+                   [here / (scene_plan.MODULES[plan.tag] + '.py')])
+
+
+def castings(blender, out, cache=None):
+    """The punched keys and the solids, cast from the stamps drawn here."""
+    script = Path(__file__).resolve().with_name('models.py')
+    flags = ['-b', '-t', '2', '--python-exit-code', '1']
+    masks = dict(stamps())
+
+    def render(folder):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            np.savez(work / 'stamps.npz', **masks)
+            subprocess.run([blender, *flags, '--python', script, '--', work], check=True)
+            for name in sorted(SOLIDS | set(masks)):
+                with Image.open(work / (name + '.png')) as picture:
+                    picture.convert('RGBA').save(folder / (name + '.png'))
+
+    if cache is None:
+        render(out)
+    else:
+        # The stamps depend on the drawing code and the installed fonts: key on the pixels.
+        blobs = [f'{name}{mask.shape}'.encode() + mask.tobytes() for name, mask in sorted(masks.items())]
+        cache.render('castings', out, render, [script], [*flags, script.name, *sorted(SOLIDS)], blobs)
+
+
+def generate(blender, portraits, out, cache=None):
     out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        masks = dict(stamps())
-        np.savez(work / 'stamps.npz', **masks)
-        subprocess.run([blender, '-b', '-t', '2', '--python-exit-code', '1', '--python',
-                        Path(__file__).with_name('models.py').resolve(), '--', work], check=True)
-        for name in sorted(SOLIDS | set(masks)):
-            with Image.open(work / (name + '.png')) as picture:
-                picture.convert('RGBA').save(out / (name + '.png'))
-    kits = Path(__file__).resolve().parents[1] / 'blender'
+    castings(blender, out, cache)
+    here = Path(__file__).resolve().parent
+    for script in ('key_models.py', 'order_models.py'):
+        studio(blender, out, here / script, cache, Path(script).stem)
+    scenes(blender, out, cache)
+    kits = here.parent / 'blender'
     for script in ('portraits/miniatures.py', 'vehicles/showroom.py', 'office/render.py', 'office/interiors.py',
                    'office/extension.py', 'office/inserts.py', 'gunshop.py'):
-        subprocess.run([blender, '-b', '--factory-startup', '-t', '2', '--python-exit-code', '1',
-                        '-P', kits / script, '--', out], check=True)
+        studio(blender, out, kits / script, cache, script[:-3].replace('/', '-'))
     for name, params in [('hat',(9,0,0)), ('bare',(21,3)), ('uniform',(5,1,None,True)),
                          ('clerk',(16,0)), ('counsel',(17,0)), ('west',(0,3,3)), ('east',(12,5,4))]:
         sitting(portraits, *params).save(out / (name + '.png'))
@@ -234,7 +282,7 @@ def sale_card(picture, state, size):
     return tile
 
 
-def weapon(w, h, name, state):
+def weapon_cut(name, state):
     source = WEAPON_ART.get('weapon-' + name)
     if source is None:
         return None
@@ -249,11 +297,17 @@ def weapon(w, h, name, state):
         curve = [round(low + (high-low)*(i/255)**.82)
                  for low, high in ((56, 247), (50, 234), (47, 216)) for i in range(256)]
         cut = cut.point(curve + list(range(256)))
+    return cut
+
+
+def weapon(w, h, name, state):
+    cut = weapon_cut(name, state)
+    if cut is None:
+        return None
     if state in ('normal', 'pressed', 'disabled'):
         return sale_card(cut, state, (w, h))
     shot = ImageOps.contain(cut, (w-3, h-3), Image.Resampling.BICUBIC)
-    layer = print_cutout(shot, w, h)
-    return layer if state == 'key' else on_stock(layer)
+    return on_stock(print_cutout(shot, w, h))
 
 
 def motor_badge(width):
@@ -376,10 +430,44 @@ def hat_ground(n):
     return empty
 
 
+def weapon_transfer(give, compact):
+    """The same diagonal gun on both keys. Only the arrow reverses."""
+    gun = weapon_cut('tommy', 'lit')
+    if gun is None:
+        # Studio-free builds use the same side drawing as the list.
+        import kit
+        import pieces
+        p = kit.Pic(400, 160, ss=1)
+        pieces.side_view(p, 'tommy', 0, 0, 400, 160)
+        gun = ImageOps.mirror(p.image())
+    # Turn the full-size sitting before fitting it to the key. The barrel
+    # points up and left, with the stock just inside the lower right bevel.
+    gun = gun.rotate(-43, Image.Resampling.BICUBIC, expand=True)
+    shot = ImageOps.contain(gun.crop(gun.getbbox()), (140, 140), Image.Resampling.LANCZOS)
+    mark = Image.new('RGBA', (160, 160))
+    mark.alpha_composite(print_cutout(shot, 160, 160), (-4, 3))
+    # A slightly wider, higher arrow keeps the compact shaft two pixels tall.
+    length, top, inset = (92, 31, 0) if compact else (84, 34, 3)
+    right = 150 if give else 155
+    mark.alpha_composite(transfer_arrow(give, length, inset), (right-length, top))
+    return mark
+
+
+def transfer_arrow(give, length, inset):
+    """Red enamel pointing to the receiving page, shared by both lists."""
+    arrow = Image.new('RGBA', (length, 40))
+    d = ImageDraw.Draw(arrow)
+    d.polygon([(0, 20), (35, inset), (35, 10), (length-1, 10), (length-1, 30),
+               (35, 30), (35, 39-inset)], '#ad2917', '#722319', width=4)
+    d.polygon([(7, 20), (31, 5+inset), (31, 15), (41, 15), (41, 25),
+               (31, 25), (31, 35-inset)], '#ed2114')
+    return arrow if give else ImageOps.mirror(arrow)
+
+
 def button(name, w, h, state='n', circular=False):
     """Cut the same lit sitting into a socket, pressed rim or greyed-out cover."""
     name = str(ALIASES.get(name, name))
-    transfer = name == 'tommy' and 'weapon-tommy' in WEAPON_ART
+    transfer = name in TRANSFERS
     if name not in ART and name != 'boot' and not transfer:
         return None
     image = backdrop(160, 160, name, circular)
@@ -389,12 +477,13 @@ def button(name, w, h, state='n', circular=False):
     if name == 'boot':
         shoe(image)
     elif transfer:
-        image.alpha_composite(weapon(154, 154, name, 'key'), (pos, pos))
+        # Pressing changes the rim, not the position of the drawing.
+        image.alpha_composite(weapon_transfer(name == 'give_weapon', w < 30))
     else:
         place(image, name, pos, max(3, pos), side, 3)
     if state == 'b':
         image = Image.blend(ImageOps.grayscale(image).convert('RGBA'), Image.new('RGBA', image.size, (201,199,183)), .52)
-    if transfer or name in ('car', 'truck'):
+    if name in ('car', 'truck'):
         # These reliefs already have soft edges and a shadow on their own keys.
         image = image.resize((w, h), Image.Resampling.BICUBIC)
     else:
@@ -591,6 +680,11 @@ def stamp(pic, name, x, y, size):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
+    args, cache = sys.argv[1:], None
+    if len(args) == 5 and args[3] == '--cache':
+        sys.path.append(str(Path(__file__).resolve().parents[1]))
+        import render_cache
+        args, cache = args[:3], render_cache.Cache(args[4], args[0])
+    if len(args) != 3:
         raise SystemExit(__doc__)
-    generate(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]))
+    generate(args[0], Path(args[1]), Path(args[2]), cache)

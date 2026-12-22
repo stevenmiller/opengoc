@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.15
+
+- Individual fixes page in the launcher's Advanced window (every fix by area, recommended ones marked, Reset). Sharp text display option (issue #21). Extended help (GU36). Mouse wheel steps between street, Rooftop and City Plan.
+- Player reports: cancelled or edited orders free their map area (#18); snitch information usable at once (#19); a neutral accepted by a Recruit order is no longer reported as deserted (GU39, #20); discussion #15 hideout marking, person window buttons, building names and boss names.
+- Contributor PRs #149-#190 (exactness and fixes, each original-behaviour change with its own switch; GA16 off by default). Long scenario runs match the original to their endings; successor gangs keep their property lists.
+- Release ZIP leaves out OpenGOC Mods.exe and the mods-enabled game (make_player_package adds them only with -IncludeMods).
+- Experimental art (not shipped): icons, buildings, portraits, pointers, loading-screen cars, recorded sounds; render cache for art builds.
+
 ## 0.2.14
 
 - GU33: every clipboard list and the business picker page by the 10 visible rows, with a count and wheel scrolling (public issue #17). GU34: held job-card level arrows stop at the ends. GU35: the Won't Pay Protection list shows last week's refusals. GU31: order hover help names the skills that count.

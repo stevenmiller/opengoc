@@ -35,7 +35,7 @@ class BankTests(unittest.TestCase):
     def test_car_and_truck_engines_are_credited_recordings_and_no_road_loop_beats_like_the_train(self):
         car = bank.sample(2)
         self.assertEqual(hashlib.sha256(car.tobytes()).hexdigest(),
-                         '6f7076dea05f4f65639d8cd63c9be39a2fe73671246715947f80f7c9478f6153')
+                         'a48f2ffd8186f17567dab27d8d844cf283dd0052bea4b8e28aa46c090a487699')
         self.assertEqual(len(car), 77175)
         self.assertIn(2, bank.LOOPS)
         with tempfile.TemporaryDirectory() as folder:
@@ -44,13 +44,15 @@ class BankTests(unittest.TestCase):
             credit = (root/'manifest.toml').read_text(encoding='utf-8')
             for item in ('craigsmith', '481679', 'Large Old Auto', '487162', 'Truck Drives in Low Gear'):
                 self.assertIn(item, credit)
-        hashes = {3: 'a28cbbdbcf14188a8a261d4a1197a3d1ef26250f2e59c6c654617ab61dbc9517',
-                  5: 'dfd301b73bece5febc1f51ec0bcf3d4f46b0114796b43bd89ae1f471d6b2a60d'}
-        for slot, digest in hashes.items():
-            truck = bank.sample(slot)
-            self.assertEqual(hashlib.sha256(truck.tobytes()).hexdigest(), digest)
-            self.assertEqual(len(truck), 77175)
-            self.assertIn(slot, bank.LOOPS)
+            import tomllib
+            manifest = tomllib.loads(credit)
+            self.assertIn('"Hammering Nails, Close, A.wav"', manifest['sound_provenance'])
+        truck = bank.sample(3)
+        self.assertEqual(hashlib.sha256(truck.tobytes()).hexdigest(),
+                         '8f7a245110728021dd6f0466ff418b09e8864a62219c25b8bbe1e180f42dd96c')
+        self.assertEqual(len(truck), 77175)
+        np.testing.assert_array_equal(bank.sample(5), truck)
+        self.assertTrue({3, 5} <= bank.LOOPS)
 
         def beat(slot):
             # How strongly the loudness of the low band pulses between 1.5 and 14 times a second.
@@ -75,6 +77,31 @@ class BankTests(unittest.TestCase):
         self.assertLess(abs(int(tram[0]) - int(tram[-1])), np.percentile(steps, 99))
         self.assertEqual(len(bank.sample(1)), round(1.4*effects.RATE))
 
+    def test_tram_whine_stays_at_cruising_speed(self):
+        x = bank.sample(0)
+        spectrum = abs(np.fft.rfft(x))
+        hz = np.fft.rfftfreq(len(x), 1/effects.RATE)
+        # A winding motor puts strong side tones around its gear pitch.
+        nearby = (abs(hz - 465) <= 3) & (hz != 465)
+        self.assertGreater(spectrum[np.argmin(abs(hz - 465))], 4 * max(spectrum[nearby]))
+
+    def test_recorded_motors_hold_pitch_and_level_across_the_loop(self):
+        for slot, band, target in [(2, (170, 205), 186), (3, (280, 350), 324)]:
+            # Follow the car's main tone or the truck's strong second harmonic.
+            x = bank.sample(slot).astype(float)
+            size = effects.RATE // 4
+            f = np.fft.rfftfreq(32768, 1/effects.RATE)
+            bins = np.flatnonzero((f >= band[0]) & (f <= band[1]))
+            levels = []
+            for i in range(0, len(x), size // 2):
+                part = x.take(i + np.arange(size), mode='wrap')
+                spectrum = abs(np.fft.rfft(part * np.hanning(size), 32768))
+                peak = f[bins[spectrum[bins].argmax()]]
+                self.assertLess(abs(peak - target), 3, (slot, i, peak))
+                levels.append(10*np.log10(np.mean(part**2)))
+            self.assertLess(np.ptp(levels), 1.0, slot)  # dB peak-to-trough, including the seam
+            self.assertLess(abs(x[0] - x[-1]), np.percentile(abs(np.diff(x)), 95))
+
     def test_debris_alternative_is_exclusive_and_credited(self):
         a = bank.sample(0x27).tobytes()
         b = bank.sample(0x27, 'b').tobytes()
@@ -94,24 +121,106 @@ class BankTests(unittest.TestCase):
             for item in ('juskiddink', '108641', 'CC BY 4.0', 'licenses/by/4.0/', 'trimmed'):
                 self.assertIn(item, credit)
 
-    def test_car_horn_is_a_short_rising_and_falling_motor_horn(self):
-        # Owner play-test 2026-12-20: "ah-oo-gah" instead of the old two-pipe tone. The pitch runs up, holds
-        # near 450 Hz and falls back as the horn dies away, all within a second.
+    def test_car_horn_is_the_credited_chrysler_recording(self):
+        # Owner choice 2026-12-21: a recorded 1964 Chrysler honk (CC BY 4.0) replaces the synthesized motor horn.
         horn = bank.sample(4)
-        self.assertEqual(horn.tobytes(), bank.sample(4).tobytes())
+        self.assertEqual(hashlib.sha256(horn.tobytes()).hexdigest(),
+                         '0b13f4dbdf014cdec9fcbe1908a75e9d7e4e746a71eeceb315825a450ccf46cf')
         self.assertTrue(.6 < len(horn)/effects.RATE < 1)
-        self.assertEqual((horn[0], horn[-1]), (0, 0))
-        x = horn.astype(float)
+        self.assertEqual(horn[-1], 0)
+        self.assertNotIn(4, bank.LOOPS)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            build.generate(root, None)
+            credit = (root/'manifest.toml').read_text(encoding='utf-8')
+            for item in ('lonemonk', 'sounds/217138/', '1964 Chrysler Horn Honk', 'CC BY 4.0'):
+                self.assertIn(item, credit)
 
-        def pitch(at):
-            seg = x[round(at*effects.RATE):][:1024]*np.hanning(1024)
-            ac = np.correlate(seg, seg, 'full')[1023:]
-            lo, hi = effects.RATE//700, effects.RATE//100
-            return effects.RATE/(lo + np.argmax(ac[lo:hi]))
-        start, top, end = pitch(.01), pitch(.4), pitch(.72)
-        self.assertTrue(400 < top < 500, top)
-        self.assertLess(start, top - 120)
-        self.assertLess(end, top - 50)
+    def test_police_siren_is_the_credited_looping_recording(self):
+        # Owner choice 2026-12-21: one wail of CGEffex's old police siren (CC BY 4.0), looped.
+        siren = bank.sample(0x45)
+        self.assertEqual(hashlib.sha256(siren.tobytes()).hexdigest(),
+                         'a515f57f32e31bc1c15dd294609f4d7760243bb782d8e6f807f155b5ed4ad4a3')
+        self.assertEqual(len(siren), 67465)
+        self.assertIn(0x45, bank.LOOPS)
+        # The join is no bigger than an ordinary step inside the clip.
+        steps = np.abs(np.diff(siren.astype(int)))
+        self.assertLess(abs(int(siren[-1]) - int(siren[0])), np.percentile(steps, 90))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            build.generate(root, None)
+            credit = (root/'manifest.toml').read_text(encoding='utf-8')
+            for item in ('CGEffex', 'sounds/121902/', 'Old Police Siren'):
+                self.assertIn(item, credit)
+
+    def test_rain_is_the_credited_recording(self):
+        # Owner choice 2026-12-21: rain on a driveway by Trashcan_Studios (CC BY 4.0) for the rain street bed.
+        rain = bank.sample(10)
+        self.assertEqual(bank.PLACES[10], 'rain')
+        self.assertEqual(hashlib.sha256(rain.tobytes()).hexdigest(),
+                         '112a7d83eb45fc38e6c3fbdc54c3f1a24c8afa7d351e67b918715c01f367b760')
+        self.assertEqual(len(rain), 6*effects.RATE)
+        self.assertEqual((rain[0], rain[-1]), (0, 0))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            build.generate(root, None)
+            credit = (root/'manifest.toml').read_text(encoding='utf-8')
+            for item in ('Trashcan_Studios', 'sounds/575465/', 'Rain on Driveway'):
+                self.assertIn(item, credit)
+
+    def test_places_in_the_city_are_the_credited_recordings(self):
+        # Owner request 2026-12-21: the synthesized place sounds were bad and did not fit; each slot is now a cut of a
+        # CC0 or CC BY 4.0 recording chosen for its site (third_party/ATTRIBUTION.md). Slot A (rain) has its own test.
+        want = {
+            0x07: (70560, '31f6c263ff51788ac795b2f77b2a8078c24ddcb32df7337fbc9e79cba4126816'),
+            0x08: (66150, '2eb6c3ec8b11c5e204fd383307c4a671d423fae58cba71d227f33a2e0c51c7b5'),
+            0x09: (70560, '970d657bb97a79b6fae26384e69ac14fd9c4292b206924e79e7fb5931534e1ca'),
+            0x0B: (22050, '98adf17313f23d542c95a17dec84d235815af391e19146e7bd45dc0ed55dbb8c'),
+            0x0C: (61739, 'f35a98eec80aa8428733bba66214375777c8a7a1aec87a792faea93591eaec84'),
+            0x0D: (130095, 'bcb2033453b72bf78e42b085ec23a141e2cd2e5cc962ece71632446894962fa0'),
+            0x16: (44100, '80c11b37be753fc97aaa768605171f62c74563450f647f76766bb8c350f9e4b3'),
+            0x17: (110250, 'a15d49890447bbfe4794da0b55cfd632275f4b774fa5520d99b4211a1fa5d194'),
+            0x18: (70560, '5765b882aef2fc471c7fd48466a07fde9ae9987ab405af5b523bbac55d06cb86'),
+            0x19: (59535, '057f3893554cc0cc26ae7059455e7d889023b5d02cc7fddb8fda83cfacf6bf67'),
+            0x1A: (39690, 'e6f2a5210fd0824b534ed0245a908fac0cefbe056ae71f57cb0a0627d851af5e'),
+            0x1C: (77175, '3356866ae50ec08b6d6c2316f7217bd9735f4dab0fea155b27fd24f5b275b2fc'),
+            0x1D: (52920, 'ca2f4c8c83b05cfbe87943a85c3569be788c284e1fe1fa5a5d94bf137e59b987'),
+            0x1E: (52920, 'ccb27beaaa8fd294eacf4452c562dd4c2189acf79ca95ca256738d3affd12b75'),
+            0x1F: (52920, '598c849466978f989c5a5450ecc91dc1307f6a66a1aac7915055ef52b4f3150d'),
+            0x20: (55125, '16eb28c80162b19443aef15934afb6a0ed0289c7ec138897fbd0a00ffc100e14'),
+            0x21: (70560, '0b237a3e262d6020fb1dff50eb45e52b8e3d0e1c55abb17f4c06c2c1b94b98ca'),
+            0x22: (55125, '9732f29b36bc7684d6c6ecea5d9d5b39a6a11434e4ba149752b693619ca8afaa'),
+            0x23: (121275, '0c7762e26eeab17bbb18c4b98f724239b0c80153d43f865cc1d2e0f23dc41be7'),
+            0x24: (52920, '87497abdfe5be33e7349a2488fd4f8d04bde95e5844335492e58649a152fdd32'),
+            0x25: (132300, 'bc68d45a4fcfdd72d483066da81bf4c5bea82b306741435824c9b0fa24cd4ed3'),
+            0x46: (50714, 'b66ea5ce370351e2c48fd872d09b6ca6108c9885b64402c9e04b084355940cc2'),
+            0x47: (52920, '13058586784dccf892497f91d4873b46a00257e90c11f6779e0f21e6a77c96e5'),
+            0x48: (52920, 'e838f5a6b7079b61a0250b71c7ac126b9cbda9b07ae25b4c5d30950930a76dd8'),
+        }
+        self.assertEqual(set(want) | {10}, set(bank.PLACES))
+        for slot, (frames, digest) in want.items():
+            with self.subTest(slot=hex(slot)):
+                x = bank.sample(slot)
+                self.assertEqual(len(x), frames)
+                self.assertLessEqual(len(x), 6*effects.RATE)
+                self.assertEqual(hashlib.sha256(x.tobytes()).hexdigest(), digest)
+                self.assertEqual((x[0], x[-1]), (0, 0))
+                self.assertLessEqual(np.max(np.abs(x))/32767, .9)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            build.generate(root, None)
+            credit = (root/'manifest.toml').read_text(encoding='utf-8')
+            # every CC BY 4.0 author, with the link and licence; the CC0 ones are credited too
+            for item in ('sh_Antique_Cash_Register_Sale_Ringup.wav by shall555', 'shall555/sounds/140222/',
+                         'sh_shop_door_bell_openclose.wav by shall555', 'shall555/sounds/72197/',
+                         'Church Bell by freekit', 'freekit/sounds/863045/', 'morse static.wav by ERH', 'ERH/sounds/34418/',
+                         'writing-chalk-med-03.wav by newagesoup', 'newagesoup/sounds/377836/',
+                         'https://creativecommons.org/licenses/by/4.0/'):
+                self.assertIn(item, credit)
+            for author in ('Kimskell', 'TRP', 'itinerantmonk108', 'qubodup', 'f_ilippo', 'kgeshev', 'simongray', 'Stefan021',
+                           'hja', 'martinimeniscus', 'plamdi1', 'Kinoton', 'mr101986', 'WebbFilmsUK', 'vdublin', 'bmusic92',
+                           'jankisjes', 'AnikadeBeer_231312'):
+                self.assertIn(f' by {author} (Freesound ', credit)
 
     def test_construction_cues_are_credited_recording_cuts(self):
         hashes = {'Jackhammer': '572a5714087f82a724ea4e343124121045e123b89b4e12e0becbbb4a692a9e19',
@@ -137,7 +246,7 @@ class BankTests(unittest.TestCase):
         count = struct.unpack_from('<I', data, 32)[0]
         self.assertEqual(count, 75)
         cursor = 52+count*36
-        active = set()
+        active = {}
         loops = set()
         for i in range(count):
             start, n, index, flags, level, far, near, _, _ = struct.unpack_from('<9I', data, 52+i*36)
@@ -148,11 +257,13 @@ class BankTests(unittest.TestCase):
                 self.assertEqual(pcm, b'\0\0')
             else:
                 self.assertGreater(np.max(np.abs(np.frombuffer(pcm, '<i2'))), 1000)
-                active.add(pcm)
+                active[i] = pcm
             if flags >> 16:
                 loops.add(i)
             cursor += n
         self.assertEqual(len(active), 66)
+        self.assertEqual(active.pop(5), active[3])  # Two moving states, one truck engine.
+        self.assertEqual(len(set(active.values())), 65)
         self.assertEqual(len(data), cursor)
         self.assertEqual(loops, bank.LOOPS)
 

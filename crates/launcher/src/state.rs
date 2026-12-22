@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use mods::profile::{self, ModEntry, Profile};
 use mods::{Registry, SettingSpec, VANILLA};
 
+use crate::fixes::FixChoice;
 use crate::launch::{self, LaunchMode, LaunchPlan, ModSupport};
 use crate::safe_mode::{self, SafeModeNotice};
 use crate::settings::LauncherSettings;
@@ -95,12 +96,16 @@ pub struct LauncherState {
     pub game_program: String,
     pub close_after_start: bool,
     pub check_updates: bool,
-    /// Whether to pass `--original-bugs` instead of using the game's corrected default behavior.
-    pub original_bugs: bool,
+    /// The bug-fix choice: **Use original behavior** and the Individual fixes page (Recommended, Original or Custom).
+    pub fixes: FixChoice,
     /// The launcher's view-size choice (`""` = the game's own frame; else passed as `--view-size`).
     pub view_size: String,
     /// The hi-res view's UI scale (`""` = Auto, `"1"` = 1x, `"2"` = 2x; `settings::UI_SCALES`).
     pub ui_scale: String,
+    /// The Advanced page's Mouse wheel zoom (on by default; off is passed as `--no-wheel-zoom`).
+    pub wheel_zoom: bool,
+    /// Sharp text (off by default; the game reads it from its own stored settings).
+    pub sharp_text: bool,
     detectives: u8,
     ai_expansion: u8,
     witnesses: u8,
@@ -147,9 +152,11 @@ impl LauncherState {
             game_program: settings.game_program.clone(),
             close_after_start: settings.close_after_start,
             check_updates: settings.check_updates,
-            original_bugs: settings.original_bugs,
+            fixes: FixChoice::from_settings(settings.original_bugs, &settings.fixes_off, &settings.fixes_on),
             view_size: settings.view_size.clone(),
             ui_scale: settings.ui_scale.clone(),
+            wheel_zoom: settings.wheel_zoom,
+            sharp_text: settings.sharp_text,
             detectives: settings.detectives,
             ai_expansion: settings.ai_expansion,
             witnesses: settings.witnesses,
@@ -280,9 +287,13 @@ impl LauncherState {
             profile: self.profile.name.clone(),
             close_after_start: self.close_after_start,
             check_updates: self.check_updates,
-            original_bugs: self.original_bugs,
+            original_bugs: self.fixes.original_bugs(),
+            fixes_off: self.fixes.off_ids(),
+            fixes_on: self.fixes.on_ids(),
             view_size: self.view_size.clone(),
             ui_scale: self.ui_scale.clone(),
+            wheel_zoom: self.wheel_zoom,
+            sharp_text: self.sharp_text,
             detectives: self.detectives,
             ai_expansion: self.ai_expansion,
             witnesses: self.witnesses,
@@ -539,9 +550,10 @@ impl LauncherState {
             &self.view_size,
             &self.ui_scale,
         );
-        if self.original_bugs {
-            plan.args.push("--original-bugs".to_string());
-        }
+        // the bug-fix choice: nothing (Recommended), `--original-bugs`, or `--keep-bug` / `--fix-bug` lists (Custom)
+        plan.args.extend(self.fixes.args());
+        // a setting, not a fix: the Advanced page's Mouse wheel zoom
+        plan.args.extend(launch::wheel_zoom_args(self.wheel_zoom));
         Ok(plan)
     }
 
@@ -921,7 +933,7 @@ mod tests {
         assert_eq!(vanilla.profile, None);
         assert!(vanilla.env.is_empty());
         assert!(!vanilla.args.iter().any(|arg| arg == "--original-bugs"));
-        s.original_bugs = true;
+        s.fixes.set_original(true);
         assert!(s.launch_plan(LaunchMode::Vanilla).unwrap().args.iter().any(|arg| arg == "--original-bugs"));
         s.save_settings();
         assert!(LauncherSettings::load(&s.settings_path).original_bugs);
@@ -929,7 +941,61 @@ mod tests {
         let mods = s.launch_plan(LaunchMode::Mods).unwrap();
         assert_eq!(mods.profile.as_deref(), Some(VANILLA));
         assert!(mods.args.iter().any(|arg| arg == "--original-bugs"));
+        // the Mouse wheel zoom: nothing passed while on (the default), `--no-wheel-zoom` when off, and saved
+        assert!(s.wheel_zoom);
+        assert!(!mods.args.iter().any(|arg| arg == launch::NO_WHEEL_ZOOM));
+        s.wheel_zoom = false;
+        assert!(s.launch_plan(LaunchMode::Vanilla).unwrap().args.iter().any(|arg| arg == launch::NO_WHEEL_ZOOM));
+        s.save_settings();
+        assert!(!LauncherSettings::load(&s.settings_path).wheel_zoom);
+        s.wheel_zoom = true;
+        s.save_settings();
         assert!(s.can_play());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Individual fixes choice survives the settings file, and the game gets exactly the chosen set: nothing for
+    /// Recommended, `--original-bugs` for Original behavior, the turned-off ids as one `--keep-bug` list for Custom.
+    #[test]
+    fn fix_choice_round_trips_and_reaches_the_launch_command() {
+        let dir = temp_dir();
+        let mut s = state_with(&dir, &dir);
+        let selected = dir.join("selected.exe");
+        std::fs::write(&selected, b"test executable").unwrap();
+        std::fs::write(dir.join("game.exe"), b"x").unwrap();
+        s.game_exe = selected.to_string_lossy().into_owned();
+        let fix_args = |s: &LauncherState| {
+            let args = s.launch_plan(LaunchMode::Vanilla).unwrap().args;
+            let at = args.iter().position(|a| a.starts_with("--keep-bug") || a.starts_with("--fix-bug") || a == "--original-bugs");
+            at.map(|i| args[i..].to_vec()).unwrap_or_default()
+        };
+        assert!(fix_args(&s).is_empty(), "Recommended sends no fix argument");
+
+        s.fixes.set("GU32", false);
+        s.fixes.set("GA1", false);
+        s.save_settings();
+        assert_eq!(fix_args(&s), ["--keep-bug", "GA1,GU32"]);
+        let reopened = LauncherState::new(builtin(), s.dir.clone(), dir.clone(), &LauncherSettings::load(&s.settings_path), s.settings_path.clone());
+        assert_eq!(reopened.fixes, s.fixes, "the custom choice is read back");
+        assert_eq!(reopened.fixes.selection(), crate::fixes::Selection::Custom);
+
+        s.fixes.set_original(true);
+        s.save_settings();
+        assert_eq!(fix_args(&s), ["--original-bugs"]);
+        let text = std::fs::read_to_string(&s.settings_path).unwrap();
+        assert!(text.contains("original_bugs = true") && text.contains("fixes_off = \n"), "{text}");
+        let reopened = LauncherState::new(builtin(), s.dir.clone(), dir.clone(), &LauncherSettings::load(&s.settings_path), s.settings_path.clone());
+        assert_eq!(reopened.fixes.selection(), crate::fixes::Selection::Original);
+
+        // a row ticked under Original behavior: Custom, with every other recommended fix kept off
+        s.fixes.set("GU35", true);
+        let args = fix_args(&s);
+        assert_eq!(args.len(), 2);
+        let off: Vec<&str> = args[1].split(',').collect();
+        let expected: Vec<&str> = crate::fixes::player_fixes().filter(|f| f.on_by_default() && f.id != "GU35").map(|f| f.id).collect();
+        assert_eq!(off, expected);
+        s.fixes.reset();
+        assert!(fix_args(&s).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

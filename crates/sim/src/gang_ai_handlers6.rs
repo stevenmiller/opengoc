@@ -993,6 +993,33 @@ pub fn illegal_b49(w: &World, i: usize) -> u8 {
     }
 }
 
+static FIX_GA29: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_ga29(enabled: bool) {
+    FIX_GA29.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+// Use the same extra cost as the weekly legal accounts. Keep the
+// original lookup lazy so fixed quotes never consult unrelated fields.
+fn setup_extra(fixed: bool, legal: u8, original: impl FnOnce() -> u8) -> u8 {
+    if fixed { legal } else { original() }
+}
+
+fn legal_setup_extra(w: &World, i: usize) -> u8 {
+    let legal = w.game.economy.businesses.get(i).map_or(0, |r| r.b_3c[6]);
+    setup_extra(FIX_GA29.load(std::sync::atomic::Ordering::Relaxed), legal, || illegal_b49(w, i))
+}
+
+#[test]
+fn ga29_legal_quote_uses_its_own_running_cost() {
+    // Synthetic flat income and cost bands, zero tile floor, both legal modes.
+    for (factor, original, fixed) in [(9, 5940, 5994), (12, 7920, 7992)] {
+        let price = |extra: u8| (1000 - 100 - i32::from(extra)) * 3 * factor >> 2;
+        assert_eq!(price(setup_extra(false, 12, || 20)), original);
+        assert_eq!(price(setup_extra(true, 12, || panic!("unrelated record"))), fixed);
+    }
+}
+
 /// The set-up / conversion price, tile virtual `+0xD4(mode, type)` = 0x5271C0 (all tile classes; the linked part
 /// forwards to its anchor), for the modes used here (`None` for the others, `TODO`): with `l` the block land byte,
 /// `band = l >> 4`, `F` = 0x5294D0 (income) and `G` = 0x529680 (cost) at a land byte, `avg` = (LV min + LV max) / 2:
@@ -1036,7 +1063,7 @@ pub fn setup_price(w: &mut World, x: i32, y: i32, mode: u8, ty: u8) -> Option<i3
                 .businesses
                 .get(usize::from(ty))
                 .map_or((0, 0, 0, 0, 0), |r| (r.profit_group, r.lv_min, r.lv_max, r.b_3c[8], r.b_3c[9]));
-            let ic = illegal_b49(w, usize::from(ty));
+            let ic = legal_setup_extra(w, usize::from(ty));
             let avg = ((u32::from(lo) + u32::from(hi)) >> 1) as u8;
             let f = |b: u8| cell(&e.income_groups, b, gp).wrapping_add(i32::from(add));
             let g = |b: u8| cell(&e.running_costs, b, rc).wrapping_add(i32::from(ic));
@@ -1056,7 +1083,7 @@ pub fn setup_price(w: &mut World, x: i32, y: i32, mode: u8, ty: u8) -> Option<i3
             let k = e.group_first[7] as usize;
             let (gp, lo, hi, add, rc) =
                 e.businesses.get(k).map_or((0, 0, 0, 0, 0), |r| (r.profit_group, r.lv_min, r.lv_max, r.b_3c[8], r.b_3c[9]));
-            let ic = illegal_b49(w, k);
+            let ic = legal_setup_extra(w, k);
             let avg = ((u32::from(lo) + u32::from(hi)) >> 1) as u8;
             let f = |b: u8| cell(&e.income_groups, b, gp).wrapping_add(i32::from(add));
             let g = |b: u8| cell(&e.running_costs, b, rc).wrapping_add(i32::from(ic));

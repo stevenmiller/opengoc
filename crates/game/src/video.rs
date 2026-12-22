@@ -145,9 +145,30 @@ pub fn fade_step(px: &mut [u32], step: u32) -> bool {
 pub fn fade_out(win: &Window, f: &mut Frame, step: u32) {
     let t0 = Instant::now();
     let mut n = 0u32;
-    while fade_step(&mut f.px, step) {
+    // the sharp text fades with the pixels it stands on
+    let mut text = f.text_overlay();
+    f.sharp = None;
+    loop {
+        let mut more = fade_step(&mut f.px, step);
+        if let Some(t) = &mut text {
+            let mut lit = false;
+            t.recolour(|c| {
+                let mut c = [c];
+                lit |= fade_step(&mut c, step);
+                c[0]
+            });
+            more |= lit;
+        }
+        if !more {
+            break;
+        }
         n += 1;
-        win.present(f.px.clone(), f.w as u32, f.h as u32);
+        match &text {
+            Some(t) => {
+                win.present_text(&f.px, f.w as u32, f.h as u32, Some(t.clone()));
+            }
+            None => win.present(f.px.clone(), f.w as u32, f.h as u32),
+        }
         let _ = win.poll_events(false);
         let due = t0 + Duration::from_micros(16_667 * u64::from(n));
         if let Some(d) = due.checked_duration_since(Instant::now()) {
@@ -164,6 +185,7 @@ pub fn fade_out(win: &Window, f: &mut Frame, step: u32) {
 /// returns false. The sound goes to `out` (none: silent). Esc or the left button ends it when `skip`.
 pub fn play(win: &Window, f: &mut Frame, mut v: Video, out: Option<&platform::audio::AudioOut>, skip: bool) -> End {
     f.px.fill(0);
+    f.sharp = None;
     let voice = match (out, &v.sound) {
         (Some(o), Some(p)) => Some(o.mixer().play(p, 0, 0, false)),
         _ => None,

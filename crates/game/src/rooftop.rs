@@ -393,6 +393,12 @@ impl Roof {
         StreetView { sx, sy, w: self.w, h: self.h, flip: false }
     }
 
+    /// The map point (map units) under frame pixel (fx, fy), on the scale of [`Roof::centre`] (the wheel zoom,
+    /// wheel_zoom.rs; not an original routine).
+    pub fn map_at(&self, fx: i32, fy: i32) -> (i32, i32) {
+        ((fx - self.x + self.sx) * UNITS / CELL, (fy - self.y + self.sy) * UNITS / CELL)
+    }
+
     pub fn on_client(&self, fx: i32, fy: i32) -> bool {
         fx >= self.x && fy >= self.y && fx < self.x + self.w && fy < self.y + self.h
     }
@@ -759,8 +765,12 @@ pub fn week_over(s: &Session) -> bool {
 
 pub fn draw_label(f: &mut Frame, art: &Art, x: i32, y: i32, l: &Label) {
     let rgb = &art.rgb;
-    f.fill(x, y, l.w, l.h, rgb[usize::from(LABEL_BORDER)]);
-    f.fill(x + 2, y + 2, l.w - 4, l.h - 4, rgb[usize::from(LABEL_FILL)]);
+    if art.print_ui {
+        f.print_slip(rgb, x, y, l.w, l.h);
+    } else {
+        f.fill(x, y, l.w, l.h, rgb[usize::from(LABEL_BORDER)]);
+        f.fill(x + 2, y + 2, l.w - 4, l.h - 4, rgb[usize::from(LABEL_FILL)]);
+    }
     let (pad, ink) = crate::street_balloons::label_style(art);
     let old = art.ink.replace(Some(rgb[usize::from(ink)]));
     f.text(art, x + pad, y + pad, &l.text);

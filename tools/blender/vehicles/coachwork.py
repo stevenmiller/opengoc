@@ -439,6 +439,68 @@ def truck(m, model, body, flowing):
             bead(m, m.timber, .026, hoop(x, 1.931))
 
 
+def streetcar(m, body):
+    """Double-ended street car. The positive end carries the headlamp."""
+    box = m.block
+    oak = m.paint('Varnished doors', (.40, .10, .033))
+    sash = m.paint('Upper lights', (.16, .28, .33), .2, .28)
+    gold = m.paint('Coach lining', (.93, .52, .12), .22)
+    # Rounded vestibules, a deep green skirt and an ivory window belt.
+    box((0, 0, .34), (6.10, 1.74, .20), m.dark)
+    loft(m, body, (.39, -3.06, 3.06, .90, .14), (.50, -3.10, 3.10, .99, .16),
+         (1.10, -3.10, 3.10, .99, .16))
+    loft(m, m.ivory, (1.08, -3.09, 3.09, .97, .16), (1.95, -3.06, 3.06, .95, .16))
+    for z, radius in ((.52, .031), (1.08, .048)):
+        bead(m, gold, radius, deck(z, -3.10, 3.10, .99, .16))
+
+    for side in SIDES:
+        # Seven framed lights, each with a narrow reflecting transom.
+        for i in range(-3, 4):
+            x = .58*i
+            box((x, side*.967, 1.40), (.49, .07, .49), m.glass, .032)
+            box((x, side*.957, 1.74), (.48, .07, .13), sash)
+        box((0, side*.995, .81), (1.04, .04, .23), gold)
+        box((0, side*1.02, .81), (.90, .02, .13), body)
+        for end in SIDES:
+            # Recessed folding doors above a projecting tread.
+            x = end*2.48
+            box((x, side*.99, 1.10), (.82, .08, 1.51), oak)
+            for dx in (-.19, .19):
+                box((x+dx, side*1.035, 1.43), (.28, .04, .64), m.glass)
+                box((x+dx, side*1.035, .73), (.25, .04, .43), m.timber)
+            box((x, side*1.045, 1.10), (.05, .04, 1.45), m.dark)
+            box((x, side, .29), (.91, .30, .12), m.zinc)
+            box((end*2.04, side*1.06, 1.05), (.05, .05, 1.2), m.brass)
+            for axle in (1.20, 1.83):
+                m.disc((end*axle, side*.79, .29), .29, .16, m.dark)
+                m.disc((end*axle, side*.88, .29), .16, .04, m.zinc)
+
+        # Three windscreen panes and the roll sign under the eaves.
+        for y in (-.54, 0, .54):
+            box((side*3.08, y, 1.41), (.06, .46, .54), m.glass)
+        box((side*3.09, 0, 1.81), (.12, 1.43, .28), m.dark)
+        for y, length in ((-.43, .21), (.17, .72)):
+            box((side*3.16, y, 1.81), (.025, length, .095), m.ivory)
+        box((side*3.10, 0, .39), (.20, 1.98, .17), m.cast_iron, .04)
+        box((side*3.19, 0, .43), (.04, 1.75, .065), m.zinc)
+        m.disc((side*3.12, 0, .82), .19, .10, m.brass, 'x')
+        m.disc((side*3.18, 0, .82), .14, .04, m.lamp if side > 0 else m.red, 'x')
+
+    # Two curved roof levels with a glazed clerestory between them.
+    roof(m, m.cast_iron, -3.18, 3.18, 1.07, 1.94, .14, .16)
+    box((0, 0, 2.12), (4.66, 1.04, .22), m.timber, .08)
+    for side in SIDES:
+        for i in range(-4, 5):
+            box((i*.50, side*.52, 2.13), (.41, .05, .15), m.dark)
+    roof(m, m.zinc, -2.39, 2.39, .62, 2.22, .12, .15)
+    # A trailing pole with a sprung base and a grooved contact wheel.
+    m.disc((.69, 0, 2.40), .23, .12, m.dark, 'z')
+    m.piping([(.69, 0, 2.44), (-1.42, 0, 2.99)], .065, m.cast_iron)
+    m.piping([(.96, 0, 2.35), (.67, 0, 2.56), (.33, 0, 2.56)], .043, m.brass)
+    m.disc((-1.42, 0, 2.99), .12, .16, m.dark)
+    m.disc((-1.42, 0, 2.99), .09, .18, m.brass)
+
+
 def build(m, name, body, design):
     model = m.style_of(name)
     flowing = design == 'B'

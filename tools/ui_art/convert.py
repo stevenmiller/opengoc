@@ -41,6 +41,13 @@ INKS = {
 }
 # Slot 255 is the colour of the newspaper and organiser fonts' own pixels (records with fg = bg = 255); it is ink.
 BOOK_FIXED = {**{k: v for k, v in {32: (52, 46, 40), 192: (150, 140, 120)}.items()}, **INKS, 255: (24, 18, 14)}
+# Slots the attribute scenes and the order miniatures may take. The text records
+# (org_rec::TextRec) name further slots besides INKS, such as 16 for the white card titles,
+# and those must keep their colour. No record of either set, read at any even offset, names
+# one of these. Nine more that a second scan could not rule out are left out as well.
+SPARE = {15, 23, 25, 29, 31, 40, 42, 45, 47, 48, 50, 52, 61, 62, 63, 70, 71, 72, 73, 75, 76, 79, 80, 81, 84, 86, 88,
+         90, 91, 92, 94, 95, 97, 103, 108, 130, 131, 132, 134, 139, 140, 141, 144, 145,
+         *range(147, 168), *range(169, 173), *range(189, 192), *range(193, 196)}
 # The generated placeholder art's background, border and digits.
 NEUTRAL = {32: (52, 46, 40), 192: (150, 140, 120), 255: (250, 246, 236)}
 BOOK_KEY = (255, 0, 255)
@@ -107,6 +114,43 @@ def indexed(image, colours, transparent):
     return out
 
 
+def attribute_inks(colours, images, fixed, count=12, reach=22):
+    """Give the attribute scenes the greens, yellows and olives the book lacks.
+
+    Returns the new palette and a byte table for every other picture. Print
+    those with the old colours first: the table then moves the freed slots to
+    their nearest twin in the paper ramp, a few levels apart, so no other
+    picture can pick up a new ink or a different grain.
+    """
+    table = list(range(256))
+    if not images:
+        return colours, bytes(table)
+    pixels = _opaque_pixels(images)
+    flat = Image.frombytes('RGB', (len(pixels)//3, 1), pixels)
+    pal = Image.new('P', (1, 1))
+    pal.putpalette([c for rgb in colours for c in rgb])
+    printed = flat.quantize(palette=pal, dither=Image.Dither.NONE).convert('RGB')
+    r, g, b = ImageChops.difference(flat, printed).split()
+    miss = ImageChops.lighter(ImageChops.lighter(r, g), b).tobytes()
+    far = b''.join(pixels[3*i:3*i+3] for i, error in enumerate(miss) if error > reach)
+    if len(far) < 3*count:
+        return colours, bytes(table)
+    far = Image.frombytes('RGB', (len(far)//3, 1), far)
+    ramp = far.quantize(colors=count, method=Image.Quantize.MEDIANCUT, kmeans=4, dither=Image.Dither.NONE)
+    ramp = ramp.getpalette()[:3*count]
+    live = [i for i in range(256) if i not in fixed]
+    spare = SPARE - fixed.keys()
+    full = list(colours)
+    for k in range(0, len(ramp), 3):
+        _, keep, twin = min((sorted((abs(u-v) for u, v in zip(colours[i], colours[j])), reverse=True), i, j)
+                            for j in live if j in spare for i in live if i != j)
+        live.remove(twin)
+        spare.remove(twin)
+        full[twin] = tuple(ramp[k:k+3])
+        table = [keep if slot == twin else slot for slot in table]
+    return full, bytes(table)
+
+
 def bmp(width, height, colours, pixels):
     """An uncompressed 8-bit Windows bitmap, rows stored bottom-up."""
     stride = (width + 3) & ~3
@@ -130,7 +174,7 @@ def read_bank(data):
     return records
 
 
-def city_pieces(root, folder, framed_bank):
+def city_pieces(root, folder, framed_bank, scenes=None):
     """Pack the optional city controls through game.pal, not the organiser's book palette."""
     if not (Path(folder) / 'city').is_dir():
         return
@@ -160,17 +204,22 @@ def city_pieces(root, folder, framed_bank):
             w, h = spec[:2]
             x, y = spec[2:] or (0, 0)
             old = stock.get(layout.city_name(name, len(records)))
-            records.append(((w, h, x, y, w, h), print_insert(image, colours, old)))
+            pixels = print_insert(image, colours, old)
+            if scenes:
+                from . import scene_print
+                pixels = scene_print.stamp_street(scenes, scene_print.BANKS.get(name), len(records), (w, h), pixels, colours)
+            records.append(((w, h, x, y, w, h), pixels))
         (root / name).write_bytes(framed_bank(records))
     colours[0] = base[0]
     path.write_text('JASC-PAL\n0100\n256\n' + ''.join('%d %d %d\n' % rgb for rgb in colours), encoding='ascii')
 
 
-def dialog_pieces(graphics, framed_bank):
+def dialog_pieces(graphics, framed_bank, scenes=None):
     """Options information box: the generated pack's common window edges and button bank.
 
     These go through game.pal, not the book palette. Keep unrelated frames and button hit sizes.
     """
+    from . import decisions, scene_print
     from .corners import soften
     palette_rows = (graphics / 'game.pal').read_text(encoding='ascii').splitlines()[3:]
     colours = [tuple(map(int,row.split())) for row in palette_rows]
@@ -179,7 +228,15 @@ def dialog_pieces(graphics, framed_bank):
         return min(range(1,len(colours)), key=lambda i: sum((a-b)**2 for a,b in zip(rgb,colours[i])))
 
     ink, light, face, red = map(match, [(45,32,27),(247,228,181),(218,193,145),(162,27,19)])
-    rim = match(tuple((2*r+b)//3 for r, b in zip(colours[red], colours[face])))
+
+    def imprint(image, mark, x, y):
+        # Blend coverage into the actual face colour before palette lookup.
+        paper = colours[face]
+        rgb = mark.getpixel((mark.width//2, mark.height//2))[:3]
+        ramp = {a: match(tuple((p*(255-a) + c*a)//255 for p, c in zip(paper, rgb)))
+                for _, a in mark.getchannel('A').getcolors()}
+        image.paste(mark.getchannel('A').point(lambda a: ramp.get(a, face)), (x, y))
+
     path = graphics / 'Sprites.spr'
     frames = read_bank(path.read_bytes())
     # winframe.rs: the first title piece spans two cells; only the edges of a corner are opaque.
@@ -190,25 +247,29 @@ def dialog_pieces(graphics, framed_bank):
         d = ImageDraw.Draw(image)
         if left or index in (1,2):
             d.rectangle((0,0,w-1,h-1),face)
-            d.line((0,0,w-1,0),light)
+            d.line((0,0,w-1,0),ink)
+            if left or index == 1:
+                x = 0 if left else w-1
+                d.line((x,0,x,h-1),ink)
             d.line((0,1,w-1,1),light)
-            d.line((0,h-2,w-1,h-2),ink)
-            d.line((0,h-1,w-1,h-1),face)
+            d.line((0,h-1,w-1,h-1),ink)
             if left and index != 18:
                 d.rounded_rectangle((3,2,19,18),2,outline=ink)
-                # The box is 17 pixels square. An even-width Pillow line favours
-                # one side; reflect the same ink about both axes of the centre.
-                for dy in range(-5, 6):
-                    for dx in range(-5, 6):
-                        distance = abs(abs(dx) - abs(dy))
-                        if distance <= 1:
-                            d.point((11+dx, 10+dy), red if distance == 0 else rim)
+                imprint(image, decisions.stamp(11), 6, 5)
         else:
+            # Open-ended rails: winframe repeats these every 32 pixels,
+            # sometimes overlapping a corner. Never outline the cut ends.
             if index in (3,4,5,6):
                 x = 0 if index in (3,5) else w-4
-                d.rectangle((x,0,x+3,h-1),face,outline=ink)
+                d.rectangle((x,0,x+3,h-1),ink)
+                d.rectangle((x+1,0,x+2,h-1),face)
             if index in (5,6,7):
-                d.rectangle((0,h-4,w-1,h-1),face,outline=ink)
+                d.rectangle((0,h-4,w-1,h-1),ink)
+                start = 1 if index == 5 else 0
+                end = w-2 if index == 6 else w-1
+                d.rectangle((start,h-3,end,h-2),face)
+                if index != 7:
+                    d.line((x+1,h-4,x+2,h-4),face)
         # Trim only outside corners. The interior edges meet other pieces.
         corner = 'tl' if left else {1:'tr', 5:'bl', 6:'br'}.get(index)
         if corner:
@@ -224,15 +285,15 @@ def dialog_pieces(graphics, framed_bank):
         d.rounded_rectangle((0,0,31,31),4,outline=ink,width=2)
         d.rounded_rectangle((2,2,29,29),2,outline=red if index%2 else light,width=2)
         soften(image)
-        if index//2 == 2:
-            d.line((23,16,7,16,14,8),ink,width=3)
-            d.line((7,16,14,24),ink,width=3)
-        elif index//2 == 4:
-            d.line((8,8,23,23),red,width=4)
-            d.line((23,8,8,23),red,width=4)
-        else:
-            d.line((6,16,13,23,25,8),ink,width=4)
+        # 4 Cancel, 6 Yes, 8 No, 10 OK. Preserve the original zones.
+        # In a three-way question distinguish Cancel from a red No.
+        imprint(image, decisions.stamp(20, tick=index//2 in (3, 5), muted=index//2 == 2), 6, 6)
         frames[index] = (spec,image.tobytes())
+    for index in (0, 1, 2, 3, 12, 13, 14, 15) if scenes else ():
+        # Stand-ins until now: the prompts for a letter, for trying again and for a broken line.
+        spec, _ = frames[index]
+        image = Image.new('L', spec[:2], face)
+        frames[index] = (spec, scene_print.stamp_street(scenes, 'prompts', index, spec[:2], image.tobytes(), colours))
     path.write_bytes(framed_bank(frames))
 
 
@@ -331,14 +392,22 @@ def desk_cutouts(strip, frames):
         cell = strip.crop((i*side, 0, (i+1)*side, side))
         # Studio renders at two samples per model unit. Resize in premultiplied
         # alpha (Pillow RGBA), independently so no adjacent shadow can bleed.
-        span = round(side * (layout.BOOK['800'][0]/40) * cm / (2*units))
+        span = round(side * (layout.BOOK['800'][0]/layout.DESK_BOOK_CM) * cm / (2*units))
         x, y = (span-w)//2, (span-h)//2
         tile = cell.resize((span, span), Image.Resampling.LANCZOS).crop((x, y, x+w, y+h))
         # Some soft shadows extend beyond a tight crop.
-        mask = Image.new('L', (w, h), 255)
-        pen = ImageDraw.Draw(mask)
-        for j in range(8):
-            pen.rectangle((j, j, w-1-j, h-1-j), outline=j*32)
+        if frames == layout.DESK_EXTRAS and i == 3:
+            # The bare tumbler casts a much wider shadow than its foot.
+            # Fade the penumbra around the rim, not into a square coaster.
+            mask = Image.new('L', (w, h))
+            pen = ImageDraw.Draw(mask)
+            for j in range(17):
+                pen.ellipse((j, j, w-1-j, h-1-j), fill=round(255*j/16))
+        else:
+            mask = Image.new('L', (w, h), 255)
+            pen = ImageDraw.Draw(mask)
+            for j in range(8):
+                pen.rectangle((j, j, w-1-j, h-1-j), outline=j*32)
         tile.putalpha(ImageChops.multiply(mask, tile.getchannel('A')))
         yield tile.tobytes()
 
@@ -346,12 +415,14 @@ def desk_cutouts(strip, frames):
 def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metrics=None, *,
             illustrated_trio=False, painted_trio=None, tailored_trio=None, tailored_accountant=None,
             tailored_counsel=None, tailored_rivals=None, tailored_newspaper=None, tailored_options=None,
-            tailored_stats=None, tailored_map=False, pixel_tabs=False, digitized_tabs=None):
+            tailored_stats=None, tailored_map=False, pixel_tabs=False, digitized_tabs=None, opus_tabs=None):
     """Writes the kit's pictures into the pack at `root` (after the placeholder pack was generated)."""
     root = Path(root)
-    from . import digitized, insets, trio
-    if pixel_tabs:
-        from . import pixel_tabs as pixel
+    from . import digitized, insets, key_print, order_print, scene_print, trio
+    shots, orders, scenes = (sitting.load(folder) for sitting in (key_print, order_print, scene_print))
+    if pixel_tabs or opus_tabs is not None:
+        from . import pixel_tabs as pixel, tab_sitting
+        sitting = None if opus_tabs is None else tab_sitting.load(opus_tabs)
         # A set switch can be appended to the usual review options. No
         # painted masters (or external headline font) are needed in this mode.
         illustrated_trio = tailored_map = False
@@ -392,15 +463,17 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
     stock = mixed_stock(folder, pictures)
     insets.decorate(pictures, portraits, buildings, stock)
     samples = {**pictures, **stock}
-    # The new Help cutout has no plate. Its palette-only sample preserves
-    # every other picture without relaxing the mixed-insert mask checks.
+    # New key silhouettes and the Help cutout keep the old palette samples,
+    # so a change of shape cannot recolour an unrelated page.
+    samples_dir = Path(folder) / 'palette'
     help_marks = set()
     for res in layout.SETS:
-        for frame in (121, 122):
-            name = layout.sprite_name(res, 2, frame)
-            if (Path(folder) / 'palette' / name).is_file():
-                samples[name] = _load(Path(folder) / 'palette', name)
-                help_marks.add(name)
+        for sample in (samples_dir / res).glob('f*.png'):
+            name = sample.relative_to(samples_dir).as_posix()
+            if name in samples:
+                samples[name] = _load(samples_dir, name)
+                if name in (layout.sprite_name(res, 2, i) for i in (121, 122)):
+                    help_marks.add(name)
     organiser = [samples[layout.book_name(r)] for r in layout.SETS]
     organiser += [samples[layout.sprite_name(r, f, i)] for r in layout.SETS for f, i in layout.SPRITES[r]]
     organiser += [samples[layout.sprite_name(r, f, i)] for r in layout.SETS for f, i in layout.page_sprites(r)]
@@ -409,20 +482,38 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
     # These narrow strokes would otherwise be averaged into the felt and skin tones.
     # The four text inks stay separate, so this does not brighten text on paper.
     ribbons = {2: (229, 34, 25), 5: (20, 174, 78), 6: (38, 108, 226), 7: (247, 156, 16)}
-    book_colours = palette(organiser + accents*2, {0: BOOK_KEY, **ribbons, **BOOK_FIXED, **press_type.EDGES})
+    book_fixed = {0: BOOK_KEY, **ribbons, **BOOK_FIXED, **press_type.EDGES}
+    book_colours = palette(organiser + accents*2, book_fixed)
+    ratings = {layout.sprite_name(res, 2, i) for res in layout.SETS for i in layout.ATTRIBUTES} & stock.keys()
+    rating_colours, twins = attribute_inks(book_colours, [pictures[name] for name in sorted(ratings)], book_fixed)
+    spare = SPARE - book_fixed.keys()
+    shared, order_colours, moved = order_print.inks(orders, rating_colours, spare, book_fixed, twins)
+    final, last = scene_print.inks(scenes, shared, spare, book_fixed, twins.translate(moved))
+    # Print every ordinary page from the trained palette, then move it once through all the
+    # tables. A set of scenes is printed after its own step and needs only the later ones.
+    moved = moved.translate(last)
+    ordinary = twins.translate(moved)
     for res in layout.SETS:
         folder_out = root / 'Graphics' / 'Interface' / res
         w, h = layout.BOOK[res]
-        (folder_out / 'Newspaper.bmp').write_bytes(bmp(w, h, book_colours, indexed(pictures[layout.book_name(res)], book_colours, False)))
+        (folder_out / 'Newspaper.bmp').write_bytes(bmp(w, h, final,
+                                                      indexed(pictures[layout.book_name(res)], book_colours, False).translate(ordinary)))
         board = member_board(pictures, res)
         size = (*board.size, 0, 0, *board.size)
         old = member_board(samples, res) if layout.sprite_name(res, 26, 248) in stock else None
-        (folder_out / 'MemberBoard.spr').write_bytes(framed_bank([(size, print_insert(board, book_colours, old))]))
+        (folder_out / 'MemberBoard.spr').write_bytes(framed_bank([(size, print_insert(board, book_colours, old).translate(ordinary))]))
+        # The read-only member panel above has no page clip. Fit only the
+        # interactive clipboard, keeping palette samples at their old sizes.
+        for i in (247, 249, 251):
+            key = layout.sprite_name(res, 26, i)
+            pictures[key] = insets.fit_building_switch(pictures[key], res, i)
+            if key in stock:
+                stock[key] = insets.fit_building_switch(stock[key], res, i)
         target = folder_out / 'DealerBar.spr'
         fitted = dealer_bar(pictures[layout.sprite_name(res, 0, 97)], pictures[layout.sprite_name(res, 1, 27)])
         if fitted:
             size, bar = fitted
-            target.write_bytes(framed_bank([(size, indexed(bar, book_colours, True))]))
+            target.write_bytes(framed_bank([(size, indexed(bar, book_colours, True).translate(ordinary))]))
         else:
             target.unlink(missing_ok=True)
         shadow = Path(folder) / res / 'jail-shadow.png'
@@ -442,7 +533,7 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
                 if star.size != layout.page_sprites(res)[1, 3][:2]:
                     raise ValueError(f'{outline}: expected a full rating cell')
                 size = (*star.size, 0, 0, *star.size)
-                target.write_bytes(framed_bank([(size, indexed(star.convert('RGBA'), book_colours, True))]))
+                target.write_bytes(framed_bank([(size, indexed(star.convert('RGBA'), book_colours, True).translate(ordinary))]))
         else:
             target.unlink(missing_ok=True)
         replaced = {**layout.SPRITES[res], **layout.page_sprites(res)}
@@ -454,9 +545,14 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
             for (f, i), (sw, sh, sx, sy) in replaced.items():
                 if f == file:
                     name = layout.sprite_name(res, f, i)
-                    pixels = print_insert(pictures[name], book_colours, stock.get(name))
+                    pixels = print_insert(pictures[name], rating_colours if name in ratings else book_colours,
+                                          stock.get(name))
+                    if shots:
+                        pixels = key_print.stamp(shots, res, f, i, (sw, sh), pixels, book_colours)
                     top = (f in (0, 2) and 0 <= i <= 4) or (f == 2 and i in (121, 122))
-                    if name in help_marks and not pixel_tabs:
+                    if top and opus_tabs is not None:
+                        pixels = tab_sitting.stamp(sitting, res, f, i, pixels, book_colours)
+                    elif name in help_marks and not pixel_tabs:
                         pixels = digitized.help_mark(pictures[name], book_colours, digitized_tabs or 'medium')
                     elif top and digitized_tabs:
                         sources = tabs
@@ -476,10 +572,15 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
                                 pixels = trio.stamp(drawing, res, i, pixels, book_colours, tab=tab, file=f)
                         if tailored_map and f == 2 and i in (0, 3):
                             pixels = map_tab(pictures[name], res, i, pixels, book_colours)
+                    pixels = bytes(pixels).translate(moved if name in ratings else ordinary)
+                    if orders:
+                        pixels = order_print.stamp(orders, res, f, i, pixels, order_colours, last)
+                    if scenes:
+                        pixels = scene_print.stamp(scenes, res, f, i, pixels, final)
                     records[i] = ((sw, sh, sx, sy, sw, sh), pixels)
             path.write_bytes(framed_bank(records))
-    city_pieces(root, folder, framed_bank)
-    dialog_pieces(root / 'Graphics', framed_bank)
+    city_pieces(root, folder, framed_bank, scenes)
+    dialog_pieces(root / 'Graphics', framed_bank, scenes)
     from . import window_type
     for name, bank in window_type.banks(framed_bank, font_metrics):
         (root / name).write_bytes(bank)
@@ -500,10 +601,11 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
         surface.quantize(colors=256, method=Image.Quantize.MEDIANCUT).save(target)
     else:
         target.unlink(missing_ok=True)
-    # Keep soft shadows and highlights out of the book palette. Both layers
+    # Keep soft shadows and highlights out of the book palette. The layers
     # are optional, including when rebuilding into an older pack directory.
     for name, source, frames in [('DeskProps.rgba', layout.DESK_PROPS_NAME, layout.DESK_PROPS),
-                                 ('DeskClutter.rgba', layout.DESK_CLUTTER_NAME, layout.DESK_CLUTTER)]:
+                                 ('DeskClutter.rgba', layout.DESK_CLUTTER_NAME, layout.DESK_CLUTTER),
+                                 ('DeskExtras.rgba', layout.DESK_EXTRAS_NAME, layout.DESK_EXTRAS)]:
         props = interface / name
         if target.is_file() and (Path(folder) / source).is_file():
             props.write_bytes(b''.join(desk_cutouts(_load(folder, source), frames)))
@@ -542,9 +644,11 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
         path.write_bytes(bmp(w, h, menu_colours, indexed(picture, menu_colours, False)))
     records = [((bw, bh, 0, 0, bw, bh), indexed(image, menu_colours, True))
                for (bw, bh, _), image in zip(layout.MENU_BUTTONS, buttons)]
+    records = [(size, scene_print.stamp_street(scenes, 'menu', i, size[:2], pixels, menu_colours)) for i, (size, pixels) in enumerate(records)]
     (menu / 'Menu Buttons.spr').write_bytes(framed_bank(records))
     if flags:
         sizes = layout.flags()
-        (menu / layout.FLAGS_FILE).write_bytes(framed_bank([((sizes[i][0], sizes[i][1], sizes[i][2], sizes[i][3], sizes[i][0], sizes[i][1]),
-                                                             indexed(flags[i], menu_colours, True)) for i in sorted(flags)]))
-    return book_colours, menu_colours
+        (menu / layout.FLAGS_FILE).write_bytes(framed_bank([
+            ((*sizes[i][:4], *sizes[i][:2]), scene_print.stamp_street(scenes, 'flags', i, sizes[i][:2], indexed(flags[i], menu_colours, True), menu_colours))
+            for i in sorted(flags)]))
+    return rating_colours, menu_colours

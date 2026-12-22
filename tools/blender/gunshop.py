@@ -119,7 +119,8 @@ def build(name):
         raise ValueError(name)
 
 
-def photograph(out, name):
+def stage(name):
+    """The model in its light, framed by its real outline."""
     kit.cube.cache_clear()
     kit.material.cache_clear()
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -160,6 +161,11 @@ def photograph(out, name):
         card = bpy.context.object
         card.data.energy, card.data.size = 320, 5
         card.rotation_euler = (centre - card.location).to_track_quat('-Z', 'Y').to_euler()
+    return scene
+
+
+def photograph(out, name):
+    scene = stage(name)
     path = out / f'weapon-{name}.png'
     scene.render.filepath = str(path)
     bpy.ops.render.render(write_still=True)

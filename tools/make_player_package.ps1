@@ -87,7 +87,7 @@ if (-not $cargo -and $env:USERPROFILE) {
 }
 if (-not $cargo) { Fail 'Cargo was not found; install Rust or put cargo on PATH.' }
 
-$rootFiles = @('README.md', 'LICENSE', 'AUTHORS.md', 'LICENSES/MIT-original-source.txt')
+$rootFiles = @('README.md', 'LICENSE', 'AUTHORS.md', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt')
 foreach ($relative in $rootFiles) { Require-File (Join-Path $repo $relative) $relative }
 $noticeSource = Join-Path $repo 'NOTICE'
 $testNotice = [bool]$TestOnly
@@ -131,7 +131,7 @@ try {
     $modsLauncher = Join-Path $repo 'target/release/opengoc-mods.exe'
     Require-File $plain 'release game build'
     Require-File $launcher 'vanilla launcher build'
-    Require-File $modsLauncher 'mods launcher build'
+    if ($IncludeMods) { Require-File $modsLauncher 'mods launcher build' }
     Assert-GuiSubsystem $plain 'plain game build'
 
     $mods = $null
@@ -152,10 +152,12 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo $relative) -Destination (Join-Path $stage $relative)
     }
     New-Item -ItemType Directory -Path (Join-Path $stage 'LICENSES') | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repo 'LICENSES/MIT-original-source.txt') -Destination (Join-Path $stage 'LICENSES/MIT-original-source.txt')
+    foreach ($relative in @('LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt')) {
+        Copy-Item -LiteralPath (Join-Path $repo $relative) -Destination (Join-Path $stage $relative)
+    }
     Copy-Item -LiteralPath $plain -Destination (Join-Path $stage 'game.exe')
     Copy-Item -LiteralPath $launcher -Destination (Join-Path $stage 'OpenGOC.exe')
-    Copy-Item -LiteralPath $modsLauncher -Destination (Join-Path $stage 'OpenGOC Mods.exe')
+    if ($IncludeMods) { Copy-Item -LiteralPath $modsLauncher -Destination (Join-Path $stage 'OpenGOC Mods.exe') }
     if ($testNotice) {
         [System.IO.File]::WriteAllText((Join-Path $stage 'NOTICE'), "TEST ONLY - NOT FOR DISTRIBUTION.`r`nNo owner-approved project notice was available; this placeholder exists only to exercise local package staging.`r`n")
     } else {
@@ -166,27 +168,35 @@ try {
         Copy-Item -LiteralPath $mods -Destination (Join-Path $stage 'mods/game.exe')
     }
 
+    $modsText = if ($IncludeMods) { @'
+OpenGOC Mods.exe manages profiles and runs the mods-enabled game in the mods
+folder; see README.md. The launchers share install and display settings.
+
+
+'@ } else { '' }
     $quickstart = @'
 OpenGOC - Quick start
 
 1. Unzip this folder somewhere writable, outside the game install.
 2. Run OpenGOC.exe. Use Browse... to select the original game's 32-bit executable itself, then press Play. If several executables are listed, choose the game's executable, not an installer or store launcher.
 
-OpenGOC Mods.exe manages profiles. Optional mods only work when this package
-includes the mods-enabled game; see README.md. The launchers share install and
-display settings. Saves are stored in the per-user OpenGOC data folder. The
-selected install is read-only; no original game data is included.
+
+'@ + $modsText + @'
+Saves are stored in the per-user OpenGOC data folder. The selected install is
+read-only; no original game data is included.
 
 See README.md for known issues and options. LICENSE, AUTHORS.md, NOTICE and
-LICENSES\MIT-original-source.txt contain the accompanying legal and credit texts.
+the LICENSES folder contain the accompanying legal and credit texts.
 '@
     [System.IO.File]::WriteAllText((Join-Path $stage 'QUICKSTART.txt'), $quickstart, [System.Text.Encoding]::UTF8)
 
     # Validate the exact staged, relocatable folder before making it the requested output.
     Write-Host 'make_player_package: testing clean staged folder'
-    foreach ($name in @('game.exe', 'OpenGOC.exe', 'OpenGOC Mods.exe')) { Assert-ExeIcon (Join-Path $stage $name) }
+    $launcherNames = @('OpenGOC.exe')
+    if ($IncludeMods) { $launcherNames += 'OpenGOC Mods.exe' }
+    foreach ($name in @('game.exe') + $launcherNames) { Assert-ExeIcon (Join-Path $stage $name) }
     if ($IncludeMods) { Assert-ExeIcon (Join-Path $stage 'mods/game.exe') }
-    foreach ($launcherName in @('OpenGOC.exe', 'OpenGOC Mods.exe')) {
+    foreach ($launcherName in $launcherNames) {
         $selfTest = Invoke-Native (Join-Path $stage $launcherName) @('--self-test') $stage
         $selfTest.Output | ForEach-Object { Write-Host "  $_" }
         if ($selfTest.ExitCode -ne 0 -or -not ($selfTest.Output -match 'self-test: ok')) {
@@ -239,8 +249,8 @@ LICENSES\MIT-original-source.txt contain the accompanying legal and credit texts
         }
     }
 
-    $allowed = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'OpenGOC Mods.exe', 'LICENSES/MIT-original-source.txt')
-    if ($IncludeMods) { $allowed += 'mods/game.exe' }
+    $allowed = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt')
+    if ($IncludeMods) { $allowed += @('OpenGOC Mods.exe', 'mods/game.exe') }
     $actual = @(Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object { $_.FullName.Substring($stage.Length + 1).Replace('\', '/') })
     $unexpected = @($actual | Where-Object { $_ -notin $allowed })
     if ($unexpected.Count -gt 0 -or $actual.Count -ne $allowed.Count) {

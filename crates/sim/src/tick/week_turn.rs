@@ -186,4 +186,22 @@ mod week_marks_tests {
         assert_eq!(live & 0xFF_FFFF, world & 0xFF_FFFF, "and on the tick state's map");
         assert!(w.tile_marks.is_empty() && w.vehicle_leaves.is_empty(), "the pending lists are empty");
     }
+
+    /// A block the week rebuilt (a lot built, the block type rolled again: `crate::block_lots`) has its new type in
+    /// the tick state's map after the turn, so the next week's ticks read it (the residents' idle acts,
+    /// `Civilian_maybe_act` 0x5DDDC0, test the type of the block they stand on).
+    #[test]
+    fn a_block_the_week_rebuilt_has_its_new_type_in_the_tick_map() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load();
+        let mut st = TickState::new(&w);
+        let bi = w.game.city.blocks.len() / 2;
+        let ty = w.game.city.blocks[bi].v_64 ^ 0x23;
+        w.game.city.blocks[bi].v_64 = ty;
+        assert_ne!(st.map.blocks[bi].kind, ty);
+        flush_week_marks(&mut w, &mut st);
+        assert_eq!(st.map.blocks[bi].kind, ty);
+        assert_eq!(st.map.blocks, crate::map::Map::from_world(&w).blocks, "the other blocks are untouched");
+    }
 }

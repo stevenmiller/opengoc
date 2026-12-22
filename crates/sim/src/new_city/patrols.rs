@@ -99,7 +99,7 @@ pub fn area_patrols(w: &mut World, fixes: AllocFixes) -> Option<AreaPatrols> {
     };
     let mut rng = w.rng;
     let mut rep = AreaPatrols { total: alloc::patrol_total(&input), ..AreaPatrols::default() };
-    let mut starts: Vec<Option<crate::behaviour::Pos>> = Vec::new();
+    let mut starts = Vec::new();
     let res = alloc::allocate_with(
         &input,
         &mut state,
@@ -108,7 +108,7 @@ pub fn area_patrols(w: &mut World, fixes: AllocFixes) -> Option<AreaPatrols> {
         |rng, t, cx, cy| {
             // 0x748A60's draws (the source's position, `police_week::area_copy_draws`), then `Patrol_start_pos`
             let (from, dead) = at.borrow()[t];
-            let _ = crate::police_week::area_copy_draws(&map, rng, from);
+            let copy_spot = crate::police_week::area_copy_draws(&map, rng, from);
             rep.start_seeds.push(rng.seed);
             let p = super::patrol_pos::start_pos(&map, rng, &cell_grid(cx, cy), 100_000);
             if p.is_none() {
@@ -117,7 +117,7 @@ pub fn area_patrols(w: &mut World, fixes: AllocFixes) -> Option<AreaPatrols> {
             if let (Some(p), false) = (p, dead) {
                 at.borrow_mut()[t].0 = p;
             }
-            starts.push(p);
+            starts.push((copy_spot, p));
         },
         |t| {
             let s = at.borrow()[t];
@@ -137,8 +137,8 @@ pub fn area_patrols(w: &mut World, fixes: AllocFixes) -> Option<AreaPatrols> {
                 objs[t] = crate::police_week::area_patrol_dismiss(w, police, o);
             }
             alloc::AllocEvent::Created(t, cx, cy) => {
-                let p = starts.next().flatten();
-                objs[t] = crate::police_week::area_patrol_set_up(w, police, objs[t], cell_grid(cx, cy), p, &set_map);
+                let (copy_spot, p) = starts.next().expect("one copy per patrol");
+                objs[t] = crate::police_week::area_patrol_set_up(w, police, objs[t], cell_grid(cx, cy), copy_spot, p, &set_map);
             }
         }
     }

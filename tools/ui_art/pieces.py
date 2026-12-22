@@ -665,10 +665,8 @@ def rail(w, h, seed, slots=0):
 
 
 def rail_slots(w, h, seed):
-    count = 8 if seed == 30 else 5
-    step = round(h/(count+.2)) if seed == 30 else round(h/count)
-    for i in range(count):
-        yield 4, 3+i*step, w-4, step-1
+    import layout
+    yield from layout.side_slots(w, h, 8 if seed == 30 else 5)
 
 
 def side_socket(w, h):
@@ -890,6 +888,11 @@ def card(w, h, seed, header=True, window=False):
             right, end = round(x1*w/260), round(bottom*h/158)
             p.paint(p.rect(x,y,right,end,3), kit.RULE)
             p.paint(p.rect(x+1,y+1,right-1,end-1,2), tone)
+        if seed == 1029:
+            # The separate plate is wider than the portrait and crosses the card
+            # edge. Rule the card itself, flush with the live square on each bank.
+            x, y, side = (2, 24, 64) if w < 240 else (3, 25, 80)
+            p.paint(p.rect(x-1, y-1, x+side+1, y+side+1), kit.RULE)
         # Tall caps and descenders leave no room for rules between names.
         field(85, 25, 236, 86, kit.CARD)
         field(85, 86, 246, 114, (180, 170, 147))
@@ -907,6 +910,11 @@ def card(w, h, seed, header=True, window=False):
             p.paint(p.circle(x,y,r-1),kit.CARD)
             if name == 'car':
                 car_centre = x, y
+            elif name == 'fedora':
+                # The crown and brim occupy the lower part of the stamp.
+                # Centre that silhouette, with clearance from the circle.
+                side = 1.7*r
+                icon(p, name, x-.5*side, y-.62*side, side)
             else:
                 icon(p,name,x-r,y-r,r*2,kit.INK,kit.LACQUER_RED)
     elif seed == 3004:
@@ -1095,7 +1103,23 @@ def filters(w,h,seed,names):
     return image
 
 
-def spread(w, h, seed, legend=False):
+def graph_panel(p, w, h):
+    """One ruled mount: a title row above the plot, both inside the same keyline."""
+    left, top = round(w*.037), round(h*.022)
+    right, bottom = w-left, round(h*.785)
+    divider = round(h*.094)
+    for inset, ink in ((0, kit.BRASS_DARK), (1, kit.PAPER), (3, kit.BRASS), (4, kit.IVORY)):
+        p.paint(p.rect(left+inset, top+inset, right-inset, bottom-inset, max(0, 5-inset)), ink)
+    p.paint(p.rect(left+4, top+4, right-4, divider), kit.BRASS_LIGHT, .46)
+    p.paint(p.rect(left+3, divider, right-3, divider+1), kit.BRASS)
+    # Small printer's diamonds on the two ends of the title rule.
+    y = (top+4+divider)/2
+    for x, end in ((left+19, w*.27), (right-19, w*.73)):
+        p.paint(p.stroke([(x,y), (end,y)], 1), kit.BRASS)
+        p.paint(p.poly([(x-4,y), (x,y-4), (x+4,y), (x,y+4)]), kit.BRASS_DARK)
+
+
+def spread(w, h, seed, legend=False, sample=False):
     """Two facing pages for the full-spread pages; the graphs spread carries a legend of the four gang inks."""
     p = _pic(w, h)
     sheet = p.rect(0, 0, w, h, 4)
@@ -1104,11 +1128,19 @@ def spread(w, h, seed, legend=False):
     p.tone(np.exp(-((xs - w / 2) / (w * 0.03)) ** 2) * np.ones((h * p.ss, 1), np.float32) * sheet, -0.08)
     p.paint(np.clip(sheet - p.shrink(sheet, 2), 0, 1), kit.PAPER_SHADE)
     if legend:
-        for x0,y0,x1,y1 in [(.055,.06,.945,.77),(.11,.01,.89,.09),(.135,.81,.865,.914)]:
+        # Keep the former stock as a palette sample only. The large spread
+        # would otherwise recolour unrelated portraits and buttons.
+        frames = [(.135,.81,.865,.914)]
+        if sample:
+            frames[:0] = [(.055,.06,.945,.77),(.11,.01,.89,.09)]
+        else:
+            graph_panel(p, w, h)
+        for x0,y0,x1,y1 in frames:
             frame = p.rect(w*x0,h*y0,w*x1,h*y1,3)
             p.paint(frame,kit.IVORY,.85)
             p.bevel(frame,3,.42)
-        kit.deco_corners(p,10,12,w-10,h*.785,18,kit.INK_SOFT,1)
+        if sample:
+            kit.deco_corners(p,10,12,w-10,h*.785,18,kit.INK_SOFT,1)
         # Live series swatches flank the dark names on pale stock.
         for k in range(4):
             chip = p.rect(w*(.018+.241*k),h*.928,w*(.25+.241*k),h*.988,4)

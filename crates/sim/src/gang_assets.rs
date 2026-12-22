@@ -143,11 +143,22 @@ pub struct EstimateIn {
 /// × profit × income / 6300` (i32, wrapping products, truncating division), which the caller also **adds** to the
 /// gangster's `+0x138`. Emulator golden `run9_export2::run9_export2_estimate`.
 pub fn profit_estimate(e: &EstimateIn) -> i32 {
-    if e.np == 0 || e.controller != Some(0x1C) {
-        return 0;
+    estimate_with(e, false).unwrap_or(0)
+}
+
+static FIX_GA25: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Opt into evaluating an illegal business independently of the legal record at the same index.
+pub fn set_fix_ga25(on: bool) {
+    FIX_GA25.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn estimate_with(e: &EstimateIn, fix: bool) -> Option<i32> {
+    if (!fix && e.np == 0) || e.controller != Some(0x1C) {
+        return None;
     }
     let s = i32::from(e.skills[0]) + i32::from(e.skills[1]);
-    s.wrapping_mul(e.profit).wrapping_mul(i32::from(e.income)) / 0x189C
+    Some(s.wrapping_mul(e.profit).wrapping_mul(i32::from(e.income)) / 0x189C)
 }
 
 /// `IllegalBusiness_profit_estimate` 0x6EC840 on the kind-2 / 4 tile (bi, k) ([`profit_estimate`]): `t` = tile
@@ -174,8 +185,24 @@ pub fn illegal_profit_estimate(w: &World, bi: usize, k: usize) -> (i32, Option<O
         Some(d) => (Some(d.entity().map_or(0, |e| e.kind)), [0, 0]),
         None => (None, [0, 0]),
     };
-    let est = profit_estimate(&EstimateIn { np, income, profit, controller: ty, skills });
-    (est, if ty == Some(0x1C) && np != 0 { c } else { None })
+    let input = EstimateIn { np, income, profit, controller: ty, skills };
+    match estimate_with(&input, FIX_GA25.load(std::sync::atomic::Ordering::Relaxed)) {
+        Some(value) => (value, c),
+        None => (0, None),
+    }
+}
+
+#[test]
+fn illegal_estimates_can_ignore_an_unrelated_legal_record() {
+    let mut input = EstimateIn { np: 0, income: 210, profit: 30, controller: Some(0x1C), skills: [20, 10] };
+    assert_eq!(estimate_with(&input, false), None);
+    assert_eq!(estimate_with(&input, true), Some(30));
+    input.np = 1;
+    assert_eq!(estimate_with(&input, false), estimate_with(&input, true));
+    input.controller = None;
+    assert_eq!(estimate_with(&input, true), None);
+    input.controller = Some(0x1E);
+    assert_eq!(estimate_with(&input, true), None);
 }
 
 /// Close of a business (legal vt `+0x120` 0x627F10, kind 2 0x6ED950 — the same code): flag 0x100 cleared; a

@@ -544,12 +544,10 @@ def rowhouse(m, base=tenement, upper=balcony):
     m.floor(upper, 2)
     choice = styles.roof_choice(m.style or 'classic', m.facade)
     m.floor(lambda part: roofs.mansard(part, choice, m.swatch), 4)
-    m.box('rust', 2, 33, 131, 22, 23, 49)
-    for z in (157, 172, 179):
-        m.box('sand', 1, 32, z, 24, 25, 2)
-    for x in (5, 15):
-        m.box('clay', x, 39, 181, 6, 6, 6)
-        m.box('iron', x+1, 40, 187, 4, 4, 0.4)
+    # The wall column already follows the building's address across every
+    # cell and both cameras. Rotate the stack choices between street styles.
+    style = styles.STYLES.index(m.style or 'classic')
+    roofs.party_stack(m, (m.facade + 2*style) % 8)
 
 
 def hall(m):

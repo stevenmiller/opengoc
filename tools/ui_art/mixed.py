@@ -11,7 +11,7 @@ import tempfile
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 GROUPS = {'tabs': (8, (680, 392)), 'controls': (34, (320, 320)),
-          'skills': (11, (320, 320)), 'profiles': (12, (272, 448)),
+          'marks': (3, (320, 320)), 'attributes': (11, (320, 320)), 'profiles': (12, (272, 448)),
           'actions': (8, (320, 320)), 'avenue': (9, (320, 320)),
           'reports': (8, (320, 320)), 'tender': (7, (320, 320))}
 masters = {}

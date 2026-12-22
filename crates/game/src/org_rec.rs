@@ -201,17 +201,23 @@ fn log_draws() -> bool {
     *ON.get_or_init(|| std::env::var_os("GOC_ORG_DRAWS").is_some())
 }
 
+/// 0x629C20 zero-extends both bytes before adding. In particular, GU34's unbounded level contributes its low
+/// byte, not a clamped level or a byte-wrapped sum. OrgArt's bounded lookup safely omits a nonexistent sprite.
+fn sprite_index(base: u8, add: u8) -> u16 {
+    u16::from(base) + u16::from(add)
+}
+
 pub fn draw_spr(f: &mut Frame, oa: &org_art::OrgArt, r: Pair<SprRec>, add: u8, ox: i32, oy: i32) -> (i32, i32, i32, i32) {
     if log_draws() {
         let q = if f.small { r.r640 } else { r.r800 };
-        eprintln!("SPR file {} sprite {} at {},{}", q.file, q.sprite + add, ox + q.x, oy + q.y);
+        eprintln!("SPR file {} sprite {} at {},{}", q.file, sprite_index(q.sprite, add), ox + q.x, oy + q.y);
     }
     if f.small {
         let r = r.r640;
-        oa.draw(f, r.file, u16::from(r.sprite + add), virt_640(r.x), virt_640(r.y))
+        oa.draw(f, r.file, sprite_index(r.sprite, add), virt_640(r.x), virt_640(r.y))
     } else {
         let r = r.r800;
-        oa.draw(f, r.file, u16::from(r.sprite + add), ox + r.x, oy + r.y)
+        oa.draw(f, r.file, sprite_index(r.sprite, add), ox + r.x, oy + r.y)
     }
 }
 
@@ -219,10 +225,10 @@ pub fn draw_spr(f: &mut Frame, oa: &org_art::OrgArt, r: Pair<SprRec>, add: u8, o
 pub fn draw_spr_pal(f: &mut Frame, oa: &org_art::OrgArt, r: Pair<SprRec>, add: u8, ox: i32, oy: i32, rgb: &[u32; 256]) -> (i32, i32, i32, i32) {
     if f.small {
         let r = r.r640;
-        oa.draw_pal(f, r.file, u16::from(r.sprite + add), virt_640(r.x), virt_640(r.y), rgb)
+        oa.draw_pal(f, r.file, sprite_index(r.sprite, add), virt_640(r.x), virt_640(r.y), rgb)
     } else {
         let r = r.r800;
-        oa.draw_pal(f, r.file, u16::from(r.sprite + add), ox + r.x, oy + r.y, rgb)
+        oa.draw_pal(f, r.file, sprite_index(r.sprite, add), ox + r.x, oy + r.y, rgb)
     }
 }
 
@@ -1007,6 +1013,21 @@ pub fn lawyer_card() -> Option<&'static StaffCard> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sprite_offsets_widen_before_the_addition() {
+        assert_eq!(sprite_index(250, (-1i32) as u8), 505);
+        assert_eq!(sprite_index(250, 5), 255);
+        assert_eq!(sprite_index(250, 256i32 as u8), 250);
+        for base in 0..=u8::MAX {
+            for add in 0..=u8::MAX {
+                let index = sprite_index(base, add);
+                assert!(index >= u16::from(base) && index >= u16::from(add));
+                assert_eq!(index - u16::from(base), u16::from(add));
+                assert!(index <= 510);
+            }
+        }
+    }
 
     #[test]
     fn parse_records() {

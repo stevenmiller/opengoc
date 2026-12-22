@@ -79,6 +79,8 @@ pub struct TargetLists {
     pub lists: Vec<Vec<ObjId>>,
     /// List n's selectable grid (tiles).
     pub grids: Vec<BitGrid>,
+    /// The unmodified Explore and Collect copies (+0x2E58 / +0x2E78) for viewing a block plan.
+    pub block_masks: [BitGrid; 2],
     /// Our empty lots by the business sizes of Set up business (bizcard.rs).
     pub lots: Lots,
     /// The order verbs' states as 0x5AB220 stored them when the lists were built (organiser `+0x3118`): fixed for
@@ -297,32 +299,54 @@ pub fn obj_pos(w: &World, o: ObjId) -> Option<(i32, i32)> {
     w.obj(o).data.entity().map(|e| (i32::from(e.pos.x), i32::from(e.pos.y)))
 }
 
-/// `BitGrid` 0x412480: the set cells of `sel` leave `grid`.
-pub fn subtract(grid: &mut BitGrid, sel: &BitGrid) {
-    for (i, b) in grid.data.iter_mut().enumerate() {
-        *b &= !sel.data.get(i).copied().unwrap_or(0);
+/// Inverse switches in 0x5B9C00 and 0x5BA630. Only the selectable grids change, not the verb states or lists.
+#[derive(Clone, Copy)]
+pub(super) enum TileChange {
+    Reserve,
+    Release,
+}
+
+impl TileChange {
+    fn apply(self, grid: &mut BitGrid, sel: &BitGrid) {
+        if (grid.w, grid.h) != (sel.w, sel.h) {
+            return;
+        }
+        for (b, &mask) in grid.data.iter_mut().zip(sel.data.iter()) {
+            match self {
+                Self::Reserve => *b &= !mask, // 0x412480
+                Self::Release => *b |= mask, // 0x412420
+            }
+        }
     }
 }
 
 impl TargetLists {
-    /// A given Set up business order's lots are gone for the rest of the visit (0x5BA1E0..0x5BA28B): a selected block
-    /// centre leaves the centre lots, the rest the single lots, and 0x5AF9B0 makes the larger sizes from what is left.
-    /// The largest size stays as stored for the visit.
-    pub fn drop_lots(&mut self, sel: &BitGrid) {
+    pub(super) fn change_tiles(&mut self, class: u8, sel: &BitGrid, change: TileChange) {
+        match class {
+            1 | 4 | 5 | 6 | 8 | 10 | 14 | 15 => {
+                if let Some(n) = class_list(class, 0) {
+                    change.apply(&mut self.grids[n], sel);
+                }
+            }
+            2 => self.change_lots(sel, change),
+            _ => {}
+        }
+    }
+
+    /// Set up business (0x5BA1E0 / 0x5BA740): split off a selected block centre and rebuild the
+    /// larger sizes (0x5AF9B0). The largest size stays as stored for the visit.
+    fn change_lots(&mut self, sel: &BitGrid, change: TileChange) {
+        let Some((x, y)) = plans::gcentre(sel) else { return };
         let (mut centre, mut single) = (self.lots.centre.clone(), self.lots.single.clone());
         let mut rest = sel.clone();
-        let cells = cells(sel);
-        let n = cells.len() as i32;
-        if n == 0 {
-            return;
-        }
-        let (x, y) = cells.iter().fold((0, 0), |(a, b), &(x, y)| (a + x, b + y));
-        let (x, y) = (x / n, y / n);
         if x % 5 == 2 && y % 5 == 2 && gbit(sel, x, y) {
-            plans::gclear(&mut centre, x, y);
+            match change {
+                TileChange::Reserve => plans::gclear(&mut centre, x, y),
+                TileChange::Release => gset(&mut centre, x, y),
+            }
             plans::gclear(&mut rest, x, y);
         }
-        subtract(&mut single, &rest);
+        change.apply(&mut single, &rest);
         let sizes = self.lots.sizes;
         self.lots = Lots { sizes, ..Lots::build(centre, single, &self.grids[0x17]) };
     }
@@ -788,7 +812,8 @@ impl TargetLists {
         }
         let (centre, other) = lots.unwrap_or_else(|| (tile_grid(w), tile_grid(w)));
         let lots = Lots::build(centre, other, &grids[0x17]);
-        let mut t = TargetLists { lists, grids, lots, verbs: [[0; 8]; 4] };
+        let block_masks = [grids[0].clone(), grids[1].clone()];
+        let mut t = TargetLists { lists, grids, block_masks, lots, verbs: [[0; 8]; 4] };
         t.verbs = t.compute_verb_states();
         t
     }
@@ -1443,6 +1468,45 @@ mod tests {
         }
         crate::names::init(&g);
         crate::testdata::session(&g, "Week 25.011")
+    }
+
+    /// #18: undo one order, not the whole visit. Also check the centre/single split
+    /// and the three larger lot grids without needing installed scenario data.
+    #[test]
+    fn cancelling_releases_only_the_selected_tiles() {
+        let empty = plans::galloc(10, 10);
+        let mut sites = empty.clone();
+        gset(&mut sites, 1, 1);
+        gset(&mut sites, 6, 6);
+        let mut centre = empty.clone();
+        gset(&mut centre, 2, 2);
+        let mut ring = empty.clone();
+        for (dx, dy) in RING {
+            gset(&mut ring, 2 + dx, 2 + dy);
+        }
+        let mut t = TargetLists {
+            lists: vec![vec![]; N_LISTS],
+            grids: vec![sites.clone(); N_LISTS],
+            block_masks: [sites.clone(), sites.clone()],
+            lots: Lots::build(centre, ring, &sites),
+            verbs: [[0; 8]; 4],
+        };
+        let mut first = empty.clone();
+        gset(&mut first, 1, 1);
+        for (class, n) in [(1, 4), (4, 1), (5, 0x16), (6, 0x18), (8, 9), (10, 0), (14, 0xB), (15, 2)] {
+            t.change_tiles(class, &sites, TileChange::Reserve);
+            assert_eq!(t.grids[n], empty);
+            t.change_tiles(class, &first, TileChange::Release);
+            assert_eq!(t.grids[n], first);
+        }
+        let lots = t.lots.clone();
+        assert_eq!(plans::gcount(&lots.nine), 9);
+        t.change_tiles(2, &lots.nine, TileChange::Reserve);
+        assert!(t.lots.none());
+        t.change_tiles(2, &lots.nine, TileChange::Release);
+        for size in [0, 1, 3, 8, 9] {
+            assert_eq!(t.lots.of_size(size), lots.of_size(size));
+        }
     }
 
     /// "<set bits> <fnv64>" of a grid: FNV-1a 64 over the set bit indices `y · w + x` (each one u64 xor), as

@@ -140,6 +140,46 @@ pub(crate) fn drop_order(w: &mut World, id: ObjId) {
     w.obj_mut(id).links.retain(|l| !l.field.starts_with("route."));
 }
 
+static FIX_GQ1: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fix_gq1(enabled: bool) {
+    FIX_GQ1.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+// When part of a street squad stays behind, the promoted member may
+// never have received the marker. Use only the existing squad marker.
+fn promotion_marker(markers: &mut crate::tick::arrest_marker::Markers, promoted: ObjId, previous: usize, fixed: bool) -> Option<usize> {
+    if let Some(&current) = markers.at_68.get(&promoted) {
+        return Some(current);
+    }
+    if !fixed || !markers.list.get(previous).is_some_and(|m| !m.done && m.squad.is_some()) {
+        return None;
+    }
+    markers.at_68.insert(promoted, previous);
+    Some(previous)
+}
+
+#[test]
+fn gq1_promoted_member_inherits_only_a_live_squad_marker() {
+    let mut markers = crate::tick::arrest_marker::Markers::default();
+    let promoted = ObjId(3);
+    markers.list.push(Marker::default());
+    assert_eq!(promotion_marker(&mut markers, promoted, 0, true), None);
+    markers.list[0].squad = Some(Box::default());
+    markers.list[0].done = true;
+    assert_eq!(promotion_marker(&mut markers, promoted, 0, true), None);
+    markers.list[0].done = false;
+    assert_eq!(promotion_marker(&mut markers, promoted, 0, false), None);
+    assert!(markers.at_68.is_empty());
+    assert_eq!(promotion_marker(&mut markers, promoted, 0, true), Some(0));
+    assert_eq!(markers.at_68[&promoted], 0);
+    markers.list.push(Marker { squad: Some(Box::default()), ..Default::default() });
+    for fixed in [false, true] {
+        assert_eq!(promotion_marker(&mut markers, promoted, 1, fixed), Some(0));
+        assert_eq!(markers.at_68[&promoted], 0);
+    }
+}
+
 /// The marker `+0x68` of a person.
 fn marker(r: &PeopleRun, id: ObjId) -> Option<usize> {
     r.markers.at_68.get(&id).copied()
@@ -294,7 +334,7 @@ fn take_apart(w: &mut World, r: &mut PeopleRun, group: &mut Vec<ObjId>, l: ObjId
         if let Some(n) = from_hood(w, r, h0) {
             to_lt(w, r, n);
             retire(w, r, h0);
-            match marker(r, n) {
+            match promotion_marker(r.markers, n, k, FIX_GQ1.load(std::sync::atomic::Ordering::Relaxed)) {
                 Some(nk) => marker_add(w, r, nk, n),
                 None => r.stubs.hit("street order: promoted squad hood without a marker (original crash 0x6DB6C9)"),
             }

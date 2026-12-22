@@ -28,7 +28,7 @@
 //! drawn and hit-tested in their opening order ([`MapWins::order`]). Their title bars drag them (slot 12 0x7360C0;
 //! the building window's edges also resize it), as in the city layer.
 
-use super::{Organiser, Page};
+use super::{Btn, Organiser, Page, PgBtn};
 use crate::building_win::BuildingWin;
 use crate::gfx::{Art, Frame};
 use crate::legend::{self, Legend};
@@ -533,8 +533,15 @@ impl Organiser {
 
     /// The help id under frame (mx, my) in help mode: a window over the organiser (its slot 30), a map window's
     /// client (0x1F5 / 500, ltmap.rs), else the organiser record's `+0x13BE` ([`Organiser::org_help`]).
+    ///
+    /// The organiser comes before the map windows (they lie behind it, `Window_open` 0x414BA0 sends them to the back):
+    /// a record the organiser's hit test finds (the order verbs painted over the Rooftop window's left side, a
+    /// disabled verb, the strip around them) gives its own `+0x13BE` (0 = the "no help" line, the hit tests clear it
+    /// first, 0x58EFD0), and only where it finds none does the map window's client answer.
     pub fn help_at(&self, art: &Art, s: &Session, mx: i32, my: i32) -> i32 {
-        self.wins_help(art, s, mx, my).or_else(|| self.map_help(mx, my)).unwrap_or_else(|| self.org_help(mx, my))
+        use super::accountant::AccBtn;
+        let on_record = !matches!(self.hit(mx, my), None | Some(Btn::LtMap(super::ltmap::MapBtn::Client) | Btn::Pg(PgBtn::MapClick) | Btn::Acc(AccBtn::MapClick)));
+        self.wins_help(art, s, mx, my).or_else(|| if on_record { None } else { self.map_help(mx, my) }).unwrap_or_else(|| self.org_help(mx, my))
     }
 
     /// Run 78 e: some window of the organiser's layer takes frame (mx, my): a window over the organiser, a map

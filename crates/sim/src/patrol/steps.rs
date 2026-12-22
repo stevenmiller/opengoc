@@ -295,6 +295,18 @@ pub fn fbi_raid_tile(p: &Person, w: &mut World, at: Pos) {
     w.game.report.entries.push(Entry { kind: 8, v0: 0, data: EntryData::Byte8 { b8: u8::from(has_prisoner), d: crate::map_size::pos16(tx), e: crate::map_size::pos16(ty) } });
 }
 
+/// A prisoner can move during the arrest. The raid continues from his new link,
+/// so only people following him at the destination are still in the walk.
+fn moved_arrest_tail(lists: &crate::world::TilePeople, from: (i16, i16), person: ObjId) -> Option<&[ObjId]> {
+    let to = lists.tile_of(person)?;
+    if to == from {
+        return None;
+    }
+    let people = lists.at(to.0, to.1);
+    let index = people.iter().position(|&id| id == person)?;
+    Some(&people[index + 1..])
+}
+
 /// `Fbi_arrest_at_tile` 0x585CB0 (the FBI leader's raid end): every hood on the tile, not arrested, of a gang,
 /// in turn (the loop does not stop, unlike the detective's). Without a prisoner (`+0xB8`): the arrest marker (a
 /// stub) and the answer (virtual `+0x104`, [`super::answer::answer`]); with one only a gang boss is still
@@ -306,7 +318,8 @@ pub fn fbi_raid_tile(p: &Person, w: &mut World, at: Pos) {
 /// `+0xB0` of the FBI object); when he has a crime event (police, else FBI) a custody report (0x438C80) and his
 /// slot `+4` to the FBI headquarters `+0x158` (run 28 A).
 pub fn fbi_arrest_at_tile(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: &Street, at: Pos) {
-    for h in st.at(w, at.x, at.y) {
+    let mut pending = st.at(w, at.x, at.y).into_iter();
+    while let Some(h) = pending.next() {
         let Some(v) = officer::view(w, h) else { continue };
         if !is_hood(v.class) || v.flags_84 & 0x80 != 0 || v.flags_84 & 0x1F == 0xF {
             continue;
@@ -348,6 +361,9 @@ pub fn fbi_arrest_at_tile(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: 
                 squad::copy_order_to_squad(p, w, r, st);
                 officer::start_goal(p, w, r);
                 officer::set_link(w, p.id, "+0xB8", prisoner);
+                if let Some(tail) = moved_arrest_tail(&w.tile_people, (at.x, at.y), h) {
+                    pending = tail.iter().copied().filter(|&id| !w.is_removed(id) && w.obj(id).data.life_state() != Some(2)).collect::<Vec<_>>().into_iter();
+                }
                 if matches!(v.class, 0x1A | 0x1B) {
                     // OrderList_clear 0x569230 on his queue +0x88 (ECX = prisoner + 0x88: 0x749069 / 0x586C23)
                     super::answer::clear_queue(w, h);
@@ -995,6 +1011,19 @@ pub fn leader_investigate_step(p: &mut Person, w: &mut World, r: &mut PeopleRun,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raid_follows_the_moved_prisoners_next_link() {
+        let (prisoner, old, next, earlier) = (ObjId(1), ObjId(2), ObjId(3), ObjId(4));
+        let mut lists = crate::world::TilePeople::default();
+        lists.join(old, 1, 1);
+        lists.join(prisoner, 1, 1);
+        assert_eq!(moved_arrest_tail(&lists, (1, 1), prisoner), None);
+        lists.join(next, 2, 2);
+        lists.join(prisoner, 2, 2);
+        lists.join(earlier, 2, 2);
+        assert_eq!(moved_arrest_tail(&lists, (1, 1), prisoner), Some(&[next][..]));
+    }
 
     /// A person whose list was cut off before him still has a tile to leave, but a detective does not find him; one
     /// whose entry was left on another street tile is found there.
