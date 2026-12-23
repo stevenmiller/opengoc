@@ -67,35 +67,76 @@ To play with the original's bugs left in, tick **Use original behavior** in the 
 
 ## 3. Playing on Linux
 
-The Linux build is early.
+The Linux build is early. It runs the game directly; there is no launcher window, so the first start is done from a terminal.
 
-1. Download `OpenGOC-<version>-linux-x86_64.tar.gz` from the [latest release](https://github.com/stevenmiller/opengoc/releases/latest).
-2. Unpack it with `tar -xzf`.
-3. In the `opengoc-linux` folder, run:
+### Step 1: get the original game's files
 
-```sh
-./opengoc.sh
-```
+OpenGOC needs the files of the Windows game you own, in a folder on your Linux machine. Either:
 
-The archive also includes `opengoc.desktop` and 256- and 512-pixel icons. To add it to your application menu, place the unpacked folder on your `PATH`, copy the desktop file to `~/.local/share/applications/`, and copy an icon to `~/.local/share/icons/hicolor/256x256/apps/opengoc.png` (or `512x512` for the larger icon). The desktop entry opens a terminal for the first-run question.
+- **Copy an installed game.** Copy the whole game folder from a Windows PC where the game is installed (for example with a USB stick), or
+- **Unpack an offline installer.** If you have the game as an offline Windows installer (`setup_….exe`, sometimes with `.bin` files next to it), unpack it with [innoextract](https://constexpr.org/innoextract/) 1.8 or newer, without running the installer:
 
-It asks for the folder of the Windows game you own, then remembers it after OpenGOC exits successfully. You can also give the folder yourself, with any other options after it. OpenGOC checks for a unique matching 32-bit game executable; if the folder contains multiple matching executables, select the intended file with `--game-exe` instead:
+  ```sh
+  sudo apt-get install -y innoextract
+  mkdir -p ~/Games/original
+  innoextract -e -d ~/Games/original /path/to/setup_….exe
+  ```
 
-```sh
-./opengoc.sh "/path/to/game-install" --windowed
-# If the install has multiple matching game executables:
-./opengoc --game-exe "/path/to/game-install/game.exe" --game-dir "/path/to/game-install" --windowed
-```
+  Keep any `.bin` files in the same folder as the `.exe`. If innoextract says the installer uses an unsupported or multi-part format, see `innoextract --help` for its options for store installers. Depending on the installer, the game files end up in `~/Games/original` itself or in a subfolder such as `~/Games/original/app`: use the folder that holds the game's `.exe` file.
 
-The game starts fullscreen; press F11 or Alt+Enter to switch to a window. The remembered folder is stored in `${XDG_CONFIG_HOME:-~/.config}/opengoc/game-dir`. To be asked for the folder again, delete that file. The install is only read; saves are kept in your user data folder.
+Tools such as Lutris, Heroic or Wine can also install the game; then use the folder they installed it into.
 
-On Ubuntu or Debian (including WSL), you may need:
+### Step 2: install the libraries OpenGOC needs
+
+On Ubuntu, Debian, Mint and similar (including WSL):
 
 ```sh
 sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 libpulse0 fonts-liberation
 ```
 
-Sound needs a PulseAudio-compatible server; without one the game runs silently. Menu text uses Arial or a similar font (`OPENGOC_FONT` and `OPENGOC_FONT_BOLD` can name a font file). Saves go under `~/.local/share/opengoc/Saved Games`.
+### Step 3: download and start OpenGOC
+
+1. Download `OpenGOC-<version>-linux-x86_64.tar.gz` from the [latest release](https://github.com/stevenmiller/opengoc/releases/latest).
+2. Unpack it and start it with your game folder:
+
+```sh
+cd ~/Downloads
+tar -xzf OpenGOC-*-linux-x86_64.tar.gz
+cd opengoc-linux
+./opengoc.sh ~/Games/original/app
+```
+
+`./opengoc.sh` remembers the folder after the game exits normally, so next time `./opengoc.sh` alone is enough. Run without a folder the first time, it asks for one. Other options go after the folder, for example `./opengoc.sh ~/Games/original/app --windowed`.
+
+### If it says it found several possible game executables
+
+Some installs include extra helper programs (a store launcher, an old online-play program) next to the game. In that case, name the game's own `.exe` yourself. List the programs in the folder, pick the game's one, and start OpenGOC with both paths:
+
+```sh
+ls ~/Games/original/app/*.exe
+./opengoc --game-exe ~/Games/original/app/<game>.exe --game-dir ~/Games/original/app --windowed
+```
+
+Linux file names are case-sensitive, so type the name exactly as `ls` shows it. This long form is not remembered; to avoid retyping it, put it in a small script:
+
+```sh
+cat > ~/Downloads/opengoc-linux/play.sh <<'SCRIPT'
+#!/bin/sh
+cd "$(dirname "$0")"
+exec ./opengoc --game-exe ~/Games/original/app/<game>.exe --game-dir ~/Games/original/app --windowed "$@"
+SCRIPT
+chmod +x ~/Downloads/opengoc-linux/play.sh
+```
+
+### Good to know
+
+- The game starts fullscreen; press **F11** or **Alt+Enter** to switch to a window.
+- The game folder is only read, never changed. Saves go under `~/.local/share/opengoc/Saved Games`.
+- The remembered folder is stored in `${XDG_CONFIG_HOME:-~/.config}/opengoc/game-dir`. Delete that file to be asked again.
+- Sound needs a PulseAudio-compatible server (PipeWire works); without one the game runs silently.
+- Menu text uses Arial or a similar font (`fonts-liberation` above). `OPENGOC_FONT` and `OPENGOC_FONT_BOLD` can name a font file.
+- **Application menu:** the archive includes `opengoc.desktop` and 256- and 512-pixel icons. Put the unpacked folder on your `PATH`, copy the desktop file to `~/.local/share/applications/`, and copy an icon to `~/.local/share/icons/hicolor/256x256/apps/opengoc.png` (or `512x512` for the larger one). The menu entry opens a terminal for the first-run question.
+- Something wrong? See [troubleshooting and bug reports](#5-troubleshooting-and-bug-reports).
 
 ---
 
