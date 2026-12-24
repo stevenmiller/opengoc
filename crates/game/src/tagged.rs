@@ -183,6 +183,11 @@ pub struct Tagged {
     pub bar: BarState,
     /// The frame's top-left (`+0x60/+0x64`): (400, 0x46) at the open, moved by a title-bar drag (0x68E980).
     pub at: (i32, i32),
+    /// GU40 (an OpenGOC option, off by default): the client size the player dragged the window's edges to; the list
+    /// shows as many rows (at least six) and as wide a text column as it holds. None = the original's size.
+    user_size: Option<(i32, i32)>,
+    /// Number of whole rows that fit, six before resizing.
+    max_rows: usize,
 }
 
 /// The press state of the list's scroll bar (0x4F2B80 / 0x4F3010): the zone the press acted on (`DAT_007C4784`:
@@ -355,12 +360,16 @@ pub(crate) fn layout(art: &Art, t: &str) -> Vec<(char, i32, i32)> {
 }
 
 impl Tagged {
+    fn empty() -> Self {
+        Tagged { mode: Mode::Members, rows: Rows::default(), top: 0, hover: None, text_w: 0, list_w: 0, w: 0, h: 0, bar: BarState::default(), at: (X, Y), user_size: None, max_rows: VISIBLE }
+    }
+
     /// Zone 0x6A: the window opens when the player's gang has a lieutenant (`+0x108`), in mode Gang Members.
     pub fn open(art: &Art, s: &Session, map: &impl PlaceMap) -> Option<Tagged> {
         if gang_kids(s, "t1f_a").is_empty() {
             return None;
         }
-        let mut t = Tagged { mode: Mode::Members, rows: Rows::default(), top: 0, hover: None, text_w: 0, list_w: 0, w: 0, h: 0, bar: BarState::default(), at: (X, Y) };
+        let mut t = Tagged::empty();
         t.rebuild(art, s, map);
         Some(t)
     }
@@ -371,21 +380,40 @@ impl Tagged {
         self.resize(art);
     }
 
-    /// The window's size for the rows (0x68DD00 after 0x4F3280 / 0x6FFBE0).
+    /// Size required for the original layout (0x68DD00 after 0x4F3280 / 0x6FFBE0).
+    fn natural_text_width(&self, art: &Art) -> i32 {
+        self.rows.text.iter().map(|t| text_width(art, t)).max()
+            .unwrap_or_else(|| text_width(art, formats::tables::ui_text::exe(0x7BAAD4))) + 4
+    }
+
     fn resize(&mut self, art: &Art) {
-        let n = self.rows.text.len();
-        if self.top + VISIBLE > n {
-            self.top = n.saturating_sub(VISIBLE);
-        }
-        let empty = formats::tables::ui_text::exe(0x7BAAD4);
-        let widest = if n == 0 { text_width(art, empty) } else { self.rows.text.iter().map(|t| text_width(art, t)).max().unwrap_or(0) };
-        self.text_w = widest + 4;
-        self.list_w = self.text_w + bar_size().0 + 2 * LIST_BORDER;
-        let (_, bh) = button_size();
-        // 0x738520 sets the client size and calls slot 9 (`Window_moved` 0x736B90), which rounds the width of a
-        // sprite-framed client (`+0x48` = −1) down to a multiple of 4: list w + 3 becomes list w rounded up to 4s
-        self.w = (self.list_w + 3) & !3;
-        self.h = self.list_h(art) + bh + 4;
+        let text_w = self.natural_text_width(art);
+        self.layout(art, text_w);
+    }
+
+    fn layout(&mut self, art: &Art, text_w: i32) {
+        let (uw, uh) = self.user_size.unwrap_or_default();
+        let footer = button_size().1 + 4;
+        let rows = (uh - footer - 2 * LIST_BORDER) / Self::row_h(art);
+        self.max_rows = rows.max(VISIBLE as i32) as usize;
+        self.top = self.top.min(self.rows.text.len().saturating_sub(self.max_rows));
+        let extra = bar_size().0 + 2 * LIST_BORDER;
+        self.text_w = text_w.max(uw - 3 - extra);
+        self.list_w = self.text_w + extra;
+        // 0x738520 rounds the sprite-framed client's width down to a multiple of four.
+        self.w = ((self.list_w + 3) & !3).max(uw);
+        self.h = (self.list_h(art) + footer).max(uh);
+    }
+
+    /// GU40: as the edges move, fit as many whole rows as possible above the buttons.
+    pub fn set_geom_resized(&mut self, art: &Art, mut g: crate::windrag::Geom) {
+        let text_w = self.natural_text_width(art);
+        let min_w = (text_w + bar_size().0 + 2 * LIST_BORDER + 3) & !3;
+        let min_h = self.rows.text.len().clamp(1, VISIBLE) as i32 * Self::row_h(art) + 2 * LIST_BORDER + button_size().1 + 4;
+        g.list_minimum(self.at, (min_w, min_h));
+        self.at = (g.x, g.y);
+        self.user_size = Some((g.w, g.h));
+        self.layout(art, text_w);
     }
 
     /// The window's geometry for a drag (windrag.rs): the frame top-left, the client size and the limits of the
@@ -407,7 +435,7 @@ impl Tagged {
 
     /// The list's outer height: the rows shown (one for the no-current-orders line) + the border.
     fn list_h(&self, art: &Art) -> i32 {
-        self.rows.text.len().clamp(1, VISIBLE) as i32 * Self::row_h(art) + 2 * LIST_BORDER
+        self.shown() as i32 * Self::row_h(art) + 2 * LIST_BORDER
     }
 
     /// The client's top-left (frame + (4, 21), winframe.rs).
@@ -561,9 +589,9 @@ impl Tagged {
         self.bar = BarState { over: self.bar.over, ..Default::default() };
     }
 
-    /// Rows shown (`+0x164`: at most 6, the row count when fewer; one for the no-current-orders line).
+    /// Rows shown (`+0x164`: normally up to six; one for the no-current-orders line).
     fn shown(&self) -> usize {
-        self.rows.text.len().clamp(1, VISIBLE)
+        self.rows.text.len().clamp(1, self.max_rows)
     }
 
     /// The list's row count `+0x114` (one row for the empty text).
@@ -652,7 +680,7 @@ impl Tagged {
         f.set_clip(lx, ly, lx + self.text_w, ly + ch);
         let empty = [formats::tables::ui_text::exe(0x7BAAD4).to_string()];
         let rows = if self.rows.text.is_empty() { &empty[..] } else { &self.rows.text[..] };
-        for (i, t) in rows.iter().skip(self.top).take(VISIBLE).enumerate() {
+        for (i, t) in rows.iter().skip(self.top).take(self.shown()).enumerate() {
             let ink = if self.hover == Some(i) { HOVER_INK } else { INK };
             art.ink.set(Some(art.rgb[ink]));
             let y = ly + rh * i as i32;
@@ -827,6 +855,45 @@ mod tests {
         }
     }
 
+    /// GU40 (owner play-test 2026-12-23, an OpenGOC option, off by default): a resize by the bottom-right corner
+    /// shows more rows and a wider text column, never less than the original's six-row layout; a rebuild keeps the
+    /// player's size. Needs an install, else skips.
+    #[test]
+    fn gu40_a_resized_tagged_window_shows_more_rows() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let art = Art::load(&g).unwrap();
+        init(&g);
+        let mut t = Tagged::empty();
+        t.rows.text = (0..20).map(|i| format!("Row {i}")).collect();
+        t.rows.people = (0..20).map(|i| ObjId(i as u32 + 1)).collect();
+        t.resize(&art);
+        let start = (t.w, t.h, t.text_w);
+        assert_eq!(t.shown(), VISIBLE);
+        let rh = Tagged::row_h(&art);
+        let b = crate::windrag::Borders::of(&art);
+        let (cx, cy) = (t.at.0 + b.left + b.right + t.w - 1, t.at.1 + b.title + b.edge + t.h - 1);
+        let z = t.zone(&art, cx, cy).unwrap();
+        assert_eq!(z, 4, "bottom-right resize zone");
+        let mut d = crate::windrag::Drag::begin(z, true, true, cx, cy).unwrap();
+        let mut gm = t.geom((800, 600));
+        d.step(&mut gm, b, (800, 600), cx + 40, cy + 4 * rh);
+        t.set_geom_resized(&art, gm);
+        assert_eq!(t.shown(), VISIBLE + 4);
+        assert!(t.w >= start.0 + 36 && t.h == start.1 + 4 * rh && t.text_w > start.2, "{:?} from {start:?}", (t.w, t.h, t.text_w));
+        // the list and the buttons stay inside the client
+        let (lx, ly) = t.list_client();
+        let (wx, wy) = t.client();
+        assert!(lx + t.text_w + bar_size().0 <= wx + t.w && ly + t.list_h(&art) <= wy + t.h);
+        // a rebuild (the list changes) keeps the size
+        t.resize(&art);
+        assert_eq!((t.shown(), t.h), (VISIBLE + 4, start.1 + 4 * rh));
+        // smaller than the original: held at the original's size
+        let mut small = t.geom((800, 600));
+        (small.w, small.h) = (start.0 - 4, start.1 - rh);
+        t.set_geom_resized(&art, small);
+        assert_eq!((t.w, t.h, t.shown(), t.text_w), (start.0, start.1, VISIBLE, start.2));
+    }
+
     /// The list window (0x4F3010 / 0x6FEAE0 / 0x4F2B80 / 0x6FFB30): the scroll bar is always there (Arrows.spr,
     /// right of the widest row + 4), thumb length / position, the bar's zones and their steps, the hover row; writes
     /// `tagged_scroll.png` to the temp dir.
@@ -838,7 +905,7 @@ mod tests {
         let (bw, ah) = bar_size();
         assert!(bw > 2 && ah > 0, "Arrows.spr frames 0 / 1: {bw} x {ah}");
         let mk = |n: usize| {
-            let mut t = Tagged { mode: Mode::Members, rows: Rows::default(), top: 0, hover: None, text_w: 0, list_w: 0, w: 0, h: 0, bar: BarState::default(), at: (X, Y) };
+            let mut t = Tagged::empty();
             t.rows.text = (0..n).map(|i| format!("Row {i}")).collect();
             t.rows.people = (0..n).map(|i| ObjId(i as u32 + 1)).collect();
             t.resize(&art);

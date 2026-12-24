@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import catalog
 import enamel
 from corners import soften
+import dollar
 import illustrations
 import kit
 import marks
@@ -90,8 +91,8 @@ def icon(pic, name, x, y, size, ink=kit.INK, accent=kit.LACQUER_RED, paper=kit.C
     elif name == 'dollar':
         P(g.ellipse(10, 10, 90, 90), accent)
         P(g.ellipse(16, 16, 84, 84), paper)
-        P(g.stroke([(64, 34), (56, 28), (44, 28), (36, 34), (36, 44), (44, 49), (56, 51), (64, 56), (64, 66), (56, 72), (44, 72), (36, 66)], 6), ink)
-        P(g.stroke([(50, 20), (50, 80)], 4.5), ink)
+        P(g.stroke(dollar.bowls(50, 50, 14, -20), 6), ink)
+        P(g.stroke(dollar.bar(50, 50, 20, 1.5), 4.5), ink)
     elif name == 'cabinet':
         P(g.rect(18, 6, 82, 94, 4), ink)
         for v in (12, 40, 68):
@@ -399,26 +400,7 @@ def strip_tile(w, h, seed, name, state):
     return image
 
 
-def mixer_grip(w, h):
-    """Matching fluted faders inside two differently shaped hit records."""
-    face = enamel.plaque(20, 24, 'plate') if 'blank' in enamel.ART else Image.new('RGBA', (20, 24), '#dfd4ba')
-    d = ImageDraw.Draw(face)
-    d.rectangle((0, 0, 19, 23), outline='#483628')
-    d.line([(1, 22), (1, 1), (18, 1)], '#fff1c5')
-    d.line([(1, 22), (18, 22), (18, 1)], '#986734')
-    for y in (4, 7, 15, 18):
-        d.line((4, y, 15, y), '#887659')
-        d.line((4, y+1, 15, y+1), '#ffefc9')
-    d.rectangle((1, 10, 18, 12), '#6f2419')
-    d.line((1, 11, 18, 11), '#d74a21')
-    tile = Image.new('RGBA', (w, h))
-    tile.paste(soften(face), ((w-20)//2, (h-24)//2))
-    return tile
-
-
 def tile(w, h, seed, icon_name=None, state='n'):
-    if seed in (22044, 22045):
-        return mixer_grip(w, h)
     return soften(_tile(w, h, seed, icon_name, state))
 
 
@@ -531,6 +513,34 @@ def resource_button(side, name, state='n'):
     return paintings.office('mode-' + (name or 'empty'), side < 32, state == 'p')
 
 
+def grey_olive(image, dark=(54, 54, 44), light=(222, 222, 200)):
+    """Reprint a picture's shading in the grey-olive of the resource rail (alpha unchanged)."""
+    rgb = np.asarray(image.convert('RGB'), np.float32) / 255
+    lum = np.clip((rgb @ np.array([.3, .59, .11], np.float32) - .1) / .82, 0, 1)[..., None]
+    out = np.array(dark, np.float32) * (1 - lum) + np.array(light, np.float32) * lum
+    result = Image.fromarray(np.uint8(np.clip(out, 0, 255)), 'RGB').convert('RGBA')
+    result.putalpha(image.getchannel('A'))
+    return result
+
+
+OLIVE = (186, 181, 135)
+
+
+def olive_pill(w, h, box, seed=16000):
+    """The resource filter's olive pill with a sunken track (fittings.round_keys seats the keys)."""
+    x0, y0, x1, y1 = box
+    p = _pic(w, h)
+    body = p.rect(x0, y0, x1, y1, (x1-x0)*.45)
+    p.paint(body, (100, 96, 64))
+    face = p.rect(x0+1.5, y0+1.5, x1-1.5, y1-1.5, (x1-x0)*.42)
+    p.paint(face, kit.brushed(w, h, seed, (204, 200, 152), OLIVE, (160, 156, 112)))
+    p.bevel(face, 2, .5)
+    track = p.rect(x0+4, y0+4, x1-4, y1-4, (x1-x0-8)/2)
+    p.tone(track, -.08)
+    p.bevel(1-track, 1.5, .45, inside=track)
+    return p.image(threshold=.5)
+
+
 def round_button(w, h, seed, icon_name=None, state='n'):
     p = _pic(w, h)
     r = min(w, h) / 2 - 0.5
@@ -596,6 +606,9 @@ def stack(w, h, seed, names, right=False):
         p.paint(body,kit.brushed(w,h,seed,(183,171,148),kit.SECTION,(157,147,131)))
     p.paint(body - p.shrink(body, 1), kit.RULE)
     p.bevel(body,1.5,.55)
+    if staff:
+        # The palette learns from this sample; fittings.rails prints the same well on the group rails.
+        rail_well(p, x + 1, w, h, seed)
     image = p.image(threshold=.5)
     for j, name in enumerate(names):
         y = top + step*j - size/2
@@ -604,12 +617,42 @@ def stack(w, h, seed, names, right=False):
     return image
 
 
+def rail_well(p, x, w, h, seed):
+    """The foot of a group column: at 800 a dished olive knob over a long green slot,
+    at 640 a brown tray with an ivory ball resting at its top."""
+    if w > 80:
+        s = h / 517
+        # Under the sixth socket's pressed frame, so the clipboard key's plate (pack_layout) can sit centred on it.
+        knob = p.circle(x, 338 * s, 21)
+        p.paint(knob, kit.brushed(w, h, seed + 5, (176, 160, 104), (138, 124, 76), (92, 80, 48)))
+        p.bevel(1 - knob, 2, .55, inside=knob)
+        slot = p.rect(x - 21.5, 364 * s, x + 21.5, 491 * s, 21)
+        p.paint(slot, kit.paper(w, h, seed + 6, (198, 202, 152), (158, 166, 108)))
+        p.tone(slot - p.shrink(slot, 3), -.12)
+        p.bevel(1 - slot, 2, .5, inside=slot)
+        p.bevel(slot, 1, .25)
+        return
+    s = h / 412
+    tray = p.rect(x - 18, 246 * s, x + 18, 394 * s, 16)
+    p.tone(tray, .18)
+    p.bevel(tray, 1.5, .45)
+    well = p.rect(x - 15.5, 249 * s, x + 15.5, 391 * s, 14)
+    p.paint(well, kit.paper(w, h, seed + 6, (134, 98, 78), (98, 68, 54)))
+    p.bevel(1 - well, 2, .55, inside=well)
+    ball = p.circle(x + 1, 265 * s, 11.5)
+    p.shadow(ball, 1.5, 2, 2, .5)
+    p.paint(ball, (226, 220, 198))
+    p.tone(ball * p.circle(x - 2, 262 * s, 6), .55)
+    p.bevel(ball, 3, .35)
+
+
 def rail(w, h, seed, slots=0):
     """A tall ivory rail with brass caps: the frames that hold the order verbs and tab columns."""
+    if seed == 16000:
+        # fittings.round_keys seats the keys; the compact strip keeps the clipboard socket clear
+        return olive_pill(w, h, (3, 39, 36, h) if h > 150 else (0, 0, 42, h), seed)
     p = _pic(w, h)
-    # The compact resource strip has a wide transparent overhang across
-    # the binding. Keep it clear or it hides half of the bottom two rings.
-    end = (40 if h > 150 else 44) if seed == 16000 else w
+    end = w
     body = p.rect(0, 0, end, h, min(w, 12) * 0.5)
     p.paint(body, kit.RULE)
     p.paint(p.rect(1, 1, end-1, h-1, 5), kit.paper(w, h, seed, kit.SECTION, (163, 150, 128)))
@@ -642,17 +685,6 @@ def rail(w, h, seed, slots=0):
         for i, (x, y, tw, th) in enumerate(rail_slots(w, h, seed)):
             thumb = side_tab(tw, th, seed+1+i, True, selected=False)
             image.alpha_composite(thumb, (x, y))
-        return image
-    if seed == 16000:
-        compact = h > 150
-        # The compact resource layer is drawn over the live clipboard button.
-        # Leave the entire socket clear, including its pressed state.
-        if compact:
-            p.a *= p.rect(0,39,end,h)
-        image = p.image(threshold=.5)
-        for j, name in enumerate(('bust_hat', 'car', 'pistol')):
-            x, y, side = (6,49+32*j,28) if compact else (3,9+41*j,39)
-            image.alpha_composite(resource_button(side, name), (x,y))
         return image
     groove = p.rect(w * 0.22, w * 0.5, w * 0.78, h - w * 0.5, w * 0.2)
     p.tone(groove, -0.08)
@@ -801,8 +833,18 @@ def ledger(w,h,seed):
     x0, x1 = (0,w) if compact else (4,w-7)
     for j in range(26):
         y, end = round(start+j*step), round(start+(j+1)*step)
-        shade = (193,156,125) if j >= 21 and j%2 else (157,153,133) if j%2 == 0 else (205,196,163)
-        p.paint(p.rect(x0,y,x1,end), shade, .48)
+        # Colour blocks: the receipts block is tan on the left and blue-grey on the right; the middle rows
+        # band olive on the left against pale yellow; the totals at the foot are rose and salmon.
+        if j < 9:
+            blocks = ((0, .45, (176,166,136) if j % 2 == 0 else (196,186,156)),
+                      (.45, .75, (150,170,168) if j % 2 == 0 else (162,180,176)),
+                      (.75, 1, (178,190,184) if j % 2 == 0 else (196,202,192)))
+        elif j >= 21 and j != 24:
+            blocks = ((0, .52, (206,148,120)), (.52, 1, (216,158,130)))
+        else:
+            blocks = ((0, .52, (160,160,128) if j % 2 == 0 else (196,192,160)), (.52, 1, (208,204,178)))
+        for a, b, shade in blocks:
+            p.paint(p.rect(x0 + (x1-x0)*a, y, x0 + (x1-x0)*b, end), shade, .6)
         p.paint(p.rect(x0,end-1,x1,end),kit.INK_SOFT,.38)
         # Receipts and payments have their own amounts. Below the totals only
         # one amount column remains. Never run a rule through the total heading.
@@ -917,6 +959,17 @@ def card(w, h, seed, header=True, window=False):
                 icon(p, name, x-.5*side, y-.62*side, side)
             else:
                 icon(p,name,x-r,y-r,r*2,kit.INK,kit.LACQUER_RED)
+    elif seed == 25000:
+        # The diplomacy card: a row of five gilt-edged boxes along its foot, no header rule.
+        sx, sy = w / 263, h / 128
+        for k in range(5):
+            x0, y0 = (14 + 49 * k) * sx, 71.5 * sy
+            x1, y1, t = x0 + 43.5 * sx, y0 + 39.5 * sy, max(1.5, 2.5 * sx)
+            inner = p.rect(x0 + t, y0 + t, x1 - t, y1 - t)
+            frame = np.clip(p.rect(x0, y0, x1, y1) - inner, 0, 1)
+            p.paint(frame, (160, 138, 84))
+            p.bevel(frame, 1, .5)
+            p.bevel(1 - inner, 1, .3, inside=inner)
     elif seed == 3004:
         # Underline the baselines rather than running a rule through each surname.
         for y in (.295, .54, .79):
@@ -981,9 +1034,10 @@ def scene(w, h, seed, icon_name):
     return vault.paint(w,h,seed,icon_name)
 
 
-def curl(w, h, seed):
+def curl(w, h, seed, corner='top'):
+    """A turned-down page corner; 'bottom' folds up from the lower left."""
     p = _pic(w, h)
-    fold = p.poly([(0, 0), (w, 0), (0, h)])
+    fold = p.poly([(0, 0), (w, 0), (0, h)] if corner == 'top' else [(0, 0), (w, h), (0, h)])
     p.shadow(fold, 1.5, 1.5, 2, 0.4)
     p.paint(fold, kit.paper(w, h, seed, kit.PAPER_SHADE))
     p.bevel(fold, 1.5, 0.4)
@@ -1149,21 +1203,63 @@ def spread(w, h, seed, legend=False, sample=False):
     return p.image(threshold=0.5)
 
 
-def pilaster(w, h, seed, mirror):
-    """A fluted stone jamb and a narrow ribbon either side of the ballot."""
+def back_arrow(w, h, seed, state='n'):
+    """A curved "go back" arrow rising from the foot of a dark round vignette and turning left: sepia at rest,
+    red when lit (state b) and red in a red frame when pressed (p)."""
     p = _pic(w, h)
-    stone = kit.stock(w, h, seed, (215, 202, 171))
-    for l, t, r, b in ((.27, .18, 1, .96), (.16, .21, 1, .27), (.08, .15, 1, .22),
-                       (.18, .85, 1, .93), (.08, .91, 1, 1)):
-        block = p.rect(w*l, h*t, w*r, h*b, 1)
-        p.paint(block, stone)
-        p.bevel(block, 2, .48)
-    for j in range(5):
-        x = w*(.35 + j*.13)
-        p.paint(p.rect(x, h*.30, x+w*.055, h*.82, 2), kit.INK_SOFT, .29)
-    p.paint(p.rect(w*.09, h*.18, w, h*.18+2), kit.LACQUER_RED)
-    out = p.image(threshold=.5)
-    return out.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if mirror else out
+    y, x = np.mgrid[:p.ss*h, :p.ss*w].astype(np.float32) / p.ss
+    r = np.clip(np.hypot((x - w*.55)/(w*.62), (y - h*.45)/(h*.75)), 0, 1)[..., None]
+    lit, edge = ((214, 196, 150), (40, 30, 18)) if state == 'n' else ((206, 206, 202), (22, 22, 24))
+    p.paint(p.full(), (np.array(lit, np.float32)*(1 - r) + np.array(edge, np.float32)*r) / 255)
+    p.tone(kit.box_blur(np.random.default_rng(seed).random(p.a.shape).astype(np.float32), 1)*.10 - .05, 1.0)
+    cx, cy, a, b = w*.42, h*1.02, w*.24, h*.64
+    path = [(cx + a*math.cos(t), cy - b*math.sin(t)) for t in np.linspace(0, math.pi/2, 24)]
+    shaft = p.stroke(path, h*.31)
+    head = p.poly([(w*.15, cy - b), (cx + 1, cy - b - h*.33), (cx + 1, cy - b + h*.33)])
+    arrow = np.clip(shaft + head, 0, 1)
+    p.shadow(arrow, -w*.04, -h*.05, 2.5, .55)
+    if state == 'n':
+        p.paint(arrow, (176, 150, 104))
+        p.bevel(arrow, 2.2, .55)
+    else:
+        p.paint(arrow, (236, 22, 18))
+        p.bevel(arrow, 1.6, .35)
+    if state == 'p':
+        frame = np.clip(p.full() - p.rect(2, 2, w - 2, h - 2), 0, 1)
+        p.paint(frame, (214, 30, 24))
+    return p.image(threshold=0.5)
+
+
+def furled_flag(w, h, seed, mirror, faded=False):
+    """A striped flag gathered on its pole beside the ballot: canton on the pole side, deep folds and a drooping
+    hem; faded is the same cloth in sepia (the inactive side)."""
+    p = _pic(w, h)
+    red, white, blue = ((126, 102, 70), (226, 214, 180), (74, 60, 42)) if faded else \
+                       ((196, 34, 40), (240, 234, 222), (34, 52, 118))
+    pole = p.stroke([(w*.90, h*.0), (w*.91, h*1.0)], max(1.6, w*.04))
+    p.paint(pole, (150, 124, 70) if faded else (196, 158, 70))
+    p.bevel(pole, 1.0, .5)
+    U = [(.42, .03), (.92, .02), (.97, .22), (1.0, .42), (.95, .63), (.92, .86), (.80, .97), (.66, .90),
+         (.52, .99), (.34, .89), (.16, .83), (.03, .62), (0.0, .40), (.10, .30), (.26, .15)]
+    cloth = p.poly([(w*u, h*v) for u, v in U])
+    y, x = np.mgrid[:p.ss*h, :p.ss*w].astype(np.float32)
+    u, v = x/(p.ss*w), y/(p.ss*h)
+    # stripes sag between the folds; the folds run down and out from the gathered top
+    s = (v - .16*(.9 - u) + .012*np.sin(u*23 + seed % 7)) * 14.5
+    stripe = (np.floor(s) % 2 == 0)
+    col = np.where(stripe[..., None], np.array(red, np.float32)/255, np.array(white, np.float32)/255)
+    canton = (u > .60) & (v < .36 - .06*(.92 - u)) & (v > .015)
+    col = np.where(canton[..., None], np.array(blue, np.float32)/255, col)
+    stars = canton & (((x/p.ss) % 5 < 1.3) & ((y/p.ss + 2.5*((x/p.ss)//5 % 2)) % 5 < 1.3))
+    col = np.where(stars[..., None], np.array(white, np.float32)/255, col)
+    fold = u - .16*(1 - v)
+    light = .80 + .34*np.sin(fold*21 + 1.3) + .08*np.sin(fold*47) - .16*np.abs(u - .55)
+    col = col * np.clip(light, .45, 1.2)[..., None]
+    p.paint(cloth, np.clip(col, 0, 1))
+    p.bevel(cloth, 1.4, .45)
+    p.paint(p.stroke([(w*.89, h*.0), (w*.93, h*.05)], max(1.2, w*.03)), (150, 124, 70) if faded else (214, 180, 96))
+    img = p.image(threshold=0.5)
+    return img.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if mirror else img
 
 
 def flag(w, h, seed, colour, hanging, mirror):
@@ -1195,7 +1291,7 @@ GLYPHS = {
     '7': [[(1, 1), (9, 1), (4, 15)]],
     '8': [[(5, 7), (2, 5), (2, 2), (5, 1), (8, 2), (8, 5), (5, 7), (1, 10), (2, 14), (5, 15), (8, 14), (9, 10), (5, 7)]],
     '9': [[(9, 7), (5, 9), (2, 7), (2, 3), (5, 1), (8, 3), (9, 8), (8, 13), (3, 15)]],
-    '$': [[(8, 3), (5, 2), (2, 4), (3, 7), (7, 9), (8, 12), (5, 14), (2, 13)], [(5, 0), (5, 16)]],
+    '$': [dollar.bowls(5, 8, 3.4, -5.8, 3), [(5, 0), (5, 16)]],
     '+': [[(5, 4), (5, 12)], [(1, 8), (9, 8)]],
     '-': [[(1, 8), (9, 8)]],
     '%': [[(1, 15), (9, 1)], [(2, 2), (4, 2), (4, 5), (2, 5), (2, 2)], [(6, 11), (8, 11), (8, 14), (6, 14), (6, 11)]],

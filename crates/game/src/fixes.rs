@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Game-session defaults for the implemented original-bug corrections (docs/BUGS.md). Every switch is enabled
 //! by default, except those registered as experimental or optional (`fix_registry::Kind::Experimental` /
-//! `Kind::Optional`, GA16), which only `--fix-bug ID` turns on. `--original-bugs` restores original behavior; `--keep-bug ID` restores one bug while other
+//! `Kind::Optional`), which only `--fix-bug ID` turns on. `--original-bugs` restores original behavior; `--keep-bug ID` restores one bug while other
 //! fixes remain enabled. The launcher's Individual fixes page passes its choice as `--keep-bug A,B` / `--fix-bug C`.
 //!
 //! `--fix-bug ID` and `--fix-bugs` remain available to explicitly enable fixes.
@@ -84,7 +84,7 @@ impl FixSet {
         FixSet { ids: [GL9.to_string()].into() }
     }
 
-    /// The default: every switch that is on by default (all but the experimental ones).
+    /// The default: every switch that is on by default (all but the experimental and optional ones).
     pub fn recommended() -> FixSet {
         FixSet {
             ids: fix_registry::FIXES.iter().filter(|f| f.on_by_default()).map(|f| f.id.to_string()).collect(),
@@ -215,6 +215,7 @@ impl FixSet {
                 gp7: self.has("GP7"),
             },
             fix_gw5: self.has("GW5"),
+            fix_gp9: self.has("GP9"),
             fix_gw6: self.has("GW6"),
             // GL10 (gameplay improvement): an arrest of a hood named by an open police event brings the case to court
             arrest_case: if self.has("GL10") { GL10_SCOPE } else { sim::police_week::ArrestCase::Off },
@@ -421,6 +422,9 @@ mod tests {
         assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU35"]), None).has("GU35"));
         assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU35"));
         assert!(FixSet::for_game(&a(&["x", "--keep-bug", "GU35"]), None).has("GU34"));
+        assert!(FixSet::recommended().has("GU38"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU38"]), None).has("GU38"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU38"));
         // GU39: neutral recruitment is not reported as a death or desertion.
         assert!(FixSet::recommended().tick_options().people.fix_gu39);
         assert!(!FixSet::original().tick_options().people.fix_gu39);

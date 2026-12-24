@@ -164,7 +164,7 @@ def render(output, rig):
             profile, width, height, drift, colour = PROFILES[form]
             if park:
                 tint = furniture.PARK_TINTS[kind][index]
-                colour = {'blue': (.028, .082, .056), 'copper': (.252, .075, .020),
+                colour = {'copper': (.252, .075, .020), 'rust': (.200, .052, .016),
                           'green': (.076, .136, .033)}[tint]
                 if kind == 40:
                     colour = tuple(c*.65 for c in colour)

@@ -2441,6 +2441,51 @@ mod tests {
         }
     }
 
+    /// BUGS.md GT1 (`Gang_tick` 0x6D7C80): a gang's pool hood who was shot falls, dies and leaves the gang, with the fix
+    /// as in the original; one who burns does so only with the fix. A healthy one is left alone. Skipped without the
+    /// install.
+    #[test]
+    fn a_dying_pool_hood_leaves_the_gang() {
+        use crate::tick::TickState;
+        let Some(base) = city_with_officials() else { return };
+        let g = base.gangs.iter().map(|x| x.boss).find(|&g| {
+            base.obj(g).child_list("t1f_a").first().is_some_and(|&l| base.obj(l).child_list("hoods_a").len() > 1)
+        });
+        let g = g.expect("a gang with a squad");
+        let lt = base.obj(g).child_list("t1f_a")[0];
+        let squad = base.obj(lt).child_list("hoods_a").to_vec();
+        for fix in [false, true] {
+            for burning in [false, true] {
+                let mut w = base.clone();
+                for &h in &squad[..2] {
+                    crate::actions::send_to_pool(&mut w, g, h).unwrap();
+                }
+                let (victim, healthy) = (squad[0], squad[1]);
+                let before = w.obj(healthy).clone();
+                let mut state = TickState::new(&w);
+                let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+                let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+                let opts = people::PeopleOptions { fix_gt1: fix, ..Default::default() };
+                let mut r = PeopleRun { d: &data, stubs, opts, next_order_id, g_16f0: false, unsaved, markers };
+                if burning {
+                    set_on_fire(&mut w, &mut r, victim);
+                } else {
+                    die(&mut w, &mut r, victim);
+                }
+                assert_eq!(w.obj(victim).data.life_state(), Some(if burning { 4 } else { 1 }));
+                for _ in 0..5000 {
+                    people::gang_tick(&mut w, g, &mut r);
+                }
+                let gone = !["hoods_a", "hoods_b"].iter().any(|f| w.obj(g).child_list(f).contains(&victim));
+                assert_eq!(gone, fix || !burning, "fix {fix}, burning {burning}: he leaves the gang");
+                if gone {
+                    assert_eq!(w.obj(victim).data.life_state(), Some(2), "fix {fix}, burning {burning}: killed");
+                }
+                assert!(w.obj(healthy).data == before.data, "fix {fix}: a healthy pool hood is not updated");
+            }
+        }
+    }
+
     #[test]
     fn look_ahead_tiles() {
         let v = look_ahead_order(1, 0);

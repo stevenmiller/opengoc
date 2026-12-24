@@ -88,11 +88,21 @@ pub struct GameDir {
 }
 
 
+/// How the player selects the executable: the launcher's Browse... button exists only on Windows.
+fn select_exe_hint() -> &'static str {
+    if cfg!(windows) {
+        "In the launcher, use Browse... to select the original game's executable, or pass --game-exe <path-to-executable>."
+    } else {
+        "Start ./opengoc.sh (or ./opengoc) with --game-exe <path-to-executable>."
+    }
+}
+
 fn missing_game_exe_message(path: Option<&Path>) -> String {
     match path {
         Some(path) => format!(
-            "OpenGOC could not find a matching 32-bit game executable in \"{}\". Choose the correct game-install folder, or select the game's executable in the launcher (or pass --game-exe <path>).",
-            path.display()
+            "OpenGOC could not find a matching 32-bit game executable in \"{}\". Choose the correct game-install folder, or select the game's executable. {}",
+            path.display(),
+            select_exe_hint()
         ),
         None => "Choose the game's executable with --game-exe, set OPENGOC_GAME_EXE, or add game_exe = \"...\" to opengoc.toml. You can instead choose its folder with --game-dir, OPENGOC_GAME_DIR, or game_dir.".into(),
     }
@@ -118,8 +128,9 @@ impl GameDir {
     pub fn from_executable(executable: PathBuf) -> Result<GameDir> {
         if !is_game_executable(&executable) {
             return Err(Error::Io(format!(
-                "OpenGOC could not use \"{}\" as the game's 32-bit executable. In the launcher, use Browse... to select the original game's executable, or pass --game-exe <path-to-executable>.",
-                executable.display()
+                "OpenGOC could not use \"{}\" as the game's 32-bit executable. {}",
+                executable.display(),
+                select_exe_hint()
             )));
         }
         let root = executable.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
@@ -127,7 +138,7 @@ impl GameDir {
     }
 
     /// Finds an explicitly selected executable, then a selected folder. No default install location is searched.
-    /// A folder is accepted only when it contains one matching 32-bit PE executable.
+    /// A folder is accepted when [`choose_game_executable`] settles on one matching 32-bit PE executable.
     pub fn locate(args: &[String]) -> Result<GameDir> {
         let arg = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| PathBuf::from(&w[1]));
         let from_toml = |wanted: &str| {
@@ -168,14 +179,10 @@ impl GameDir {
         if let Some(executable) = selected {
             return Ok(GameDir { root, executable: Some(executable), pack: None });
         }
-        let matches = find_game_executables(&root);
-        match matches.len() {
-            1 => Ok(GameDir { root, executable: matches.into_iter().next(), pack: None }),
-            0 => Err(Error::Io(missing_game_exe_message(Some(&root)))),
-            _ => Err(Error::Io(format!(
-                "OpenGOC found multiple possible 32-bit game executables in \"{}\". In the launcher, use Browse... to select the original game's executable itself, or pass --game-exe <path-to-executable>.",
-                root.display()
-            ))),
+        match choose_game_executable(find_game_executables(&root)) {
+            Ok(executable) => Ok(GameDir { root, executable: Some(executable), pack: None }),
+            Err(left) if left.is_empty() => Err(Error::Io(missing_game_exe_message(Some(&root)))),
+            Err(left) => Err(Error::Io(multiple_game_exes_message(&root, &left))),
         }
     }
 
@@ -412,10 +419,53 @@ impl GameDir {
     }
 }
 
+fn multiple_game_exes_message(root: &Path, left: &[PathBuf]) -> String {
+    let names: Vec<String> = left.iter().map(|p| file_name_lossy(p)).collect();
+    let mut text = format!(
+        "OpenGOC found multiple possible 32-bit game executables in \"{}\": {}.",
+        root.display(),
+        names.join(", ")
+    );
+    if cfg!(windows) {
+        text.push_str(" In the launcher, use Browse... to select the original game's executable itself, or pass --game-exe <path-to-executable>.");
+    } else {
+        text.push_str(" ./opengoc.sh cannot choose between them. Start it once with the game's executable; it is remembered for later runs:");
+        for path in left {
+            text.push_str(&format!("\n  ./opengoc.sh --game-exe \"{}\"", path.display()));
+        }
+    }
+    text
+}
+
+fn file_name_lossy(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Picks the game among the matching 32-bit executables of one folder. A single match is used as before. With
+/// several, only those the port can read its executable data from are kept ([`tables::exe::exe_texts_readable`],
+/// the reader the game itself uses); the one left is used. Never by file name or size.
+/// `Err` holds the candidates still left: the readable ones, or every match when none or several are readable
+/// (empty when nothing matched).
+fn choose_game_executable(mut matches: Vec<PathBuf>) -> std::result::Result<PathBuf, Vec<PathBuf>> {
+    matches.sort();
+    if matches.len() > 1 {
+        let readable: Vec<PathBuf> = matches
+            .iter()
+            .filter(|path| std::fs::read(path).is_ok_and(|bytes| tables::exe::exe_texts_readable(&bytes)))
+            .cloned()
+            .collect();
+        if !readable.is_empty() {
+            matches = readable;
+        }
+    }
+    match <[PathBuf; 1]>::try_from(matches) {
+        Ok([only]) => Ok(only),
+        Err(left) => Err(left),
+    }
+}
+
 fn find_game_executable(root: &Path) -> Option<PathBuf> {
-    let mut matches = find_game_executables(root).into_iter();
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
+    choose_game_executable(find_game_executables(root)).ok()
 }
 
 fn find_game_executables(root: &Path) -> Vec<PathBuf> {
@@ -565,24 +615,71 @@ mod game_dir_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A fabricated 32-bit PE header padded to the smallest size the finder accepts (no game bytes).
+    fn write_fake_pe32(path: &Path) {
+        std::fs::write(path, tables::exe::fake_pe32_header(1_000_000)).unwrap();
+    }
+
+    fn locate_folder(root: &Path) -> Result<GameDir> {
+        GameDir::locate(&["--game-dir".into(), root.to_string_lossy().into_owned()])
+    }
+
     #[test]
     fn multiple_matching_executables_explain_how_to_select_one() {
         let root = std::env::temp_dir().join(format!("opengoc-multiple-game-exes-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         for name in ["first.exe", "second.exe"] {
-            let mut bytes = vec![0; 1_000_000];
-            bytes[..2].copy_from_slice(b"MZ");
-            bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
-            bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
-            bytes[0x84..0x86].copy_from_slice(&0x14cu16.to_le_bytes());
-            bytes[0x98..0x9a].copy_from_slice(&0x10bu16.to_le_bytes());
-            std::fs::write(root.join(name), bytes).unwrap();
+            write_fake_pe32(&root.join(name));
         }
-        let err = GameDir::locate(&["--game-dir".into(), root.to_string_lossy().into_owned()]).unwrap_err().to_string();
+        let err = locate_folder(&root).unwrap_err().to_string();
         assert!(err.contains("multiple possible 32-bit game executables"), "{err}");
-        assert!(err.contains("Browse..."), "{err}");
+        assert!(err.contains("first.exe, second.exe."), "{err}");
         assert!(err.contains("--game-exe"), "{err}");
+        if cfg!(windows) {
+            assert!(err.contains("Browse..."), "{err}");
+        } else {
+            assert!(!err.contains("Browse..."), "{err}");
+            assert!(err.contains("./opengoc.sh cannot choose"), "{err}");
+            assert!(err.contains(&format!("./opengoc.sh --game-exe \"{}\"", root.join("second.exe").display())), "{err}");
+        }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_executable_the_port_can_read_is_picked_from_several() {
+        let root = std::env::temp_dir().join(format!("opengoc-readable-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(!tables::exe::exe_texts_readable(&tables::exe::fake_pe32_header(1_000_000)));
+        std::fs::write(root.join("game_a.exe"), tables::exe::fake_readable_exe()).unwrap();
+        for name in ["helper.exe", "launcher.exe"] {
+            write_fake_pe32(&root.join(name));
+        }
+        assert_eq!(locate_folder(&root).unwrap().executable(), Some(root.join("game_a.exe").as_path()));
+        assert_eq!(find_game_executable(&root), Some(root.join("game_a.exe")));
+
+        // Two readable candidates: the port cannot choose, and only those two are listed.
+        std::fs::write(root.join("game_b.exe"), tables::exe::fake_readable_exe()).unwrap();
+        let err = locate_folder(&root).unwrap_err().to_string();
+        assert!(err.contains("game_a.exe, game_b.exe."), "{err}");
+        assert!(!err.contains("helper.exe"), "{err}");
+        assert_eq!(find_game_executable(&root), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A real install folder (`OPENGOC_GAME_DIR`, only read): wherever it holds several 32-bit executables, exactly
+    /// one is readable and the folder alone selects it.
+    #[test]
+    fn install_folder_selects_its_one_readable_executable() {
+        let Some(dir) = std::env::var_os("OPENGOC_GAME_DIR").map(PathBuf::from) else {
+            eprintln!("skipped: OPENGOC_GAME_DIR not set");
+            return;
+        };
+        let matches = find_game_executables(&dir);
+        let readable: Vec<&PathBuf> =
+            matches.iter().filter(|p| tables::exe::exe_texts_readable(&std::fs::read(p).unwrap())).collect();
+        eprintln!("{} matching executables, {} readable", matches.len(), readable.len());
+        assert_eq!(readable.len(), 1, "{matches:?}");
+        assert_eq!(choose_game_executable(matches.clone()), Ok(readable[0].clone()));
     }
 
     #[test]
@@ -593,7 +690,7 @@ mod game_dir_tests {
         std::fs::write(&exe, b"not a PE executable").unwrap();
         let err = GameDir::from_executable(exe).unwrap_err().to_string();
         assert!(err.contains("could not use"), "{err}");
-        assert!(err.contains("Browse..."), "{err}");
+        assert_eq!(err.contains("Browse..."), cfg!(windows), "{err}");
         assert!(err.contains("--game-exe"), "{err}");
         let _ = std::fs::remove_dir_all(root);
     }

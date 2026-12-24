@@ -22,11 +22,13 @@ import broadsheet  # noqa: E402
 import card_art  # noqa: E402
 import catalog  # noqa: E402
 import city  # noqa: E402
+import clippings  # noqa: E402
 import decisions  # noqa: E402
 import enamel  # noqa: E402
 import fittings  # noqa: E402
 import paintings  # noqa: E402
 import mixed  # noqa: E402
+import sound_marks  # noqa: E402
 from corners import soften  # noqa: E402
 import kit  # noqa: E402
 import layout  # noqa: E402
@@ -40,26 +42,43 @@ BINDING = ((125, 27, 26), (47, 9, 13))
 
 # The organiser ------------------------------------------------------------------------------------------------------
 
+def corner_guard(k, right, bottom):
+    """Folded brass with stepped wings, a stamped crease and three domed studs."""
+    side = round(52*k)
+    p = kit.Pic(side, side)
+
+    def at(x, y):
+        return (side-x*k if right else x*k, side-y*k if bottom else y*k)
+
+    outline = [(2, 10), (10, 2), (48, 2), (48, 8), (43, 11), (32, 11),
+               (27, 16), (24, 16), (16, 24), (16, 27), (11, 32), (11, 43), (8, 48), (2, 48)]
+    body = p.poly([at(*pt) for pt in outline])
+    p.paint(body, kit.brushed(side, side, 12, (255, 228, 153), (189, 128, 50), (126, 77, 28)))
+    p.bevel(body, 2*k, .7)
+    crease = [(7, 40), (7, 29), (29, 7), (40, 7)]
+    p.paint(p.line([at(*pt) for pt in crease], k), (112, 66, 24))
+    p.paint(p.line([at(x+1, y+1) for x, y in crease], k), kit.BRASS_LIGHT)
+    for x, y in ((11, 11), (44, 6), (6, 44)):
+        stud = p.circle(*at(x, y), 2.2*k)
+        p.paint(stud, (224, 171, 77))
+        p.bevel(stud, 2*k, .9)
+    return p.image()
+
+
 def book(res):
-    """Wine binding on a muted gold blotter, a block of cream pages."""
+    """Red morocco binding, brass guards and a block of cream pages."""
     w, h = layout.BOOK[res]
     k = layout.SCALE[res]
-    p = kit.Pic(w, h, kit.leather(w, h, 11, (134, 116, 72), (41, 36, 25)))
-    edge = p.rect(9*k, 23*k, w-9*k, h-16*k, 9*k)
-    p.shadow(edge, 3*k, 4*k, 4*k, .7)
-    p.paint(edge, kit.leather(w, h, 12, *BINDING))
-    p.bevel(edge, 4*k, .5)
-    # gold-tooled double rule round the cover
-    for inset, width in ((19 * k, 0.9 * k),):
-        p.paint(np.clip(p.rect(inset, inset, w - inset, h - inset) - p.rect(inset + width, inset + width, w - inset - width, h - inset - width), 0, 1),
-                kit.BRASS, 0.85)
-    kit.deco_corners(p, 20 * k, 20 * k, w - 20 * k, h - 20 * k, 26 * k, kit.BRASS, 1.3 * k)
-    # brass corner protectors
-    c = 14 * k
-    for pts in (((0, 0), (c, 0), (0, c)), ((w, 0), (w - c, 0), (w, c)), ((0, h), (c, h), (0, h - c)), ((w, h), (w - c, h), (w, h - c))):
-        m = p.poly(pts)
-        p.paint(m, kit.brushed(w, h, 12))
-        p.bevel(m, 2 * k, 0.6)
+    p = kit.Pic(w, h, (39, 17, 13))
+    # Carry the turned leather all the way round the leaves. The tabs
+    # overlap the cover, so the tooling must be close to the outside edge.
+    edge = p.rect(2*k, 2*k, w-2*k, h-2*k, 10*k)
+    p.paint(edge, kit.leather(w, h, 12, (200, 42, 33), (77, 8, 12)))
+    p.bevel(edge, 4*k, .55)
+    for inset, colour in ((7, (85, 15, 14)), (8, kit.BRASS), (11, (98, 14, 15))):
+        d = inset*k
+        rule = p.rect(d, d, w-d, h-d, 6*k)
+        p.paint(rule - p.shrink(rule, k), colour, .85)
     x0, y0, x1, y1 = (v * k for v in layout.PAGES)
     xr = layout.RIGHT_PAGE * k
     block = p.rect(x0 - 2 * k, y0 - 2 * k, x1 + 9 * k, y1 + 8 * k, 3 * k)
@@ -83,6 +102,10 @@ def book(res):
     gut = np.exp(-((xs - (xr - 6 * k)) / (10 * k)) ** 2) * np.ones((h * p.ss, 1), np.float32)
     p.tone(gut * pages, -0.06)
     image = p.image()
+    for right in (False, True):
+        for bottom in (False, True):
+            guard = corner_guard(k, right, bottom)
+            image.alpha_composite(guard, (w-guard.width if right else 0, h-guard.height if bottom else 0))
     broadsheet.book_columns(image, k)
     return image
 
@@ -314,8 +337,117 @@ def side_portrait(name, image, *, rail=False):
         image.paste(backdrop(n).convert('RGBA'), (x+left, y+int(rim)), enamel.hat_ground(n))
 
 
+# The bank's statement and slips, the options board and its slider rail are printed on khaki card, not ivory.
+KHAKI = {22: (15, 26, 27, 32, 33, 46)}
+
+
+def khaki(image, dark=(74, 72, 40), light=(222, 216, 166)):
+    """Reprint a picture's shading on olive-khaki stock (alpha unchanged)."""
+    rgb = np.asarray(image.convert('RGB'), np.float32) / 255
+    lum = np.clip((rgb @ np.array([.3, .59, .11], np.float32) - .25) / .72, 0, 1)[..., None]
+    out = np.array(dark, np.float32) * (1 - lum) + np.array(light, np.float32) * lum
+    # keep strong inks (red marks, dark rules) close to their own hue
+    sat = (rgb.max(axis=2) - rgb.min(axis=2))[..., None]
+    out = out * (1 - np.clip(sat * 2.5 - .5, 0, 1)) + rgb * 255 * np.clip(sat * 2.5 - .5, 0, 1)
+    result = Image.fromarray(np.uint8(np.clip(out, 0, 255)), 'RGB').convert('RGBA')
+    result.putalpha(image.getchannel('A'))
+    return result
+
+
+def handover(w, h, seed, subject, direction):
+    """A pistol or a car laid over a black ring on speckled stone, a red arrow through both: hand over (right)
+    or take back (left)."""
+    p = kit.Pic(w, h)
+    p.paint(p.full(), kit.stock(w, h, seed, (220, 204, 178), (150, 132, 108)))
+    cx, cy, r = w/2, h*.5, h*.47
+    p.paint(p.circle(cx, cy, r), (234, 224, 200))
+    p.paint(p.ring(cx, cy, r, r*.78), (30, 26, 24))
+    sign = -1 if direction == 'left' else 1
+    tip, base = cx + sign*w*.48, cx + sign*w*.30
+    arrow = np.clip(p.rect(min(cx - sign*w*.32, base), cy - h*.11, max(cx - sign*w*.32, base), cy + h*.11)
+                    + p.poly([(tip, cy), (base, cy - h*.25), (base, cy + h*.25)]), 0, 1)
+    p.paint(arrow, (204, 32, 26))
+    p.bevel(arrow, 1.2, .5)
+    image = p.image()
+    art = enamel.ART.get('pistol' if subject == 'pistol' else 'showroom-badge')
+    if art is not None:
+        art = art.crop(art.getbbox())
+        if subject == 'pistol':
+            art = art.rotate(-38, Image.Resampling.BICUBIC, expand=True)
+            box = (round(w*.62), round(h*1.05))
+        else:
+            # the olive-drab saloon of the lawyer's list
+            rgb = np.asarray(art, np.float32)
+            rgb[..., :3] *= np.array([.86, .92, .52], np.float32)
+            art = Image.fromarray(np.uint8(np.clip(rgb, 0, 255)), 'RGBA')
+            box = (round(w*.66), round(h*.80))
+        art = ImageOps.contain(art.crop(art.getbbox()), box, Image.Resampling.LANCZOS)
+        shade = Image.new('RGBA', art.size, (20, 14, 10, 0))
+        shade.putalpha(art.getchannel('A').point(lambda a: a*100//255))
+        x, y = (w - art.width)//2, (h - art.height)//2 + (round(h*.08) if subject == 'pistol' else 0)
+        image.alpha_composite(shade, (x+1, y+1))
+        image.alpha_composite(art, (x, y))
+    image.putalpha(255)
+    return image
+
+
+def alertkey(w, h, seed, pressed):
+    """A round key on speckled stone: a white exclamation mark over a red turn-around arrow that ends in an
+    orange head; pressed, a red ring runs round the rim."""
+    p = kit.Pic(w, h)
+    p.paint(p.full(), kit.stock(w, h, seed, (220, 204, 178), (150, 132, 108)))
+    p.bevel(p.full(), 1.5, .45)
+    cx, cy, r = w/2, h/2, w*.44
+    face = p.circle(cx, cy, r)
+    p.shadow(face, 1, 1, 1.5, .4)
+    p.paint(face, kit.stock(w, h, seed + 1, (214, 200, 176), (170, 154, 128)))
+    p.paint(p.ring(cx, cy, r, r - max(1.5, w*.07)), (34, 40, 30))
+    a, width = w*.29, max(2.5, w*.12)
+    box = (cx - a, cy - a, cx + a, cy + a)
+    p.paint(p.arc(*box, 300, 60, width), (196, 30, 24))
+    p.paint(p.arc(*box, 60, 140, width), (226, 92, 28))
+    p.paint(p.arc(*box, 190, 245, width), (196, 30, 24))
+    ang = math.radians(150)
+    hx, hy = cx + a*math.cos(ang), cy + a*math.sin(ang)
+    head = p.poly([(hx - w*.17, hy + h*.01), (hx + w*.05, hy - h*.12), (hx + w*.06, hy + h*.13)])
+    p.paint(head, (240, 128, 32))
+    p.bevel(head, 1, .4)
+    bar = p.rect(cx - w*.06, h*.10, cx + w*.06, h*.46, w*.03)
+    dot = p.rect(cx - w*.075, h*.51, cx + w*.075, h*.64)
+    for m in (bar, dot):
+        p.paint(np.clip(box_grow(m, p, 1.2), 0, 1), (20, 18, 16))
+    p.paint(bar, (250, 248, 240))
+    p.paint(dot, (250, 248, 240))
+    p.paint(dot * p.rect(cx - w*.03, h*.545, cx + w*.03, h*.605), (20, 18, 16))
+    if pressed:
+        p.paint(p.ring(cx, cy, r + w*.02, r - w*.05), (226, 20, 16))
+    image = p.image()
+    image.putalpha(255)
+    return image
+
+
+def box_grow(mask, p, px):
+    """The mask grown by about px output pixels."""
+    b = kit.box_blur(mask, px * p.ss)
+    return np.clip(b * 4, 0, 1)
+
+
 def page_sprite(res, file, index, w, h, portraits=None):
     """One catalog sprite at its exact size (the same recipe in both sets)."""
+    enamel.BAIZE = file == 4
+    try:
+        image = _page_sprite(res, file, index, w, h, portraits)
+    finally:
+        enamel.BAIZE = False
+    i800 = layout.index_800(res, file, index)
+    if i800 in KHAKI.get(file, ()):
+        image = khaki(image)
+    if (file, i800) == (22, 33):
+        image = sound_marks.rail_marks(image, 22033)
+    return image
+
+
+def _page_sprite(res, file, index, w, h, portraits=None):
     e = catalog.entry(file, layout.index_800(res, file, index), w, h, res)
     kind, args = e[0], e[1:]
     seed = 1000 * file + layout.index_800(res, file, index)
@@ -377,12 +509,26 @@ def page_sprite(res, file, index, w, h, portraits=None):
             deck.putalpha(deck.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
             return deck
         return stationery.pad(w, h, seed, *args)
+    if kind == 'clipping':
+        return clippings.page(args[0], w, h, seed)
     if kind == 'merchandise':
         return stationery.merchandise(w, h, *args)
     if kind == 'photo':
         return P.photo(w, h, seed, *args)
     if kind == 'clip':
         return P.clip_sprite(w, h, seed)
+    if kind == 'slabdigit':
+        # a numeral cut in a small stone slab
+        p = kit.Pic(w, h)
+        p.paint(p.full(), kit.stock(w, h, seed, (214, 204, 180), (160, 148, 124)))
+        p.bevel(p.full(), 1, .4)
+        slab = p.image()
+        slab.alpha_composite(P.digit(w, h, seed, args[0], 'gold'))
+        slab.putalpha(255)
+        return slab
+    if kind == 'spare':
+        # A spare cell the pages never show: a flat fill, as in the original set.
+        return Image.new('RGBA', (w, h), (250, 160, 0, 255))
     if kind == 'clear':
         # Keep the frame and hit box without painting over the underlying page.
         return Image.new('RGBA', (w, h))
@@ -391,7 +537,7 @@ def page_sprite(res, file, index, w, h, portraits=None):
     if kind == 'close':
         return P.round_button(w, h, seed, 'cross')
     if kind == 'curl':
-        return P.curl(w, h, seed)
+        return P.curl(w, h, seed, *args)
     if kind == 'selection':
         return P.selection(w, h, seed)
     if kind == 'outline':
@@ -498,8 +644,19 @@ def page_sprite(res, file, index, w, h, portraits=None):
         return card_art.marker(w, h, colour, above=index == 16)
     if kind == 'streets':
         return streets_button(res, args[0], (w, h))
+    if kind == 'handover':
+        return handover(w, h, seed, *args)
+    if kind == 'backarrow':
+        return P.back_arrow(w, h, seed, *args)
+    if kind == 'alertkey':
+        return alertkey(w, h, seed, *args)
+    if kind == 'sound':
+        name, state = args
+        if state == 'grip':
+            return sound_marks.grip(w, h, name, seed)
+        return sound_marks.key(w, h, name, state == 'off', seed)
     if kind == 'flagcloth':
-        return P.pilaster(w, h, seed, args[0] % 2 == 0)
+        return P.furled_flag(w, h, seed, args[0] % 2 == 0, faded=args[0] > 2)
     raise ValueError(f'no recipe {kind}')
 
 
@@ -597,7 +754,7 @@ def menu_face(i):
         side = h - 2 if recipe not in ('male', 'female') else h - 8
         ink = (178, 22, 16) if recipe in ('left', 'right') else (19, 16, 14)
         if recipe in ('left', 'right'):
-            pieces.arrow_shape(p, recipe, 5, 4, w-10, h-8, kit.INK_SOFT, kit.INK)
+            pieces.arrow_shape(p, recipe, 5, 4, w-10, h-8, kit.LACQUER_RED, (92, 18, 12))
         elif not enamel.stamp(p, recipe, (w-side)/2, (h-side)/2, side):
             kit.pictogram(p, recipe, (w - side) / 2, (h - side) / 2, side, ink, ink, kit.IVORY)
     elif recipe in ('bust', 'bust_hat'):

@@ -31,7 +31,7 @@
 use crate::building_construct;
 use crate::lot_build::{self, EconGroups, LotTile};
 use crate::world::World;
-use formats::save::city::{Building, Kind3, TileBody};
+use formats::save::city::{Building, Kind3, Tile, TileBody};
 
 /// File index of pointer slot `slot` (and back: the map is its own inverse).
 pub const fn tile_of(slot: usize) -> usize {
@@ -70,14 +70,66 @@ fn k3_of(b: &TileBody) -> Option<&Kind3> {
 
 /// The 25 tiles of block `bi` in slot order as `lot_build::LotTile`s.
 pub fn lot_tiles(w: &World, bi: usize) -> [LotTile; 25] {
+    lot_tiles_from(&w.game.city.blocks[bi].tiles)
+}
+
+fn lot_tiles_from(tiles: &[Tile]) -> [LotTile; 25] {
     std::array::from_fn(|s| {
-        let t = &w.game.city.blocks[bi].tiles[tile_of(s)];
+        let physical = &tiles[tile_of(s)];
+        // The linked-part virtuals read the anchor, not the part's unused fields.
+        let t = if matches!(physical.kind, 3 | 9) && (0..5).contains(&physical.a) && (0..5).contains(&physical.b) {
+            tiles.get((physical.b * 5 + physical.a) as usize).unwrap_or(physical)
+        } else {
+            physical
+        };
         LotTile {
             kind: t.kind as i8,
             countdown: building_of(&t.body).map_or(0, |b| b.b_34),
             business: k3_of(&t.body).map_or(0, |k| k.b_44),
         }
     })
+}
+
+#[cfg(test)]
+#[test]
+fn linked_lot_snapshots_use_anchor_virtual_fields() {
+    use formats::save::city::TileBase;
+    for kind in [3, 9] {
+        let mut building = fresh_building();
+        building.b_34 = 4;
+        let k3 = Kind3 {
+            b_44: 1, w_4e: 0, w_54: 0, b_50: 0, b_51: 0, w_56: 0, b_52: 0,
+            w_58: [0; 4], b_4c: 0, v_48: 0, w_64: [0; 3], v_60: 0,
+        };
+        let base = TileBase {
+            b_7: kind, b_4: 0, b_5: 0, b_6: 0, sub_count: 0, subs: vec![], b_8: 0,
+            path_words: vec![], path_bytes: vec![], path_c: 0, path_e: 0, path_10: 0, path_12: 0,
+        };
+        let body = if kind == 3 { TileBody::Kind3 { building, k3 } } else { TileBody::Kind9 { building, k3, v_6c: 0 } };
+        let anchor = Tile { kind, a: -1, b: -1, base, body };
+        let mut tiles = vec![anchor.clone(); 25];
+        let mut part = anchor.clone();
+        part.a = 1;
+        part.b = 1;
+        match &mut part.body {
+            TileBody::Kind3 { building, k3 } | TileBody::Kind9 { building, k3, .. } => {
+                building.b_34 = 0;
+                k3.b_44 = 2;
+            }
+            _ => unreachable!(),
+        }
+        tiles[7] = part;
+        let snapshot = lot_tiles_from(&tiles);
+        let p = snapshot[tile_of(7)];
+        assert_eq!((p.kind, p.countdown, p.business), (kind as i8, 4, 1));
+        assert_eq!(snapshot[tile_of(6)].business, 1);
+        if kind == 3 {
+            let groups = EconGroups { first: [0; 8], count0: 3, count1: 0 };
+            let mut records = [lot_build::LotRecord { demand: 0, supply: 0, size: 1, lv_min: 0, lv_max: 255 }; 3];
+            records[2].demand = 64;
+            assert_eq!(lot_build::pick_business(&snapshot, 0xF, 0, 1, &groups, &records, &mut crate::rng::GameRng::new(0)), Some(2));
+        }
+    }
 }
 
 /// The economics group globals of 0x54F6B0.

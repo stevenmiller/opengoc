@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The lieutenant on the tabs down the edge of his page: arms folded, hat low, half turned from the light.
+"""Sculpted characters for the painted keys: the lieutenant on his tabs, and the parts the other faces share.
 
-Blender 5.2, called by scenes_rivals.py. The figure is modelled in the units of its scene; the head
-has its own (chin 0, crown 100, the face towards negative y), as in tab_profile.py, whose hat he wears.
+Blender 5.2, called by the scenes_*.py files. A figure is modelled in the units of its scene; a head
+has its own (chin 0, crown 100, the face towards negative y), as in tab_profile.py, whose hat they wear.
+`Look` casts a face and `Dress` a coat. The defaults are the lieutenant's.
 """
+from dataclasses import dataclass
 from math import cos, exp, pi, sin
 
 import bpy
@@ -16,10 +18,40 @@ import order_models as o
 from order_models import at, halo, wall, wide
 import tab_profile
 
-FLESH, SHADE, LOCKS = '#e6ab80', '#8a4f38', '#33221c'
-PALM = '#cf9168'
-WOOL, FACING, LINEN, SILK = '#4b4441', '#59514d', '#fbf6ea', '#a81812'
-CHALK = '#9a908a'
+
+def tone(colour, factor):
+    """The same paint, lighter or darker."""
+    return '#'+''.join(f'{min(255, round(int(colour[i:i+2], 16)*factor)):02x}' for i in (1, 3, 5))
+
+
+@dataclass(frozen=True)
+class Look:
+    flesh: str = '#e6ab80'
+    lid: str = '#c1835f'
+    hollow: str = '#8a4f38'     # inside the ear
+    palm: str = '#cf9168'       # hands catch more light than a face under a hat
+    locks: str = '#33221c'
+    brows: str = ''             # the colour of the hair, unless given
+    hair: str = 'cropped'       # for a hat; 'parted' is a full head and 'fringe' leaves the crown bald
+    gaze: float = 1.7           # how far the irises turn towards the viewer
+    brow: float = 2.3
+    frown: float = 0.
+    smile: float = 0.
+    jaw: float = 1.             # width of the lower face
+    eyes: float = 1.            # larger in a face that prints under ten pixels wide
+    glow: float = 0.            # evens out the light on a small face
+
+
+@dataclass(frozen=True)
+class Dress:
+    wool: str = '#4b4441'
+    facing: str = '#59514d'
+    linen: str = '#fbf6ea'
+    silk: str = '#a81812'
+    chalk: str = '#9a908a'      # empty for a plain cloth
+    cut: str = 'lapels'         # or a 'tunic' closed to the neck, or a 'shirt'
+
+
 FELT, BAND = '#4c4643', '#a81a12'
 
 
@@ -40,11 +72,11 @@ def carve(obj, move):
     return obj
 
 
-def wool(colour, mottle=.13):
+def wool(colour, mottle=.13, chalk=Dress.chalk):
     """A flat worsted with a chalk stripe wherever the mesh's `stripe` value passes a whole number."""
     cloth = ink(colour, .92)
     tab_profile.grain(cloth, .55, .05, mottle=mottle)
-    if o.small:
+    if o.small or not chalk:
         return cloth
     tree, add, link, shader = tab_profile.nodes(cloth)
     base = shader.inputs['Base Color'].links[0].from_socket
@@ -55,7 +87,7 @@ def wool(colour, mottle=.13):
     ramp.inputs['From Min'].default_value, ramp.inputs['From Max'].default_value, ramp.inputs['To Min'].default_value = .16, .05, 0
     ramp.inputs['To Max'].default_value = .38
     blend.data_type = 'RGBA'
-    blend.inputs[7].default_value = (*k.linear(CHALK), 1)
+    blend.inputs[7].default_value = (*k.linear(chalk), 1)
     link(value.outputs['Fac'], near.inputs[0])
     link(near.outputs[0], ramp.inputs['Value'])
     link(ramp.outputs[0], blend.inputs[0])
@@ -116,7 +148,7 @@ def facing(left, right, lift, material, root, depth=.12, line=.3, rows=26, cols=
 def sleeve(points, girth, material, root, seed, line=.45):
     """Shoulder to wrist in one skin, pulled into folds at the crook of the elbow."""
     path, n = curve(points, 14), 48
-    arm = cord(path, girth, material, None, line=0, n=n)
+    arm = cord(path, girth, material, root, line=0, n=n)
     stripe(arm, [6*(1-abs(2*i/n-1)) for _ in path for i in range(n)])
     bend = Vector(points[3])
 
@@ -129,11 +161,16 @@ def sleeve(points, girth, material, root, seed, line=.45):
     k.outline(arm, wide(line))
 
 
-def coat(root):
-    cloth, lapel = wool(WOOL), wool(FACING, .08)
-    linen, silk = ink(LINEN, .8, glow=.12), ink(SILK, .42)
+def coat(root, dress=Dress()):
+    cloth, lapel = wool(dress.wool, chalk=dress.chalk), wool(dress.facing, .08, dress.chalk)
+    linen, silk = ink(dress.linen, .8, glow=.12), ink(dress.silk, .42)
     body = loft([(z, 0, cy, rx, ry) for z, cy, rx, ry in TRUNK], cloth, root, square=SQUARE, n=72, line=wide(.45))
     stripe(body, [v.co.x/2.1+.5 for v in body.data.vertices])
+    if dress.cut != 'lapels':
+        band = lapel if dress.cut == 'tunic' else cloth
+        loft([(.6, 0, 1.2, 3.1, 3.0), (2.2, 0, 1.2, 2.9, 2.85), (3.7, 0, 1.4, 2.6, 2.55)], band, root, n=48, line=wide(.3))
+        cord([(x, float(chest(x, z))-.02, z) for x, z in ((.3, 1.0), (.4, -3), (.5, -8), (.4, -18))], .10, ink('#2a2322', .9), root, line=0)
+        return cloth
     # A stiff collar band, the closed front edge of the coat and its button.
     loft([(.6, 0, 1.2, 3.0, 2.9), (2.2, 0, 1.2, 2.75, 2.7), (3.5, 0, 1.4, 2.5, 2.45)], linen, root, n=48, line=wide(.2))
     cord([(x, float(chest(x, z))-.02, z) for x, z in ((.7, -7), (.9, -10), (1.0, -13), (.4, -18))], .10, ink('#2a2322', .9), root, line=0)
@@ -154,27 +191,44 @@ def coat(root):
     return cloth
 
 
+def girth(t):
+    """A sleeve from its rounded head to the cuff."""
+    return (2.42-.18*sin(pi*min(1, t*2))-.72*max(0, t-.45)/.55)*min(1, .25+t/.10)**.5
+
+
+def cuff(path, linen, root):
+    a, b = Vector(path[-2]), Vector(path[-1])
+    way = (b-a).normalized()
+    cord([b-way*.2, b+way*.55], 1.36, linen, root, line=wide(.3), n=28)
+
+
 def arms(cloth, root):
     """His right forearm lies over the left. Each hand holds the other sleeve."""
-    linen = ink(LINEN, .8, glow=.15)
-    girth = lambda t: (2.42-.18*sin(pi*min(1, t*2))-.72*max(0, t-.45)/.55)*min(1, .25+t/.10)**.5
+    linen = ink(Dress.linen, .8, glow=.15)
     under = [(5.0, 1.0, -3.2), (6.9, .9, -3.1), (8.1, .2, -5.4), (7.9, -2.4, -8.7), (2.6, -4.6, -8.8), (-3.2, -4.8, -6.4)]
     over = [(-5.0, 1.0, -3.2), (-6.9, .9, -3.1), (-8.1, .2, -5.4), (-7.8, -2.6, -9.2), (-2.0, -7.0, -8.7), (4.0, -7.4, -6.7)]
-    sleeve(under, girth, cloth, root, 1.7)
-    sleeve(over, girth, cloth, root, .4)
-    for path, shift in ((over, 1), (under, -1)):
-        a, b = Vector(path[-2]), Vector(path[-1])
-        way = (b-a).normalized()
-        cord([b-way*.2, b+way*.55], 1.36, linen, root, line=wide(.3), n=28)
-    o.hand((5.9, -7.6, -5.8), 1.36, (180, -24, 0), skin=PALM, curl=(.20, .24, .28, .34), thumb=(40, .3), spread=6, cuff=None, flip=-1, line=.55, parent=root)
-    o.hand((-5.2, -5.4, -5.4), 1.34, (180, 204, 0), skin=PALM, curl=(.22, .26, .30, .34), thumb=(40, .3), spread=6, cuff=None, flip=1, line=.55, parent=root)
+    sleeve(under, girth, cloth, None, 1.7)
+    sleeve(over, girth, cloth, None, .4)
+    cuff(over, linen, root)
+    cuff(under, linen, root)
+    o.hand((5.9, -7.6, -5.8), 1.36, (180, -24, 0), skin=Look.palm, curl=(.20, .24, .28, .34), thumb=(40, .3), spread=6, cuff=None, flip=-1, line=.55, parent=root)
+    o.hand((-5.2, -5.4, -5.4), 1.34, (180, 204, 0), skin=Look.palm, curl=(.22, .26, .30, .34), thumb=(40, .3), spread=6, cuff=None, flip=1, line=.55, parent=root)
+
+
+def sides(cloth, root, which=(-1, 1)):
+    """Arms that hang out of the picture."""
+    for s in which:
+        sleeve([(s*5.0, 1.0, -3.2), (s*6.9, .9, -3.1), (s*8.1, .2, -5.4), (s*8.3, -.4, -9.5), (s*8.0, -1.4, -14), (s*7.4, -2.4, -19)], girth, cloth, root, s*1.3)
 
 
 # --- the head --------------------------------------------------------------
 
-def skin():
-    material = ink(FLESH, .5)
+def skin(flesh, glow=0.):
+    material = ink(flesh, .5)
     shader = material.node_tree.nodes['Principled BSDF']
+    if glow:
+        shader.inputs['Emission Color'].default_value = (*k.linear(flesh), 1)
+        shader.inputs['Emission Strength'].default_value = glow
     shader.inputs['Specular IOR Level'].default_value = .3
     shader.inputs['Subsurface Weight'].default_value = .06
     shader.inputs['Subsurface Radius'].default_value = (3, 1.2, .7)
@@ -183,91 +237,184 @@ def skin():
     for s in (-1, 1):
         spots += [((s*24, 14), (15, 20), (.60, .56, .58), .6), ((s*22, 39), (12, 9), (1.0, .74, .66), .5),
                   ((s*15, 52), (10, 7), (.62, .44, .40), .6)]
-    tab_profile.stain(material, FLESH, spots, 1)
+    tab_profile.stain(material, flesh, spots, 1)
     tab_profile.grain(material, 1.6, .08)
     return material
 
 
-def head(root):
-    tone = skin()
-    skull = [ball((0, 5, 62), (36, 43, 37), tone, line=0),
+_casts = {}
+
+
+def cast_head(root, look, clay_):
+    """The bare clay head. A second one of the same build is copied: a crowd need not be modelled man by man."""
+    bare = look.hair != 'cropped'
+    key = look.jaw, look.eyes, bare
+    if key not in _casts:
+        made = model_head(root, look, clay_, bare)
+        data = made.data
+        parts = {}
+        for name, rows, field, kind, size in (('co', data.vertices, 'co', np.float32, 3), ('at', data.loops, 'vertex_index', np.int32, 1),
+                                              ('first', data.polygons, 'loop_start', np.int32, 1), ('count', data.polygons, 'loop_total', np.int32, 1)):
+            parts[name] = np.empty(len(rows)*size, kind)
+            rows.foreach_get(field, parts[name])
+        _casts[key] = parts
+        return made
+    parts = _casts[key]
+    data = bpy.data.meshes.new('Head')
+    data.vertices.add(len(parts['co'])//3)
+    data.vertices.foreach_set('co', parts['co'])
+    data.loops.add(len(parts['at']))
+    data.loops.foreach_set('vertex_index', parts['at'])
+    data.polygons.add(len(parts['first']))
+    data.polygons.foreach_set('loop_start', parts['first'])
+    data.polygons.foreach_set('use_smooth', [True]*len(parts['first']))
+    data.update(calc_edges=True)
+    data.materials.append(clay_)
+    made = bpy.data.objects.new('Head', data)
+    k.coll.objects.link(made)
+    made.parent = root
+    return made
+
+
+def model_head(root, look, clay_, bare):
+    skull = [ball((0, 5, 62), (36, 43, 37), clay_, line=0),
              loft([(1, 0, -27, 8, 7), (3.5, 0, -25, 14.5, 13), (9, 0, -20, 20.5, 19.5), (17, 0, -15, 25.5, 25), (27, 0, -10, 29, 30), (39, 0, -6, 32, 34),
-                   (50, 0, -3, 33.5, 37), (62, 0, 0, 34.5, 39), (74, 0, 2, 34, 39)], tone, square=.86, n=64, line=0)]
+                   (50, 0, -3, 33.5, 37), (62, 0, 0, 34.5, 39), (74, 0, 2, 34, 39)], clay_, square=.86, n=64, line=0)]
     # Chin, muzzle and nose. The bridge starts in the brow and widens into the bulb.
-    skull += [ball((0, -33, 8), (12.5, 8, 8), tone, line=0), ball((0, -34, 24), (15, 9, 11), tone, line=0),
+    skull += [ball((0, -33, 8), (12.5, 8, 8), clay_, line=0), ball((0, -34, 24), (15, 9, 11), clay_, line=0),
               loft([(33.6, 0, -44, 5, 6), (35.4, 0, -47, 6.4, 8.6), (38.5, 0, -48.6, 6.6, 9.2), (43, 0, -45.6, 5.0, 8.4), (49, 0, -42, 4.2, 6.8),
-                    (56, 0, -38.4, 4.4, 5.6), (61, 0, -36, 6, 5)], tone, line=0)]
+                    (56, 0, -38.4, 4.4, 5.6), (61, 0, -36, 6, 5)], clay_, line=0)]
     for s in (-1, 1):
-        skull += [ball((s*13.5, -34, 61), (14, 7.5, 4.8), tone, line=0),           # brow
-                  ball((s*20, -23, 41), (11, 8.5, 9.5), tone, line=0),            # cheekbone
-                  ball((s*22, -5, 21), (6.6, 15, 15), tone, line=0),              # angle of the jaw
-                  ball((s*6.6, -44.6, 37), (3.7, 5, 3.8), tone, line=0)]          # wing of the nose
+        skull += [ball((s*13.5, -34, 61), (14, 7.5, 4.8), clay_, line=0),           # brow
+                  ball((s*20, -23, 41), (11, 8.5, 9.5), clay_, line=0),            # cheekbone
+                  ball((s*22, -5, 21), (6.6, 15, 15), clay_, line=0),              # angle of the jaw
+                  ball((s*6.6, -44.6, 37), (3.7, 5, 3.8), clay_, line=0)]          # wing of the nose
         for lip in (((0, -43.6, 26.2), (s*6, -42, 26.4), (s*11.5, -37, 24.6)), ((0, -42.6, 20.4), (s*6, -41, 20.6), (s*11, -37, 22.6))):
-            skull.append(cord(curve(lip, 6), lambda t: 2.5-1.5*t, tone, line=0))
-        skull.append(ball((s*35.5, 4, 47), (3.4, 8, 11), tone, line=0))
-    skull.append(loft([(-32, 0, 14, 25, 23), (-16, 0, 10, 23, 21.5), (2, 0, 4, 22.5, 21), (24, 0, 4, 23, 24)], tone, line=0))
-    clay = fuse(skull, .8, tone, root, line=0, soften=5)
+            skull.append(cord(curve(lip, 6), lambda t: 2.5-1.5*t, clay_, line=0))
+        skull.append(ball((s*35.5, 4, 47), (3.4, 8, 11), clay_, line=0))
+    skull.append(loft([(-32, 0, 14, 25, 23), (-16, 0, 10, 23, 21.5), (2, 0, 4, 22.5, 21), (24, 0, 4, 23, 24)], clay_, line=0))
+    if bare:                    # no hat to hide the forehead
+        skull.append(ball((0, -17, 74), (27, 23.5, 21), clay_, line=0))
+    clay = fuse(skull, .8, clay_, root, line=0, soften=10 if bare else 5)
 
     def features(x, y, z):
         front = np.clip((-y-8)/14, 0, 1)
         u = np.abs(x)
-        back = 6.4*bump(u, z, 14, 52.4, 7.6, 5.4)+2.4*bump(u, z, 24, 27, 7, 9, .3)     # orbit, hollow cheek
+        back = 6.4/look.eyes*bump(u, z, 14, 52.4, 7.6, 5.4)+2.4*bump(u, z, 24, 27, 7, 9, .3)     # orbit, hollow cheek
         back += 1.7*bump(u, z, 14.5, 29, 1.9, 7.5, -.45)+1.6*bump(u, z, 0, 14.2, 9, 2.0)   # fold by the mouth, under the lip
         back += 2.2*bump(u, z, 11, 23.6, 2.2, 2)+1.5*bump(u, z, 0, 65, 2.2, 5)
         back -= 1.6*bump(u, z, 14, 45.4, 7, 1.6)
-        return 0, back*front, 0
-    carve(clay, features)
+        low = np.clip((40-z)/22, 0, 1)*np.clip((z+4)/8, 0, 1)
+        return x*(look.jaw-1)*low, back*front, 0
+    return carve(clay, features)
+
+
+def head(root, look=Look()):
+    clay_ = skin(look.flesh, look.glow)
+    clay = cast_head(root, look, clay_)
     k.outline(clay, wide(.34))
-    dark, lash = ink(LOCKS, .7), ink('#24140f', .8)
+    dark, lash = ink(look.brows or look.locks, .7), ink('#24140f', .8)
     for s in (-1, 1):
         eye = Vector((s*14.4, -29.6, 52))
-        ball(eye, (7.2, 6.7, 6.5), ink('#dccfbc', .3), root, line=0)
-        ball(eye+Vector((1.7, -4.9, -.2)), (4.3, 2.4, 4.3), ink('#1a0e0a', .2), root, line=0)
-        lid = ink('#c1835f', .55)
-        for lo, hi, size in ((.36, .98, 1.14), (-.98, -.56, 1.10)):
+        big = look.eyes
+        ball(eye, (7.2*big, 6.7*big, 6.5*big), ink('#dccfbc', .3), root, line=0)
+        ball(eye+Vector((look.gaze, -4.9*big, -.2)), (4.3*big, 2.4*big, 4.3*big), ink('#1a0e0a', .2), root, line=0)
+        lid = ink(look.lid, .55)
+        for lo, hi, size in ((.36*big, .98, 1.14), (-.98, -.56, 1.10)):
             rows, cols, points = 10, 32, []
             for j in range(rows):
                 up = lo+(hi-lo)*j/(rows-1)
                 r = (1-up*up)**.5*size
-                points += [eye+Vector((6.6*r*cos(t), 6.4*r*sin(t), 6.2*size*up)) for t in (2*pi*i/cols for i in range(cols))]
+                points += [eye+Vector((6.6*big*r*cos(t), 6.4*big*r*sin(t), 6.2*big*size*up)) for t in (2*pi*i/cols for i in range(cols))]
             mesh(points, [(j*cols+i, j*cols+(i+1) % cols, (j+1)*cols+(i+1) % cols, (j+1)*cols+i) for j in range(rows-1) for i in range(cols)],
                  lid, root, smooth=True, line=0)
-        cord([eye+Vector((7.3*cos(t), -7.1*sin(t), 1.9)) for t in (pi*i/16 for i in range(1, 16))], .95, lash, root, line=0)
-        cord(curve([(s*5.0, -42.6, 58.4), (s*10, -41.8, 60.6), (s*17, -38.8, 62.2), (s*25, -30.5, 59.6)], 8),
-             lambda t: 2.3*(1-.5*t), dark, root, line=0)
+        cord([eye+Vector((7.3*big*cos(t), -7.1*big*sin(t), 1.9*big)) for t in (pi*i/16 for i in range(1, 16))], .95*big, lash, root, line=0)
+        cord(curve([(s*5.0, -42.6, 58.4-look.frown), (s*10, -41.8, 60.6-look.frown*.4), (s*17, -38.8, 62.2), (s*25, -30.5, 59.6)], 8),
+             lambda t: look.brow*(1-.5*t), dark, root, line=0)
         ball((s*5.0, -48.4, 33.8), (2.1, 2.2, 1.1), ink('#3a1812', .9), root, line=0)
-        # Cropped hair in front of the ear and round to the nape.
-        loft([(38, s*31.6, 0, 2, 3), (44, s*33.6, .6, 2.4, 4.6), (56, s*34.2, 1, 2.8, 6.4), (72, s*34.4, 4, 3.4, 15)], dark, root, line=0)
-        ear(root, s, tone)
-    loft([(26, 0, 22, 19, 15), (34, 0, 22, 27, 21), (48, 0, 16, 33.5, 30), (72, 0, 8, 36.6, 41)], dark, root, line=0)
+        if look.hair == 'cropped':        # in front of the ear, then round to the nape
+            loft([(38, s*31.6, 0, 2, 3), (44, s*33.6, .6, 2.4, 4.6), (56, s*34.2, 1, 2.8, 6.4), (72, s*34.4, 4, 3.4, 15)], dark, root, line=0)
+        ear(root, s, clay_, look.hollow)
+    if look.hair == 'cropped':
+        loft([(26, 0, 22, 19, 15), (34, 0, 22, 27, 21), (48, 0, 16, 33.5, 30), (72, 0, 8, 36.6, 41)], dark, root, line=0)
+    else:
+        mop(root, look)
     # A set mouth: the seam turns down at the corners.
-    cord(curve([(-12.4, -36.6, 21.6), (-7, -42.6, 23.4), (0, -44.8, 23.3), (7, -42.6, 23.5), (12.4, -36.6, 22.2)], 8),
+    cord(curve([(-12.4, -36.6, 21.6+look.smile), (-7, -42.6, 23.4), (0, -44.8, 23.3), (7, -42.6, 23.5), (12.4, -36.6, 22.2+look.smile)], 8),
          lambda t: .6+.95*sin(pi*t), ink('#4a1c16', .9), root, line=0)
 
 
-def ear(root, s, tone):
+def ear(root, s, tone, hollow):
     rim = [(s*34.6, -4, 55), (s*37.8, -2, 60), (s*39.6, 4, 60.5), (s*40, 9, 55), (s*38.8, 8, 47), (s*36.6, 3, 40), (s*34.8, -1, 38)]
     fuse([cord(curve(rim, 8), 1.7, tone, line=0), ball((s*35.6, 3, 49), (2.6, 7, 10.5), tone, line=0), ball((s*35.4, 0, 40), (2.4, 3.4, 3.6), tone, line=0)],
          .5, tone, root, line=wide(.2), soften=3)
-    ball((s*38, 1.6, 50), (1.3, 3.2, 5.6), ink(SHADE, .9), root, line=0)
+    ball((s*38, 1.6, 50), (1.3, 3.2, 5.6), ink(hollow, .9), root, line=0)
 
 
-def hat(root):
+def mop(root, look):
+    """Hair without a hat: combed over from a side part, or only round the back of a bald head."""
+    hair = ink(look.locks, .5)
+    tab_profile.grain(hair, 2.2, .5, (1, 1, .25), .22)
+    full = look.hair == 'parted'
+    turn = (0, 30, 50, 62, 74, 86, 106, 116, 132, 180)          # degrees round from the nose
+    edge = (85, 83, 77, 64, 47, 50, 57, 48, 36, 29)
+    rows, cols = 26, 120
+    span = np.linspace(-180, 180, cols, endpoint=False) if full else np.linspace(66, 294, cols)
+    away = np.abs((span+180) % 360-180)
+    low = np.arcsin(np.clip((np.interp(away, turn, edge)-62)/40.5, -.95, .95))
+    high = np.full(cols, pi/2) if full else np.arcsin(np.clip((np.interp(away, (66, 90, 180), (66, 76, 88))-62)/40.5, -.95, .95))
+    points = []
+    for j in range(rows):
+        t = j/(rows-1)
+        rise = low+(high-low)*t
+        # Comb channels; the lips of the hair roll in to the scalp.
+        a = np.radians(span)
+        comb = .55*np.cos(13*a+5*rise)+.3*np.cos(29*a+9*rise)
+        lift = (.8+comb)*min(1, t*6)*(1 if full else min(1, (1-t)*6))-(1.6 if t == 0 or not full and t == 1 else 0)
+        if full:
+            sweep = np.exp(-((a+.15)/.75)**2)*np.exp(-((rise-.95)/.45)**2)
+            part = np.exp(-((a-.62)/.05)**2)*np.exp(-((rise-.9)/.5)**2)
+            lift = lift+4.2*sweep-2.6*part
+        points += list(zip((38.4+lift)*np.cos(rise)*np.sin(a), 5-(45.6+lift)*np.cos(rise)*np.cos(a), 62+(39.4+lift)*np.sin(rise)))
+    wrap = cols if full else cols-1
+    mesh(points, [(j*cols+i, j*cols+(i+1) % cols, (j+1)*cols+(i+1) % cols, (j+1)*cols+i) for j in range(rows-1) for i in range(wrap)],
+         hair, root, smooth=True, line=wide(.24))
+
+
+def hat(root, felt=FELT, band=BAND):
     seat_ = at(0, 2, -8, .95, (0, 0, -90), root)
     seat_.scale.z = 1.18
-    tab_profile.felt(seat_, 1, FELT, BAND, False)
+    tab_profile.felt(seat_, 1, felt, band, False)
     for part in seat_.children:
         k.outline(part, wide(.26))
 
 
-def underboss():
-    wall('#d4d4d0', glow=.2)
-    halo(-4, 8, 16, '#f6f4ee', 15.9, .9)
+def light():
+    """Lower the key a little, so that it reaches the eyes below a brim."""
     k.scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value *= 1.15
     suns = [lamp for lamp in k.coll.objects if lamp.type == 'LIGHT']
     suns[0].rotation_euler = Vector((-.85, -1.1, .62)).to_track_quat('Z', 'Y').to_euler()
-    trunk = at(0, 0, -1.4, 1, (0, 0, 7))
-    arms(coat(trunk), at(0, 0, -1.0))
-    top = at(-.2, -.5, 1.5, .106, (3, 0, -21))
-    head(top)
-    hat(at(0, 0, 0, 1, (-3, 3, 0), top))
+
+
+def figure(where, size, look=Look(), dress=Dress(), felt=None, band=BAND, turn=7, face=-21, nod=3, tilt=(-3, 3, 0)):
+    """Coat, head and hat. Returns the trunk, a seat for the arms, the head and the cloth.
+
+    `where` is the pit of the neck. At size 1 the head is about eleven units high.
+    """
+    x, y, z = where
+    trunk = at(x, y, z-1.4*size, size, (0, 0, turn))
+    cloth = coat(trunk, dress)
+    top = at(x-.2*size, y-.5*size, z+1.5*size, .106*size, (nod, 0, face))
+    head(top, look)
+    if felt:
+        hat(at(0, 0, 0, 1, tilt, top), felt, band)
+    return trunk, at(x, y, z, size, (0, 0, turn)), top, cloth
+
+
+def underboss():
+    """Arms folded, hat low, half turned from the light."""
+    wall('#d4d4d0', glow=.2)
+    halo(-4, 8, 16, '#f6f4ee', 15.9, .9)
+    light()
+    *_, cloth = figure((0, 0, 0), 1, felt=FELT)
+    arms(cloth, at(0, 0, -1.0))

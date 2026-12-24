@@ -7,10 +7,11 @@ SILK = ('903930', '2c3e67', '3a2026', 'c69049', '602238', '29232a', '326467', '6
 LINEN = 'f2e7cf'
 BRASS = 'edc069'
 BLACK = '211b20'
+NAVY, HARNESS = '1f2158', '5a3a26'
 
 
 def jacket(m, k, dress=False, uniform=False):
-    cloth = '2c3a57' if uniform else FABRIC[k]
+    cloth = NAVY if uniform else FABRIC[k]
     # The suit runs beyond the crop at the shoulders; keep a rounded
     # sleeve for the smaller, higher sitting. Never cross the next cell.
     if dress:
@@ -20,6 +21,8 @@ def jacket(m, k, dress=False, uniform=False):
         shoulders = [(0, 40, 22, 0), (12, 40, 21, 0), (14, 34, 20, 0), (16, 24, 17, 0),
                      (20, 15, 14, 0), (23, 12, 11, 0), (23, .1, .1, 0)]
     m.loft(cloth, shoulders)
+    if uniform:
+        return tunic(m, cloth)
     collar_start = len(m.vertices)
     # A gathered neckline or shirt bib, then two folded lapels.
     front = SILK[k] if dress else LINEN
@@ -38,18 +41,28 @@ def jacket(m, k, dress=False, uniform=False):
         fold(contrast, [[(5, -25, 0), (13, -23, 0)], [(8, -23, 6), (22, -20, 10)],
                         [(11, -19, 15), (15, -18, 13)]])
         fold(contrast, [[(9, -24, 10), (19, -21, 13)], [(11, -20, 20), (12, -19, 20)]])
-        if k in (1, 3, 6) and not uniform:
+        if k in (1, 3, 6):
             for j in range(5):
                 x = 17 + 4*j
                 m.cord('a39880', [(side*x, -22, .1), (side*(x-1), -20, 5), (side*(x-3), -16, 15-.36*(x-17))], .19)
-        if uniform:
-            m.cord(cloth, [(side*19, -12, 15), (side*32, -12, 11)], 1.4)
-            m.bead(BRASS, side*21, -14, 14, 1, 1, 1)
-    if uniform:
-        tie(m, 5)
     if dress:
         # A high collar meets the raised neckline; leave the sleeves in place.
         m.vertices[collar_start:] = [(x, y, z*1.28) for x, y, z in m.vertices[collar_start:]]
+
+
+def tunic(m, cloth):
+    """A patrolman's coat buttoned to the neck: stand collar, shield, and the strap from his right shoulder."""
+    m.patch([[(-15, -17, 13), (0, -23, 9), (15, -17, 13)], [(-14, -17, 20), (0, -21, 17), (14, -17, 20)]], cloth)
+    m.cord(BLACK, [(-15, -17.4, 13), (0, -23.6, 9), (15, -17.4, 13)], .45)
+    m.cord(BLACK, [(0, -24, 0), (0, -23.6, 9), (0, -21.6, 17)], .3)
+    for z in (1.5, 6):
+        m.bead(BRASS, 1.8, -25, z, 1.1, .8, 1.1)
+    for side in (-1, 1):
+        m.bead(BRASS, side*7, -21.5, 15.5, 1.5, .7, 1.1)
+        m.cord(cloth, [(side*19, -12, 15), (side*32, -12, 11)], 1.4)
+    m.patch([[(-31, -17, 13), (-26, -18, 14.5)], [(-23, -23, 6), (-18, -24, 8)], [(-15, -25, -1), (-9, -26, 1)]], HARNESS)
+    m.bead(BRASS, 21, -23, 5, 3.6, 1.2, 4)
+    m.bead('fff0c0', 20.4, -24.4, 5.8, 1.5, .5, 1.7)
 
 
 def tie(m, k, scarf=False):
@@ -82,8 +95,8 @@ def hat(m, k, woman=False, uniform=False):
     styles = ('cloche', 'broad', 'cloche', 'broad', 'cloche', 'broad', 'cloche', 'broad') if woman else (
         'fedora', 'homburg', 'cap', 'fedora', 'homburg', 'fedora', 'cap', 'fedora')
     style = 'uniform' if uniform else styles[k]
-    cloth = '2c3a57' if uniform else (SILK if woman else FABRIC)[k]
-    band = BLACK if k % 3 else SILK[(k+3) % 8]
+    cloth = NAVY if uniform else (SILK if woman else FABRIC)[k]
+    band = BLACK if uniform or k % 3 else SILK[(k+3) % 8]
     brim = {'cloche': 23, 'broad': 29, 'fedora': 26, 'homburg': 25, 'cap': 20, 'uniform': 21}[style]
     tilt = (-.21 if k % 4 == 1 else .19) if style == 'broad' else (.045 if k % 2 else -.045)
 
@@ -95,6 +108,10 @@ def hat(m, k, woman=False, uniform=False):
         pinch = 0
         if style == 'fedora' and cos(angle) > 0:
             pinch = max(0, 1-abs(abs(x)-9)/6) * max(0, 1-abs(z-73)/10)
+        if style == 'uniform' and z > 63:
+            # Eight ribs hold the crown out.
+            rib = 1 + .035*cos(8*angle)*min(1, (z-63)/6)
+            x, y = x*rib, y*rib
         return x, y + pinch*4, z + (x*tilt - 1.35*cos(angle))*roll + edge*edge*lift - pinch*1.6
 
     # Construct in the milliner's frame. Fit the whole assembly, including
@@ -106,6 +123,10 @@ def hat(m, k, woman=False, uniform=False):
     if style in ('cap', 'uniform'):
         rings = [(seat, 19, 21, 0), (60, 23, 25, -2), (64, 24, 25, -2),
                  (71, 21, 20, 1), (76, 14, 13, 2), (77.4, .1, .1, 2)]
+        if uniform:
+            # A high flat top, drawn out wide above the band.
+            rings = [(seat, 20, 22, 0), (62, 21, 23, 0), (69, 29, 27, -1), (72, 31, 28, 0),
+                     (76, 26, 24, 1), (79, 14, 13, 1), (80, .1, .1, 1)]
     elif style in ('broad', 'cloche'):
         rings = [(seat, 23, 23, 0), (62, 22, 23, 0), (70, 19, 20, 0),
                  (75, 14, 16, 0), (78, 8, 9, 0), (78.8, .1, .1, 0)]
@@ -121,7 +142,8 @@ def hat(m, k, woman=False, uniform=False):
         w = 23.8 if uniform else 23.2 if woman else 20.3
         m.loft(band, [(seat+1.5, w, 25, -1), (seat+6.2, w, 25, -1)], drape)
         if uniform:
-            m.bead(BRASS, 0, -29, 62, 3, 2, 4)
+            m.bead(BRASS, 0, -29, 65, 4, 2, 5)
+            m.bead('fff0c0', -.6, -30.8, 66, 1.6, .6, 2)
         elif woman:
             for j in range(6):
                 m.bead(SILK[(k+4) % 8], -16 + 3*cos(j*tau/6), -23, 60 + 3*sin(j*tau/6), 2, 2, 2)

@@ -68,7 +68,7 @@ BOXES = Sitting('02', {
                      'wanted', 'squeal', 'justice', 'ballot', 'evidence', 'shield', 'upsleeve', 'leaving', 'rosette',
                      'profits', 'payoff', 'constable', 'arch', 'accounts',
                      'books_man', 'lawyer', 'heavy'), 'order'),
-    'pals': 'tile', 'pointer': 'tile', 'report': 'round', 'alert': 'round', 'clip': 'board', 'exit': 'door',
+    'pals': 'tile', 'pal': 'tile', 'pointer': 'tile', 'report': 'round', 'alert': 'round', 'clip': 'board', 'exit': 'door',
     'back': 'knob', 'next': 'knob',
     **dict.fromkeys(('hostage', 'slumped', 'body', 'market', 'premises', 'office'), 'card'),
 }, rails=(
@@ -128,7 +128,7 @@ _BOARD = (
     (26, 134, 135, _owned('hearth', 'hood', 'gun')), (26, 151, 152, _owned('civic')),
     (26, 179, 180, _owned('portrait', 'hood')), (26, 224, 225, ('hood', 'works')), (26, 247, 248, ('pals', 'pointer')),
     (29, 0, 1, ('mayor', 'chief', 'judge', 'judge:lens', 'counsel', 'counsel:lens')),
-    (5, 195, 196, ('pals', 'pals', 'pointer')), (5, 0, 2, PEOPLE),
+    (5, 195, 196, ('pal', 'pals', 'pointer')), (5, 0, 2, PEOPLE),
     (5, 1, 18, SITES, ('typewriter:cash', 'gear:cash', 'hearth:cash', *SITES[3:])),
     (5, 32, 41, ('mayor', 'chief', 'fed', 'judge', 'counsel')),
     (5, 33, 51, ('cop', 'cop:pay', 'cop:lens', 'cop:red', 'cop:green', 'cop:blue', 'cop:yellow')),
@@ -194,22 +194,25 @@ _SEAL_640 = ((13, 10, 57, 54), (12, 10, 52, 50), (13, 10, 57, 54), (13, 11, 58, 
 _GRAPHS = {0: 'power', 3: 'assets', 6: 'turf', 9: 'ranks', 12: 'loyalty', 15: 'gunner', 18: 'wanted'}
 _STYLES = {21: 'line', 24: 'bars', 27: 'mine', 30: 'everyone'}
 RIVALS = Sitting('06', {
-    **dict.fromkeys((*(f'caller_{c}' for c in (*_GANGS, 'white')), *(f'snitch_{c}' for c in _GANGS), 'underboss'), 'tab'),
+    **dict.fromkeys((*(f'caller_{c}' for c in (*_GANGS, 'white')), *(f'aside_{c}' for c in (*_GANGS, 'white')), *(f'snitch_{c}' for c in _GANGS), 'underboss'), 'tab'),
     **dict.fromkeys(('handclasp', 'peace', 'truce', 'hostile', 'war', *(f'men_{c}' for c in (*_GANGS, 'white'))), 'stance'),
     **dict.fromkeys((*(v for v in (*_GRAPHS.values(), *_STYLES.values()) if v not in ('gunner', 'wanted')), 'barman', 'spy', 'planner',
                      'strapped', 'beating', 'burial', 'release', *(f'don_{c}' for c in _GANGS), 'files'), 'graph'),
     **dict.fromkeys(_SEALS, 'seal'),
 }, tabs=(
-    ('lip', 24, 0, tuple(f'caller_{c}' for c in (*_GANGS, 'white')), 1, 6),
+    ('lip', 24, 0, tuple(f'aside_{c}' for c in (*_GANGS, 'white')), 1, 6, tuple(f'caller_{c}' for c in (*_GANGS, 'white'))),
     ('booth', 24, 35, ('snitch_green', 'snitch_blue', 'snitch_gold'), 39, 42), ('booth', 24, 36, ('snitch_red', 'snitch_blue', 'snitch_gold'), 45, 48),
     ('booth', 24, 37, ('snitch_red', 'snitch_green', 'snitch_gold'), 51, 54), ('booth', 24, 38, ('snitch_red', 'snitch_green', 'snitch_blue'), 57, 60),
     ('face', 0, 30, ('underboss',)*8, 63, None),
 ), bare=((2, 5, 6, ('spy', 'planner')), (2, 10, 11, ('strapped', 'beating', 'burial', 'release')),
          (2, 19, 20, tuple(f'don_{c}' for c in _GANGS))), keys={
     **{(res, 24, 17+i): (name, 0, 2, False) for res in ('800', '640') for i, name in enumerate(('handclasp', 'peace', 'truce', 'hostile', 'war'))},
-    **{(res, 24, 22+2*i): (f'men_{c}', 0, 2, False) for res in ('800', '640') for i, c in enumerate((*_GANGS, 'white'))},
-    ('800', 24, 32): ('men_red', 0, (22, 50, 60, 88), False), ('640', 24, 32): ('men_red', 0, (18, 41, 48, 71), False),
-    **{(res, 24, 33): ('barman', 1, 5, False) for res in ('800', '640')},
+    **{(res, 24, 22+2*i): (f'men_{c}:{c}', 0, 2, False) for res in ('800', '640') for i, c in enumerate((*_GANGS, 'white'))},
+    # Two pixels inside the crew tile on the strip (pieces.stack).
+    # The loose cover has another two pixels of red trim.
+    ('800', 24, 32): ('pals', 0, (22, 54, 58, 90), False),
+    ('640', 24, 32): ('pals', 0, (18, 43, 46, 71), False),
+    **{(res, 24, 33): ('barman', 1, 4, False) for res in ('800', '640')},
     **{(res, 20, first+state): (name, state, (3, 5)[state] if first < 21 else 2, False) for res in ('800', '640')
        for first, name in (*_GRAPHS.items(), *_STYLES.items()) for state in (0, 1)},
     **_states(2, 125, 'files', 2, 2, False),
@@ -245,7 +248,7 @@ OPTIONS = Sitting('06w', {
     **_framed(22, 64, 'goblet', 3),
     **{(res, 22, i): (name, state, 2, False) for res in ('800', '640')
        for i, name, state in ((53, 'cityview', 0), (54, 'cityview', 1), (55, 'pages', 0), (56, 'pages', 1), (67, 'play', 0), (68, 'stop', 0))},
-    **{(res, 22, i): (name, 1, 3, False) for res in ('800', '640') for i, name in ((60, 'bang'), (61, 'tune'))},
+    # 60-63 (the sound keys) are drawn in sound_marks.py: plain khaki keys, as in the original.
     **{(res, 22, 25): ('signature', 0, 3, True) for res in ('800', '640')},
     **{(res, 25, i): (name, 0, 0, False) for res in ('800', '640') for i, name in ((1, 'towers'), (2, 'unknown'))},
 })

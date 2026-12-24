@@ -267,6 +267,18 @@ class BankTests(unittest.TestCase):
         self.assertEqual(len(data), cursor)
         self.assertEqual(loops, bank.LOOPS)
 
+    def test_engine_loops_sit_back_in_a_five_voice_mix(self):
+        # Check the encoded bank, including both moving states of the truck.
+        data = bank.bank()
+        self.assertEqual(struct.unpack_from('<I', data, 36)[0], 5)
+        level = {i: struct.unpack_from('<I', data, 52+i*36+16)[0] for i in range(75)}
+        self.assertEqual(level[1], bank.ROAD_LEVEL)
+        db = {i: 40*np.log10(level[i]/bank.ROAD_LEVEL) for i in (0, 2, 3, 5)}
+        for i in (0, 2):
+            self.assertAlmostEqual(db[i], -5, delta=.01)
+        for i in (3, 5):
+            self.assertAlmostEqual(db[i], -8, delta=.01)
+
     def test_gain_curve_and_raw(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

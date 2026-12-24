@@ -100,6 +100,11 @@ def build(out, blender, full=False, ffmpeg=None):
             if kit == 'damage':
                 cmd.append('--damage')
             subprocess.run(cmd, check=True)
+            # Small second steps into the same folder.
+            more = {'people': 'people/chalk_pose.py', 'vehicle': 'vehicles/sundries.py'}.get(kit)
+            if more:
+                cmd[cmd.index('-P') + 1] = TOOLS / 'blender' / more
+                subprocess.run(cmd, check=True)
             options.extend([option, out / kit])
         python('ui_art/cursors.py', out / 'cursor')
     python('ui_art/render.py', out / 'ui', '--blender', blender)

@@ -1224,7 +1224,7 @@ fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, fr
     };
     let (pose, frame) = match action {
         _ if flat || action == 0xD => (3, 3),
-        0x17..=0x1A | 0x1C..=0x1F => (3, frame),
+        0x17..=0x1A | 0x1C..=0x1F => (3, fall_picture(frame)),
         action::RUN | action::FLEE if running => (4, frame),
         action::WALK | action::RUN | action::FLEE => (0, frame),
         action::USE if shooting => (2, frame),
@@ -1233,6 +1233,114 @@ fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, fr
     };
     let size = crate::street::PEOPLE_POSE_SIZE;
     (look, (pose * rounds + round % rounds.max(1)) * size, frame)
+}
+
+/// The body set (`+0x58`, the row of the actions table) of a person: 1 rifle, 2 shotgun, 3 violin case and tommy gun,
+/// 12 on fire (docs/formats/tables.md).
+fn body_set(w: &World, d: &Drawable) -> Option<u8> {
+    match d.thing {
+        Thing::Obj(id) => w.obj(id).data.civilian().map(|c| c.base.f_58),
+        _ => None,
+    }
+}
+
+/// Body set 12 is the burning one.
+fn burning(w: &World, d: &Drawable) -> bool {
+    body_set(w, d) == Some(0xC)
+}
+
+/// The actions drawn from the lying block: going down to the ground, rising from it, jerking on it.
+fn lies(action: u8) -> bool {
+    matches!(action, 0x12 | 0x13 | 0x16 | 0x30)
+}
+
+/// The five pose blocks after the outline in a pack that has them (`people-poses.txt`).
+const BURN: usize = 10;
+const BURN_FALL: usize = 11;
+const KNEEL: usize = 12;
+const LIE: usize = 13;
+const SIT: usize = 14;
+
+/// Block and picture for the actions the first ten blocks have no pose for: a burning person running and falling,
+/// going down on one knee, lying and getting up, and squatting. The pictures of a block are stages (kneel: bending,
+/// half down, on one knee, crouched low; lie: on hands and knees, on the elbows, flat, head raised; sit: squatting on
+/// the heels, leaning forwards, half risen, nearly up). Squatting is crouching, and taking a long gun out of its case
+/// (`GET_OUT`, body sets 1 to 3; with a pistol the original stands). Each stage is held for its share of the
+/// original animation (`frame` of `frames`). None leaves the action to [`pack_pose`]. Action numbers are the columns
+/// of the actions table (docs/formats/tables.md); how long a pose holds within an action is TODO(verify).
+fn act_picture(action: u8, body: Option<u8>, flat: bool, frame: usize, frames: usize) -> Option<(usize, usize)> {
+    use sim::behaviour::action::{FLEE, GET_OUT, RUN};
+    let burning = body == Some(0xC);
+    let staged = |stages: &[(usize, usize)]| {
+        let n = stages.len();
+        Some(stages[(frame * n / frames.max(1)).min(n - 1)])
+    };
+    match action {
+        // running, fleeing, or the police run; a burning body set has these and its own fall
+        // one stride of the four pictures over the whole animation, like the pack's own run
+        RUN | FLEE | 0x32 if burning => Some((BURN, frame * 4 / frames.max(1) % 4)),
+        _ if burning && flat => Some((BURN_FALL, 3)),
+        0x17 if burning => Some((BURN_FALL, fall_picture(frame))),
+        _ if flat => None,
+        GET_OUT if matches!(body, Some(1..=3)) => staged(&[(SIT, 2), (SIT, 0), (SIT, 0), (SIT, 1), (SIT, 3)]),
+        // going down onto the knees
+        0x11 | 0x14 => staged(&[(KNEEL, 0), (KNEEL, 1), (KNEEL, 2)]),
+        // from the knees down onto the ground
+        0x12 => staged(&[(LIE, 0), (LIE, 1), (LIE, 2)]),
+        // rising from the ground to the feet
+        0x13 => staged(&[(LIE, 3), (LIE, 1), (LIE, 0), (KNEEL, 1), (KNEEL, 0)]),
+        // struck while on the knees
+        0x15 => staged(&[(KNEEL, 2), (KNEEL, 3)]),
+        // jerking on the ground: the head comes up and goes down
+        0x16 => Some((LIE, 2 + frame % 2)),
+        // squatting down, holding the squat, rising from it
+        0x21 => staged(&[(SIT, 2), (SIT, 0)]),
+        0x22 => Some((SIT, 0)),
+        0x23 => staged(&[(SIT, 0), (SIT, 1), (SIT, 2), (SIT, 3)]),
+        // resting on one knee
+        0x2D => Some((KNEEL, 2)),
+        // from the ground up onto one knee
+        0x30 => staged(&[(LIE, 2), (LIE, 1), (LIE, 0), (KNEEL, 2)]),
+        _ => None,
+    }
+}
+
+/// Whether the original shows the chalk outline instead of the body. The death animation (action 0xD) holds the body
+/// for all its frames but the last, which is the outline; `die_slide` reaches that frame in the tick that kills him
+/// (life state 2, from 1 while he falls), so everybody dead in that action is the outline. The frame number itself
+/// is no test: a pack's own animations have another length. A burnt body keeps its own last frame (it never enters
+/// 0xD). Actions 0x2E and 0x2F are the outline alone; nothing is known to set them.
+fn chalk_line(action: u8, life: u8) -> bool {
+    matches!(action, 0x2E | 0x2F) || (life == 2 && action == 0xD)
+}
+
+/// The direction a fall is drawn in. The original has two falls with four drawings each: actions 0x17..0x1A, which end
+/// in the even directions of the death action, and 0x1C..0x1F, which end in the odd ones (`fall_facing` turns the
+/// person the same way when he is down), so a body never swaps ends. A burning person falls with action 0x17 but
+/// has the second fall's drawings. The outline-only actions 0x2E and 0x2F split the same way.
+fn fall_direction(action: u8, burning: bool, dir: usize) -> usize {
+    match action {
+        0x17 if burning => dir | 1,
+        0x17..=0x1A | 0x2E => dir & !1,
+        0x1C..=0x1F | 0x2F => dir | 1,
+        _ => dir,
+    }
+}
+
+/// The original's falls last ten frames; the pack has four pictures: standing, sinking, tipping over, down. Each is
+/// held as long as the original shows that stage, and the last one stays (a pack's own animations are longer).
+fn fall_picture(frame: usize) -> usize {
+    match frame {
+        0..=1 => 0,
+        2..=4 => 1,
+        5..=7 => 2,
+        _ => 3,
+    }
+}
+
+/// The outline block holds the same picture four times per direction, in the person's own outfit round.
+fn outline_picture(round: usize, rounds: usize) -> usize {
+    (9 * rounds + round % rounds.max(1)) * crate::street::PEOPLE_POSE_SIZE
 }
 
 /// Interleave two extra picture blocks with the first four walk pictures.
@@ -1345,6 +1453,14 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
     let p = &art.actor;
     if let Some(a) = p.anims.get(usize::from(d.anim)) {
         let dir = if facing(d, g) < a.dirs.len() { facing(d, g) } else { 0 };
+        let dir = if art.posed_people {
+            // body set 12 (`+0x58`) is the burning one
+            let dir = fall_direction(d.f11, burning(w, d), dir);
+            // the lying pictures, like the falls, are drawn in the odd directions only
+            if art.acted_people && lies(d.f11) { dir | 1 } else { dir }
+        } else {
+            dir
+        };
         if let Some(frames) = a.dirs.get(dir) {
             let fr = if usize::from(d.frame) < frames.len() { usize::from(d.frame) } else { 0 };
             let (look, offset, fr) = if art.posed_people {
@@ -1353,8 +1469,19 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
                     .is_some_and(|(sex, _)| sex & 1 != 0);
                 // Action 7 is also used for non-shooting goals.
                 let shooting = matches!(d.f11, 7 | 8) && matches!(sim::tick::people::head_goal(w, id), Some((3, _, _)));
-                pack_pose(d.class, female, d.f11, shooting, it.kind == ItemKind::Flat, fr,
-                    pack_round(d.f40 as u32, d.f0c, d.class, art.people_variants), art.people_variants, art.running_people)
+                let flat = it.kind == ItemKind::Flat;
+                let round = pack_round(d.f40 as u32, d.f0c, d.class, art.people_variants);
+                // a fall counts the person's own frames, more than some packs' animations have
+                let fr = if (0x17..=0x1F).contains(&d.f11) { usize::from(d.frame) } else { fr };
+                let picked = pack_pose(d.class, female, d.f11, shooting, flat, fr, round, art.people_variants, art.running_people);
+                let acted = if art.acted_people { act_picture(d.f11, body_set(w, d), flat, fr, frames.len()) } else { None };
+                if art.outlined_people && chalk_line(d.f11, d.life()) {
+                    (picked.0, outline_picture(round, art.people_variants), 0)
+                } else if let Some((block, picture)) = acted {
+                    (picked.0, (block * art.people_variants + round) * crate::street::PEOPLE_POSE_SIZE, picture)
+                } else {
+                    picked
+                }
             } else {
                 (usize::from(d.f0c), 0, fr)
             };
@@ -1552,9 +1679,76 @@ mod marker_tests {
         assert_eq!(index(0x11, false, 2, false, false), 128 + 32 + 29);
         assert_eq!(index(0x10, false, 7, false, false), 128 + 64 + 29);
         assert_eq!(index(0x1C, false, 7, true, false), 256 + 29);
-        assert_eq!(index(0x10, true, 0x17, false, false), 509);
+        assert_eq!(index(0x10, true, 0x17, false, false), 508);
         assert_eq!(index(0x10, true, 0xD, false, false), 511);
         assert_eq!(index(0x10, true, 0, false, true), 511);
+    }
+
+    #[test]
+    fn the_extra_blocks_take_burning_kneeling_lying_and_sitting() {
+        use sim::behaviour::action::{GET_OUT, RUN, STAND, WALK};
+        let fire = Some(0xC);
+        // a burning person runs in flames, falls in flames and smoulders on the ground
+        assert_eq!(act_picture(RUN, fire, false, 5, 12), Some((BURN, 1)));
+        assert_eq!((0..10).map(|f| act_picture(0x17, fire, false, f, 10).unwrap()).collect::<Vec<_>>(),
+                   (0..10).map(|f| (BURN_FALL, fall_picture(f))).collect::<Vec<_>>());
+        assert_eq!(act_picture(0xD, fire, true, 0, 1), Some((BURN_FALL, 3)));
+        // nobody else changes: walking, standing and the ordinary falls keep their blocks
+        for action in [WALK, RUN, STAND, 7, 0xD, 0x17, 0x1C] {
+            assert_eq!(act_picture(action, Some(0), false, 0, 4), None);
+        }
+        assert_eq!(act_picture(0x11, None, true, 0, 4), None);
+        // stages go down once and hold, over however many frames the original animation has
+        let stages = |action, n| (0..n).map(|f| act_picture(action, Some(0), false, f, n).unwrap()).collect::<Vec<_>>();
+        assert_eq!(stages(0x11, 3), [(KNEEL, 0), (KNEEL, 1), (KNEEL, 2)]);
+        assert_eq!(stages(0x13, 10).last().copied(), Some((KNEEL, 0)));
+        assert_eq!(stages(0x16, 4), [(LIE, 2), (LIE, 3), (LIE, 2), (LIE, 3)]);
+        assert_eq!(stages(0x23, 4), [(SIT, 0), (SIT, 1), (SIT, 2), (SIT, 3)]);
+        // a long gun comes out of its case squatting; a pistol is drawn standing
+        for body in 1..=3 {
+            assert_eq!(act_picture(GET_OUT, Some(body), false, 2, 10), Some((SIT, 0)));
+        }
+        assert_eq!(act_picture(GET_OUT, Some(9), false, 2, 10), None);
+        // the lying actions, and only those, turn to the odd directions
+        assert!([0x12, 0x13, 0x16, 0x30].into_iter().all(lies));
+        assert!(![0, 2, 0x11, 0x14, 0x15, 0x17, 0x22].into_iter().any(lies));
+        // a one-frame action never divides by zero
+        assert_eq!(act_picture(0x22, None, false, 0, 0), Some((SIT, 0)));
+        assert_eq!(act_picture(0x23, None, false, 0, 0), Some((SIT, 0)));
+    }
+
+    #[test]
+    fn a_laid_body_becomes_its_own_chalk_outline() {
+        // still falling, or lying in its blood before he is dead: the body
+        for action in [0x17, 0x1A, 0x1C, 0x1F, 0xD] {
+            assert!(!chalk_line(action, 1));
+        }
+        assert!(chalk_line(0xD, 2));
+        // a burnt body on the ground stays a body, and so does everyone else
+        assert!(!chalk_line(0x17, 2) && !chalk_line(0, 2) && !chalk_line(2, 0));
+        assert!(chalk_line(0x2E, 0) && chalk_line(0x2F, 0));
+        let size = crate::street::PEOPLE_POSE_SIZE;
+        assert_eq!(outline_picture(0, 1), 9 * size);
+        for round in 0..12 {
+            // the tenth block, in the round the fallen body was drawn from
+            let body = pack_pose(0x11, false, 0xD, false, true, 0, round, 12, true).1;
+            assert_eq!(outline_picture(round, 12) - body, 6 * 12 * size);
+        }
+    }
+
+    #[test]
+    fn a_fall_ends_the_way_round_the_body_lies() {
+        for dir in 0..8usize {
+            for action in (0x17..=0x1A).chain(0x1C..=0x1F) {
+                let (lies, _) = sim::patrol::engine::fall_facing(dir as u8, action);
+                assert_eq!(fall_direction(action, false, dir), usize::from(lies), "action {action:#x} dir {dir}");
+            }
+            assert_eq!(fall_direction(0x17, true, dir), dir | 1);
+            assert_eq!((fall_direction(0x2E, false, dir), fall_direction(0x2F, false, dir)), (dir & !1, dir | 1));
+            assert!([0, 1, 2, 7, 0xD].iter().all(|&a| fall_direction(a, false, dir) == dir));
+        }
+        // the ten frames (twelve in a pack's own animations) go down once and stay down
+        assert_eq!((0..12).map(fall_picture).collect::<Vec<_>>(), [0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3]);
     }
 
     /// A pack with several variant rounds keeps one person in one round, and every pose block holds all rounds.
@@ -1580,7 +1774,7 @@ mod marker_tests {
         // the first round of a one-round pack is the plain pose layout
         assert_eq!(pack_pose(0x10, true, 0, false, false, 2, 0, 1, true), (3, 0, 2));
         // slots by class, as before; the fall pose block sits after all rounds of the others
-        assert_eq!(pack_pose(0x1C, false, 0x17, false, false, 1, 2, 4, true), (0, (3 * 4 + 2) * size, 1));
+        assert_eq!(pack_pose(0x1C, false, 0x17, false, false, 1, 2, 4, true), (0, (3 * 4 + 2) * size, 0));
         for action in [sim::behaviour::action::RUN, sim::behaviour::action::FLEE] {
             let pose = |flat, running| pack_pose(0x10, true, action, false, flat, 2, 2, 4, running);
             assert_eq!(pose(false, true), (3, 18 * size, 2));

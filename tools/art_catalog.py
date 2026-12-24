@@ -74,7 +74,7 @@ TOOLS = {
     'landmarks': 'tools/blender/buildings/overhead.py, packed by tools/blender/buildings/landmark_convert.py',
     'building': 'tools/blender/buildings/render.py (Blender street modules), packed by tools/blender/buildings/convert.py',
     'damage': 'tools/blender/buildings/render.py --damage, packed by tools/blender/buildings/damage_convert.py',
-    'people': 'tools/blender/people/render.py (Blender), packed by tools/blender/people/convert.py',
+    'people': 'tools/blender/people/render.py and chalk_pose.py (Blender), packed by tools/blender/people/convert.py',
     'vehicle': 'tools/blender/vehicles/render.py (Blender; furniture.py, flock.py), packed by tools/blender/vehicles/convert.py',
     'portrait': 'tools/blender/portraits/render.py (Blender modular heads), packed by tools/blender/portraits/convert.py',
     'placeholder': 'tools/make_art_pack.py / tools/make_placeholder_pack.py (generated stand-in)',

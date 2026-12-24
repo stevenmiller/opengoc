@@ -89,6 +89,8 @@ mod hof;
 mod setup;
 #[cfg(test)]
 mod testdata;
+#[cfg(test)]
+mod traffic_mix_tests;
 mod gang_colour;
 mod gfx;
 mod info;
@@ -1184,7 +1186,7 @@ fn cursor_at(s: &Session, ui: &mut Ui, art: &Art, w: i32, h: i32, mx: i32, my: i
             }
             // a window over the organiser (legend, lieutenant list, building window; organiser/mapwins.rs)
             None if o.modal_blocks(mx, my) => NOT,
-            None if o.wins_at(art, mx, my) => base(9),
+            None if o.wins_at(art, mx, my) => o.legend_resize_zone(art, mx, my).map_or_else(|| base(9), |z| cursor::window(z, true, true)),
             None => o.cursor(mx, my),
         }
     } else {
@@ -1868,7 +1870,7 @@ fn week_box(art: &Art, s: &Session, at: Option<windrag::Geom>, screen: (i32, i32
     let text = s.week_box.as_deref()?;
     let body = text.split(" (").next().unwrap_or(text);
     let mut m = msgbox::MsgBox::week_end(art, body);
-    (m.x, m.y) = ((screen.0 - m.w) >> 1, (screen.1 - m.h) >> 1);
+    (m.x, m.y) = m.centred(art, screen);
     if let Some(g) = at {
         (m.x, m.y) = (g.x, g.y);
     }
@@ -1901,15 +1903,17 @@ fn window_at(s: &Session, ui: &Ui, art: &Art, mx: i32, my: i32) -> Option<(Optio
             return Some(r);
         }
     }
-    // the map legend (draggable `+0x2C`, not resizable; its children move with it, slot 13 0x544E90)
+    // the map legend (draggable `+0x2C`, not resizable; its children move with it, slot 13 0x544E90); GU40 (an
+    // OpenGOC option, off by default) lets its edges resize it
     if let Some(z) = ui.legend.as_ref().and_then(|lg| lg.zone(art, mx, my)) {
-        return Some((Some(Target::Legend), if z >= 0x1000 { 9 } else { z }, true, false));
+        return Some((Some(Target::Legend), if z >= 0x1000 { 9 } else { z }, true, legend::Legend::resizable()));
     }
     if let Some(r) = lt_list(ui) {
         return Some(r);
     }
+    // GU40 (an OpenGOC option, off by default): the Tagged Characters window's edges resize it too
     if let Some(z) = ui.tagged.as_ref().and_then(|t| t.zone(art, mx, my)) {
-        return Some((Some(Target::Tagged), z, true, false));
+        return Some((Some(Target::Tagged), z, true, legend::Legend::resizable()));
     }
     if let Some((i, z)) = (ui.in_street || ui.roof.is_some()).then(|| ui.persons.zone(art, mx, my)).flatten() {
         return Some((Some(Target::Popup(i)), z, true, true));
@@ -1959,9 +1963,10 @@ fn view_hovered(s: &Session, ui: &Ui, art: &Art, p: (i32, i32)) -> bool {
         && window_at(s, ui, art, x, y).is_none()
 }
 
-/// The street view at frame point `p` gives a Flee order its key set earlier.
+/// The street view at frame point `p` gives a Flee order its key set earlier (0x70A096), once no automatic scroll
+/// runs (`+0x144`, 0x70A080).
 fn flee_waits(s: &Session, ui: &Ui, art: &Art, p: (i32, i32)) -> bool {
-    ui.in_street && ui.orders.col.mode == Some(street_orders::Mode::Flee) && view_has_mouse(s, ui, art, p)
+    !street_glides(ui) && ui.in_street && ui.orders.col.mode == Some(street_orders::Mode::Flee) && view_has_mouse(s, ui, art, p)
 }
 
 /// A left press on a window's title bar (zone 0x192, `Window_drag_begin` 0x7360C0) or edge (zones 1..8 of a
@@ -1999,7 +2004,7 @@ fn win_geom(s: &Session, ui: &Ui, art: &Art, t: windrag::Target) -> Option<windr
     }
 }
 
-fn set_win_geom(ui: &mut Ui, t: windrag::Target, g: windrag::Geom, resize: bool) {
+fn set_win_geom(ui: &mut Ui, art: &Art, t: windrag::Target, g: windrag::Geom, resize: bool) {
     use windrag::Target;
     match t {
         Target::Help => {
@@ -2021,7 +2026,11 @@ fn set_win_geom(ui: &mut Ui, t: windrag::Target, g: windrag::Geom, resize: bool)
         }
         Target::Tagged => {
             if let Some(t) = &mut ui.tagged {
-                t.set_geom(g);
+                if resize {
+                    t.set_geom_resized(art, g);
+                } else {
+                    t.set_geom(g);
+                }
             }
         }
         Target::Quit => {
@@ -2032,7 +2041,7 @@ fn set_win_geom(ui: &mut Ui, t: windrag::Target, g: windrag::Geom, resize: bool)
         Target::Log => ui.log.set_geom(g),
         Target::Legend => {
             if let Some(lg) = &mut ui.legend {
-                lg.geom = g;
+                lg.set_geom(art, g, resize);
             }
         }
         Target::LtList => {
@@ -2054,7 +2063,7 @@ fn win_drag_step(s: &Session, ui: &mut Ui, art: &Art, mx: i32, my: i32, held: bo
         return None;
     };
     let warp = d.step(&mut g, windrag::Borders::of(art), ui.clock.screen, mx, my);
-    set_win_geom(ui, t, g, matches!(d.kind, windrag::Kind::Resize(_)));
+    set_win_geom(ui, art, t, g, matches!(d.kind, windrag::Kind::Resize(_)));
     ui.cursor = cursor::window(d.zone(), true, true);
     if held {
         ui.win_drag = Some((t, d));
@@ -2119,6 +2128,35 @@ mod chord_tests {
         }
         ui.plan_drag = Some(p);
         assert!(view_drag_held(&s, &ui, &art, true, (-5, -5)), "a running drag goes on outside");
+    }
+
+    /// A Flee order its key set waits for the end of an automatic scroll (0x70A080 returns before 0x70A096), then is
+    /// given once.
+    #[test]
+    fn a_waiting_flee_is_given_when_the_glide_ends() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let (Ok(art), Ok(mut s)) = (crate::gfx::Art::load(&g), Session::new_game(&g, "Scene2.dat")) else { return };
+        let mut ui = shell_tests::ui(&g, &art, &s, 1);
+        let mut st = street_ui::Street::new(&g, &s, 792, 551).unwrap();
+        st.centre_on_tile(&s, 100, 80);
+        let to = (st.view.sx + 400, st.view.sy);
+        st.auto = Some(street_ui::AutoScroll { to, shift: 2, flip: false, wait: false });
+        ui.street = Some(st);
+        ui.in_street = true;
+        ui.orders.press(&mut s.world, street_orders::ZONE_FLEE);
+        assert_eq!(ui.orders.col.mode, Some(street_orders::Mode::Flee));
+        let p = (300, 300);
+        assert!(view_has_mouse(&s, &ui, &art, p), "only the glide holds the order back");
+        let mut frames = 0;
+        while ui.street.as_ref().unwrap().auto.is_some() {
+            assert!(!flee_waits(&s, &ui, &art, p), "frame {frames} of the glide");
+            ui.street.as_mut().unwrap().auto_step();
+            frames += 1;
+        }
+        assert!(frames > 2, "the view glided for {frames} frames");
+        assert!(flee_waits(&s, &ui, &art, p), "the glide is over");
+        assert!(matches!(street_orders::press_column(&mut ui.orders, &mut s, street_orders::ZONE_FLEE), street_orders::Act::Order(_)));
+        assert!(!flee_waits(&s, &ui, &art, p), "given once");
     }
 
     /// Run 82 l: the original's `UI_frame` resets the clock only for the left and the right button together, at
@@ -4786,10 +4824,12 @@ fn main() {
                         }
                     }
                     k2 if ui.in_street && view_keys::scroll_dir(k2).is_some() => {
-                        if view_has_mouse(&s, &ui, &art, last_mouse) {
-                            if let (Some(st), Some(d)) = (&mut ui.street, view_keys::scroll_dir(k2)) {
-                                st.key_scroll(d, street_balloons::now_ms());
-                            }
+                        let mouse = view_has_mouse(&s, &ui, &art, last_mouse);
+                        // a tap may be over already, so the key itself counts when none is down
+                        let dir = view_keys::scroll_held(|k| view_keys::vk_held(k as i32)).or(view_keys::scroll_dir(k2));
+                        if let Some(st) = &mut ui.street {
+                            st.key_down = true;
+                            st.held_key_step(dir, mouse, street_balloons::now_ms());
                         }
                     }
                     // F: Flip Screen (zone 0x6C)
@@ -4983,6 +5023,15 @@ fn main() {
             dispatch_mod_requests(&mut s, &mut ui, &art, (lw, lh), last_mouse);
         }
         view_keys::space_poll();
+        // a scrolling key held over the street view: the key table is read every frame (0x708190), not at Windows' repeats
+        if ui.street.as_ref().is_some_and(|st| st.key_down) {
+            let keys = active && ui.in_street && ui.organiser.is_none();
+            let dir = view_keys::scroll_held(|k| keys && view_keys::vk_held(k as i32));
+            let mouse = dir.is_some() && view_has_mouse(&s, &ui, &art, last_mouse);
+            if let Some(st) = &mut ui.street {
+                st.held_key_step(dir, mouse, street_balloons::now_ms());
+            }
+        }
         // the Set up business panel's Down / PgDn / Up / PgUp (0x5420B0): the key table is read every frame while the
         // organiser is the hovered window, so a held key moves the chosen row once a frame (run 73 n)
         if let (true, Some(o)) = (active, &mut ui.organiser) {

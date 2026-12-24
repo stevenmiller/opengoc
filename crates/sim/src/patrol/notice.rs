@@ -359,3 +359,26 @@ mod fbi_consider_tests {
         assert!(consider_fbi(&seen(0x82, -1, true, true)));
     }
 }
+
+#[cfg(test)]
+mod lone_hood_tests {
+    use super::*;
+
+    /// BUGS.md GP4: the police test is the wrong way round, so no lone hood is ever listed. With the fix it is the
+    /// FBI's test: seen and not arrested.
+    #[test]
+    fn gp4_police_list_a_lone_hood_as_the_fbi_does() {
+        for p_type in [0x1C, 0x1D, 0x1F] {
+            for flags in [0, 0x80] {
+                assert!(!lone_hood_listed(Force::Police, true, p_type, flags, false), "type {p_type:#x}: never");
+                let free = flags & 0x80 == 0;
+                assert_eq!(lone_hood_listed(Force::Police, true, p_type, flags, true), free, "type {p_type:#x}");
+                for fix in [false, true] {
+                    assert_eq!(lone_hood_listed(Force::Fbi, true, p_type, flags, fix), free, "FBI, type {p_type:#x}");
+                    assert!(!lone_hood_listed(Force::Police, false, p_type, flags, fix), "out of sight");
+                }
+            }
+        }
+        assert!(!lone_hood_listed(Force::Police, true, 0x1E, 0, true), "a civilian manager is no hood to follow");
+    }
+}

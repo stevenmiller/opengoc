@@ -52,6 +52,10 @@ supplied, so private-name coverage was not tested. The clean-machine interactive
 
 ## Player package layout
 
+First run `python tools/make_launcher_art.py --blender <blender 5.2>` (about ten minutes) in the checkout you release
+from. It leaves the launcher's two desk pictures in `target/launcher-art/`, and the launcher build embeds them. They
+are not committed. Without them the scripts warn, and the launcher shows a plain drawn desk.
+
 `tools/make_player_package.ps1 -Out <new folder outside every Git worktree>` builds and stages a minimal Windows
 player folder without copying from the player's install. It copies only an allowlisted set:
 

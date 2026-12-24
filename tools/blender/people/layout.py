@@ -17,6 +17,13 @@ WALK = ('walk', 'walk1', 'walk2')
 RUN = ('run', 'run1', 'run2')
 
 
+# Five more blocks after the chalk outline, four pictures each, for the actions that are neither walking, standing,
+# shooting nor falling: a burning person running and falling (flames drawn over the body by convert.py), going
+# down on one knee, lying on the ground and getting up, and squatting on the heels (crouching, or taking a long gun
+# out of its case) and rising again.
+ACTS = ('burn', 'burnfall', 'kneel', 'lie', 'sit')
+
+
 def yaw(direction):
     # goals::facing8 and street_draw::anchor: 0 comes down the screen,
     # 2 goes left, 4 goes up. The figure faces +X before turning.

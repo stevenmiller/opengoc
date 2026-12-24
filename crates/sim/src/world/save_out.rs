@@ -417,6 +417,54 @@ impl World {
         Objects { chunk5, chunk6, chunk7, chunk8, chunk9, chunk10, chunk14, chunk15, chunk22, more_gangs }
     }
 
+    /// Message-owning records reached by the object writers, excluding unwritten orphan objects.
+    fn saved_message_owners(&self) -> Vec<ObjId> {
+        let mut pending = self.live(&self.lists.objects);
+        pending.extend(self.live(&self.lists.hoods));
+        pending.extend(self.mixed_saved(&self.lists.mixed_a));
+        pending.extend(self.mixed_saved(&self.lists.mixed_b));
+        pending.extend(self.gangs.iter().map(|g| g.boss));
+        pending.extend(self.lists.t21);
+        pending.extend(self.lists.t22);
+        let mut seen = std::collections::HashSet::new();
+        let mut owners = Vec::new();
+        while let Some(id) = pending.pop() {
+            if self.removed.contains(&id) || !seen.insert(id) {
+                continue;
+            }
+            let fields: &[&str] = match self.obj(id).class {
+                Class::Gang => &["t1f_a", "t1f_b", "t1c", "hoods_a", "hoods_b", "any"],
+                Class::T21 => &["type12.0", "type12.1", "type12.2", "type12.3", "type12.4"],
+                Class::T22 => &["type14"],
+                Class::T1F => &["hoods", "hoods_a", "hoods_b", "type1c"],
+                Class::T1C => &["hoods"],
+                _ => &[],
+            };
+            if matches!(self.obj(id).class, Class::T12 | Class::T14 | Class::T1C | Class::T1F) {
+                owners.push(id);
+            }
+            for field in fields {
+                pending.extend(self.out_kids(id, field));
+            }
+        }
+        owners
+    }
+
+    /// The officer and gangster writers free their message stacks before writing an empty stack.
+    fn clear_saved_messages(&mut self, tick: Option<&mut crate::tick::TickState>) {
+        let owners = self.saved_message_owners();
+        for &id in &owners {
+            if matches!(self.obj(id).class, Class::T12 | Class::T14) {
+                self.obj_mut(id).links.retain(|l| l.field != "patrol.msgq");
+            }
+        }
+        if let Some(st) = tick {
+            for id in owners {
+                st.markers.gangster_msgs.remove(&id);
+            }
+        }
+    }
+
     /// The live world as a [`Save`]. `raw` = the chunk order and container flags to write (take them from the
     /// loaded file's `Save::raw`; only `id` and `flags` are used by `write_chunks::chunks`). Chunk 12 is
     /// rebuilt from the world ([`World::to_refs`]).
@@ -509,6 +557,9 @@ impl World {
         crate::tick::vehicle_leave::clear_orphan_lanes(self);
         crate::tick::vehicle_leave::trim_lane_counts(self);
         crate::fix_refs::week_fix_references(self);
+        // 0x748580 / 0x5855B0 / 0x4D8190 call PtrStack_free (0x5148F0) before saving
+        // their stacks. Type 0x1F's writer (0x498B80) uses the type-0x1C writer too.
+        self.clear_saved_messages(tick.as_deref_mut());
         let mut s = self.to_save(raw);
         self.write_mirrored_subs(&mut s.game.city.blocks);
         super::tree_links::mask_saved_bribe_pointers(&mut s.objects);
@@ -591,6 +642,45 @@ fn saved_tile_header(kind: u8, junction: bool, anchor: Option<(u8, u16, u16)>) -
         (0, _) => (kind, -1, i32::from(junction)),
         (3 | 9, Some((_, x, y))) => (kind, i32::from(x % 5), i32::from(y % 5)),
         _ => (kind, -1, -1),
+    }
+}
+
+#[cfg(test)]
+mod save_message_tests {
+    use super::*;
+
+    #[test]
+    fn game_save_clears_written_message_stacks_but_not_orphans_or_pure_encodes() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skip: installed scenario needed for synthetic message stacks");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save.clone(), formats::tables::Tables::load(&dir).unwrap());
+        let find = |w: &World, class| w.objects.iter().enumerate()
+            .find(|(_, o)| o.class == class && o.data.life_state() == Some(0))
+            .map(|(i, _)| ObjId(i as u32)).expect("a living message owner");
+        let detective = find(&w, Class::T12);
+        let lieutenant = find(&w, Class::T1F);
+        let orphan_detective = w.add_object(Class::T12, w.obj(detective).data.clone(), None);
+        let orphan_lieutenant = w.add_object(Class::T1F, w.obj(lieutenant).data.clone(), None);
+        let sender = w.gangs[0].boss;
+        for owner in [detective, orphan_detective] {
+            crate::patrol::officer::queue_message(&mut w, owner, sender, 0);
+        }
+        let mut st = crate::tick::TickState::new(&w);
+        for owner in [lieutenant, orphan_lieutenant] {
+            st.markers.gangster_msgs.insert(owner, vec![(sender, 0)]);
+        }
+        let count = |w: &World, id| w.obj(id).links.iter().filter(|l| l.field == "patrol.msgq").count();
+        let _ = w.to_save(save.raw.clone());
+        assert_eq!(count(&w, detective), 1, "pure encoding must not change the running game");
+        assert!(st.markers.gangster_msgs.contains_key(&lieutenant));
+        let _ = w.game_save_with(save.raw, Some(&mut st));
+        assert_eq!(count(&w, detective), 0);
+        assert_eq!(count(&w, orphan_detective), 1, "unwritten objects keep their stacks");
+        assert!(!st.markers.gangster_msgs.contains_key(&lieutenant));
+        assert!(st.markers.gangster_msgs.contains_key(&orphan_lieutenant));
     }
 }
 

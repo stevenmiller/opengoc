@@ -32,7 +32,8 @@ use crate::world::{GameList, ObjId, World};
 /// saves name an unowned truck outside the free lists `+0x23C` / `+0x25C`, which none of the other callers reaches
 /// (they retire owned vehicles or free-list ones); run 49 d6 probe), off the map, the tile part queued for the tick
 /// map, appended to game list `+0x24`. `free_passengers`: the caller frees the passenger list `+0x28` first (nodes
-/// only; the passengers keep their own car pointer). A listed vehicle can still belong to a detective.
+/// only; the passengers keep their own car pointer). A listed vehicle can still have a
+/// holder: the tile cleanup 0x61FD20 lists by place, not by owner.
 pub fn retire_vehicle(w: &mut World, id: ObjId, free_passengers: bool) {
     // 0x7425E0 still calls 0x618CD0 for a car on the cleanup list. Only the append is unique.
     let listed = w.lists.objects.contains(&id);
@@ -70,19 +71,27 @@ mod tests {
     use super::*;
     use crate::world::Class;
 
+    /// Whoever still holds the car: a detective or an FBI squad leader (their one car), the police or FBI car pool, a gang.
+    /// The other holders lose their car before it is listed (`tick::order_steps4::car_to_game_list`).
     #[test]
-    fn listed_detective_car_still_leaves_its_stop_once() {
+    fn a_listed_car_still_leaves_its_stop_once() {
         let Some(dir) = formats::test_game_dir() else {
             eprintln!("skipped vehicle retirement test without the installed scenario");
             return;
         };
         let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
         let tables = formats::tables::Tables::load(&dir).unwrap();
-        for queued in [false, true] {
+        let holders = [(Class::T12, "vehicle"), (Class::T14, "vehicle"), (Class::T21, "vehicles"), (Class::T22, "vehicles"), (Class::Gang, "vehicles")];
+        for ((class, field), queued) in holders.into_iter().flat_map(|h| [(h, false), (h, true)]) {
             let mut w = World::from_save(save.clone(), tables.clone());
-            let detective = ObjId(w.objects.iter().position(|o| o.class == Class::T12).unwrap() as u32);
+            if class == Class::T14 {
+                // Scene 1 starts without an FBI squad leader
+                let fbi = w.lists.t22.unwrap();
+                crate::police_week::fbi_new_leader(&mut w, fbi).expect("an agent to promote");
+            }
+            let holder = ObjId(w.objects.iter().position(|o| o.class == class).unwrap_or_else(|| panic!("{class:?}")) as u32);
             let car = ObjId(w.objects.iter().position(|o| o.class == Class::Car).unwrap() as u32);
-            crate::actions::attach(&mut w, car, detective, "vehicle");
+            crate::actions::attach(&mut w, car, holder, field);
             w.list_add_unique(GameList::Objects, car);
             let stop = &w.obj(car).data.vehicle().unwrap().pos;
             let (x, y) = (i32::from(stop.x), i32::from(stop.y));
@@ -95,9 +104,9 @@ mod tests {
             retire_vehicle(&mut w, car, true);
             let leaves = w.vehicle_leaves.iter().filter(|&&id| id == car).count();
             crate::tick::vehicle_leave::apply(&mut w, &mut tick);
-            assert_eq!(tick.map.tile(x, y).unwrap().flags2c & 0x80, 0);
-            assert_eq!(leaves, 1);
-            assert!(!w.obj(detective).child_list("vehicle").contains(&car));
+            assert_eq!(tick.map.tile(x, y).unwrap().flags2c & 0x80, 0, "{class:?}");
+            assert_eq!(leaves, 1, "{class:?}");
+            assert!(!w.obj(holder).child_list(field).contains(&car));
             assert_eq!(w.lists.objects.iter().filter(|&&id| id == car).count(), 1);
         }
     }

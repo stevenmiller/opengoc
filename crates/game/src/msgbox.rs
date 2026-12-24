@@ -100,6 +100,9 @@ impl MsgBox {
         let width = |f: usize| buttons.get(f).map_or(0, |s| i32::from(s.w));
         let bw: i32 = frames.iter().map(|&f| width(f)).sum();
         let gaps = if frames.is_empty() { 0 } else { GAP * (frames.len() as i32 - 1) };
+        // The printed buttons are smaller than the old ones. Don't let
+        // them squeeze an auto-width question (e.g. Quit) into a column.
+        let w = if art.print_ui && w == 0 { Self::fit_width(art, 300, text, None) } else { w };
         let mut w = w.max(0x20) & !3;
         if bw + gaps > w {
             w = LEFT + RIGHT + gaps + bw;
@@ -107,11 +110,21 @@ impl MsgBox {
         let hb = if frames.is_empty() { 0 } else { buttons.first().map_or(0, |s| i32::from(s.h)) + ABOVE };
         let line = line_height(&art.font);
         let lines = wrap(art, text, w - RIGHT - LEFT);
-        let text_h = TOP + line * lines.len() as i32;
-        let mut h = hb;
-        while text_h > h - hb {
-            h += line;
-        }
+        let body = line * lines.len() as i32;
+        let (h, button_y) = if art.print_ui {
+            // Equal breathing room above and below the message. Reserve
+            // the actual button row, not the original extra blank lines.
+            let row = frames.iter().filter_map(|&fr| buttons.get(fr))
+                .map(|s| i32::from(s.y) + i32::from(s.h)).max().unwrap_or(0);
+            let y = body + 2 * GAP;
+            (y + row + if frames.is_empty() { 0 } else { BELOW }, y)
+        } else {
+            let mut h = hb;
+            while TOP + body > h - hb {
+                h += line;
+            }
+            (h, ABOVE - BELOW - hb + h)
+        };
         let room = w - RIGHT - LEFT - bw;
         let (mut bx, step) = if frames.len() < 2 { ((room >> 1) + LEFT, 0) } else { (LEFT + room % (frames.len() as i32 - 1), room / (frames.len() as i32 - 1)) };
         let mut placed = Vec::new();
@@ -119,12 +132,34 @@ impl MsgBox {
             placed.push((f, bx));
             bx += width(f) + step;
         }
-        MsgBox { x, y, w, h, style, lines, buttons: placed, button_y: ABOVE - BELOW - hb + h, pressed: None }
+        MsgBox { x, y, w, h, style, lines, buttons: placed, button_y, pressed: None }
+    }
+
+    /// Narrow a short printed notice without changing the wrapping limit
+    /// for long messages or crowding the title's close button.
+    pub fn fit_width(art: &Art, limit: i32, text: &str, title: Option<&str>) -> i32 {
+        if !art.print_ui {
+            return limit;
+        }
+        let body = text.lines().map(|l| Frame::text_width(art, l)).max().unwrap_or(0);
+        let heading = title.map_or(0, |t| Frame::text_width(art, t) + 50);
+        (((body + 4 * GAP).max(heading).max(96) + 3) & !3).min(limit)
+    }
+
+    /// The printed frame includes a title bar and narrow side borders.
+    /// Keep the original client-based placement with the original art.
+    pub fn centred(&self, art: &Art, (sw, sh): (i32, i32)) -> (i32, i32) {
+        let (dw, dh) = if art.print_ui {
+            (2 * crate::winframe::LEFT, crate::winframe::TOP + crate::winframe::LEFT)
+        } else {
+            (0, 0)
+        };
+        ((sw - self.w - dw) >> 1, (sh - self.h - dh) >> 1)
     }
 
     /// The week-end box of `WeekEndDialog_open` 0x43DDB0.
     pub fn week_end(art: &Art, text: &str) -> MsgBox {
-        MsgBox::new(art, 0, 0, 200, 3, text, 0)
+        MsgBox::new(art, 0, 0, Self::fit_width(art, 200, text, None), 3, text, 0)
     }
 
     /// Client top-left on the screen (frame + left border / title height).
@@ -148,7 +183,12 @@ impl MsgBox {
         let ink = art.ink.replace(Some(art.rgb[INK]));
         f.set_clip(cx, cy, cx + self.w, cy + self.h);
         for (i, l) in self.lines.iter().enumerate() {
-            f.text(art, cx + LEFT, cy + TOP + line * i as i32, l);
+            let (x, y) = if art.print_ui {
+                (((self.w - Frame::text_width(art, l)) / 2).max(LEFT), GAP)
+            } else {
+                (LEFT, TOP)
+            };
+            f.text(art, cx + x, cy + y + line * i as i32, l);
         }
         f.reset_clip();
         art.ink.set(ink);
@@ -204,6 +244,24 @@ mod tests {
         assert_eq!(button_set(0), &[10]);
         assert_eq!(button_set(3), &[6, 8, 4]);
         assert!(button_set(9003).is_empty());
+    }
+
+    #[test]
+    fn printed_notice_fits_the_body_and_centres_the_whole_frame() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let mut art = Art::load(&g).expect("window art");
+        art.print_ui = true;
+        let m = MsgBox::week_end(&art, "Test");
+        assert!(m.w < 200);
+        assert_eq!(m.button_y, line_height(&art.font) + 2 * GAP);
+        assert_eq!(m.buttons[0].1, (m.w - i32::from(art.buttons[10].w)) / 2);
+        let (_, _, w, h) = m.rect();
+        for screen in [(640, 480), (800, 600)] {
+            let (x, y) = m.centred(&art, screen);
+            assert!((screen.0 - w - 2 * x).abs() <= 1);
+            assert!((screen.1 - h - 2 * y).abs() <= 1);
+        }
+        assert_eq!(MsgBox::week_end(&art, &"Test ".repeat(30)).w, 200);
     }
 
     /// Headless render of the week-end box (Week 25.011 ends week 25): frame at the screen's top-left, client 200

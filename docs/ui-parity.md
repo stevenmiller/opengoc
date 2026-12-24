@@ -1324,10 +1324,13 @@ with the original's - 11,243 and `rand()` 3985 % 4 = 1 - so the difference is in
 | 13 organiser frames | 673,864 | **672,443** |
 | 640 suite (nine pages) | 424,311 | **423,413** |
 
-The Resources page paints the lieutenant tab group `+0x660` with a zeroed state array (the plain slots): the original's
-left draw for that page passes no real states, so the book picture's printed hoods stay visible in the three empty
-slots; the Lieutenants page keeps its disabled faces (`Org_draw_group` 0x629B10). Test
-`resources_tab_column_has_no_disabled_faces`.
+The Resources page paints the lieutenant tab group `+0x660` with the states in the organiser's array `+0x3B3C`
+(`Organiser::res_tabs`), which its entries set (Weapons 0x531030, Vehicles 0x5312D0 and their jump buttons 0x531170 /
+0x5315B0): each lieutenant slot plain, the empty slots disabled, the holder's slot pressed, a rank head on every tab
+that is not disabled, as on the Lieutenants page. The measurement above reached the page without an entry, so the array
+was still zero and the book picture's printed hoods stayed visible in the three empty slots; the port keeps that for a
+bare entry only (corrected 2026-12-22 after an owner report). Tests `resources_tab_column_has_no_disabled_faces`,
+`resources_entry_disables_the_empty_tabs`.
 
 The clothes-set tables were decoded and the port's parse and picks verified (Heads_load 0x713950, the set reader
 0x713360, `Portrait_build` 0x53D690): the set layout, the single `rand()` for the set and one per layer-0 part with

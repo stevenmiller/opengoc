@@ -144,6 +144,8 @@ def glyph(code, tip, size):
     if code <= 32 or code in (127, 160) or ch == '\ufffd':
         return Image.new('L', size)
     base, *marks = unicodedata.normalize('NFD', ch)
+    if ch == '$' and tip and h >= 9:
+        return punch((4,15,20,20,14,5,5,30,4), size)
     if base in PUNCT:
         return punch(PUNCT[base], size)
     if base not in sans.PATHS:

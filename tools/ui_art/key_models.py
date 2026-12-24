@@ -16,6 +16,12 @@ import sys
 import bpy
 from mathutils import Matrix, Vector
 
+sys.path.append(str(Path(__file__).resolve().parent))
+import dollar as sign
+
+if __name__ == '__main__':
+    sys.modules['key_models'] = sys.modules[__name__]       # lieutenant.py works in our scene
+
 SIDE = 432                          # master size of either cut
 CANVAS = {'large': 36, 'small': 24}  # printed pixels across it
 INK = '#1c1210'
@@ -249,6 +255,26 @@ def cast(path, widths, y, depth, chamfer, material, root=None, **kw):
     return mesh(verts, faces, material, root, **kw)
 
 
+def lit_gold():
+    """The bar of a golden sign: a shade up from its S."""
+    return foil((.02, '#94500e'), (.30, '#d0862a'), (.52, '#fbc436'), (.66, '#ffdc6a'), (.90, '#fff4c4'))
+
+
+def dollar(x, z, rx, rz, width, metal, root=None, y=-2.2, depth=4.4, chamfer=1., line=.7, reach=sign.REACH, bar=None,
+           bar_width=None, proud=None):
+    """The one dollar sign of every scene (dollar.py): the S, then the bar across its face.
+
+    The bar must stand in front. Its keyline falls behind the S, so it is dark in the bowls and
+    leaves the crossings whole; `bar` gives it a lighter metal to keep it in sight there.
+    """
+    path = [Vector(p) for p in sign.bowls(x, z, rx, rz, 8)]
+    n = len(path)-1
+    cast(path, [width*(1+.12*max(0, 1-abs(i/n-.5)/.16)) for i in range(n+1)], y, depth, chamfer, metal, root, line=line)
+    bar_width = bar_width or .74*width
+    return cast([Vector(p) for p in sign.bar(x, z, rz, reach)], [bar_width]*2, y-(proud or .35*chamfer), depth,
+                min(chamfer*.5, bar_width*.3), bar or metal, root, line=line)
+
+
 def seat(at=(0, 0, 0), scale=1., turn=(0, 0, 0)):
     root = bpy.data.objects.new('Seat', None)
     coll.objects.link(root)
@@ -284,8 +310,17 @@ def skull(root, skin, eyes=False, line=.55):
     lumps += [ball((0, -.82, -1.16), (.34, .24, .20), skin, line=0)]
     fuse(lumps, .05, skin, root, line=line)
     if eyes:
-        for s in (-1, 1):
-            ball((s*.44, -.93, -.02), (.25, .12, .13), ink('#3a2219', .8, glow=.3), root, line=0)
+        small_eyes(root)
+
+
+def small_eyes(root):
+    """Eyes for a face too small to sculpt: a pale slip under a heavy lid, a pupil, and the brow."""
+    dark = ink('#2a1710', .8)
+    for s in (-1, 1):
+        ball((s*.44, -.91, -.05), (.27, .12, .13), ink('#e6d8c4', .5, glow=.25), root, line=0)
+        ball((s*.44, -1.00, -.05), (.14, .09, .13), dark, root, line=0)
+        cord(curve([(s*.14, -.98, .03), (s*.42, -1.04, .13), (s*.74, -.90, .02)], 5), .062, dark, root, line=0)
+        cord(curve([(s*.14, -1.0, .27), (s*.46, -1.0, .36), (s*.82, -.82, .28)], 5), lambda t: .085-.04*t, dark, root, line=0)
 
 
 def fedora(root, felt, band, tilt=(0, 0, 0), lift=0., line=.55):
@@ -308,9 +343,13 @@ def fedora(root, felt, band, tilt=(0, 0, 0), lift=0., line=.55):
 
 def man(root, coat, felt, band, skin, shirt='#efe4c8', tie='#a32a1c', hat=(0, 0, 0), lift=0., fine=True,
         eyes=False):
-    """Head and shoulders. The head is two units wide with its eyes at zero."""
+    """Head and shoulders. The head is two units wide with its eyes at zero. `eyes` is the paint of a sculpted face."""
     suit(root, coat, shirt, tie, skin, fine)
-    skull(root, skin, eyes)
+    if eyes:
+        import order_models
+        order_models.face(root, eyes, None, 0, 2*root.scale.x, {})
+    else:
+        skull(root, skin)
     fedora(root, felt, band, hat, lift)
 
 
@@ -424,35 +463,15 @@ def crew(small):
     for at, s, turn, coat, felt, band, tie, shirt in cast_list:
         root = seat(at, s, (8, 0, turn*3))
         man(root, ink(coat, .8, glow=.25), ink(felt, .8), ink(band, .8), skin, shirt, tie, hat=(-2, 0, 0),
-            lift=.08, fine=not small, eyes=True)
+            lift=.08, fine=not small, eyes='#e6ba8c')
 
 
 def pay(small):
     gold = foil((.02, '#753c05'), (.30, '#b4691a'), (.52, '#f2a01c'), (.66, '#f4b040'), (.90, '#fbe9b4'))
     if small:
-        rx, h, w, spine, stub, half, chamfer = 5.3, 14.6, 2.3, 2.7, 1.6, 1., .7
-        at = (0, .5)
+        dollar(0, .5, 5.0, 5.9, 1.9, gold, y=-2.2, chamfer=.6, line=.6, reach=8.8/5.9, bar=lit_gold(), bar_width=2)
     else:
-        rx, h, w, spine, stub, half, chamfer = 7.3, 19.6, 3.0, 3.8, 2.4, 1., 1.
-        at = (0, 0)
-    r = h/2-w/2
-    q = r/2
-    keys = [(rx*.98, q*1.02), (rx*.80, q*1.62), (rx*.38, r*.97), (-.02*rx, r), (-rx*.62, r*.88), (-rx*.99, q*1.12),
-            (-rx*.80, q*.45), (-rx*.30, q*.13), (rx*.30, -q*.13), (rx*.80, -q*.45), (rx*.99, -q*1.12), (rx*.62, -r*.88),
-            (.02*rx, -r), (-rx*.38, -r*.97), (-rx*.80, -q*1.62), (-rx*.98, -q*1.02)]
-    path = curve([(at[0]+x, at[1]+z) for x, z in keys], 8)
-    n = len(path)-1
-    widths = []
-    for i in range(n+1):
-        t = i/n
-        mid = max(0, 1-abs(t-.5)/.16)
-        end = max(0, 1-min(t, 1-t)/.09)
-        widths.append(w+(spine-w)*mid*mid*(3-2*mid)+.5*end*(0 if small else 1))
-    # The bar runs the whole height, through both bowls of the S.
-    tall = h/2+stub
-    cast([Vector((at[0], at[1]-tall)), Vector((at[0], at[1]+tall))], [2*half]*2, -.8, 3, .3, gold, None,
-         line=.35 if small else .5)
-    cast(path, widths, -2.2, 4.4, chamfer, gold, None, line=.7)
+        dollar(0, 0, 7.0, 7.9, 2.7, gold, reach=12/7.9, bar=lit_gold(), bar_width=2)
 
 
 def plus(small, minus=False):

@@ -578,7 +578,9 @@ pub fn build_with_clock(
         a.game_id = chief_id as u32;
     }
     w.sync_game_id(police);
-    // The chief replaces his stand-in even when construction was refused and there is no HQ to control.
+    // The chief replaces his stand-in even when construction was refused and there is no HQ to control. The original has
+    // no stand-in: 0x56D040 puts the one chief at the stored position game `+0x23F0` (0x56D0DC, his vt `+4` at 0x56D135)
+    // whatever is there, and only a kind-8 tile gets him as its controller (vt `+0x20` / `+0xAC`, 0x56D10E..0x56D12A).
     super::owners::set_person_controller(&mut w, sites.chief, police);
     if let Some(&s) = stand_ins.first() {
         w.remove_object(s);

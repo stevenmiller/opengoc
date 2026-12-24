@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Square and round inset illustrations. Coordinates use a forty-unit paper square."""
 from math import cos, sin, tau
+from pathlib import Path
+import sys
 
 import bpy
 
+sys.path.append(str(Path(__file__).resolve().parents[2]/'ui_art'))
+import dollar
 import reliefs
 
 INK, PAPER, GOLD, RED = '302323', 'fff1cf', 'f1be48', 'd43a23'
@@ -44,10 +48,8 @@ def memo(p, x=9, y=6, scale=1):
 
 
 def money(p, x=20, y=20, scale=1):
-    path = [(7,-7), (4,-10), (-3,-10), (-7,-7), (-7,-4), (-5,-2), (4,1),
-            (7,4), (7,7), (4,10), (-4,10), (-7,7)]
-    for colour, width, bias in ((INK, 6, 0), (GOLD, 3.6, 0), (PAPER, 1, -.7)):
-        for points in ([(0,-14), (0,14)], path):
+    for colour, width, bias in ((INK, 5.6, 0), (GOLD, 3.2, 0), (PAPER, 1, -.7)):
+        for points in (dollar.bowls(0, 0, 7.3, -10), dollar.bar(0, 0, 10)):  # the bar last, in front
             p.line(colour, scale*width, *((x+u*scale+bias, y+v*scale+bias) for u,v in points))
 
 

@@ -112,9 +112,10 @@ pub fn part_step(frame: &mut u8, step: &mut u8, count: u8) {
 }
 
 /// The effect sprite type and animation of slot `slot` of effect array `array` (0 = `+0x14C`, 1 = `+0x150`) for a
-/// vehicle of sprite type `sprite`: trucks (8, 16, 17, 18) use type 0x22 with animation `slot + array`; sprite types
-/// 9, 13 use type 0x24 and 14 uses 0x23, with animation `slot + 2·array`. Other sprite types have no effect slots
-/// (template byte 10 = 0); the original would read animation −1 of type 0.
+/// vehicle of sprite type `sprite` (0x618D60 / 0x618ED0): trucks (8, 16, 17, 18) use type 0x22 with animation
+/// `slot + array`; sprite types 9, 13 use type 0x24 and 14 uses 0x23, with animation `slot + 2·array`. Other sprite
+/// types have no effect slots (template byte 10 = 0); the original would read animation −1 of type 0. The types are
+/// gunfire from the windows; nothing in the original ever starts a slot (docs/systems/vehicles.md, "Effect slots").
 pub fn effect_sprite(sprite: i16, array: usize, slot: usize) -> Option<(i16, usize)> {
     let (ty, step) = match sprite {
         8 | 0x10 | 0x11 | 0x12 => (0x22, 1),
@@ -367,7 +368,8 @@ pub fn tick_road(
             let count = match effect_sprite(v.sprite, k, j) {
                 Some((ty, anim)) => frames.anim_frames(ty, anim, v.facing),
                 // the original reads animation −1 of type 0 here; run 49 a3: not reachable in the port (the live
-                // tick builds `effects` empty, vehicle_run.rs; only the emulator golden fills them, sprites 9/13/14/16)
+                // tick builds `effects` empty, vehicle_run.rs; only the emulator golden fills them, sprites 9/13/14/16).
+                // The original never starts a slot either (whole-program scan, docs/systems/vehicles.md).
                 None => 0,
             };
             effect_step(&mut v.effects[k][j], game_speed, count);

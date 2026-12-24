@@ -1246,18 +1246,29 @@ impl Organiser {
         let w = &s.world;
         // Fan, more than four gangs (run 82 aa): two gangs per box, each half (80 x 27 inside the box's frame at
         // 70 + 167 c, 538) filled with its gang's colour and the name centred on it in the text ink
+        let caption = |f: &mut Frame, x, width, name: &str| {
+            // The printed swatch is 23 units high. Its caption uses physical
+            // glyph advances even on the scaled-down spread.
+            let mut span = Frame::text_width(art, name);
+            if art.print_ui && f.small {
+                span = Frame::unmap(span, 0).0;
+            }
+            let y = if art.print_ui { 542 } else { 546 };
+            f.text(art, x + (width - span) / 2, oy + y, name);
+        };
         if w.gang_count() > 4 {
             for g in 0..w.gang_count() {
                 let gi = usize::from(sim::week::gang_data(w, g).gang_index).min(7);
                 let x = ox + 70 + 167 * (gi / 2) as i32 + 82 * (gi % 2) as i32;
                 if art.print_ui {
-                    f.fill(x, oy + 538, 80, 4, oa.ink(super::gang_ink_index(w, gi)));
+                    f.fill(x, oy + 540, 80, 23, oa.ink(super::gang_ink_index(w, gi)));
                 } else {
                     f.fill(x, oy + 538, 80, 27, super::slot_ink_rgb(oa, crate::gang_colour::slot(w, gi)));
                 }
                 let name = super::gang_header(&sim::week::gang_data(w, g).f_2bc);
-                let name = fit_text(art, &name, 76);
-                f.text(art, x + (80 - Frame::text_width(art, &name)) / 2, oy + 546, &name);
+                let limit = if art.print_ui && f.small { f.map(76, 0).0 } else { 76 };
+                let name = fit_text(art, &name, limit);
+                caption(f, x, 80, &name);
             }
         }
         let legend4 = if w.gang_count() > 4 { 0 } else { w.gang_count() };
@@ -1265,14 +1276,16 @@ impl Organiser {
             let c = usize::from(sim::week::gang_data(w, g).gang_index).min(3);
             let x = ox + [74, 241, 408, 575][c];
             if art.print_ui {
-                // Use the same runtime index as the plotted bar or line.
-                f.fill(x, oy + 540, 153, 5, oa.ink(super::gang_ink_index(w, c)));
+                // The whole tab in its gang's colour, as on the original page, its corners rounded off by two
+                // pixels. The same runtime index as the plotted bar or line.
+                let ink = oa.ink(super::gang_ink_index(w, c));
+                f.fill(x + 2, oy + 540, 149, 23, ink);
+                f.fill(x, oy + 542, 153, 19, ink);
             }
             // The gang's name: its short name `+0x2BC` ("F. Surname", as the Gangs page header 0x750E00; run 34,
             // before the boss's full name).
             let name = super::gang_header(&sim::week::gang_data(w, g).f_2bc);
-            let name = name.as_str();
-            f.text(art, x + (153 - Frame::text_width(art, name)) / 2, oy + 546, name);
+            caption(f, x, 153, &name);
         }
         // The plot: `Graph_draw` 0x43E730 on the graph surface `+0x3C98` (record `+0x3A`: 800 (100, 107) 600×329,
         // 640 (80, 86) 480×266, drawn unscaled), shown by 0x477E70 with the source colour key 0 (0x5CF050,

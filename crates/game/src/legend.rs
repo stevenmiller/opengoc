@@ -32,11 +32,17 @@
 //! - **Draw** 0x543440: frame, client below the strip filled 0xF0, the mode button lit (`WindowIcons` strip 8,
 //!   0x737990), 0x68 / 0x69 over a disabled Owned / Protected. Hit test 0x544570: strip zones 100..0x66 request
 //!   tooltip zone − 0x13 (not while captured); a disabled button answers 0xB. Help ids 0x544650.
-//! - **Drop-down list** (type 4, ctor 0x6FE360, vtable 0x781CA0): collapsed it shows the selected row and the
-//!   `Arrows.spr` frame 1 right of it; a press on it expands it to the shown rows (≤ 6) with the scroll bar (frames
-//!   0 / 1, 2 / 3 while held on them, track 0xA8, thumb 0x66) and the hover row in 0xFB; a press on a row selects
-//!   it (event 4) and collapses; a press anywhere else collapses it (update 0x6FF460, draw 0x6FE6C0, hit test
-//!   0x6FEAE0, rows 0x6FF290 / 0x6FEFA0: the text width only grows, set count 0x6FEE40). Help id 0x1F8 (9, 0x193).
+//! - **Drop-down list** (type 4, ctor 0x6FE360, vtable 0x781CA0; the lieutenant list window's): collapsed it shows
+//!   the selected row and the `Arrows.spr` frame 1 right of it; a press on it expands it to the shown rows (≤ 6) with
+//!   the scroll bar (frames 0 / 1, 2 / 3 while held on them, track 0xA8, thumb 0x66) and the hover row (text 0xFB on
+//!   0x88); a press on a row selects it (event 4) and collapses; a press anywhere else collapses it (update 0x6FF460,
+//!   draw 0x6FE6C0, hit test 0x6FEAE0, rows 0x6FF290 / 0x6FEFA0: the text width only grows, set count 0x6FEE40).
+//!   Rows are text 0x88 on 0xFB. Help id 0x1F8 (9, 0x193).
+//! - **The legend's list** is a subclass of it (vtable 0x77F1D8, update 0x4F2B80, draw 0x4F3010, set count
+//!   0x4F3280): **always open** (its update sets the expanded height every frame), six rows and the scroll bar;
+//!   a press on a row selects it (event 4) without collapsing; the selected row is text 0xFF on 0xE5, the row under
+//!   the mouse 0xFB on 0x88 (only while the mouse is over the list). Measured on the original's own drawing of the
+//!   Building Types and Controlled Businesses legends (render oracle `window`, 2026-12-22).
 //! - **Edit box** (type 5, ctor 0x5FA5A0, vtable 0x7805B8): a click focuses it (one focus for all edit boxes,
 //!   0x7B3B80) and puts the caret at the clicked glyph; characters (0x5FB7A0: capital at the start / after a
 //!   space, else small; only `a-z A-Z 0-9 space`, accented letters and `,.?!"£$%&*()[]+-#></`) are inserted at the
@@ -74,11 +80,20 @@ const STYLE: i32 = 2;
 /// The strip `+0x40` of variant 0x17.
 pub const STRIP: usize = 8;
 const CLIENT_FILL: usize = 0xF0;
-/// The list's style (0x6FFAA0): text, border, fill / track, hover text, rows shown at most, thumb.
+/// The list's style (0x6FFAA0 copies it to the window): text `+0x134`, border `+0x48`, frame / track `+0x4C`, the
+/// rows' paper `+0x128`, rows shown at most `+0x164`, thumb `+0x17C`, and (the legend's list only) the selected
+/// row's text `+0x138` on `+0x13C`. The rows routine 0x6FF290 paints three row pictures: every row (`+0x11C`: text
+/// 0x88 on 0xFB), the hover row (`+0x118`: text 0xFB on 0x88) and the selected row (`+0x120`: text 0xFF on 0xE5).
+/// Checked against the original's own drawing of the legend (render oracle, 2026-12-22): rows on 0xFB, the
+/// selected row 0xE5 / 0xFF, the row under the mouse 0x88 / 0xFB.
 const INK: usize = 0x88;
 const BORDER: i32 = 3;
 const FILL: usize = 0xA8;
+const ROW_BG: usize = 0xFB;
 const HOVER_INK: usize = 0xFB;
+const HOVER_BG: usize = 0x88;
+const SEL_INK: usize = 0xFF;
+const SEL_BG: usize = 0xE5;
 const MAX_SHOWN: usize = 6;
 const THUMB: usize = 0x66;
 /// The edit box (0x5FADD0): text background and characters at most.
@@ -121,9 +136,19 @@ pub(crate) struct List {
     text_w: i32,
     /// `+0x5C` = `+0x130` (expanded) rather than `+0x12C` (one row).
     expanded: bool,
+    /// The legend's list (vtable 0x77F1D8, a subclass of the drop-down): its update 0x4F2B80 sets `+0x5C` =
+    /// `+0x130` every frame, so it is always open; a press on a row selects it (event 4) and nothing collapses; its
+    /// draw 0x4F3010 adds the selected row's picture `+0x120` and shows the hover row only while the mouse is over
+    /// the list (`+0xC`, style `+0x190`).
+    always_open: bool,
+    /// The mouse is over the list (`+0xC`, set by the window manager's hit test).
+    over: bool,
     /// `DAT_0090087C`: the zone the held press is on; `+0x184..+0x18C` the thumb drag (mouse y, pos at its start).
     held: Option<u32>,
     drag: Option<(i32, i32)>,
+    /// GU40 (an OpenGOC option, off by default): the rows and text width the player's resize of the window asks
+    /// for ([`List::fit`]); None = the original's six rows and widest row.
+    fitted: Option<(usize, i32)>,
 }
 
 /// The type-5 edit box.
@@ -159,6 +184,9 @@ pub struct Legend {
     edit: Edit,
     /// `DAT_007C57EC`: the strip zone of the held press; `+0x94` the last hit-test zone.
     pressed: Option<u32>,
+    /// GU40 (an OpenGOC option, off by default): the client size the player dragged the window's edges to; the list
+    /// shows as many rows as fit. None = the original's size.
+    user_size: Option<(i32, i32)>,
 }
 
 /// A type's name (economy record `+0x00`: the save's, else the text table's).
@@ -238,7 +266,7 @@ fn strip_size(art: &Art) -> (i32, i32) {
 impl List {
     /// The client width (+0x58: text + the scroll bar, which the style turns on for good).
     fn w(&self) -> i32 {
-        self.text_w + tagged::bar_size().0
+        self.col_w() + tagged::bar_size().0
     }
 
     fn h(&self, art: &Art) -> i32 {
@@ -256,13 +284,36 @@ impl List {
 
     /// 0x6FFAA0 + vt `+0x98` (0x6FEE40) + 0x6FEFA0 per row + 0x6FF110(0): new rows, collapsed, row 0 selected.
     pub(crate) fn set_rows(&mut self, art: &Art, texts: Vec<String>) {
-        self.shown = texts.len().min(MAX_SHOWN);
         for t in &texts {
             self.text_w = self.text_w.max(tagged::text_width(art, t) + 4);
         }
         self.texts = texts;
-        self.expanded = false;
+        self.shown = self.texts.len().min(self.max_shown());
+        self.expanded = self.always_open;
         self.select(0);
+    }
+
+    /// The most rows shown: [`MAX_SHOWN`], or the rows of the player's resize (GU40).
+    fn max_shown(&self) -> usize {
+        self.fitted.map_or(MAX_SHOWN, |(rows, _)| rows.max(MAX_SHOWN))
+    }
+
+    /// GU40: show up to `rows` rows (never fewer than [`MAX_SHOWN`]) and a text column at least `text_w` wide; the
+    /// top row stays inside the list.
+    fn fit(&mut self, rows: usize, text_w: i32) {
+        self.fitted = Some((rows, text_w));
+        self.shown = self.texts.len().min(self.max_shown());
+        self.top = self.top.min(self.max_top());
+    }
+
+    /// The text column's width: `+0x150` (the widest row + 4), or wider after the player's resize (GU40).
+    fn col_w(&self) -> i32 {
+        self.fitted.map_or(self.text_w, |(_, w)| self.text_w.max(w))
+    }
+
+    /// The legend's always-open list (vtable 0x77F1D8).
+    pub(crate) fn open_list() -> List {
+        List { always_open: true, expanded: true, ..List::default() }
     }
 
     /// 0x6FF110: the selection, the top row at most count − shown.
@@ -293,6 +344,9 @@ impl List {
 
     /// The collapse of a press off the list (0x6FF460).
     pub(crate) fn collapse(&mut self) {
+        if self.always_open {
+            return;
+        }
         self.expanded = false;
         self.top = self.sel.min(self.max_top());
     }
@@ -311,6 +365,15 @@ impl List {
         self.held = Some(zone);
         if !matches!(zone, 9 | 0x193) || self.shown == 0 {
             return false;
+        }
+        // 0x4F2B80: a press on a row selects (mouse row + top, at most the last shown row), event 4; no collapse
+        if self.always_open {
+            if zone != 9 {
+                return false;
+            }
+            let row = ((my - at.1 - BORDER) / row_h(art)).max(0) as usize + self.top;
+            self.sel = row.min(self.top + self.shown - 1);
+            return true;
         }
         if self.expanded {
             if zone == 0x193 {
@@ -351,11 +414,9 @@ impl List {
 
     /// The hover row of the expanded list (0x6FF460's end: only while the mouse is over it, kept otherwise).
     pub(crate) fn hover_at(&mut self, art: &Art, at: (i32, i32), mx: i32, my: i32) {
-        if !self.expanded {
-            return;
-        }
         let lr = self.rect(art, at);
-        if mx < lr.0 || my < lr.1 || mx >= lr.0 + lr.2 || my >= lr.1 + lr.3 {
+        self.over = mx >= lr.0 && my >= lr.1 && mx < lr.0 + lr.2 && my < lr.1 + lr.3;
+        if !self.expanded || !self.over {
             return;
         }
         let r = (my - lr.1 - BORDER) / row_h(art);
@@ -374,7 +435,9 @@ impl List {
         let saved = f.clip;
         let (bw, ah) = tagged::bar_size();
         let arrows = tagged::arrows();
-        let draw_row = |f: &mut Frame, i: usize, at_y: i32, colour: usize| {
+        // one row of a row picture (0x6FF290): its paper, then the text at x 2
+        let draw_row = |f: &mut Frame, i: usize, at_y: i32, colour: usize, bg: usize| {
+            f.fill(lx, at_y, l.col_w(), rh, art.rgb[bg]);
             if let Some(t) = l.texts.get(i) {
                 art.ink.set(Some(art.rgb[colour]));
                 for (ch, cx, _) in tagged::layout(art, t) {
@@ -384,19 +447,23 @@ impl List {
                 }
             }
         };
-        if l.expanded && l.shown > 1 {
+        if l.expanded && (l.shown > 1 || l.always_open) {
             let ch = l.shown as i32 * rh;
-            f.set_clip(lx, ly, lx + l.text_w, ly + ch);
+            f.set_clip(lx, ly, lx + l.col_w(), ly + ch);
+            // every row, then the hover row (the drop-down always; the legend's list while the mouse is over it,
+            // 0x4F3010), then the legend's selected row
             for k in 0..l.shown {
-                let colour = if k == l.hover { HOVER_INK } else { INK };
-                let y = ly + rh * k as i32;
-                if art.print_ui && colour == HOVER_INK {
-                    f.fill(lx, y, l.text_w, rh, art.rgb[INK]);
-                }
-                draw_row(f, l.top + k, y, colour);
+                draw_row(f, l.top + k, ly + rh * k as i32, INK, ROW_BG);
+            }
+            // TODO(verify): 0x4F3010 also skips it while the global 0x7B3B7C is set (not decoded).
+            if l.hover < l.shown && (!l.always_open || l.over) {
+                draw_row(f, l.top + l.hover, ly + rh * l.hover as i32, HOVER_INK, HOVER_BG);
+            }
+            if l.always_open && l.sel >= l.top && l.sel < l.top + l.shown {
+                draw_row(f, l.sel, ly + rh * (l.sel - l.top) as i32, SEL_INK, SEL_BG);
             }
             f.clip = saved;
-            let bx = lx + l.text_w;
+            let bx = lx + l.col_w();
             let held = |z: u32| l.held == Some(z);
             if let Some(sp) = arrows.get(if held(0x193) { 2 } else { 0 }) {
                 f.sprite(&art.rgb, sp, bx, ly);
@@ -405,17 +472,19 @@ impl List {
                 f.sprite(&art.rgb, sp, bx, ly + tagged::lower_arrow(art.print_ui, ch, rh, ah));
             }
             let (track, len, pos) = l.thumb(art);
+            // TODO(verify): the original's legend list shows one lighter row across the scroll column just above
+            // the lower arrow (13 px in the render-oracle frame); the track's exact end is not decoded.
             f.fill(bx, ly + ah, bw, track, art.rgb[FILL]);
             f.fill(bx + 1, ly + ah + pos, bw - 2, len, art.rgb[THUMB]);
         } else {
             // collapsed: the selected row (from the top row's surface) and the down arrow
-            f.set_clip(lx, ly, lx + l.text_w, ly + rh);
+            f.set_clip(lx, ly, lx + l.col_w(), ly + rh);
             if l.sel >= l.top && l.sel < l.top + l.shown.max(1) {
-                draw_row(f, l.sel, ly, INK);
+                draw_row(f, l.sel, ly, INK, ROW_BG);
             }
             f.clip = saved;
             if let Some(sp) = arrows.get(1) {
-                f.sprite(&art.rgb, sp, lx + l.text_w, ly);
+                f.sprite(&art.rgb, sp, lx + l.col_w(), ly);
             }
         }
         art.ink.set(ink);
@@ -441,7 +510,7 @@ impl List {
 
     /// 0x6FEAE0 on client coordinates (lx, ly) (border already taken off): 9 rows, the scroll bar 0x193..0x197.
     fn zone(&self, art: &Art, lx: i32, ly: i32) -> u32 {
-        if lx < self.text_w {
+        if lx < self.col_w() {
             return 9;
         }
         let ah = tagged::bar_size().1;
@@ -547,9 +616,10 @@ impl Legend {
             last_run: 0,
             last_diff: 0,
             geom: Geom::new(X, Y, OPEN.0, OPEN.1, screen),
-            list: List::default(),
+            list: List::open_list(),
             edit: Edit::default(),
             pressed: None,
+            user_size: None,
         };
         l.recount(art, w);
         l
@@ -581,6 +651,42 @@ impl Legend {
         let strip = if self.variant == Variant::Controlled { strip_size(art).1 } else { 0 };
         self.geom.w = w;
         self.geom.h = self.list.outer_h_expanded(art) + 0x17 + strip;
+        if let Some((uw, uh)) = self.user_size {
+            self.geom.w = self.geom.w.max(uw);
+            self.geom.h = self.geom.h.max(uh);
+        }
+    }
+
+    /// The client size of the original's layout with six rows (the smallest a resize may make the window).
+    fn natural_size(&self, art: &Art) -> (i32, i32) {
+        let strip = if self.variant == Variant::Controlled { strip_size(art).1 } else { 0 };
+        let rows = self.list.texts.len().clamp(1, MAX_SHOWN) as i32;
+        let lw = self.list.text_w + tagged::bar_size().0 + 2 * BORDER;
+        let ew = self.edit_w(art) + 2 * BORDER;
+        ((lw.max(ew) + 3) & !3, rows * row_h(art) + 2 * BORDER + 0x17 + strip)
+    }
+
+    /// Whether the player may resize the legend by its edges (GU40, an OpenGOC option, off by default).
+    pub fn resizable() -> bool {
+        crate::fixes::global().has("GU40")
+    }
+
+    /// A drag (or, with `resize`, a resize by the edges, GU40) put the window at `g`. A resize keeps at least the
+    /// original's size (a left / top edge stops where that size is reached) and lets the list show as many rows
+    /// and as wide a text column as the new client holds.
+    pub fn set_geom(&mut self, art: &Art, g: Geom, resize: bool) {
+        if !resize {
+            self.geom = g;
+            return;
+        }
+        let mut g = g;
+        g.list_minimum((self.geom.x, self.geom.y), self.natural_size(art));
+        self.geom = g;
+        self.user_size = Some((g.w, g.h));
+        let strip = if self.variant == Variant::Controlled { strip_size(art).1 } else { 0 };
+        let rows = ((g.h - 0x17 - strip - 2 * BORDER) / row_h(art)).max(1) as usize;
+        let text_w = g.w - 3 - 2 * BORDER - tagged::bar_size().0;
+        self.list.fit(rows, text_w);
     }
 
     /// The edit box's client width: 0x6A31E0 of 26 places alternating ' ' and 'W'.
@@ -1164,13 +1270,12 @@ mod tests {
         assert_eq!(l.press(&art, w, sx, sy, 0), Press::Taken);
         assert_eq!(l.mode(), 1);
         assert!(l.rows.iter().all(|&i| i >= total || l.counts[i] == i32::from(short(&e.businesses[i].b_70))));
-        // the list: a press expands it, a press on the third shown row selects it and collapses it
+        // the list is always open (0x4F2B80): a press on the third shown row selects it and the list stays open
         let (lx, ly, _, _) = l.list_rect(&art);
-        assert_eq!(l.press(&art, w, lx + 10, ly + 5, 0), Press::Taken);
         assert!(l.list.expanded);
         let rh = row_h(&art);
-        l.press(&art, w, lx + 10, ly + BORDER + 2 * rh + 1, 0);
-        assert!(!l.list.expanded);
+        assert_eq!(l.press(&art, w, lx + 10, ly + BORDER + 2 * rh + 1, 0), Press::Taken);
+        assert!(l.list.expanded);
         assert_eq!(l.list.sel, 2.min(l.rows.len() - 1));
         // Building Types: every type, sorted; typed "art g" selects "Art Gallery"
         let mut t = Legend::open(&art, w, Variant::Types, p, (800, 600));
@@ -1188,5 +1293,109 @@ mod tests {
         assert_eq!(text_of(&t.edit.text), "Art G");
         // the close box
         assert_eq!(t.press(&art, w, t.geom.x + winframe::LEFT + 5, t.geom.y + 8, 0), Press::Closed);
+    }
+
+    /// Feedback 2026-12-22: the map legend's list (vtable 0x77F1D8) is always open with six rows, rows text 0x88 on
+    /// 0xFB, the selected row 0xFF on 0xE5; a press selects without collapsing. The lieutenant list's drop-down
+    /// (vtable 0x781CA0) still collapses, its rows also on 0xFB. Needs an install (OPENGOC_GAME_DIR), else skips.
+    #[test]
+    fn legend_list_is_always_open() {
+        let Some((g, art)) = formats::GameDir::locate(&[]).ok().and_then(|g| Art::load(&g).ok().map(|a| (g, a))) else {
+            eprintln!("skip: no game install");
+            return;
+        };
+        tagged::init(&g);
+        let rows: Vec<String> = (0..10).map(|i| format!("Row {i}\u{1}{i}")).collect();
+        let mut l = List::open_list();
+        l.set_rows(&art, rows.clone());
+        assert!(l.is_expanded() && l.shown == MAX_SHOWN);
+        let at = (10, 10);
+        let rh = row_h(&art);
+        // a press on the third row selects it; the list stays open; collapse() does nothing
+        assert!(l.press_at(&art, at, 9, at.1 + BORDER + 2 * rh + 1));
+        assert_eq!(l.selected(), 2);
+        l.collapse();
+        assert!(l.is_expanded());
+        let mut f = Frame::new(300, 200);
+        l.draw_at(&mut f, &art, at);
+        let px = |x: i32, y: i32| f.px[(y * f.w + x) as usize];
+        let (lx, ly) = (at.0 + BORDER, at.1 + BORDER);
+        assert_eq!(px(lx + l.text_w - 1, ly + rh / 2), art.rgb[ROW_BG], "row 0 paper");
+        assert_eq!(px(lx + l.text_w - 1, ly + 2 * rh + rh / 2), art.rgb[SEL_BG], "selected row paper");
+        assert_eq!(px(at.0 + 1, at.1 + 1), art.rgb[FILL], "the list's frame");
+        // the drop-down: collapsed after a choice, its row on the same paper
+        let mut d = List::default();
+        d.set_rows(&art, rows);
+        assert!(!d.is_expanded());
+        assert!(!d.press_at(&art, at, 9, at.1 + 5));
+        assert!(d.is_expanded());
+        assert!(d.press_at(&art, at, 9, at.1 + BORDER + rh + 1));
+        assert!(!d.is_expanded() && d.selected() == 1);
+        let mut f = Frame::new(300, 200);
+        d.draw_at(&mut f, &art, at);
+        assert_eq!(f.px[((ly + rh / 2) * f.w + lx + d.text_w - 1) as usize], art.rgb[ROW_BG]);
+    }
+
+    /// GU40 (owner play-test 2026-12-23, an OpenGOC option, off by default): dragging the Building Types legend's
+    /// bottom-right corner makes the window bigger and the list shows more rows and a wider text column; it never
+    /// gets smaller than the original's six-row layout; a recount keeps the player's size. Needs an install
+    /// (OPENGOC_GAME_DIR), else skips.
+    #[test]
+    fn gu40_a_resized_legend_shows_more_rows() {
+        let gu40 = fix_registry::find("GU40").expect("GU40 registered");
+        assert!(!gu40.on_by_default(), "GU40 is off by default");
+        let Some((g, art)) = formats::GameDir::locate(&[]).ok().and_then(|g| Art::load(&g).ok().map(|a| (g, a))) else {
+            eprintln!("skip: no game install");
+            return;
+        };
+        tagged::init(&g);
+        let Ok(s) = crate::session::Session::new_game(&g, "Scene1.dat") else {
+            eprintln!("skip: no Scene1.dat");
+            return;
+        };
+        let w = &s.world;
+        let screen = (800, 600);
+        let mut l = Legend::open(&art, w, Variant::Types, s.player() as u8, screen);
+        assert!(l.rows.len() > MAX_SHOWN + 10, "a long list");
+        let start = l.geom;
+        assert_eq!(l.list.shown, MAX_SHOWN);
+        // the bottom-right corner (zone 4), dragged 40 px right and 5 rows down
+        let b = Borders::of(&art);
+        let (cx, cy) = (start.x + b.left + b.right + start.w - 1, start.y + b.title + b.edge + start.h - 1);
+        let z = l.zone(&art, cx, cy).unwrap();
+        assert_eq!(z, 4, "bottom-right resize zone");
+        assert!(windrag::Drag::begin(z, true, false, cx, cy).is_none(), "fixed by default");
+        let mut d = windrag::Drag::begin(z, true, true, cx, cy).expect("a resize");
+        let rh = row_h(&art);
+        let mut gm = l.geom;
+        d.step(&mut gm, b, screen, cx + 40, cy + 5 * rh);
+        l.set_geom(&art, gm, true);
+        assert_eq!(l.list.shown, MAX_SHOWN + 5, "five more rows");
+        assert!(l.geom.w >= start.w + 36 && l.geom.h == start.h + 5 * rh, "{:?} from {start:?}", l.geom);
+        assert!(l.list.col_w() > l.list.text_w, "a wider text column");
+        let (lx, ly, lw, lh) = l.list_rect(&art);
+        let (cx0, cy0) = l.client(&art);
+        assert!(lx + lw <= cx0 + l.geom.w && ly + lh <= cy0 + l.geom.h, "the list fits the client");
+        // the bottom row now takes a press
+        assert_eq!(l.press(&art, w, lx + 10, ly + BORDER + (MAX_SHOWN as i32 + 4) * rh + 1, 0), Press::Taken);
+        assert_eq!(l.list.sel, MAX_SHOWN + 4);
+        // a recount (the overlay's update, a mode change) keeps the size
+        l.recount(&art, w);
+        assert_eq!((l.list.shown, l.geom.h), (MAX_SHOWN + 5, start.h + 5 * rh));
+        // smaller than the original: held at the original's size
+        let mut small = l.geom;
+        small.x += small.w - 0x60;
+        small.y += small.h - 0x60;
+        small.w = 0x60;
+        small.h = 0x60;
+        let corner = (l.geom.x + l.geom.w, l.geom.y + l.geom.h);
+        l.set_geom(&art, small, true);
+        assert_eq!((l.geom.x + l.geom.w, l.geom.y + l.geom.h), corner);
+        assert_eq!((l.geom.w, l.geom.h, l.list.shown), (start.w, start.h, MAX_SHOWN));
+        // a plain drag only moves it
+        let mut moved = l.geom;
+        moved.x += 8;
+        l.set_geom(&art, moved, false);
+        assert_eq!((l.geom.x, l.geom.w, l.list.shown), (moved.x, start.w, MAX_SHOWN));
     }
 }

@@ -198,6 +198,19 @@ pub fn case_status(state: u8, verdict: u8) -> &'static str {
     }
 }
 
+/// GU42: custody is a property of the person. A report or investigation
+/// alone doesn't show that he is wanted or was arrested for this crime.
+fn open_case_text(name: &str, who: &str, crime: &str, state: u8, held: bool, fix: bool) -> String {
+    use sim::crime_events::state;
+    let custody = if held { " (held)" } else { "" };
+    match state {
+        state::PENDING if fix => format!("{name}{custody}: {crime} reported to {who}"),
+        state::INVESTIGATING if fix => format!("{name}{custody}: {crime} under investigation by {who}"),
+        _ if held => format!("{name} arrested by {who} for {crime}"),
+        _ => format!("{name} wanted by {who} for {crime}"),
+    }
+}
+
 /// The card's texts of node `n`: the sentence (wrapped into the five rows by the caller), the trial's judge /
 /// attorney rows and the status row (status 3 only).
 pub fn card_text(w: &World, me: usize, n: &LegalNode) -> (String, Option<(String, String, &'static str)>) {
@@ -205,8 +218,10 @@ pub fn card_text(w: &World, me: usize, n: &LegalNode) -> (String, Option<(String
     let name = n.person.map(|p| person_name(w, p)).unwrap_or_default();
     let crime = crime_name(w, me, n.event);
     match n.status {
-        0 => (format!("{name} wanted by {who} for {crime}"), None),
-        1 => (format!("{name} arrested by {who} for {crime}"), None),
+        0 | 1 => {
+            let state = event_data(w, n.event).map_or(0, |d| d.bits_14a & 0x1F);
+            (open_case_text(&name, who, &crime, state, n.status == 1, crate::fixes::global().has("GU42")), None)
+        }
         2 => (upper_first(&format!("{who} have dropped the case against {name} for {crime}")), None),
         _ => {
             let one = |f: &str| w.obj(n.event).link(f).and_then(|r| r.obj());
@@ -413,6 +428,21 @@ mod tests {
         }
         eprintln!("legal nodes={}", o.law.legal.len());
         eprintln!("boss presentations use {full}; case cards checked={cards}");
+    }
+
+    #[test]
+    fn investigation_is_not_a_second_wanted_notice() {
+        use sim::crime_events::state;
+        let row = |s, fix| open_case_text("A", "B", "C", s, false, fix);
+        let held = |s, fix| open_case_text("A", "B", "C", s, true, fix);
+        let wanted = row(state::SOLVED, false);
+        assert_eq!(row(state::SOLVED, true), wanted);
+        assert_eq!(row(state::INVESTIGATING, false), wanted);
+        assert_eq!(row(state::PENDING, false), wanted);
+        assert_eq!(row(state::INVESTIGATING, true), "A: C under investigation by B");
+        assert_eq!(row(state::PENDING, true), "A: C reported to B");
+        assert_eq!(held(state::INVESTIGATING, false), held(state::SOLVED, true));
+        assert_eq!(held(state::INVESTIGATING, true), "A (held): C under investigation by B");
     }
 
     #[test]

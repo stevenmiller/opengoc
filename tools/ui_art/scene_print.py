@@ -6,6 +6,7 @@ brought skin, gold, green and blue. What is still missing gets a few slots of it
 """
 from functools import lru_cache
 from pathlib import Path
+from random import Random
 
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
@@ -111,10 +112,11 @@ def seats(res):
                     w, h = layout.SIZES[res, bank, index][:2]
                     rim = int(min(w, h)*.055+1)
                     result[bank, index] = [(name, (rim, rim, w-rim, h-rim), state, False)]
-        for form, bank, strip, names, pressed, muted in sitting.tabs:
+        for form, bank, strip, names, pressed, muted, *chosen in sitting.tabs:
             result[bank, strip] = [(name, rect, 0, form) for name, rect in zip(names, tab_wells(res, form, bank, strip, len(names)))]
             for state, first in ((1, pressed), (2, muted)):
-                for i, name in enumerate(names) if first is not None else ():
+                shown = chosen[0] if chosen and state == 1 else names
+                for i, name in enumerate(shown) if first is not None else ():
                     rect = tab_face(form, *layout.SIZES[res, bank, first+i][:2], state == 2)
                     result[bank, first+i] = [(name, rect, state, form)]
         for bank, strip, pressed, names in sitting.bare:
@@ -198,12 +200,22 @@ def marked(page, shots, res, name, mark):
                 page.putpixel((x, y), ImageColor.getrgb(RIMS[side]))
 
 
-def picture(shots, res, name, size, state, circular):
+def picture(shots, res, name, size, state, circular, baize=False):
     base, _, mark = name.partition(':')
     cut = cut_of(shots, res, base, size)
-    page = key_print.proof(shots[base, cut], _plans()[base].cuts(base)[cut][0], size, rest=_native(base, cut, size))
+    stock = key_print.paper(size, Random(1927), key_print.BAIZE) if baize else None
+    page = key_print.proof(shots[base, cut], _plans()[base].cuts(base)[cut][0], size, rest=_native(base, cut, size),
+                           stock=stock)
     if mark:
         marked(page, shots, res, base, mark)
+    if base == 'goblet' and state != 1:
+        # A narrow brass lip against the dark door. The pressed picture
+        # already sits inside a red frame; the disabled one dulls below.
+        w, h = size
+        pen = ImageDraw.Draw(page)
+        pen.rectangle((0, 0, w-1, h-1), outline='#936433', width=2)
+        pen.line([(0, h-1), (0, 0), (w-1, 0)], '#ffe09a')
+        pen.line([(1, h-2), (w-2, h-2), (w-2, 1)], '#e8b862')
     if state == 2 and _plans()[base].kinds[base] != 'seal':
         page = ImageOps.colorize(page.convert('L'), '#74654f', '#e0d6bd')
     if _plans()[base].kinds[base] == 'seal' and state == 2:
@@ -228,7 +240,7 @@ def inks(shots, colours, spare, fixed, table, count=6, reach=8):
 def stock(shots, name, form, tone, old):
     """Print a weapon or car again in the frame its outline came from (enamel.weapon, vehicle).
 
-    Returns the page and where it changed. A row keeps its outline, a sale card its border.
+    Returns the page and where it changed. A row keeps its outline, a cut-out for sale its white or red contour.
     """
     w, h = old.size
     art = shots[name, 'large']
@@ -243,20 +255,13 @@ def stock(shots, name, form, tone, old):
     if form == 'list':
         room, frame = (w-3, h-3), (w, h)
     else:
-        room, frame = (w-14, h-14), (w-5, h-6)
-        page.paste('#dccaa6' if tone == 'dull' else '#f4e8c6', (3, 3, w-7, h-7))
+        room, frame = (w-4, h-4), (w+1, h+1)
     art = ImageOps.contain(art.convert('RGBa'), room, Image.Resampling.LANCZOS).convert('RGBA')
     art = art.filter(ImageFilter.UnsharpMask(radius=.8, percent=60, threshold=2))
     x, y = (frame[0]-art.width-1)//2, (frame[1]-art.height-1)//2
     cover = Image.new('L', old.size)
     cover.paste(art.getchannel('A'), (x, y))
-    if form == 'card':
-        shade = ImageChops.offset(cover, 1, 2).filter(ImageFilter.GaussianBlur(1.2)).point(lambda v: v*45//100)
-        page.paste('#5a4030', mask=shade)
     page.paste(art, (x, y), art)
-    if form == 'card':
-        cover = Image.new('L', old.size)
-        cover.paste(255, (3, 3, w-7, h-7))
     return page, cover.point(lambda v: 255 if v > 24 else 0)
 
 
@@ -384,6 +389,16 @@ def stamp(shots, res, bank, frame, pixels, colours):
             else:  # 'booth' is closed, the other tabs run off the right edge
                 pen.rounded_rectangle((0, 0, w-1 if circular == 'booth' else w+20, h-1), 3 if circular == 'booth' else w//5, 255)
             mask = ImageChops.multiply(mask, disc)
-        page = picture(shots, res, name, inside, state, circular)
+        page = picture(shots, res, name, inside, state, circular, baize=bank == 4)
         target.paste(Image.frombytes('L', inside, key_print.etch(page, colours)), rect[:2], mask)
+    return target.tobytes()
+
+
+def stamp_board(shots, res, bank, places, size, pixels, colours):
+    """Print whole frames of a bank where they were laid on a larger picture: {frame: upper left corner}."""
+    target = Image.frombytes('L', size, pixels)
+    for frame, (x, y) in places.items():
+        w, h = layout.SIZES[res, bank, frame][:2]
+        part = target.crop((x, y, x+w, y+h))
+        target.paste(Image.frombytes('L', (w, h), stamp(shots, res, bank, frame, part.tobytes(), colours)), (x, y))
     return target.tobytes()

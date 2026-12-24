@@ -14,8 +14,8 @@ PIPE = 71.5
 class Site:
     """What a floor needs: the mesh, both walls, the livery and a private random stream."""
 
-    def __init__(self, mesh, look, column, signs):
-        self.m, self.look, self.column, self.signs = mesh, look, column, signs
+    def __init__(self, mesh, look, column):
+        self.m, self.look, self.column = mesh, look, column
         self.f, self.s = Wall(mesh, False), Wall(mesh, True)
         self.walls = self.f, self.s
 
@@ -128,15 +128,16 @@ def corner(k, ink, z, h, d):
     k.m.block(ink, SIDE, -d, z, d, d, h)
 
 
-def quoins(k, ink, z0, z1, left=True):
+def quoins(k, ink, z0, z1, left=True, reach=9):
+    short = reach * 5.5 / 9
     for i, z in enumerate(range(int(z0), int(z1), 8)):
         h = min(7.2, z1-z)
-        long, short = (9, 5.5) if i % 2 else (5.5, 9)
-        k.f.box(ink, SIDE-long, z, long, h, .9)
-        k.s.box(ink, 0, z, short, h, .9)
+        front, side = (reach, short) if i % 2 else (short, reach)
+        k.f.box(ink, SIDE-front, z, front, h, .9)
+        k.s.box(ink, 0, z, side, h, .9)
         k.m.block(ink, SIDE, -.9, z, .9, .9, h)
         if left:
-            k.f.box(ink, 0, z, short-1, h, .9)
+            k.f.box(ink, 0, z, side-1, h, .9)
 
 
 def core(k, height, low=0):
@@ -296,13 +297,11 @@ def goods(k, w, x, z, wide, h, d, rng):
             a += size
 
 
-def sign(k, w, x, z, wide, h, ground, d, word):
-    """Painted fascia between two mouldings, lettered in gilt."""
+def sign(w, x, z, wide, h, ground, d):
+    """A plain painted fascia between two gilt mouldings. The shops carry no names."""
     w.box(ground, x, z, wide, h, d)
     w.box('gilt', x+1.4, z+.5, wide-2.8, .7, d+.25)
     w.box('gilt', x+1.4, z+h-1.2, wide-2.8, .7, d+.25)
-    if k.signs:
-        k.signs(w, word, x+3, z+2.2, wide-6, h-4.4, d+.35, 'cream' if ground not in ('cream', 'canvas') else 'oxblood')
 
 
 # ---- ground floors ------------------------------------------------------------------------
@@ -349,7 +348,7 @@ def shop(k):
         f.box('gilt', a+.6, 38, 3.3, 1.4, 2.8)
         f.box(wood, a-.5, -16, 5.5, 5, 3.2)
         f.box(wood, a-.4, 45, 5.3, 13, 4)
-    sign(k, f, 4.5, 46.6, 87, 12, wood, 2.6, L.name)
+    sign(f, 4.5, 46.6, 87, 12, wood, 2.6)
     f.box(wood, 0, 58, 96, 2, 5)
     f.box('lead', 0, 60, 96, 1, 5.6)
     k.m.block(wood, 96, -5, 58, 3, 5, 2)
@@ -721,7 +720,9 @@ def storey(k):
             opening(k, f, a, 13, 14, 37)
     side_upper(k)
     if L.bays != 2 and not L.wall.startswith('board'):
-        quoins(k, L.accent, 0, 58, left=False)
+        # Leave the sash, sill and projecting arch clear on both faces of the corner.
+        pier = min(SIDE - max(x+w for x, _, w, *_ in f.holes), min(h[0] for h in k.s.holes))
+        quoins(k, L.accent, 0, 58, left=False, reach=pier-3.2)
     pipe(k)
     course(k)
     shell(k, 64)

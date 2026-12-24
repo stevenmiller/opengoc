@@ -409,3 +409,30 @@ pub fn assault(w: &mut World, gang: ObjId, k: usize, fists: u8, intel: u8) -> Op
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod gz1_tests {
+    use super::*;
+
+    /// BUGS.md GZ1: the original stops at the first lieutenant, so a killed prisoner from a later squad stays in it.
+    /// With the fix he leaves whichever squad he is in.
+    #[test]
+    fn a_killed_prisoner_leaves_the_squad_of_any_lieutenant() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene2.dat").unwrap()).unwrap();
+        let base = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let gang = base.gangs[0].boss;
+        let lts = base.obj(gang).child_list("t1f_a").to_vec();
+        assert!(lts.len() > 1, "Scene 2 gives the player several lieutenants");
+        for (i, &lt) in lts.iter().enumerate() {
+            let v = base.obj(lt).child_list("hoods_a")[0];
+            for fix in [false, true] {
+                let mut w = base.clone();
+                let out = unlink_member_with(&mut w, gang, v, fix);
+                let gone = !w.obj(lt).child_list("hoods_a").contains(&v);
+                assert_eq!(gone, fix || i == 0, "lieutenant {i}, fix {fix}");
+                assert_eq!(out, if gone { vec![(lt, "hoods_a")] } else { vec![] });
+            }
+        }
+    }
+}

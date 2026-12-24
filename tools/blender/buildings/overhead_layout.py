@@ -57,17 +57,22 @@ def court_plots():
                 yield x, y
 
 
-# Position of the outer rail from the nearest bank, in plan pixels.
-BRIDGES = {37: 6, 40: 10}
+# How far the water still shows on either side of a bridge, in plan pixels.
+BRIDGES = {37: 2, 40: 11}
+CANAL = 6                   # from the edge of the tile to the water, past two pixels of coping
+# Blocks that show a framed picture instead of their roofs, and the picture (map_marks.py).
+PICTURES = {4: 'radio', 6: 'bolt', 7: 'papers', 9: 'anchor', 42: 'flag', 43: 'cross', 44: 'badge', 45: 'tools',
+            46: 'helmet', 47: 'mailbox', 48: 'mask', 49: 'books', 50: 'dollar', 51: 'scales', 52: 'bath',
+            53: 'handshake', 54: 'dossier', 55: 'bed', 56: 'doll', 57: 'easel'}
 
 
 def canal_rows(n, water):
     """Half-open spans on the native plan grid, counting rows upwards.
 
-    The stone bed shows one pixel beyond the water. On the diagonals it
-    needs two steps to keep the coping joined edge to edge, not tip to tip.
+    The stone bed shows two pixels beyond the water, joined edge to edge
+    on the diagonals.
     """
-    inset = 5 if water else 4
+    inset = CANAL if water else CANAL - 2
     end = PLAN_SIZE - inset
     if n == 19:
         for y in range(PLAN_SIZE):
@@ -84,8 +89,8 @@ def canal_rows(n, water):
         # Draw one turn open to the left and bottom. Bevel both the
         # inside toe and the far shoulder, then reflect for the other turns.
         for y in range(end):
-            left = max(0, (5 if water else 3) - y)
-            right = min(end, 2*end - 6 - y)
+            left = max(0, inset - y)
+            right = min(end, 2*end - (5 if water else 6) - y)
             if n in (23, 24):
                 left, right = PLAN_SIZE-right, PLAN_SIZE-left
             yield PLAN_SIZE-1-y if n in (22, 23) else y, left, right
@@ -99,6 +104,53 @@ def lowborder_name(n):
     return f'lowborder-{n}.png'
 
 
-# The plan blocks whose interior an overlay may tint (everything else is drawn plain over it).
-PLAN_BLOCKS = (0, 1, 2, 3, 5, 10, 11, 12, 13, 14, 15, 16, 17, 18, 25, 26, 27, 28, 29, 30, 31, 32, 33,
-               62, 63, 64, 65, 66, 67, 68, 69, 70)
+# Where an overlay colour replaces the picture: rectangles (x0, y0, x1, y1) of the printed pixels.
+# The rest of the roof (kerbs, stacks, window frames) stays drawn over the tint.
+def _pave(n):
+    """The flags of each paved quarter, not their kerb."""
+    quads = QUADS[n].split()
+    for q in quads:
+        x0, y0 = (0 if q[1] == 'l' else 10), (0 if q[0] == 't' else 10)
+        x1, y1 = x0 + 10, y0 + 10
+        if q[0] + ('r' if q[1] == 'l' else 'l') not in quads:
+            x0, x1 = (x0, x1-3) if q[1] == 'l' else (x0+3, x1)
+        if ('b' if q[0] == 't' else 't') + q[1] not in quads:
+            y0, y1 = (y0, y1-3) if q[0] == 't' else (y0+3, y1)
+        # Leave the outer line of the tile so that neighbours keep their joint.
+        yield max(1, x0), max(1, y0), min(19, x1), min(19, y1)
+
+
+_STEPS = [(2, 2, 18, 7), (2, 9, 18, 12), (3, 15, 8, 18), (11, 15, 16, 18)]
+ROOF_KEYS = {n: list(_pave(n)) for n in QUADS}
+ROOF_KEYS.update({
+    19: [(1, 1, 19, 19)],
+    57: [(2, 2, 18, 18, (9, 2, 12, 6), (8, 15, 10, 18))],
+    58: [(1, 2, 18, 18, (5, 5, 16, 16))],
+    59: _STEPS, 80: _STEPS,
+    70: [(3, 4, 8, 7), (11, 4, 16, 7), (2, 8, 18, 12), (2, 14, 18, 18)],
+    81: [(3, 4, 8, 7), (11, 4, 16, 7), (2, 8, 18, 12), (2, 14, 18, 18)],
+    71: [(2, 2, 11, 18, (2, 9, 6, 18))], 82: [(2, 2, 11, 18, (2, 9, 6, 18))],
+    72: [(9, 2, 18, 18, (14, 3, 18, 11))], 83: [(9, 2, 18, 18, (14, 3, 18, 11))],
+    73: [(2, 2, 18, 18, (2, 2, 7, 8), (15, 13, 18, 18))], 84: [(2, 2, 18, 18, (2, 2, 7, 8), (15, 13, 18, 18))],
+    75: [(2, 2, 18, 17, (2, 2, 8, 8), (2, 12, 8, 17), (15, 2, 18, 6))],
+    85: [(2, 2, 18, 17, (2, 2, 8, 8), (2, 12, 8, 17), (15, 2, 18, 6))],
+    78: [(2, 2, 13, 18)],
+})
+_HOUSES = [(x, y, x+7, y+7) for x in (4, 12, 21) for y in (4, 12, 21) if (x, y) != (12, 12)]
+_LINESIDE = [(x, y, x+7, y+7) for x in (4, 21) for y in (4, 12, 21)]
+PLAN_KEYS = {
+    0: [(11, 3, 20, 29)], 5: [(4, 12, 28, 21)], 8: [(4, 4, 12, 28), (4, 19, 28, 28), (15, 5, 26, 17)],
+    10: [(3, 3, 10, 29), (12, 3, 19, 29), (21, 3, 28, 29)], 11: [(4, 3, 20, 29), (22, 3, 28, 29)],
+    12: [(4, 4, 28, 12), (4, 20, 28, 28)], 13: [(4, 4, 14, 28), (20, 3, 27, 29)], 14: [(4, 4, 28, 28)],
+    38: [(4, 4, 8, 28), (22, 4, 26, 28)], 61: [(0, 0, 11, 32), (21, 0, 32, 32)],
+    **{n: _HOUSES for n in COURTS}, **{n: _LINESIDE for n in (39, 58, 59, 60)},
+    **{n: [(5, 5, 27, 27)] for n in (*range(25, 34), *range(62, 68))},
+    **{n: [(4, 12, 28, 21)] for n in (68, 69, 70)},
+}
+
+
+def keyed(spec, x, y):
+    """Is this pixel inside one of the rectangles, and outside the holes listed after its four numbers?"""
+    def inside(box):
+        return box[0] <= x < box[2] and box[1] <= y < box[3]
+    return any(inside(box[:4]) and not any(inside(hole) for hole in box[4:]) for box in spec)

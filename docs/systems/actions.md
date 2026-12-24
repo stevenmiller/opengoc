@@ -163,6 +163,34 @@ count in the block `+0x6A + g` −1, back home to his gang's HQ; gang 0x1E: bloc
 the old gang's property list (kind 2: `+0x1FC`, 3/9: `+0x1DC`, 6: `+0x23C`, 7: `+0x25C`); the new controller
 (hood: `+0x150 |= 1`, moves onto the tile, block count +1, gang bit grid) and the tile joins the new gang's list.
 
+## Automatically cancelled orders (public issue #25, single player)
+
+A reservation belongs to the organiser visit, shared by all the player's lieutenants. It is not a saved gang
+flag or a disabled button. Removing a plan must put its selection back into the corresponding grid, not rebuild
+the lists. The port used to remove the orders without releasing their targets, so even a new card for a different team
+could not select the places until the organiser reopened.
+
+- Sending a hood to the pool, transferring him, promoting him, sacking him or killing him rechecks his old
+  lieutenant (0x5BBB30). Giving a pool hood or hiring a hood directly into a team rechecks the recipient.
+  Giving, taking, buying or selling a weapon or vehicle rechecks the holder. On a missing person the original
+  calls 0x687E10 at 0x5BBBA8 before unlinking a plan. Other failures, including insufficient men and time,
+  call it at 0x5BBD19 before removing the highest plan id. The check repeats.
+- Sacking, killing or demoting a lieutenant releases **all** his given plans (calls at 0x67C423, 0x67C843,
+  0x67D49D). In both cases 0x687E10 reconstructs the selection from the order, not the current card. Its
+  nine destinations match [manual cancellation](ui.md) (“Job card map picks”): the same eight list grids
+  and the lot grids with the larger sites rebuilt. The port keeps the plan heads across the change and restores
+  only the orders that went away.
+- Street deaths and arrests do not share this cache. The organiser closes before week processing. Starting
+  orders (0x48FF60), cleaning up running orders (0x494D50), computer planning (0x6D4690) and dropping plans
+  at week end (0x48E140, including 0x48F263 and 0x48F6C0) do not call the organiser release routine. A new
+  visit builds fresh targets (0x5AB500). No change to those paths.
+
+Checked the callers statically and ran the original release and removal loops in an emulator with synthetic
+one-tile selections. The check result, allocation, tile lookup, building expansion, list deletion and lot rebuild
+were supplied or intercepted; the grid OR ran in the original. Each of the nine orders restored its own grid
+on both removal branches and on all three lieutenant actions. A passing check restored none. This was not a
+full play-through.
+
 ## Rust
 
 `crates/sim/src/actions.rs`: `set_wage`, `pay_step`, `sack`, `kill`, `hire` (`Hire::Pool | Team(lt) |
@@ -175,8 +203,7 @@ Deviations / `TODO(verify)`:
   reproduced (the gang position `+0x2D0` is copied).
 - A promoted / demoted person is a new object (new `ObjId`) with the old game id; his saved references (orders) are
   not carried over; the lieutenant's team name `+0x160` is left empty (0x499F80 writes "%s's team").
-- 0x687E10 (cancelling a sacked / demoted lieutenant's plans `+0x200`) and 0x668AD0 (arrested person released) are
-  not reproduced; a killed person is removed from the world at once (the original's vtable `+8` unlinks him from
-  map and lists; `TODO(verify)` whether a body stays).
+- 0x668AD0 (arrested person released) is not reproduced; a killed person is removed from the world at once
+  (the original's vtable `+8` unlinks him from map and lists; `TODO(verify)` whether a body stays).
 - Where a lieutenant's vehicles go when his squad is released (0x42C4B0): the gang's vehicles here.
 - What reads the diplomacy offer `+0x4BF` (the human gang's weekly turn 0x6D6860).

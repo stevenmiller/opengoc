@@ -140,6 +140,70 @@ exit "${GAME_STATUS:-0}"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "args.txt").read_text().splitlines(), args)
         self.assertFalse((self.root / "config space/opengoc/game-dir").exists())
+        self.assertEqual((self.root / "config space/opengoc/game-exe").read_text().splitlines(),
+                         ["/data/game space/game.exe"])
+
+    def test_startup_folder_selector_alone_is_passed_through_and_not_remembered(self):
+        script = self.startup_fixture()
+        args = ["--game-dir", "/data/game space", "--windowed"]
+        result = self.start(script, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "args.txt").read_text().splitlines(), args)
+        self.assertFalse((self.root / "config space/opengoc").exists())
+
+    def test_startup_remembers_a_chosen_executable_and_reuses_it(self):
+        script = self.startup_fixture()
+        install = self.root / "game space"
+        (install / "data").mkdir(parents=True)
+        (install / "game.exe").write_bytes(b"fixture")
+        remembered = self.root / "config space/opengoc/game-exe"
+        args = ["--game-exe", "game space/game.exe", "--game-dir", "game space/data", "--windowed"]
+        result = self.start(script, *args, status=3)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual((self.root / "args.txt").read_text().splitlines(), args)
+        self.assertFalse(remembered.exists(), "a failed start is not remembered")
+        result = self.start(script, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Remembered the game executable", result.stdout)
+        exe, data = remembered.read_text().splitlines()
+        self.assertTrue(exe.startswith("/") and exe.endswith("/game space/game.exe"), exe)
+        self.assertTrue(data.startswith("/") and data.endswith("/game space/data"), data)
+        result = self.start(script, "--windowed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Using the remembered game executable", result.stdout)
+        self.assertEqual((self.root / "args.txt").read_text().splitlines(),
+                         ["--game-exe", exe, "--game-dir", data, "--windowed"])
+        # Without --game-dir only the executable is stored and passed.
+        result = self.start(script, "--game-exe", "game space/game.exe")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(remembered.read_text().splitlines(), [exe])
+        result = self.start(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "args.txt").read_text().splitlines(), ["--game-exe", exe])
+
+    def test_startup_folder_replaces_a_remembered_executable(self):
+        script = self.startup_fixture()
+        install = self.root / "game space"
+        install.mkdir()
+        (install / "game.exe").write_bytes(b"fixture")
+        remembered = self.root / "config space/opengoc/game-exe"
+        self.assertEqual(self.start(script, "--game-exe", "game space/game.exe").returncode, 0)
+        self.assertTrue(remembered.exists())
+        result = self.start(script, "game space")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(remembered.exists())
+        result = self.start(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Using the remembered game folder", result.stdout)
+        self.assertEqual((self.root / "args.txt").read_text().splitlines()[0], "--game-dir")
+
+    def test_startup_ignores_a_remembered_executable_that_is_gone(self):
+        script = self.startup_fixture()
+        self.assertEqual(self.start(script, "--game-exe", "/nowhere/game.exe").returncode, 0)
+        result = self.start(script, "--windowed")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the remembered game executable is gone", result.stderr)
+        self.assertIn("no game folder given and none remembered", result.stderr)
 
     def test_startup_requires_input_without_a_remembered_folder(self):
         result = self.start(self.startup_fixture(), "--windowed")

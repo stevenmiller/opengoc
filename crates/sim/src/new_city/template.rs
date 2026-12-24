@@ -70,6 +70,7 @@ pub fn template(mut w: World) -> World {
     w.police_pool_stale.clear();
     w.lieutenant_at.clear();
     w.lieutenant_week_flags.clear();
+    w.lieutenant_order.clear();
     w.message_log = Default::default();
     w.week_news.clear();
     w.gang_week_takings = [[0; 2]; crate::gang_slots::MAX_GANGS];

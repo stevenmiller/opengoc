@@ -59,6 +59,10 @@ pub struct StreetArt {
     pub extended_walk: bool,
     /// Two more after those, interleaved the same way with the run block.
     pub extended_run: bool,
+    /// The chalk line left where a body lay.
+    pub outlined_people: bool,
+    /// The last five optional blocks, after the outline: burning (running, falling), kneeling, lying, sitting.
+    pub acted_people: bool,
     /// Optional pack (`vehicle-variants.tsv`): per vehicle sprite type, how many further complete turntables follow
     /// the shadows and where the first starts, as (count, first sprite). Empty without the file.
     pub vehicle_variants: Vec<(usize, usize)>,
@@ -166,6 +170,36 @@ fn vehicle_variants(count: usize, text: &str) -> Result<Vec<(usize, usize)>, Str
         table[kind] = (n, first);
     }
     Ok(table)
+}
+
+/// Optional pack picture table for the street object types with several animations (thrown things, flames, sparks, the
+/// marks under people): `type`, `animation`, `directions`, `frames`, `first` picture; the pictures follow direction by
+/// direction, frame by frame. The rows of a type, numbered from 0, replace all its generic animations, for drawing
+/// only: a frame or direction past the row draws nothing, and a type with one animation has no shadow, as with the
+/// installed bank.
+fn street_effects(types: &mut [formats::actor_desc::VehicleType], count: usize, text: &str) -> Result<(), String> {
+    use formats::actor_desc::{VehicleAnim, VehicleFrame};
+    let mut last = None;
+    for (row, line) in text.lines().enumerate() {
+        let invalid = || format!("invalid street effect at row {}", row + 1);
+        let v = line.split('\t').map(|v| v.parse::<usize>().map_err(|_| invalid())).collect::<Result<Vec<_>, _>>()?;
+        let &[kind, anim, dirs, frames, first] = v.as_slice() else { return Err(invalid()) };
+        let end = dirs.checked_mul(frames).and_then(|n| n.checked_add(first)).filter(|&e| e <= count.min(0x1_0000));
+        if dirs == 0 || frames == 0 || end.is_none() || anim != last.filter(|&(k, _)| k == kind).map_or(0, |(_, a)| a + 1) {
+            return Err(invalid());
+        }
+        let anims = &mut types.get_mut(kind).ok_or_else(invalid)?.anims;
+        if anim == 0 {
+            anims.clear();
+        }
+        anims.push(VehicleAnim {
+            dirs: (0..dirs)
+                .map(|d| (0..frames).map(|f| VehicleFrame { sprites: vec![(first + d * frames + f) as u16] }).collect())
+                .collect(),
+        });
+        last = Some((kind, anim));
+    }
+    Ok(())
 }
 
 fn piece_variants(pieces: &[LocationTile], text: &str) -> Result<Vec<PieceVariants>, String> {
@@ -293,6 +327,8 @@ impl StreetArt {
         let mut running_people = false;
         let mut extended_walk = false;
         let mut extended_run = false;
+        let mut outlined_people = false;
+        let mut acted_people = false;
         let mut vehicle_variants_table = Vec::new();
         let mut pack_tram = false;
         let (people, veh, actor) = if let Some(mut actor) = g.pack_actor_description().map_err(|e| e.to_string())? {
@@ -307,11 +343,15 @@ impl StreetArt {
                     "walk stand shoot fall run" => 5,
                     "walk stand shoot fall run walk1 walk2" => 7,
                     "walk stand shoot fall run walk1 walk2 run1 run2" => 9,
+                    "walk stand shoot fall run walk1 walk2 run1 run2 outline" => 10,
+                    "walk stand shoot fall run walk1 walk2 run1 run2 outline burn burnfall kneel lie sit" => 15,
                     _ => return Err("unexpected people pose layout".into()),
                 };
                 running_people = blocks >= 5;
                 extended_walk = blocks >= 7;
-                extended_run = blocks == 9;
+                extended_run = blocks >= 9;
+                outlined_people = blocks >= 10;
+                acted_people = blocks == 15;
                 let size = blocks * PEOPLE_POSE_SIZE;
                 let rounds = people.sprites.len() / size;
                 if rounds == 0 || people.sprites.len() != rounds * size {
@@ -330,6 +370,11 @@ impl StreetArt {
             if path.try_exists().map_err(|e| e.to_string())? {
                 let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
                 vehicle_variants_table = vehicle_variants(sprites.len(), &text)?;
+            }
+            let path = g.path_cat(formats::AssetCategory::GraphicsSprites, "Graphics/street-effects.tsv").map_err(|e| e.to_string())?;
+            if path.try_exists().map_err(|e| e.to_string())? {
+                let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                street_effects(&mut actor.vehicles.types, sprites.len(), &text)?;
             }
             let veh = actor.vehicles.sprites(sprites);
             (people, veh, actor)
@@ -370,7 +415,7 @@ impl StreetArt {
                 })));
             }
         }
-        let mut art = StreetArt { palette, pieces, piece_variants: variants, shopfronts, loc, people, posed_people, people_variants, running_people, extended_walk, extended_run, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
+        let mut art = StreetArt { palette, pieces, piece_variants: variants, shopfronts, loc, people, posed_people, people_variants, running_people, extended_walk, extended_run, outlined_people, acted_people, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
         art.add_fan_marks();
         Ok(art)
     }
@@ -926,9 +971,68 @@ const ADDR_OBJ: u32 = 0x1000_0000;
 const ADDR_STEP: u32 = 8;
 const ADDR_PUFF: u32 = 0x5000_0000;
 
+/// GM4: the reported officer walks exactly on the half-tile boundary. It counts as pavement on
+/// one side and road on the other. Keep feet a little inside either pavement, not on its edge.
+/// These are presentation choices in map units, not pathfinding constants.
+const KERB_INSET: i32 = 14;
+const HALF_TILE: i32 = 0x30;
+
+/// Coordinate across a walk. `side` gives the pavement side of each half-tile along the walk
+/// (false = low, true = high, None = no kerb). Ease the offset out where a kerb ends so the
+/// sprite doesn't jump sideways as it enters an intersection.
+fn kerb_axis(across: u8, along: u8, side: impl Fn(i32) -> Option<bool>) -> Option<u8> {
+    let delta = i32::from(across) - HALF_TILE;
+    if delta.abs() >= KERB_INSET {
+        return None;
+    }
+    let q = i32::from(along) / HALF_TILE;
+    let high = side(q)?;
+    let target = if high { KERB_INSET } else { -KERB_INSET };
+    let pos = i32::from(along) % HALF_TILE;
+    let (next, distance) = if pos < HALF_TILE / 2 { (q - 1, pos) } else { (q + 1, HALF_TILE - pos) };
+    let weight = if side(next) == Some(high) { HALF_TILE / 2 } else { distance };
+    let shift = (target - delta) * weight / (HALF_TILE / 2);
+    (shift != 0).then_some((i32::from(across) + shift) as u8)
+}
+
+/// Only a walk parallel to the kerb can move. Read the live goal (including a tail's subgoal),
+/// never change it. Crossings, riders and stationary people keep their original positions.
+fn kerb_sub(w: &World, map: &Map, id: ObjId, x: i16, y: i16, sx: u8, sy: u8) -> Option<(u8, u8)> {
+    let (x, y) = (i32::from(x), i32::from(y));
+    if sx >= 0x60 || sy >= 0x60 || map.tile(x, y)?.kind != sim::map::kind::STREET {
+        return None;
+    }
+    let near = |v: u8| (i32::from(v) - HALF_TILE).abs() < KERB_INSET;
+    if !near(sx) && !near(sy) {
+        return None;
+    }
+    let p = sim::tick::people::Person::load(w, id)?;
+    let h = p.goals.front()?;
+    let g = if h.kind() == 6 { h.sub.front()? } else { h };
+    if g.kind() != 2 {
+        return None;
+    }
+    let side = |along_x: bool, q: i32| {
+        let delta = q.div_euclid(2);
+        let q = q.rem_euclid(2);
+        let t = if along_x { map.tile(x + delta, y)? } else { map.tile(x, y + delta)? };
+        if t.kind != sim::map::kind::STREET {
+            return None;
+        }
+        let paved = |i| if along_x { map.quarter(t.street_kind, q, i) } else { map.quarter(t.street_kind, i, q) };
+        (paved(0) != paved(1)).then(|| paved(1))
+    };
+    match (g.i8(8), g.i8(9)) {
+        (0, 0) => None,
+        (_, 0) => kerb_axis(sy, sx, |q| side(true, q)).map(|v| (sx, v)),
+        (0, _) => kerb_axis(sx, sy, |q| side(false, q)).map(|v| (v, sy)),
+        _ => None,
+    }
+}
+
 /// A drawable world object (a person with an actor part, not retired, a road / rail vehicle, a projectile or a bird
-/// flock's leader) on the map.
-fn object_drawable(w: &World, size: (i32, i32), id: ObjId) -> Option<Drawable> {
+/// flock's leader) on the map. `kerb`: GM4's map when the switch is on ([`kerb_sub`]).
+fn object_drawable(w: &World, size: (i32, i32), id: ObjId, kerb: Option<&Map>) -> Option<Drawable> {
     if w.removed.contains(&id) {
         return None;
     }
@@ -968,13 +1072,17 @@ fn object_drawable(w: &World, size: (i32, i32), id: ObjId) -> Option<Drawable> {
     };
     #[cfg(not(feature = "mods"))]
     let (goal_kind, fight_health, fight_stance) = (None, None, 0);
+    let (sub_x, sub_y) = kerb
+        .filter(|_| civ.is_some() && (f24 as u32 >> 27) & 7 == 0)
+        .and_then(|m| kerb_sub(w, m, id, p.x, p.y, p.f_4, p.f_5))
+        .unwrap_or((p.f_4, p.f_5));
     Some(Drawable {
         thing: Thing::Obj(id),
         class,
         x: p.x,
         y: p.y,
-        sub_x: p.f_4,
-        sub_y: p.f_5,
+        sub_x,
+        sub_y,
         f0c: e.f_0c,
         dir: e.f_0e,
         frame: e.f_0f,
@@ -1175,6 +1283,7 @@ fn on_map(size: (i32, i32), x: i16, y: i16) -> bool {
 /// y0..=y1 and reads only theirs ([`objects_in_rect`]).
 fn objects_where(w: &World, size: (i32, i32), rect: Option<(i32, i32, i32, i32)>) -> Objects {
     let keep = |(x, y): (i16, i16)| rect.is_none_or(|(x0, y0, x1, y1)| (x0..=x1).contains(&i32::from(x)) && (y0..=y1).contains(&i32::from(y)));
+    let kerb = crate::fixes::global().has("GM4").then(|| w.place_map_shared());
     let mut out = Objects::default();
     // the world objects of each tile list and the puffs, head first
     let mut lists: std::collections::BTreeMap<(i16, i16), Vec<(u64, Drawable)>> = Default::default();
@@ -1198,7 +1307,7 @@ fn objects_where(w: &World, size: (i32, i32), rect: Option<(i32, i32, i32, i32)>
             if !keep((x, y)) {
                 continue;
             }
-            if let Some(d) = object_drawable(w, size, id) {
+            if let Some(d) = object_drawable(w, size, id, kerb.as_deref()) {
                 let stamp = w.tile_people.stamp_of(id).unwrap_or(0);
                 lists.entry((x, y)).or_default().push((stamp, d));
             }
@@ -1350,7 +1459,7 @@ fn objects_where(w: &World, size: (i32, i32), rect: Option<(i32, i32, i32, i32)>
             if !kept {
                 continue;
             }
-            if let Some(d) = object_drawable(w, size, b) {
+            if let Some(d) = object_drawable(w, size, b, kerb.as_deref()) {
                 out.bodies.entry(at).or_default().push(out.all.len() as u32);
                 out.all.push(d);
             }
@@ -1372,7 +1481,7 @@ fn objects_where(w: &World, size: (i32, i32), rect: Option<(i32, i32, i32, i32)>
         if !tiles_marked && w.tile_people.tile_of(id).is_some_and(|(x, y)| w.tile_people.at(x, y).contains(&id)) {
             continue;
         }
-        if let Some(d) = object_drawable(w, size, id) {
+        if let Some(d) = object_drawable(w, size, id, kerb.as_deref()) {
             // the actors (type 0x0F: the building controllers) are never on a tile list (`Entity_load` 0x7126D0),
             // so 0x5C2C30 never draws them
             if d.class == 0x0F {
@@ -1811,6 +1920,44 @@ fn tile_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gm4_draws_boundary_walkers_inside_either_pavement() {
+        // The officer in the report walks exactly on the split. Testing only road quarters
+        // would miss him whenever the high half is pavement.
+        let mid = HALF_TILE as u8;
+        let inset = KERB_INSET as u8;
+        for high in [false, true] {
+            let side = |_| Some(high);
+            let target = if high { mid + inset } else { mid - inset };
+            for v in [mid - 1, mid, mid + 1] {
+                assert_eq!(kerb_axis(v, mid, side), Some(target));
+            }
+            assert_eq!(kerb_axis(target, mid, side), None);
+            assert_eq!(kerb_axis(0, mid, side), None);
+            let end = |q| (q == 0).then_some(high);
+            assert_eq!(kerb_axis(mid, mid / 2, end), Some(target));
+            assert_eq!(kerb_axis(mid, 0, end), None);
+            assert_eq!(kerb_axis(mid, mid, end), None);
+        }
+        assert_eq!(kerb_axis(mid, mid, |_| None), None);
+    }
+
+    #[test]
+    fn street_effects_replace_a_types_generic_animations() {
+        let d = formats::actor_desc::ActorDescription::parse(r#"{"generated":"procedural-v2"}"#).unwrap();
+        let mut types = d.vehicles.types.clone();
+        street_effects(&mut types, 1100, "12\t0\t1\t8\t1024\n12\t1\t1\t8\t1032\n34\t0\t16\t3\t1040\n").unwrap();
+        assert_eq!((types[12].anims.len(), types[34].anims.len()), (2, 1));
+        let at = |t: usize, a: usize, d: usize, f: usize| types[t].anims[a].dirs.get(d).and_then(|d| d.get(f)).map(|f| f.sprites.clone());
+        assert_eq!((at(12, 1, 0, 7), at(12, 1, 0, 8), at(12, 0, 1, 0)), (Some(vec![1039]), None, None));
+        assert_eq!(at(34, 0, 2, 1), Some(vec![1047]));
+        assert!(types[13] == d.vehicles.types[13], "the others keep theirs");
+        for bad in ["12\t1\t1\t8\t1024", "12\t0\t1\t8\t1093", "12\t0\t0\t8\t1024", "64\t0\t1\t1\t0", "12\t0\t1\t8",
+            "12\t0\t1\t1\t0\n12\t2\t1\t1\t0", "x\t0\t1\t1\t0"] {
+            assert!(street_effects(&mut types.clone(), 1100, bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn damage_overlay_is_art_but_marker_data_is_not() {

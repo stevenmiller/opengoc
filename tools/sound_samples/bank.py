@@ -33,6 +33,13 @@ PLACES = {
     0x23: 'freight', 0x24: 'crane', 0x25: 'slipway', 0x46: 'harbour',
     0x47: 'pulleys', 0x48: 'workbench',
 }
+# Hold the sustained traffic loops below horns and bells. The pack gain curve is
+# 40 log10(level / 4999) dB: -5 dB for the tram and car, -8 dB for the truck in both states.
+ROAD_LEVEL = 3100
+ENGINE_LEVEL = {0: 2325, 2: 2325, 3: 1956, 5: 1956}
+# Match the original ambient voice budget rather than letting eight sounds compete.
+VOICES = 5
+
 # Recorded places (owner request 2026-12-21: the synthesized ones were bad and did not fit): cuts of CC0 and CC BY
 # recordings in third_party/places (third_party/ATTRIBUTION.md), chosen for the site the game plays each slot at
 # (docs/status/sound-inventory.md). File and length in frames; one-shots that start and end at zero.
@@ -238,7 +245,7 @@ def bank(explosion='a'):
     # Game reader: 13 u32 header fields, then a 36-byte directory per ID.
     # No streaming cache or modulation tables needed by our software mixer.
     count = 75
-    header = struct.pack('<13I', *([0]*8), count, 8, 0, 0, 0)
+    header = struct.pack('<13I', *([0]*8), count, VOICES, 0, 0, 0)
     directory = bytearray()
     payload = bytearray()
     for i in range(count):
@@ -246,7 +253,7 @@ def bank(explosion='a'):
         if i in PLACES:
             priority, level, radius, copies, divisor = 36, 2350, 530, 0, 81
         elif i in ROAD:
-            priority, level, radius, copies, divisor = 18, 3100, 710, 1, 0 if i in LOOPS else 97
+            priority, level, radius, copies, divisor = 18, ENGINE_LEVEL.get(i, ROAD_LEVEL), 710, 1, 0 if i in LOOPS else 97
         else:
             priority, level, radius, copies, divisor = 4, 4150, 990, 2, 0
         flags = priority | (copies << 8) | ((i in LOOPS) << 16)

@@ -638,11 +638,7 @@ fn form_lists(
     set_link(w, leader, "+0x154", car);
     group.retain(|&x| x != first);
     for m in std::mem::take(group) {
-        // A second lieutenant (0x1F) leaves the gang's lieutenant list here; the original adds him to the leader's
-        // +0x114 and keeps him in the gang's +0xFC as well (ticked twice a frame, a corrupt save: docs/BUGS.md GQ7).
-        // The port keeps one owner list per person (decided run 50 d5: no switch).
-        actions::attach(w, m, leader, "hoods");
-        set_link(w, m, "+0xBC", Some(leader));
+        join_squad(w, m, leader);
     }
     give_copy(w, r, leader, tpl, target, true);
     if human {
@@ -654,6 +650,24 @@ fn form_lists(
         }
     }
     Some(leader)
+}
+
+/// `m` into the squad `+0x114` of `leader`. A second lieutenant (0x1F) leaves the gang's lieutenant list here; the
+/// original adds him to the leader's +0x114 and keeps him in the gang's +0xFC as well (ticked twice a frame, a corrupt
+/// save: docs/BUGS.md GQ7). The port keeps one owner list per person (decided run 50 d5: no switch) and remembers the
+/// list's order in [`World::lieutenant_order`] for his way back.
+pub(crate) fn join_squad(w: &mut World, m: ObjId, leader: ObjId) {
+    if let Some((g, "t1f_a")) = w.obj(m).owner {
+        let now = w.obj(g).child_list("t1f_a").to_vec();
+        let order = w.lieutenant_order.entry(g).or_default();
+        for l in now {
+            if !order.contains(&l) {
+                order.push(l);
+            }
+        }
+    }
+    actions::attach(w, m, leader, "hoods");
+    set_link(w, m, "+0xBC", Some(leader));
 }
 
 /// The order copy (`Order_ctor` 0x70 + `Order_copy`: one order id; type 0 → `Pos_nearest_free_tile` on its place

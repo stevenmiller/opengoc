@@ -8,6 +8,8 @@ from math import cos, pi, sin
 from mathutils import Vector
 
 import key_models as k
+import lieutenant as sitters
+from lieutenant import Dress, Look
 from key_models import cast, cord, curve, ink, loft, plate
 import order_models as o
 from order_models import (arm, at, blob, box, crop, dim, flame, halo, hand, lamp, look, person, shape, stroke, trouser, wall, wide)
@@ -24,11 +26,6 @@ def bust(coat, z=3.6, scale=5.0, turn=0, **kw):
     return person((0, 0, z), scale, coat, turn=(4, 0, turn), **kw)
 
 
-def moustache(root, colour, w=.42):
-    for s in (-1, 1):
-        k.ball((s*w*.52, -1.08, -.56), (w*.62, .12, .13), ink(colour, .7), root, line=wide(.15))
-
-
 def drapes(colour, dark, light):
     wall(dark)
     halo(0, 8, 18, light, 15.9, .8)
@@ -38,11 +35,16 @@ def drapes(colour, dark, light):
 
 def mayor():
     drapes('#8c1418', '#4e0c10', '#a82424')
-    root = bust('#3c3a34', shirt='#fbf4e4', turn=6)
-    moustache(root, '#6a5a4c')
+    sitters.light()
+    look = Look(flesh='#e4aa82', lid='#bf8262', locks='#b9b0a4', brows='#6f6257', hair='fringe', gaze=.6, jaw=1.05, smile=.8, eyes=1.28, brow=2.8)
+    _, root, _, cloth = sitters.figure((0, 0, -4.0), 1.4, look, Dress('#33312e', '#45423d', silk='#f4efe2', chalk=''), turn=0, face=-8)
+    # He folds his hands on the desk.
+    linen = ink('#fbf6ea', .8, glow=.15)
     for s in (-1, 1):
-        k.ball((s*.98, .1, .30), (.16, .5, .42), ink('#5c4c40', .7), root, line=0)
-        arm(None, [(s*11, -3, -5.4), (s*12, -7, -12.4), (s*3.4, -10, -9.4)], '#4a4840', r=2.8, tip=2.1, fist=2.3)
+        path = [(s*5.0, 1.0, -3.2), (s*6.9, .9, -3.1), (s*8.1, -.4, -5.0), (s*7.9, -3.0, -6.8), (s*5.4, -6.0, -7.4), (s*2.9, -7.4, -6.5)]
+        sitters.sleeve(path, sitters.girth, cloth, root, s*1.1)
+        sitters.cuff(path, linen, root)
+        hand((s*1.1, -8.4-.4*s, -5.7), 1.25, (180, 90+s*66, 0), skin=look.palm, curl=(.55, .6, .65, .7), thumb=(34, .4), spread=4, cuff=None, flip=s, line=.4, parent=root)
 
 
 def chief():
@@ -50,20 +52,26 @@ def chief():
     for x in (-13, 13):
         loft([(-30, x, 12, 3, 2), (30, x, 12, 3, 2)], ink('#f6f1e2', .7, glow=.2), None, line=wide(.3))
     box(-7, 7, 9, 30, 14, '#8a8478', 1, 0)
-    root = bust('#24409a', shirt='#24409a', tie='#24409a', turn=-4)
-    white = ink('#f4f0e6', .8, glow=.2)
-    for s in (-1, 1):
-        k.ball((s*.98, .05, .12), (.24, .6, .55), white, root, line=wide(.2))
-        k.ball((s*2.05, -.1, -1.92), (.78, .85, .22), ink('#f0c03c', .35, .3, glow=.15), root, line=wide(.35))
-    k.ball((0, -.72, -1.22), (.66, .36, .62), white, root, line=wide(.25))
-    moustache(root, '#f4f0e6', .5)
+    sitters.light()
+    look = Look(flesh='#e6ac86', lid='#c18668', locks='#ece6d8', brows='#8f8578', hair='fringe', gaze=-.4, jaw=1.08, smile=-.5, eyes=1.28, brow=2.8)
+    trunk, root, _, cloth = sitters.figure((0, 0, -4.8), 1.48, look, Dress('#24409a', '#1c3480', chalk='', cut='tunic'), turn=0, face=5)
+    sitters.sides(cloth, root)
+    # Full dress: epaulettes, gold buttons, a lanyard and two rows of ribbons.
     gold = ink('#f0c03c', .35, .3, glow=.15)
-    plate([(-.9, -1.55), (.9, -1.55), (.7, -2.0), (-.7, -2.0)], -1.2, .3, gold, root, .08, line=wide(.3))
-    for z in (-2.5, -3.1, -3.7):
-        k.ball((0, -1.36, z), (.16, .08, .16), gold, root, line=0)
-    for i, tone in enumerate(('#d8281a', '#f0c03c', '#fbf4e4')):
-        plate([(.75+i*.42, -2.9), (1.1+i*.42, -2.9), (1.1+i*.42, -3.35), (.75+i*.42, -3.35)], -1.42, .15, ink(tone, .6, glow=.2), root, .03, line=0)
-    cord(curve([(-1.9, -1.0, -2.0), (-1.6, -1.5, -3.2), (-.3, -1.45, -3.6)], 6), .12, gold, root, line=wide(.15))
+    front = lambda x, z, lift: (x, float(sitters.chest(x, z))-lift, z)
+    for s in (-1, 1):
+        k.ball((s*7.0, -.2, -.7), (2.1, 2.6, .55), gold, trunk, line=wide(.35))
+        for i in range(6):
+            x = s*(5.6+i*.62)
+            cord([(x, -2.5+.1*i, -.9), (x, -2.7+.1*i, -2.0)], .24, gold, trunk, line=0)
+        plate([(s*.5, 2.6), (s*1.7, 2.4), (s*1.7, 1.5), (s*.5, 1.5)], -1.75, .2, gold, trunk, .08, line=wide(.2))
+    for z in (-.6, -2.6, -4.6, -6.6):
+        k.ball(front(0, z, .25), (.5, .3, .5), gold, trunk, line=wide(.15))
+    for i, tone in enumerate(('#d8281a', '#f0c03c', '#fbf4e4', '#d8281a')):
+        for z in (-3.0, -4.1):
+            at_ = front(3.6+i*.8, z, .15)
+            plate([(at_[0]-.38, z-.42), (at_[0]+.38, z-.42), (at_[0]+.38, z+.42), (at_[0]-.38, z+.42)], at_[1]-.15, .2, ink(tone, .6, glow=.2), trunk, .03, line=0)
+    cord(curve([front(-6.0, -1.0, .5), front(-5.0, -4.6, .6), front(-2.2, -5.4, .5), front(-.3, -2.8, .4)], 8), .24, gold, trunk, line=wide(.15))
 
 
 def black_hat(cutout=False):
@@ -174,8 +182,10 @@ def counsel():
     wall('#ece8dc', glow=.25)
     box(-10.6, 10.6, -6, 30, 14, '#2f8f96', 1, .2, .3, glow=.12)
     box(-.5, .5, -6, 30, 13.4, '#ece8dc', .5, 0)
-    root = bust('#6a3820', shirt='#fbf6ea', tie='#2c1a14', locks='#17151a', turn=10)
-    moustache(root, '#17151a', .34)
+    sitters.light()
+    look = Look(flesh='#dfa47c', lid='#ba7e5c', locks='#1d191c', hair='parted', gaze=.8, jaw=.96, smile=.7, eyes=1.28, brow=2.8)
+    _, root, _, cloth = sitters.figure((0, 0, -4.8), 1.48, look, Dress('#6a3820', '#7e4629', silk='#2c1a14', chalk=''), turn=8, face=-12)
+    sitters.sides(cloth, root)
 
 
 def boss():
@@ -199,14 +209,23 @@ def grocer():
     for x0, x1 in ((-30, -10.4), (10.4, 30)):
         box(x0, x1, -30, 30, 10, '#a86a3c', 2, .3, .4)
     box(-9.4, 9.4, -30, -9.4, 12, '#6a6e74', 1, 0)
-    root = person((0, 0, 7.6), 3.7, '#f3eee0', shirt='#f3eee0', tie='#f3eee0', locks='#2a2024', turn=(4, 0, 8))
-    moustache(root, '#2a2024', .36)
+    sitters.light()
+    look = Look(flesh='#e2a67c', lid='#bd8060', locks='#2a2024', hair='parted', gaze=-.7, smile=1.4, eyes=1.3, brow=2.8)
+    shirt = '#f3eee0'
+    trunk, root, _, cloth = sitters.figure((0, 0, -.8), 1.12, look, Dress(shirt, shirt, chalk='', cut='shirt'), turn=0, face=9)
     green = ink('#2f7a44', .8, glow=.12)
-    plate([(-3.4, -1.0), (3.4, -1.0), (4.0, -5.4), (7.4, -6.0), (7.8, -30), (-7.8, -30), (-7.4, -6.0), (-4.0, -5.4)], -6.0, .8, green, None, .3, line=wide(.5))
-    arm(None, [(-8.4, -1, -1.4), (-11.4, -5, -7.0), (-5.6, -8, -9.0)], '#f6f1e4', r=2.2, tip=1.8, cuff=None, fist=1.9)
-    arm(None, [(8.4, -1, -1.4), (12.0, -5, -6.4), (8.4, -8, 1.4)], '#f6f1e4', r=2.2, tip=1.8, cuff=None, fist=1.9)
-    cord([(9.0, -10, -7), (8.0, -10, 11)], .7, ink('#c08a4c', .5), None, line=wide(.35))
-    box(5.0, 11.4, 8.4, 13.6, -10.6, '#d8a24c', 1.6, .4, .45)
+    front = [(x, float(sitters.chest(x, z))-.35, z) for x, z in ((-3.2, -2.4), (3.2, -2.4), (3.8, -6.4), (7.4, -7.4), (8.4, -18), (-8.4, -18), (-7.4, -7.4), (-3.8, -6.4))]
+    plate([(x, z) for x, _, z in front], -4.5, .8, green, trunk, .3, line=wide(.4))
+    for s in (-1, 1):
+        cord([(s*2.8, -4.0, -2.6), (s*3.0, -2.6, .2), (s*2.6, 0, 2.0)], .32, green, trunk, line=wide(.2))
+    hip = [(-5.0, 1.0, -3.2), (-6.9, .9, -3.1), (-8.6, -.6, -5.6), (-9.0, -2.4, -8.6), (-6.8, -4.6, -10.2), (-4.4, -5.4, -10.0)]
+    broom = [(5.0, 1.0, -3.2), (6.9, .9, -3.1), (8.4, -.8, -5.8), (9.6, -3.4, -8.0), (9.6, -5.6, -4.6), (8.8, -6.4, -1.4)]
+    for i, path in enumerate((hip, broom)):
+        sitters.sleeve(path, sitters.girth, cloth, root, 1.2+i)
+    cord([(8.8, -7.4, -18), (8.4, -7.4, 9)], .55, ink('#c08a4c', .5), root, line=wide(.35))
+    box(6.8, 12.6, 6.6, 11.8, -9.4, '#d8a24c', 1.6, .4, .45)
+    hand((-3.0, -6.4, -9.8), 1.2, (180, 0, 0), skin=look.palm, curl=(.3, .34, .38, .4), thumb=(38, .3), spread=5, cuff=None, flip=-1, line=.4, parent=root)
+    hand((8.9, -8.2, .2), 1.15, (180, 250, 0), skin=look.palm, curl=(.75, .78, .8, .8), thumb=(30, .6), spread=3, cuff=None, flip=1, line=.4, parent=root)
 
 
 def witness():
@@ -369,7 +388,7 @@ def refusal():
     wall('#38090a')
     halo(0, 0, 18, '#a81a16', 15.9, 1.)
     cord([(12.2*cos(2*pi*i/48), 4, 12.2*sin(2*pi*i/48)) for i in range(48)], 1.3, ink('#17080a', .4), closed=True, line=0)
-    dollar((0, 0), 9.6, width=1.15, line=.8, y=-2)
+    dollar((0, 0), 9.6, line=.8, y=-2)
 
 
 def hearth():
@@ -606,7 +625,8 @@ def invoice():
         z = 6.4-i*(3.6 if not o.small else 5.4)
         box(-7, 2.4, z-.6, z+.5, -.5, '#a89878', .3, 0, 0, leaf)
         box(4.4, 7.4, z-.6, z+.5, -.5, '#c8503c', .3, 0, 0, leaf)
-    dollar((8.2, 8.0), 5.8, width=1.15, line=.7, y=-6)
+    brass = k.foil((.02, '#753c05'), (.30, '#b4691a'), (.52, '#f2a01c'), (.66, '#f6bc48'), (.90, '#fdeec0'))
+    dollar((8.0, 7.6), 6.0, brass, line=.6, y=-6)
 
 
 def regalia():
@@ -695,17 +715,22 @@ def over_lens():
 
 
 def over_pay():
-    dollar((0, 0), 11.6, ink('#e8201a', .4, glow=.25), width=1.25, line=1.0)
+    dollar((0, 0), 11.6, ink('#e8201a', .4, glow=.25), line=1.0, bar=ink('#ff4a38', .4, glow=.25))
+
+
+def _deep_gold():
+    """For the bar of a sign with a white edge: a lighter one would run into it."""
+    return k.foil((.02, '#6a3204'), (.30, '#94500e'), (.52, '#c8741a'), (.66, '#d88a26'), (.90, '#f2c05c'))
 
 
 def over_cash():
     k.INK = '#fffaf0'
-    dollar((0, 0), 8.0, width=1.25, line=1.05*o.unit**.3)
+    dollar((0, 0), 8.4, line=1.05*o.unit**.3, bar=_deep_gold())
 
 
 def over_lead():
     k.INK = '#fffaf0'
-    dollar((9.0, 7.4), 5.4, width=1.35, line=.9*o.unit**.3)
+    dollar((9.0, 7.4), 5.6, line=.9*o.unit**.3, bar=_deep_gold())
 
 
 def over_query():
@@ -734,7 +759,7 @@ def _flow(way):
     red = ink('#d0281a', .4, glow=.15)
     pts = [(-13.4, -2.8), (4.6, -2.8), (4.6, -7.0), (14.0, 0), (4.6, 7.0), (4.6, 2.8), (-13.4, 2.8)]
     plate([(way*x, z) for x, z in pts], 0, 2.4, red, None, .5, segments=1, line=wide(.7))
-    dollar((-1.4*way, 0), 7.6, width=1.25, line=.8, y=-6)
+    dollar((-1.4*way, 0), 7.8, line=.8, y=-6)
 
 
 def income():
@@ -798,7 +823,7 @@ def coin():
     disc = at(0, 0, 0, 1, (90, 0, 0))
     loft([(-2, 0, 0, 14.6, 14.6), (.6, 0, 0, 14.6, 14.6), (1.6, 0, 0, 13.6, 13.6), (1.2, 0, 0, 12.4, 12.4), (.8, 0, 0, 12.0, 12.0)], dark, disc, line=wide(.8))
     round_plate(0, 0, 12.0, -1.0, '#5e5228', .6, .1, 0, rough=.4, metal=.4)
-    dollar((0, 0), 8.6, dark, width=1.2, line=.7, y=-3)
+    dollar((0, 0), 8.6, dark, line=.7, y=-3)
 
 
 def dynamite():

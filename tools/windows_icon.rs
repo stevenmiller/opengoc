@@ -102,7 +102,12 @@ fn r32(b: &[u8], p: usize) -> usize {
     u32::from_le_bytes(b[p..p + 4].try_into().unwrap()) as usize
 }
 // Resource tree has numeric type/name/language directories and IMAGE_RESOURCE_DATA_ENTRY leaves.
+#[allow(dead_code)]
 pub fn embed(icon: &str) {
+    embed_with_manifest(icon, None);
+}
+/// The icon and version, with an application manifest as resource 1 when one is given.
+pub fn embed_with_manifest(icon: &str, manifest: Option<&str>) {
     if env::var("CARGO_CFG_TARGET_OS").unwrap() != "windows" {
         return;
     }
@@ -130,7 +135,10 @@ pub fn embed(icon: &str) {
         u16le(&mut group, (i + 1) as u16);
         icons.push(ico[off..off + size].to_vec());
     }
-    let types = vec![(3u32, icons), (14, vec![group]), (16, vec![version()])];
+    let mut types = vec![(3u32, icons), (14, vec![group]), (16, vec![version()])];
+    if let Some(text) = manifest {
+        types.push((24, vec![text.as_bytes().to_vec()]));
+    }
     let mut res = vec![0u8; 16 + 8 * types.len()];
     res[14..16].copy_from_slice(&(types.len() as u16).to_le_bytes());
     let mut leaves = Vec::new();

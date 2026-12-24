@@ -234,6 +234,8 @@ pub fn gang_end_scan(w: &mut World, gi: u8) {
     for x in 0..bw * 5 {
         for y in 0..bh * 5 {
             let Some((bi, k)) = crate::tick::building_attack::save_tile(w, x, y) else { continue };
+            let t = &w.game.city.blocks[bi].tiles[k];
+            let k = gang_end_scan_target(t.kind, t.a, t.b, k);
             let (kind, ..) = tile_kind_xy(w, bi, k);
             if !(1..=10).contains(&kind) {
                 continue;
@@ -244,6 +246,15 @@ pub fn gang_end_scan(w: &mut World, gi: u8) {
             bits28(w, bi, k, |b| b.bits_28 &= !(1u8.checked_shl(u32::from(gi)).unwrap_or(0) & 0x0F));
             crate::gang_bits::tile_forget(w, bi, k, usize::from(gi));
         }
+    }
+}
+
+// Virtuals of linked parts act on their anchor at the part's physical visit time.
+fn gang_end_scan_target(kind: u8, a: i32, b: i32, k: usize) -> usize {
+    if matches!(kind, 3 | 9) && (0..5).contains(&a) && (0..5).contains(&b) {
+        (b * 5 + a) as usize
+    } else {
+        k
     }
 }
 
@@ -455,6 +466,38 @@ mod tests {
         assert_eq!(w.tile_people.tile_of(id), Some((2, 2)));
         assert!(!w.tile_people.is_off_map(id));
         assert_eq!(w.obj(id).data.entity().unwrap().pos, hq);
+    }
+
+    #[test]
+    fn gang_end_scan_forwards_parts_before_later_anchors() {
+        for kind in [3, 9] {
+            let mut tiles = [(0u8, -1, -1); 25];
+            tiles[7] = (kind, 3, 1);
+            tiles[8] = (kind, -1, -1);
+            tiles[12] = (1, -1, -1);
+            let mut owners = [None; 25];
+            owners[8] = Some(0);
+            owners[12] = Some(1);
+            // Two gang objects can share one slot's presence byte during succession.
+            let mut presence = 2;
+            let mut territory = [true; 2];
+            let mut cleared = Vec::new();
+            for x in 0..5 {
+                for y in 0..5 {
+                    let k = y * 5 + x;
+                    let (kind, a, b) = tiles[k];
+                    let target = super::gang_end_scan_target(kind, a, b, k);
+                    if let Some(owner) = owners[target].take() {
+                        cleared.push(target);
+                        presence -= 1;
+                        if presence == 0 { territory[owner] = false; }
+                    }
+                }
+            }
+            assert_eq!(cleared, [8, 12]);
+            assert_eq!(territory, [true, false]);
+            assert_eq!(presence, 0);
+        }
     }
 
     #[test]

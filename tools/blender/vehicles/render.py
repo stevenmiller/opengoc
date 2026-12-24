@@ -21,7 +21,7 @@ PAINTS = {
     'sedan': (0.028, 0.285, 0.24), 'pickup': (0.65, 0.20, 0.043), 'police': (0.014, 0.026, 0.092),
     'coupe': (0.61, 0.026, 0.036), 'delivery': (0.115, 0.219, 0.37),
     'taxi': (0.72, 0.43, 0.02), 'crates': (0.045, 0.19, 0.075), 'van': (0.60, 0.52, 0.33),
-    'tram': (0.025, 0.16, 0.12),
+    'tram': (0.30, 0.050, 0.018),
     'sedan1': (0.012, 0.012, 0.015), 'sedan2': (0.20, 0.025, 0.035), 'sedan3': (0.62, 0.50, 0.30),
     'sedan4': (0.10, 0.17, 0.30), 'sedan5': (0.20, 0.19, 0.16),
     'coupe1': (0.70, 0.60, 0.38), 'coupe2': (0.025, 0.055, 0.19), 'coupe3': (0.05, 0.23, 0.08),
@@ -358,7 +358,9 @@ def build_prop(name):
 
 
 def bench(length):
-    # Slatted oak, bronze rivets and a curled cast-iron arm at either end.
+    # Red-brown slats, bronze rivets and a curled arm of green cast iron at either end.
+    timber = paint('Bench slats', (.215, .072, .026), 0, .6)
+    cast_iron = paint('Park green', (.045, .070, .026), .2, .5)
     for side in (-1, 1):
         x = side * (length / 2 - .17)
         for y in (-.31, .31):
@@ -392,11 +394,43 @@ def grave(model):
         block((0, y, .94), (.68, .17, .18), stone)
 
 
+def rubbish(name):
+    """What stands about in the alleys: broken crates, full dustbins, a stack of cartons, and litter round each."""
+    paper = paint('Litter', (.72, .66, .55), 0, .95)
+    if name == 'dustbins':
+        for x, y, tilt in ((-.42, .20, 0), (.44, .26, .06), (.05, -.42, -.05)):
+            prop_cylinder((x, y, .42), .31, .84, zinc)
+            for z in (.16, .46, .78):
+                prop_cylinder((x, y, z), .335, .05, cast_iron)
+            prop_cylinder((x+tilt, y, .88), .35, .07, zinc)
+            block((x+tilt, y, .95), (.18, .05, .06), cast_iron, .01)
+        prop_sphere((-.10, .34, .93), (.19, .15, .15), paper)
+    else:
+        carton = name == 'cartons'
+        wood = paint('Carton' if carton else 'Deal', (.33, .165, .05) if carton else (.44, .27, .095), 0, .9)
+        edge = paint('Carton tape' if carton else 'Batten', (.21, .098, .028) if carton else (.27, .15, .05), 0, .9)
+        heap = ((-.36, .20, .27, .54), (.34, .12, .25, .50), (-.02, -.40, .22, .44), (-.10, .14, .74, .40), (.52, -.44, .17, .34)) if carton else \
+               ((-.38, .16, .27, .54), (.30, .22, .24, .48), (.06, -.40, .21, .42), (-.14, .22, .74, .40))
+        for i, (x, y, z, s) in enumerate(heap):
+            block((x, y, z), (s, s*.94, s), wood, .01)
+            if carton:
+                block((x, y, z+s/2), (s*1.01, .07, .02), edge, .005)
+                continue
+            for side in (-1, 1):
+                for h in (-.36, 0, .36):
+                    block((x, y+side*s*.48, z+h*s), (s*1.04, .04, s*.20), edge if h else wood, .008)
+                    block((x+side*s*.51, y, z+h*s), (.04, s*.98, s*.20), edge if h else wood, .008)
+    for x, y, a in ((-.72, -.34, .14), (.70, -.10, .11), (-.32, -.66, .10)):
+        prop_sphere((x, y, .07), (a, a*.8, .07), paper)
+
+
 def elevated(engine):
     """Riveted steel cars for the street camera, nose along local X."""
     oxide = paint('Oxide primer', (.18, .042, .021), .24, .52)
-    green = paint('Coach green', (.024, .085, .072), .27, .43)
-    soot = paint('Boiler jacket', (.043, .049, .054), .58, .44)
+    # Varnished red-brown carriages behind an olive engine.
+    varnish = paint('Coach varnish', (.235, .068, .022), .1, .5)
+    olive = paint('Boiler jacket', (.082, .112, .026), .35, .5)
+    soot = paint('Weathered roof', (.105, .098, .078), .2, .7)
     bronze = paint('Worn bronze', (.36, .205, .071), .55, .46)
     block((0, 0, .54), (7.32, 2.14, .24), dark)
     for side in (-1, 1):
@@ -411,7 +445,9 @@ def elevated(engine):
             block((end*2.12, side*1.02, .37), (1.65, .08, .12), soot)
             block((end*2.12, side*1.07, .35), (.43, .07, .18), zinc)
     if engine:
-        disc((.95, 0, 1.47), .83, 4.8, soot, 'x')
+        oxide = olive
+        soot = paint('Olive roof', (.066, .080, .022), .3, .55)
+        disc((.95, 0, 1.47), .83, 4.8, olive, 'x')
         for x in (-1.12, -.1, .98, 2.06, 3.21):
             disc((x, 0, 1.47), .86, .075, cast_iron, 'x')
         for x in (-.59, 1.13):
@@ -434,7 +470,7 @@ def elevated(engine):
                 piping([(-1.44, s*.9, z), (2.67, s*.9, z), (3.04, s*.91, z-.24)], .046, material)
             block((.91, s*1.09, .78), (4.99, .11, .12), oxide)
         return
-    block((0, 0, 1.51), (7.12, 2.17, 1.82), green, .11)
+    block((0, 0, 1.51), (7.12, 2.17, 1.82), varnish, .11)
     block((0, 0, 2.47), (7.37, 2.38, .29), soot, .14)
     block((0, 0, 2.68), (5.85, 1.31, .31), cast_iron, .13)
     for x in range(-2, 3):
@@ -460,6 +496,8 @@ def elevated(engine):
 def park_prop(name):
     if name.startswith('bench'):
         bench(2.38 if name == 'bench' else 2.08)
+    elif name in ('crate-heap', 'dustbins', 'cartons'):
+        rubbish(name)
     elif name in ('coach', 'engine'):
         elevated(name == 'engine')
     elif name == 'lamp-trio':
@@ -485,15 +523,18 @@ def park_prop(name):
             prop_cylinder((.38, .19, z), .30, .064, cast_iron)
         prop_cylinder((.38, .19, .57), .23, .01, bark)
     elif name == 'rail-post':
-        block((0, 0, .16), (1.03, 1.03, .32), zinc)
-        block((0, 0, 3.61), (.66, .66, 7.11), cast_iron)
+        # Old paint and soot: almost black beside the street.
+        shoe = paint('Sooted steel', (.052, .046, .040), .3, .65)
+        iron = paint('Sooted iron', (.030, .027, .025), .3, .6)
+        block((0, 0, .16), (1.03, 1.03, .32), shoe)
+        block((0, 0, 3.61), (.66, .66, 7.11), iron)
         for s in (-1, 1):
             for t in (-1, 1):
-                block((s*.32, t*.32, 3.61), (.13, .13, 7.11), zinc)
-            block((0, 0, 3.61 + s*3.18), (.86, .86, .24), cast_iron)
-        block((1.7, 0, 6.99), (4.24, .59, .37), cast_iron)
-        piping([(0, 0, 4.04), (2.94, 0, 6.91)], .145, cast_iron)
-        piping([(0, 0, 5.41), (1.62, 0, 6.91)], .08, zinc)
+                block((s*.32, t*.32, 3.61), (.13, .13, 7.11), shoe)
+            block((0, 0, 3.61 + s*3.18), (.86, .86, .24), iron)
+        block((1.7, 0, 6.99), (4.24, .59, .37), iron)
+        piping([(0, 0, 4.04), (2.94, 0, 6.91)], .145, iron)
+        piping([(0, 0, 5.41), (1.62, 0, 6.91)], .08, shoe)
     else:
         grave(name)
 

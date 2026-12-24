@@ -20,38 +20,6 @@ from buildings_opus import kit, looks, roofs, walls
 from vehicles import render as studio
 
 
-def lettering(cache):
-    """Return a function that fits painted capitals into a box on a wall."""
-    def outline(word):
-        if word not in cache:
-            curve = bpy.data.curves.new('Sign', 'FONT')  # Blender's own built-in face
-            curve.body = word
-            curve.resolution_u = 3
-            curve.offset = .018
-            obj = bpy.data.objects.new('Sign', curve)
-            bpy.context.collection.objects.link(obj)
-            bpy.context.view_layer.update()
-            mesh = obj.to_mesh()
-            cache[word] = ([tuple(v.co[:2]) for v in mesh.vertices], [tuple(p.vertices) for p in mesh.polygons])
-            obj.to_mesh_clear()
-            bpy.data.objects.remove(obj, do_unlink=True)
-            bpy.data.curves.remove(curve)
-        return cache[word]
-
-    def put(wall, word, x, z, wide, high, d, ink):
-        points, faces = outline(word)
-        left, right = min(p[0] for p in points), max(p[0] for p in points)
-        # Measure the capitals, not a tail that hangs below the line.
-        low, top = 0, max(p[1] for p in outline('H')[0])
-        sx, sz = wide/(right-left), high/(top-low)
-        # Condense a long name, but do not stretch a short one.
-        sx = min(sx, sz*1.05)
-        x += (wide-(right-left)*sx)/2
-        for face in faces:
-            wall.quad(ink, [(x+(points[i][0]-left)*sx, d, z+(points[i][1]-low)*sz) for i in face])
-    return put
-
-
 def row(ground, upper):
     def build(k):
         ground(k)
@@ -102,7 +70,7 @@ def main(output, names, columns, samples):
         light.location *= 15
         light.data.energy *= 15**2
         light.data.size *= 15
-    paints, signs = {}, lettering({})
+    paints = {}
     jobs = [job for job in looks.renders()
             if (not names or job[0] in names or job[1] in names) and (not columns or job[2] in columns)]
     if not jobs:
@@ -110,7 +78,7 @@ def main(output, names, columns, samples):
     for name, part, column in jobs:
         module = looks.modules(part)[0]
         mesh = kit.Mesh()
-        BUILDERS[part](walls.Site(mesh, looks.look(column, part), column, signs))
+        BUILDERS[part](walls.Site(mesh, looks.look(column, part), column))
         obj = mesh.finish(name, paints)
         height = layout.height(module)
         scene.camera.location.z = 12*sin(studio.layout.PITCH) + (height-layout.HEIGHT)/2/RISE

@@ -281,7 +281,8 @@ impl super::Organiser {
         let (Some(oa), Some(rec)) = (crate::org_art::get(), team_rec()) else { return };
         let (x, y) = rec.at(f, self.ox, self.oy);
         let w = if f.small { crate::org_rec::virt_640(rec.r640.h) } else { rec.r800.h };
-        let ink = oa.ink(rec.r800.ink[0].0);
+        // The pack keeps slot 0x10 white, for the titles on its dark card headers; this box stands on pale card.
+        let ink = oa.ink(if art.print_ui { 0x15 } else { rec.r800.ink[0].0 });
         let now = crate::street_balloons::now_ms();
         match &mut self.team {
             Some(e) if e.lt == lt => e.draw(f, art, x, y, w, ink, now),

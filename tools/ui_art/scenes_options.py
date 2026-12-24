@@ -4,20 +4,32 @@
 The frame is not square. Each scene fills the longer side with thirty units and keeps its
 subject inside the shorter one.
 """
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
+from pathlib import Path
+import sys
 
 from mathutils import Vector
 
 import key_models as k
-from key_models import ball, cord, curve, ink, loft, plate
-from order_models import at, blob, box, dim, halo, look, note, shape, stroke, wall
+from key_models import ball, cord, curve, ink, loft, mesh, plate
+from order_models import at, blob, box, dim, halo, lamp, look, note, shape, stroke, wall
 from scenes_boxes import round_plate, spike
-from scenes_city import revolver
+
+sys.path.append(str(Path(__file__).resolve().parents[1]/'blender'))
+import pistol
 
 SILVER = ((.03, '#1c2026'), (.34, '#59626c'), (.60, '#a2adb6'), (.85, '#eaf0f2'), (.97, '#ffffff'))
 
 
 # --- save and load ---------------------------------------------------------
+
+def _pistol(where, scale, turn):
+    """The army pistol of the desks, in darker blued steel, with its own light along the slide."""
+    root = pistol.build(blue=('505b68', '697583'))
+    root.location, root.scale, root.rotation_euler.y = where, (scale,)*3, radians(turn)
+    k.outline(pistol.contour(root), .22)
+    return root
+
 
 def _strongbox(way):
     """An open cash box seen from above. The arrow says whether the money goes in or out."""
@@ -34,7 +46,8 @@ def _strongbox(way):
             box(-2.35, 2.35, -1.1, 1.1, .4, '#a9b392', 1.4, .1, .25, stack)
             note((0, .3, 0), .96, (0, 0, 0), stack, line=0)
             box(-.42, .42, -1.14, 1.14, .1, '#e8dcb8', .3, .05, .12, stack, glow=.15)
-    revolver((-.6, 4, 9.4), .74, (0, 58, 0), line=.3)
+    _pistol((.9, 3.4, 8.2), .052, -112)
+    lamp((-9, -10, 17), 2400, '#fff0d8', 1.2)
     red = ink('#d8241a', .34, glow=.12)
     pts = [(-1.75, -7.6), (1.75, -7.6), (1.75, 1.6), (4.5, 1.6), (0, 7.4), (-4.5, 1.6), (-1.75, 1.6)]
     tilt = at(0, -6, -.4, 1, (-14*way, 0, 0))
@@ -208,12 +221,53 @@ def records():
 
 # --- hall of fame ----------------------------------------------------------
 
+def _round_label(x, y, radius, reach, low, high, mat, lift=.03):
+    """Paper pasted round a bottle. `low` and `high` give its edges at -1..1 across it."""
+    rows, cols, points = 14, 41, []
+    for j in range(rows):
+        for i in range(cols):
+            u = 2*i/(cols-1)-1
+            z = low(u)+(high(u)-low(u))*j/(rows-1)
+            t = radians(reach)*u
+            points.append((x+(radius+lift)*sin(t), y-(radius+lift)*cos(t), z))
+    return mesh(points, [(j*cols+i, j*cols+i+1, (j+1)*cols+i+1, (j+1)*cols+i) for j in range(rows-1) for i in range(cols-1)], mat, None, smooth=True, line=0)
+
+
+def _champagne(x, y, foot):
+    """Heavy green glass with long sloping shoulders, a wired cork under gold foil, and a scrolled label."""
+    glass = ink('#16402c', .08)
+    glass.node_tree.nodes['Principled BSDF'].inputs['Coat Weight'].default_value = .6
+    r = 3.25
+    profile = ((0, r*.92), (.5, r), (8.2, r), (9.8, r*.96), (11.4, r*.82), (13.2, r*.60), (15.0, r*.44), (17.0, r*.36), (19.4, r*.335))
+    loft([(foot+z, x, y, w, w) for z, w in profile], glass, None, n=64, line=.4)
+    gold = k.foil((.05, '#5a3a10'), (.32, '#a87426'), (.56, '#d8a63e'), (.82, '#f6dc94'), (.97, '#fffbe4'))
+    # The foil comes down the neck in folds. A collar marks the lip, and the cork domes above it.
+    n, points = 72, []
+    skirt = ((14.0, .53), (15.0, .475), (17.0, .395), (19.2, .37), (19.8, .37), (20.0, .45), (20.6, .45), (20.8, .37), (21.4, .40), (22.2, .40), (22.8, .27), (22.95, .02))
+    for j, (z, w) in enumerate(skirt):
+        for i in range(n):
+            t = 2*pi*i/n
+            fold = 1+.018*sin(18*t)*(1 if j < 5 else .4)
+            points.append((x+r*w*fold*cos(t), y+r*w*fold*sin(t), foot+z-(.55*cos(6*t) if j == 0 else 0)))
+    mesh(points, [(j*n+i, j*n+(i+1) % n, (j+1)*n+(i+1) % n, (j+1)*n+i) for j in range(len(skirt)-1) for i in range(n)], gold, None, smooth=True, line=.3)
+    # A shield with a scrolled top: gold edge, cream paper, a red seal and lines of small type.
+    top = lambda u: foot+7.0+.9*cos(pi*u)*(abs(u) < .5)+.9*max(0, abs(u)-.72)
+    low = lambda u: foot+1.7+.35*u*u
+    _round_label(x, y, r, 64, low, top, gold, .04)
+    _round_label(x, y, r, 58, lambda u: low(u)+.38, lambda u: top(u)-.38, ink('#f1e6c8', .8, glow=.12), .08)
+    red, type_ = ink('#9c2018', .5), ink('#4a3a2a', .8)
+    _round_label(x, y, r, 13, lambda u: foot+5.5-1.05*(1-u*u)**.5, lambda u: foot+5.5+1.05*(1-u*u)**.5, red, .12)
+    for z, reach, h in ((4.0, 42, .30), (3.25, 30, .16), (2.75, 36, .16)):
+        _round_label(x, y, r, reach, lambda u, z=z: foot+z-h/2, lambda u, z=z: foot+z+h/2, type_, .12)
+
+
 def goblet():
     dim(.8, .6, .8)
     wall('#0f0d10')
     halo(-3, 4, 16, '#4a3a34', 15.9, .9)
+    halo(8, -6, 12, '#5a2c1c', 15.8, .7)
     silver = k.foil(*SILVER)
-    x = -1.8
+    x = -2.9
     loft([(-13.4, x, 0, 4.6, 4.2), (-12.4, x, 0, 4.6, 4.2), (-11.2, x, 0, 2.6, 2.4), (-9.6, x, 0, 1.1, 1.0), (-6.4, x, 0, .95, .9), (-5.4, x, 0, 1.7, 1.6), (-4.6, x, 0, 1.2, 1.1),
           (-3.0, x, 0, 3.0, 2.8), (.6, x, 0, 5.4, 5.0), (5.4, x, 0, 6.2, 5.8), (9.4, x, 0, 6.4, 6.0), (11.0, x, 0, 7.0, 6.6), (11.8, x, 0, 7.0, 6.6), (10.4, x, 0, 6.2, 5.8)],
          silver, None, line=.45)
@@ -221,11 +275,7 @@ def goblet():
         cord([(x+r*cos(2*pi*i/60), r*.93*sin(2*pi*i/60), z) for i in range(60)], .26, silver, None, closed=True, line=.15)
     for q in (-1, 1):
         cord(curve([(x+q*6.0, 0, 8.8), (x+q*8.6, 0, 9.2), (x+q*9.0, 0, 5.4), (x+q*6.8, 0, 2.4), (x+q*4.6, 0, .4)], 8), .62, silver, None, line=.35)
-    glass, x2 = ink('#1f4a34', .12, glow=.06), 6.6
-    loft([(-13.4, x2, 5, 3.0, 2.8), (-3.4, x2, 5, 3.0, 2.8), (-.6, x2, 5, 1.6, 1.5), (4.6, x2, 5, 1.1, 1.0)], glass, None, line=.45)
-    loft([(4.0, x2, 5, 1.35, 1.3), (6.0, x2, 5, 1.35, 1.3)], ink('#c8a23c', .3, .3), None, line=.35)
-    box(x2-2.5, x2+2.5, -10.4, -5.4, 2.0, '#efe4c4', .5, .2, .25, glow=.15)
-    box(x2-1.7, x2+1.7, -8.8, -7.4, 1.6, '#a8301e', .4, .1)
+    _champagne(6.3, -7, -13.9)
     box(-30, 30, -40, -13.2, -4, '#3a1c12', 20, .3, .3)
 
 

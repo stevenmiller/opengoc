@@ -12,6 +12,13 @@ def female(number):
     return 33 <= number < 60
 
 
+# Most of the men are clean-shaven. These lower faces keep a moustache, because the
+# game's own picture of the same man has one: face -> which of his four mouths.
+MOUSTACHES = {0: (2,), 1: (2, 3), 2: (2,), 3: (2, 3), 5: (2, 3), 9: (2,), 11: (2,), 12: (3,), 14: (3,),
+              15: (2,), 16: (3,), 17: (2,), 18: (2,), 19: (2,), 20: (2,), 21: (2,), 22: (2,), 23: (2,),
+              25: (2, 3), 30: (3,), 31: (2,), 32: (2,)}
+
+
 def fit(woman, x, z):
     return (x * .86, z * .85 + 13) if woman else (x, z)
 

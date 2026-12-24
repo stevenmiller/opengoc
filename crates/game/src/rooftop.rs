@@ -612,20 +612,32 @@ impl Roof {
                 let roof = roof_variant(&ra.variants, roof, tx, ty);
                 let bi = ((ty / 5) * bw + tx / 5) as usize;
                 let colour = tile_colour(&chain, &tl, &per, w, bi, (tx, ty), t.kind);
-                let joined = if colour.is_none() {
-                    ra.landmarks.roof(&w.game.city.blocks, bw as usize, bi, (tx % 5) as usize, (ty % 5) as usize)
-                } else {
-                    None
-                };
-                match colour {
-                    Some(c) => {
+                let (u, v) = ((tx % 5) as usize, (ty % 5) as usize);
+                let joined = ra.landmarks.roof(&w.game.city.blocks, bw as usize, bi, u, v);
+                match (colour, joined) {
+                    // Pack only: the original's overlay roof carries the landmark's own picture over the colour, so a
+                    // coloured landmark keeps its joined picture, with the colour as a band round the lot (feedback
+                    // 2026-12-22; the pack's joined pictures are opaque).
+                    (Some(c), Some((px, _))) => {
+                        let palette = if OVERLAY_COLOURS.contains(&c) { &art.symbol_rgb } else { rgb };
+                        f.fill(x, y, CELL, CELL, palette[usize::from(c)]);
+                        f.tile_keyed(&art.map_rgb, px, CELL, x, y);
+                        if !px.contains(&0) {
+                            let same = |du: isize, dv: isize| {
+                                let (nu, nv) = (u.wrapping_add_signed(du), v.wrapping_add_signed(dv));
+                                ra.landmarks.roof(&w.game.city.blocks, bw as usize, bi, nu, nv).is_some()
+                            };
+                            lot_band(f, palette[usize::from(c)], (x, y), [!same(0, -1), !same(0, 1), !same(-1, 0), !same(1, 0)]);
+                        }
+                    }
+                    (Some(c), None) => {
                         let palette = if OVERLAY_COLOURS.contains(&c) { &art.symbol_rgb } else { rgb };
                         f.fill(x, y, CELL, CELL, palette[usize::from(c)]);
                         if let Some(px) = ra.over.get(roof) {
                             f.tile_keyed(&art.map_rgb, px, CELL, x, y);
                         }
                     }
-                    None => match joined.map(|(px, _)| px).or_else(|| ra.roofs.get(roof).map(Vec::as_slice)) {
+                    (None, _) => match joined.map(|(px, _)| px).or_else(|| ra.roofs.get(roof).map(Vec::as_slice)) {
                         Some(px) => f.tile(&art.map_rgb, px, CELL, x, y),
                         None => f.fill(x, y, CELL, CELL, rgb[0]),
                     },
@@ -912,6 +924,24 @@ impl PerTile {
 /// Hostility of the tile itself on tiles of kind 1..10 ([`PerTile`]), Land Value and Crime Hot Spots (kind ≠ 0) from
 /// the block bytes, last layer 1 0xE3 (with layer 1 on, layer 2 and the overlays only inside it).
 #[allow(clippy::too_many_arguments)]
+/// Pack only: a 2-pixel band of the overlay colour on the sides `[top, bottom, left, right]` of the tile at `(x, y)`
+/// that lie on the edge of a coloured landmark lot.
+fn lot_band(f: &mut Frame, rgb: u32, (x, y): (i32, i32), [top, bottom, left, right]: [bool; 4]) {
+    const BAND: i32 = 2;
+    if top {
+        f.fill(x, y, CELL, BAND, rgb);
+    }
+    if bottom {
+        f.fill(x, y + CELL - BAND, CELL, BAND, rgb);
+    }
+    if left {
+        f.fill(x, y, BAND, CELL, rgb);
+    }
+    if right {
+        f.fill(x + CELL - BAND, y, BAND, CELL, rgb);
+    }
+}
+
 fn tile_colour(chain: &crate::overlays::Chain, l: &TileLayers, per: &PerTile, w: &World, bi: usize, t: (i32, i32), kind: u8) -> Option<u8> {
     let mut c = if kind != 0 { chain.lt(bi) } else { None };
     if l.l4.contains(&t) {
@@ -1184,6 +1214,21 @@ mod tests {
         // the tram's template (model 4) has 4 facings; its +0x4A is the heading 0..3 (sim::tick::tram)
         let shifts: Vec<_> = (0..4).map(|h| lane_shift(h, 4)).collect();
         assert_eq!(shifts, [(-1, 0), (0, -1), (2, 0), (0, 2)]);
+    }
+
+    #[test]
+    fn coloured_landmark_lot_gets_a_band_only_on_its_outer_sides() {
+        let mut f = Frame::new(60, 60);
+        f.fill(0, 0, 60, 60, 0x111111);
+        // a tile on the lot's top-left corner: band on the top and the left only
+        lot_band(&mut f, 0xABCDEF, (10, 10), [true, false, true, false]);
+        let px = |x: i32, y: i32| f.px[(y * f.w + x) as usize];
+        for (x, y) in [(10, 10), (29, 11), (11, 29), (20, 10), (10, 20)] {
+            assert_eq!(px(x, y), 0xABCDEF, "band at {x},{y}");
+        }
+        for (x, y) in [(20, 20), (29, 29), (28, 20), (20, 28), (9, 9), (30, 30)] {
+            assert_eq!(px(x, y), 0x111111, "no band at {x},{y}");
+        }
     }
 
     #[test]

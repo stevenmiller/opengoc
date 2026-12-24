@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo.svg" width="160" alt="OpenGOC logo"/>
+  <img src="assets/opengoc-512.png" width="160" alt="OpenGOC logo"/>
 </p>
 
 <h1 align="center">OpenGOC</h1>
@@ -110,6 +110,8 @@ cd opengoc-linux
 
 ### If it says it found several possible game executables
 
+A folder with helper programs usually works by itself now: OpenGOC uses the one program it can read its game data from. If the message still appears, run `./opengoc.sh --game-exe ~/Games/original/app/<game>.exe` once; `./opengoc.sh` then remembers that file like a folder, so plain `./opengoc.sh` works afterwards and the script below is not needed.
+
 Some installs include extra helper programs (a store launcher, an old online-play program) next to the game. In that case, name the game's own `.exe` yourself. List the programs in the folder, pick the game's one, and start OpenGOC with both paths:
 
 ```sh
@@ -148,7 +150,7 @@ chmod +x ~/Downloads/opengoc-linux/play.sh
 game.exe --game-exe "<path-to-the-game-executable>" --game-dir "<path-to-install-folder>"
 ```
 
-You can instead set `OPENGOC_GAME_EXE`, or put `game_exe = "<path>"` in `opengoc.toml` in the current folder. `--game-dir`, `OPENGOC_GAME_DIR` or `game_dir` give the install folder. If only a folder is given, it must contain exactly one matching 32-bit executable. No standard install location is searched.
+You can instead set `OPENGOC_GAME_EXE`, or put `game_exe = "<path>"` in `opengoc.toml` in the current folder. `--game-dir`, `OPENGOC_GAME_DIR` or `game_dir` give the install folder. If only a folder is given, OpenGOC uses its matching 32-bit executable; when there are several, it uses the one it can read the game's data from, and otherwise asks you to choose with `--game-exe`. No standard install location is searched.
 
 ### Useful options
 
@@ -173,7 +175,7 @@ The download does not include mod support for now. Mods are only in builds made 
 
 ## 5. Troubleshooting and bug reports
 
-- **Executable not found:** select the game's executable file itself, or a folder containing exactly one.
+- **Executable not found:** select the game's executable file itself, or the folder it is in.
 - **Play is greyed out:** select an existing executable and, if asked, the OpenGOC program beside the launcher.
 - **Could not save:** run OpenGOC from a folder you can write to.
 - **A save or scenario is not listed:** check its name and that it is in a supported folder.

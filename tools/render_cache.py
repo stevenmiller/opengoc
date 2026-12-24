@@ -7,6 +7,7 @@ live in <folder>/<step>/<key>/ and are never edited; delete the folder to start 
 """
 import ast
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -80,6 +81,15 @@ def blender_version(blender):
     return '\n'.join(line for line in lines if line.startswith(('Blender ', 'build ')))
 
 
+def private_files(found):
+    """Models kept outside the repository, by the script that reads them: a render must not outlive a change of model."""
+    named = os.environ.get('OPENGOC_M1911_FBX')
+    if not named or not any(path.name == 'pistol.py' for path in found):
+        return []
+    model = Path(named)
+    return [model, *sorted((model.parent/'textures').glob('*.png'))]
+
+
 class Cache:
     def __init__(self, folder, blender, tools=TOOLS):
         self.folder, self.tools = Path(folder).resolve(), Path(tools).resolve()
@@ -99,8 +109,12 @@ class Cache:
         for blob in blobs:
             add(blob)
         add(b'--')
-        for path in sorted(sources(scripts, self.tools) | data_files(self.tools)):
+        found = sources(scripts, self.tools)
+        for path in sorted(found | data_files(self.tools)):
             add(path.relative_to(self.tools).as_posix().encode())
+            add(path.read_bytes())
+        for path in private_files(found):
+            add(path.name.encode())
             add(path.read_bytes())
         return digest.hexdigest()[:32]
 

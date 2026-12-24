@@ -5,22 +5,20 @@ from functools import partial
 from math import cos, pi, sin
 
 from mathutils import Vector
+import numpy as np
 
 import key_models as k
 from key_models import ball, cord, curve, fuse, ink, loft, mesh, plate
 import order_models as o
-from lieutenant import underboss
+import lieutenant as cast
+import tab_profile
+from lieutenant import Dress, Look, underboss
 from order_models import arm, at, blob, box, halo, hand, look, person, shape, stroke, trouser, wall, wide
 from scenes_boxes import cap, dollar, round_plate, spike
 from scenes_city import STEEL, revolver, streets
 
 SKIN, WHITE = o.SKIN, o.WHITE
 GANG = {'red': '#d8281a', 'green': '#22a83c', 'blue': '#2f62d0', 'gold': '#f0941c', 'white': '#f6f0e0'}
-
-
-def moustache(root, colour, w=.42):
-    for s in (-1, 1):
-        ball((s*w*.52, -1.08, -.56), (w*.62, .12, .13), ink(colour, .7), root, line=wide(.15))
 
 
 def flat_cap(root, colour):
@@ -36,20 +34,56 @@ def caller(colour):
     """A rival boss on the telephone; his hatband names the gang."""
     wall('#8c7352')
     halo(-7, 4, 14, '#d8b45c', 15.9, .9)
+    cast.light()
     band = GANG[colour]
-    root = person((2.0, 0, 3.4), 5.0, '#3a3a42', shirt='#fbf6ea', tie=band, hat=('#26262c', band), turn=(5, 0, -14), tilt=(4, 0, 0), skin='#d8a078')
-    moustache(root, '#2c2018', .40)
-    black = ink('#16161b', .25)
-    cord(curve([(-4.4, -8, 4.4), (-6.0, -9.4, 1.0), (-4.2, -10, -3.4)], 8), .95, black, None, line=wide(.5))
-    ball((-4.2, -7.6, 4.8), (1.5, 1.5, 2.0), black, None, line=wide(.45))
-    loft([(-1.2, 0, 0, 1.8, 1.8), (.6, 0, 0, 1.3, 1.3), (1.4, 0, 0, .9, .9)], black, at(-2.6, -10.6, -4.4, 1, (20, 30, 0)), line=wide(.45))
-    lit = ink('#e2ab78', .6, glow=.22)
-    fuse([ball((-5.6, -10, -1.2), (2.5, 2.0, 2.7), lit, line=0), ball((-6.4, -9.4, -3.4), (2.0, 1.8, 2.0), lit, line=0)], .25, lit, None, line=wide(.45))
-    for i in range(4):
-        z = 1.0-i*1.25
-        stroke([(-7.2, -11.4, z), (-5.4, -12.2, z+.1), (-3.8, -11.6, z-.1)], .78, lit, line=.3)
-    loft([(-7.6, -7.4, -9, 2.5, 2.3), (-5.0, -6.9, -9.2, 2.3, 2.1)], ink('#fbf6ea', .8, glow=.25), None, line=wide(.4))
-    cord(curve([(-7.4, -8.6, -7.2), (-8.6, -7, -12.4), (-5, -4, -18)], 6), 3.0, ink('#46464e', .8, glow=.08), None, line=wide(.5))
+    look = Look(flesh='#dda37a', lid='#b97c5a', locks='#2c2220', gaze=-1.2, jaw=1.06, frown=1.2, smile=-.6)
+    _, root, _, cloth = cast.figure((1.2, 0, -.6), 1.0, look, Dress('#3a3a42', '#484852', silk=band, chalk='#6c6c78'), '#2c2c33', band, turn=0, face=15)
+    linen = ink('#fbf6ea', .8, glow=.15)
+    cast.sides(cloth, root, (1,))
+    raised = [(-5.0, 1.0, -3.2), (-6.9, .9, -3.1), (-8.2, -.6, -6.4), (-8.4, -3.4, -8.4), (-7.6, -5.6, -4.4), (-6.5, -6.2, .4)]
+    cast.sleeve(raised, cast.girth, cloth, root, .9)
+    cast.cuff(raised, linen, root)
+    # The receiver lies along the cheek: one cup at the ear, the other before the mouth.
+    black = ink('#1b1b21', .25)
+    grip = curve([(-5.2, -3.4, 7.6), (-6.1, -5.0, 5.6), (-5.2, -6.4, 3.0), (-3.2, -6.8, 1.9)], 8)
+    cord(grip, .62, black, root, line=wide(.35))
+    for a, b in ((grip[0], Vector((-3.9, -2.4, 7.9))), (grip[-1], Vector((-1.7, -5.8, 2.7)))):
+        cord([a, a.lerp(b, .5), b], lambda t: .8+.75*t, black, root, line=wide(.35), n=24)
+    hand((-6.0, -6.6, 2.7), 1.22, (180, -72, 0), skin=look.palm, curl=(.55, .6, .65, .7), thumb=(30, .5), spread=4, cuff=None, flip=-1, line=.5, parent=root)
+
+
+def aside(colour):
+    """The same boss before he is called: in profile, his collar up, with the gang's colour on his hat and scarf."""
+    wall('#8c6248')
+    halo(-9, -11, 17, '#e0b83c', 15.9, 1.)
+    halo(9, 14, 13, '#6e3a26', 15.8, .8)
+    cast.light()
+    band = GANG[colour]
+    man = at(8.2, 0, -6.4, .168, (0, -3, 0))
+    tab_profile.head(man, -1, '#dda37a', '#2c2220', '#34343c', band, build=1.2, beard=.45, bow=True, nose=.98, smile=-.5)
+    for part in man.children:
+        if max(part.dimensions) > 60:
+            k.outline(part, wide(.34))
+    neck = at(2.4, 0, 3.7, 1)
+    coat = cast.wool('#2f2f36', chalk='')
+    loft([(-24, 7.5, 1, 14.5, 7.5), (-16, 7.5, 1, 13.4, 7.5), (-12.6, 8.2, 1, 10.6, 6.6), (-10.4, 8.8, 1, 7.6, 5.6), (-8.8, 9.2, 1, 5.6, 4.8)], coat, neck, line=wide(.45), n=64)
+    # A knotted scarf: round the neck, lower in front, one end down the coat.
+    silk = ink(band, .6, glow=.06)
+
+    def folds(x, y, z):
+        return 0, -.18*np.sin(2.6*z+.9*x), .16*np.sin(3.4*y+1.3*x)
+    wrap = cord([(7.6+5.7*cos(t), .4+5.0*sin(t), -9.4+2.0*cos(t)) for t in (2*pi*i/60 for i in range(60))], 1.45, silk, neck, closed=True, line=0, n=20)
+    tail = cord(curve([(3.6, -4.6, -9.8), (.6, -5.8, -12.2), (-2.4, -6.4, -15.4), (-4.4, -6.6, -19.5)], 10), lambda t: 1.25+.75*t, silk, neck, line=0, n=20)
+    for part in (wrap, tail):
+        cast.carve(part, folds)
+        k.outline(part, wide(.4))
+    # The collar stands up behind the scarf and falls open in front.
+    for points in ([(14.6, -4.0, -4.6), (10.4, -5.6, -5.8), (5.8, -6.6, -10.4), (2.0, -6.8, -14.6), (4.6, -6.8, -17.0), (9.6, -6.4, -12.4), (15.4, -4.4, -9.8)],
+                   [(4.6, -2.6, -7.6), (1.0, -3.4, -8.6), (-1.6, -3.8, -10.6), (-5.6, -4.2, -15.0), (-6.6, -4.4, -21), (-1.0, -4.6, -16.0), (3.0, -4.2, -11.2)]):
+        n = len(points)
+        edge = mesh([*points, *((x, y+.7, z) for x, y, z in points)], [tuple(range(n)), tuple(range(n, 2*n)), *((i, (i+1) % n, (i+1) % n+n, i+n) for i in range(n))], coat, neck,
+                    line=wide(.4), bevel=.25)
+        cast.stripe(edge, [.5]*len(edge.data.vertices))
 
 
 def snitch(colour):
@@ -71,8 +105,11 @@ def snitch(colour):
         round_plate(x, 5.6, 1.05, -2.6, brass, .6, .2, .25)
     cord([(5.4, -4, 2.0), (3.0, -6, 1.8)], .55, brass, None, line=wide(.3))
     loft([(0, 0, 0, .9, .9), (1.6, 0, 0, 1.6, 1.6)], black, at(3.2, -6, 1.8, 1, (0, -84, 0)), line=wide(.4))
-    cord(curve([(-1.2, -5, 6.4), (-.4, -7, 4.0), (.4, -6.6, 1.8)], 6), .9, black, None, line=wide(.4))
-    arm(None, [(-4.4, -4, -2.6), (-3.8, -7, -6.6), (-.2, -7.6, 2.0)], '#8a6248', r=2.0, tip=1.5, fist=1.6)
+    # The mouthpiece stays on the box. Seat the separate earpiece on the
+    # near ear, with its handle and the raised wrist behind the jaw.
+    cord([(-4.2, -3.8, 4.1), (-4.7, -5.4, 4.1)], 1.58, black, None, line=wide(.4))
+    cord(curve([(-4.7, -5.4, 4.1), (-5.3, -6, 2.0), (-5.5, -6, -.3)], 6), .78, black, None, line=wide(.35))
+    arm(None, [(-4.4, -4, -2.6), (-6.4, -7, -7.0), (-5.5, -7, .2)], '#8a6248', r=1.9, tip=1.35, fist=1.4)
 
 
 # --- stances ---------------------------------------------------------------
@@ -160,8 +197,10 @@ def war():
 def men(colour):
     """Three of them, standing in the light of their gang."""
     look(3)
-    wall('#1d3f42')
-    halo(0, -11, 21, GANG[colour], 15.9, 1., .8)
+    # At button size a hatband alone is barely a pixel. Carry the same
+    # colour across the exposed backdrop as well as the hats and ties.
+    wall(GANG[colour], glow=.22)
+    halo(0, -8, 19, '#241c18', 15.9, .8)
     for x, y, z, s, coat, felt, turn, legs in ((-9.4, 4, 5.6, 2.35, '#7a5c40', '#5a4430', 24, '#5a4634'), (9.6, 4, 5.0, 2.35, '#8a8c90', '#55575c', -24, '#6a6c70'),
                                                (0, -3, 7.0, 2.7, '#b0742e', '#8c5a24', 0, '#4a3420')):
         root = person((x, y, z), s, coat, shirt='#fbf6ea', tie=GANG[colour], hat=(felt, GANG[colour]), turn=(4, 0, turn), lift=0)
@@ -198,7 +237,7 @@ def assets():
             x, z = (i-(n-1)/2)*7.4, -13.4+row*4.7
             plate([(x-3.6, z), (x+3.6, z), (x+2.5, z+4.3), (x-2.5, z+4.3)], row*1.2-4, 6, gold, None, .4, line=wide(.5))
             plate([(x-1.7, z+1.2), (x+1.7, z+1.2), (x+1.3, z+3.1), (x-1.3, z+3.1)], row*1.2-4.4, .6, gold, None, .15, line=0)
-    dollar((0, 9.4), 5.6, ink('#c8241a', .4, glow=.12), width=1.25, line=.6, y=-4)
+    dollar((0, 8.6), 5.4, ink('#c8241a', .4, glow=.12), line=.6, y=-4, bar=ink('#f04432', .4, glow=.12))
 
 
 def turf():
@@ -223,22 +262,38 @@ def ranks():
 
 
 def loyalty():
-    """The boss's ring is kissed."""
-    wall('#a8a4a4')
-    halo(-6, 8, 18, '#e8e2da', 15.9, .9)
-    halo(8, -12, 16, '#7a5c58', 15.8, .8)
-    root = person((9.4, 2, 7.0), 7.4, '#5a4a44', locks='#3a2a20', turn=(2, 0, -80), nod=(10, 0, 0), eyes=False, body=False, skin='#e2ab78')
-    ball((-.5, -1.02, -.02), (.3, .1, .06), ink('#3a2219', .8), root, line=0)
-    ball((0, -1.10, -.80), (.26, .16, .12), ink('#b85c4a', .7), root, line=0)
-    lit = ink('#d89a62', .6, glow=.2)
-    fuse([cord([(-22, -4, -14), (-10, -5, -8)], 5.4, lit, line=0), ball((-7.4, -5, -6.4), (6.0, 4, 5.0), lit, line=0)], .35, lit, None, line=wide(.6), soften=8)
-    for i in range(4):
-        stroke([(-6.6+i*.6, -8, -3.4-i*2.5), (-2.0+i*.3, -10, -2.4-i*2.6), (.6-i*.2, -9, -5.4-i*2.4), (-1.6, -7.6, -7.6-i*2.0)], 1.65, lit, line=.45, soft=6)
-    gold = ink('#f0b83c', .25, .3, glow=.15)
-    ring = at(-1.6, -11.6, -1.8, 1, (0, 24, 0))
-    cord([(1.0*cos(2*pi*i/20), 1.9*sin(2*pi*i/20), 1.9*cos(2*pi*i/20)*0+1.7*sin(2*pi*i/20)*0) for i in range(20)], .8, gold, ring, closed=True, line=wide(.35))
-    box(-1.9, 1.9, .4, 3.2, -1.4, gold, 2.4, .5, .5, ring)
-    box(-1.3, 1.3, 1.4, 4.0, -1.8, '#d8201a', 2.4, .5, .4, ring, glow=.2)
+    """The boss holds out his hand, and the ring is kissed."""
+    wall('#8f8380')
+    halo(-5, 9, 19, '#d9cdc2', 15.9, .95)
+    halo(9, -13, 15, '#5c403c', 15.8, .8)
+    # The man bends to it: brow, nose and lips against the light, eyes lowered.
+    man = at(19.7, 2, -1.9, .335, (0, -20, 0))
+    tab_profile.head(man, -1, '#dc9e74', '#2a1a14', build=1.0, beard=.45, nose=1.04, smile=-.4)
+    # A big hand, palm down, seen from the side of the thumb. The fingers hang loose.
+    skin = ink('#d29468', .5)
+    tab_profile.grain(skin, .5, .03)
+    clay = [cord(curve([(-19, -4, -8.6), (-13, -4.4, -6.6), (-8, -4.8, -5.2)], 8), lambda t: 3.3+.4*t, skin, line=0, n=24),
+            ball((-6.6, -5, -5.8), (5.0, 3.6, 3.9), skin, line=0), ball((-3.0, -5, -5.2), (3.6, 3.7, 3.1), skin, line=0)]
+    for i, (dx, dz, r) in enumerate(((0, 0, 1.95), (.7, .15, 1.95), (.5, -.25, 1.85), (-.6, -.9, 1.6))):
+        y = -7.6+i*2.5
+        clay.append(cord(curve([(-3.4+dx, y, -4.0+dz), (.8+dx, y-.2, -4.2+dz), (4.2+dx, y-.3, -6.4+dz), (4.0+dx, y-.2, -10.0+dz), (.4+dx, y, -11.6+dz)], 8), lambda t, r=r: r*(1.05-.26*t), skin,
+                         line=0, n=20))
+        clay.append(ball((-1.6+dx, y, -3.7+dz), (1.9, 1.5, 1.7), skin, line=0))
+    clay.append(cord(curve([(-9.6, -8.0, -7.0), (-6.4, -9.4, -8.8), (-3.0, -10.4, -9.6), (.6, -10.6, -9.4)], 8), lambda t: 2.1-.6*t, skin, line=0, n=20))
+    fuse(clay, .2, skin, None, line=wide(.45), soften=5)
+    crease = ink('#8a4a34', .8)
+    cord(curve([(-2.6, -9.7, -7.4), (.2, -9.9, -7.5), (2.4, -9.7, -8.2)], 6), .2*o.unit**.5, crease, None, line=0)
+    # The ring stands on the first finger, its stone against his lips.
+    gold = k.foil((.05, '#6a4210'), (.34, '#b87c24'), (.58, '#e8b03c'), (.84, '#fbe08c'), (.97, '#fffbe0'))
+    ring = at(1.0, -7.8, -4.5, 1.4, (0, 14, 0))
+    cord([(0, 1.6*cos(2*pi*i/32), 1.6*sin(2*pi*i/32)) for i in range(32)], .5, gold, ring, closed=True, line=wide(.3))
+    loft([(1.3, 0, -.2, 1.5, 1.4), (2.1, 0, -.2, 1.95, 1.8), (2.5, 0, -.2, 1.75, 1.65)], gold, ring, line=wide(.35))
+    ruby = ink('#e01a1c', .08, glow=.25)
+    loft([(2.2, 0, -.2, 1.65, 1.55), (3.0, 0, -.2, 1.5, 1.4), (3.7, 0, -.2, .8, .75)], ruby, ring, line=wide(.3), n=8, smooth=False)
+    ball((-.5, -1.1, 3.3), (.34, .2, .28), ink('#fff4ee', .3, glow=.8), ring, line=0)
+    linen, wool = ink('#fbf6ea', .8, glow=.2), ink('#33333c', .85, glow=.05)
+    loft([(-13.6, -4.4, -6.6, 4.0, 4.3), (-11.4, -4.5, -6.1, 4.0, 4.2)], linen, None, axis='x', line=wide(.4))
+    loft([(-26, -4, -11.0, 5.4, 6.0), (-16, -4.3, -7.4, 5.0, 5.2), (-13.2, -4.4, -6.5, 4.8, 4.9)], wool, None, axis='x', line=wide(.5))
 
 
 def _chart():
@@ -307,8 +362,10 @@ def spy():
     """Followed through a pair of field glasses."""
     wall('#2f6ac0')
     halo(3, 3, 14, '#7fb8f0', 15.9, .95)
-    root = person((-1.0, 0, 2.6), 5.0, '#4a4030', shirt='#fbf6ea', tie='#4a2c1a', hat=('#6e6a60', '#4a463e'), turn=(4, 0, 58), tilt=(2, 0, 0))
-    moustache(root, '#8a7a68', .36)
+    cast.light()
+    look = Look(flesh='#dda37a', lid='#b97c5a', locks='#8a7a68', gaze=0., jaw=1.05, eyes=1.12)
+    _, root, _, cloth = cast.figure((-1.0, 0, -5.9), 1.2, look, Dress('#4a4030', '#5c503c', silk='#5a2e1c', chalk=''), '#6e6a60', '#3e3a33', turn=30, face=46)
+    cast.sides(cloth, root)
     r, d = 9.6, 6.6
     # everything outside the two round fields of view is black
     a0 = pi-Vector((-d, 0)).angle(Vector((1, 0)))+.82
@@ -405,13 +462,18 @@ def don(colour):
     """A rival boss, close enough to see his hatband."""
     wall('#e2d6c4', glow=.2)
     halo(-6, 8, 18, '#fbf4e6', 15.9, .9)
+    cast.light()
     band = GANG[colour]
-    root = person((0, 0, 1.4), 6.7, '#b07434', shirt='#fbf6ea', tie=band, hat=('#6e4c26', band), turn=(4, 0, -8), tilt=(5, 0, 0), lift=-.02)
-    moustache(root, '#2c1a12', .46)
-    fur = ink('#4a3a1c', .95)
+    look = Look(flesh='#e2a67c', lid='#bd8060', locks='#3a261a', jaw=1.12, frown=2.2, smile=-1.6, brow=2.7, gaze=.9)
+    trunk, root, _, cloth = cast.figure((0, 0, -10.7), 1.75, look, Dress('#8c5a2a', '#a06a34', silk=band, chalk=''), '#6e4c26', band, turn=4, face=-13, tilt=(-4, 2, 0))
+    cast.sides(cloth, root)
+    # A fur collar turned up round the lapels.
+    fur = ink('#4a3a22', .95)
     for s in (-1, 1):
-        for i in range(6):
-            ball((s*(1.05+.14*i), -1.0+.06*i, -1.55-i*.46), (.46, .4, .42), fur, root, line=wide(.3))
+        ruff = cord(curve([(s*1.6, 2.6, 3.0), (s*4.4, .4, 2.0), (s*4.9, -3.0, -.4), (s*3.6, -5.2, -4.4), (s*3.0, -5.4, -9)], 14), lambda t: 1.0+.7*sin(pi*min(1, .15+t)), fur,
+                    trunk, line=0, n=40)
+        cast.carve(ruff, lambda x, y, z: (.13*np.sin(9*x+7*z)+.1*np.sin(17*z-5*x), .12*np.sin(11*z+4*x), .13*np.sin(13*x-9*z)))
+        k.outline(ruff, wide(.4))
 
 
 def files():
@@ -448,7 +510,7 @@ def deals():
         for z in range(-6, int(h)-1, 3):
             box(x-w*.28, x+w*.28, z, z+1.3, 5.4, DARK, .4, 0)
     cord([(2.4, 7, 12.4), (2.4, 7, 15)], .4, ink(DARK), None, line=0)
-    dollar((0, -3.8), 8.6, ink(PALE, .5, glow=.2), width=1.25, line=1.3, y=-6)
+    dollar((0, -3.8), 8.6, ink(PALE, .5, glow=.2), line=1.3, y=-6)
 
 
 def arrests():
@@ -526,7 +588,7 @@ def front():
 
 
 BUILDERS = {
-    **{f'caller_{c}': partial(caller, c) for c in GANG}, **{f'snitch_{c}': partial(snitch, c) for c in list(GANG)[:4]}, 'underboss': underboss,
+    **{f'caller_{c}': partial(caller, c) for c in GANG}, **{f'aside_{c}': partial(aside, c) for c in GANG}, **{f'snitch_{c}': partial(snitch, c) for c in list(GANG)[:4]}, 'underboss': underboss,
     **{fn.__name__: fn for fn in (handclasp, peace, truce, hostile, war)}, **{f'men_{c}': partial(men, c) for c in GANG},
     **{fn.__name__: fn for fn in (power, assets, turf, ranks, loyalty, line, bars, mine, everyone, barman, spy, planner, strapped, beating, burial, release)},
     **{f'don_{c}': partial(don, c) for c in list(GANG)[:4]}, 'files': files,

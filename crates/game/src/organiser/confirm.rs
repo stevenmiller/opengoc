@@ -309,6 +309,12 @@ pub(super) fn graph_value(mem: &[i32], live_count: i32, cat: usize, g: usize) ->
     usize::try_from(at).ok().and_then(|i| mem.get(i)).copied().unwrap_or(0)
 }
 
+/// Independent text is printable ASCII, so its colour slot lacks the
+/// bitmap font's escape. Don't measure or draw the index as a letter.
+fn standings_colour(template: &str, index: u8) -> String {
+    if template.contains("\u{2}%c") { char::from(index).to_string() } else { String::new() }
+}
+
 /// The text of the Objectives window, `OrgOptions_objectives_text` 0x704E30 (thiscall on the organiser, argument
 /// the window). Headings, row templates and scenario footer format are loaded from the installed executable by
 /// virtual address; no original wording is stored in the port. The objective byte selects normal/scenario,
@@ -363,11 +369,11 @@ pub(super) fn objectives_text(s: &Session, mem: &[i32]) -> String {
             let colour = super::gang_ink_index(w, usize::from(gd.gang_index));
             let v = value(cat, g);
             // the exe has one row template per gang slot, all alike; Fan gangs 5..8 take the last one
-            let template = formats::tables::ui_text::exe(ROWS[obj][g.min(ROWS[obj].len() - 1)]).replace("%c", "%s");
+            let template = formats::tables::ui_text::exe(ROWS[obj][g.min(ROWS[obj].len() - 1)]);
             let line = formats::tables::exe_news::format_with(
-                &template,
+                &template.replace("%c", "%s"),
                 &[
-                    &char::from(colour).to_string(),
+                    &standings_colour(template, colour),
                     &name(&gd.first_name),
                     &name(&gd.nick_name),
                     &name(&gd.second_name),
@@ -619,9 +625,14 @@ impl Organiser {
     /// use; the frame where it opened (centred or at its record) or where a drag left it.
     fn box_layout(&self, b: &OrgBox, art: &Art, sw: i32, sh: i32) -> MsgBox {
         let w = if self.small { b.w.1 } else { b.w.0 };
+        let w = if matches!(b.place, Place::Centre) {
+            MsgBox::fit_width(art, w, &b.text, b.title.as_deref())
+        } else {
+            w
+        };
         let mut mb = MsgBox::new(art, 0, 0, w, 2, &b.text, b.set);
         let (x, y) = b.pos.unwrap_or_else(|| match b.place {
-            Place::Centre => ((sw - mb.w) >> 1, (sh - mb.h) >> 1),
+            Place::Centre => mb.centred(art, (sw, sh)),
             Place::Rec((r800, r640), offset) => {
                 if self.small {
                     r640
@@ -660,6 +671,10 @@ impl Organiser {
         };
         let mut zones = Vec::new();
         for i in 0..self.boxes.len() {
+            // Measure printed boxes with the window font used below.
+            if art.print_ui {
+                art.use_org_font.set(false);
+            }
             let mut mb = self.box_layout(&self.boxes[i], art, sw, sh);
             let b = &mut self.boxes[i];
             b.pos = Some((mb.x, mb.y));
@@ -1056,6 +1071,7 @@ impl Organiser {
         self.flow = old.flow;
         self.swap_fix = old.swap_fix;
         self.slot_fix = old.slot_fix;
+        self.promotion_limit_fix = old.promotion_limit_fix;
         self.hood_overlay_fix = old.hood_overlay_fix;
         self.card_pick_fix = old.card_pick_fix;
         self.voice = old.voice;
@@ -1243,6 +1259,12 @@ mod tests {
         crate::names::init(&g);
         let s = crate::testdata::session(&g, "Week 25.011")?;
         Some((art, s))
+    }
+
+    #[test]
+    fn standings_do_not_print_the_colour_index() {
+        assert_eq!(standings_colour("%c%s", b'X'), "");
+        assert_eq!(standings_colour("\u{2}%c%s", b'X'), "X");
     }
 
     /// Fan, more than four gangs: the Objectives window has a row for every gang (it indexed past its four row

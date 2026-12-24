@@ -40,7 +40,7 @@ def chambers(p):
 
 
 def portrait(p):
-    """A raised brow and the lifted corner of a smile under a pencil moustache."""
+    """A raised brow and the lifted corner of a smile."""
     w = p.wash
     # Warm planes of cheek and jaw, turning away on the far side.
     w('98502f e6a068 f6bd83 e9a569 b16a42', [(316, 227), (319, 115), (451, 48),
@@ -78,8 +78,6 @@ def portrait(p):
     w('8a402a', [(507, 347), (555, 360), (589, 359), (627, 352), (593, 370),
                  (555, 371)], soft=3)
     w('fcc994', [(539, 367), (576, 371), (610, 366), (576, 380)], soft=3)
-    w('553328 38271f 5e3421', [(506, 343), (558, 320), (586, 318), (601, 325),
-                               (615, 320), (631, 345), (606, 337), (560, 334)], soft=2)
     w('824832', [(501, 340), (512, 349), (537, 354), (516, 355)], soft=2)
     w('b05f40', [(510, 337), (524, 355), (506, 358)], soft=4)
     # Hair combed up and back from an off-centre part, silver above the ear.

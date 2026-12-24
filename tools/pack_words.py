@@ -20,27 +20,28 @@ def catalogue():
         0x7A1268: "Robin", 0x7A12A0: "Quay", 0x7A12D8: "Skipper",
         0x7B2960: "WATERWAY", 0x7B296C: "RAIL LINE",
         0x7B2938: "NW", 0x7B2940: "NE", 0x7B294C: "SW", 0x7B2958: "SE",
-        # Front door, setup and saved sessions.
-        0x7B416C: "Dockside", 0x7B4174: "Start fresh", 0x7B4180: "Resume",
-        0x7B4198: "Open save", 0x7B41A4: "Group play", 0x7B41B8: "Lessons",
-        0x7B41C4: "High scores", 0x7B41D4: "Contributors", 0x7B41DC: "Leave",
-        0x7B4448: "Next list", 0x7B4534: "First list", 0x7B4554: "Erase all scores?",
-        0x7B458C: "Your outfit", 0x7B4598: "Edit profile", 0x7B45A8: "Game setup",
-        0x7B45B8: "Play", 0x7B45FC: "Given name", 0x7B4608: "Alias",
-        0x7B4614: "Family name", 0x7B4620: "Team colour", 0x7B47E4: "Display",
-        0x7B4800: "Rivals", 0x7B481C: "Shops", 0x7B483C: "Quick play",
-        0x7B488C: "Bold", 0x7B48A0: "Reset", 0x7B48B4: "More settings",
-        0x7B4A7C: "Open city", 0x7B4AF4: "Choose a target", 0x7B4B10: "Turf",
-        0x7B4DCC: "Game audio", 0x7B4DE8: "Disc music", 0x7B4E00: "Sync display",
-        0x7B4E1C: "CPU extensions", 0x7B4E34: "Mouse option",
+        # Front door, setup and saved sessions. Buttons and short field names use the standard words any game's
+        # menus use (owner decision 2026-12-23); sentences and descriptions stay our own.
+        0x7B416C: "Dockside", 0x7B4174: "New Game", 0x7B4180: "Continue Game",
+        0x7B4198: "Load Game", 0x7B41A4: "Multiplayer", 0x7B41B8: "Tutorial",
+        0x7B41C4: "Hall of Fame", 0x7B41D4: "Credits", 0x7B41DC: "Quit",
+        0x7B4448: "Next", 0x7B4534: "Top", 0x7B4554: "Are you sure?",
+        0x7B458C: "Gang Leader", 0x7B4598: "Change Details", 0x7B45A8: "Game Options",
+        0x7B45B8: "Start Game", 0x7B45FC: "First Name", 0x7B4608: "Nickname",
+        0x7B4614: "Last Name", 0x7B4620: "Gang Color", 0x7B47E4: "Screen Resolution",
+        0x7B4800: "Opponents", 0x7B481C: "Businesses", 0x7B483C: "Short Game",
+        0x7B488C: "Aggressive", 0x7B48A0: "Restore Defaults", 0x7B48B4: "Advanced Options",
+        0x7B4A7C: "Load Scenario", 0x7B4AF4: "Short Games", 0x7B4B10: "Territory",
+        0x7B4DCC: "Enable Sound", 0x7B4DE8: "Enable CD Music", 0x7B4E00: "Enable VSync",
+        0x7B4E1C: "Enable MMX", 0x7B4E34: "Swap Mouse Buttons",
         0x7B4BE8: "Claim city blocks.", 0x7B4BA8: "Build a fortune.", 0x7B4B58: "Lead at the deadline.",
-        0x7B5038: "Begin lesson", 0x7B5050: "Lesson guide", 0x7B6444: "Go back",
+        0x7B5038: "Load Tutorial", 0x7B5050: "Overview", 0x7B6444: "Previous",
         0x7B5B58: "Make a name for yourself.", 0x7B5B84: "Claim %i blocks.",
         0x7B5BE8: "Build a fortune of ", 0x7B5C00: "%s.", 0x7B5C50: "Lead after %i weeks.",
         0x7B5CBC: "640 x 480", 0x7B5CC4: "800 x 600", 0x7B5CCC: "1024 x 768",
-        0x7B5CDA: "Display: %s", 0x7B5D08: "Trade: %s", 0x7B5D38: "Rivals: %s",
+        0x7B5CDA: "Screen resolution: %s", 0x7B5D08: "Economy: %s", 0x7B5D38: "Opponents: %s",
         0x7B879C: "Open campaign", 0x7B87B0: "Target: %i blocks", 0x7B87FC: "Target: %s",
-        0x7B884C: "Deadline: week %i", 0x7B88B9: "Trade: %s", 0x7B88EC: "Rivals: %s",
+        0x7B884C: "Deadline: week %i", 0x7B88B9: "Economy: %s", 0x7B88EC: "Opponents: %s",
         # Questions, notifications and standings.
         0x79D738: "No guide for this item.", 0x7A3E5C: "Leave the game?",
         0x7A5414: "Start in another city?", 0x7A5440: "Play this city from the start?",
@@ -68,7 +69,7 @@ def catalogue():
         0x7A43C4: "Issue this order again?", 0x7A2604: "Bookkeeper", 0x7A2618: "Squad leader",
         0x79AEDC: "Not known", 0x79C1C8: "Active", 0x79C204: "In custody", 0x79C210: "Held",
         0x79CB14: "(A recruit)", 0x79CAE8: "(A squad leader)", 0x79CAF8: "(A crew member)",
-        0x79D290: "No selection", 0x79CFC0: "Severe", 0x79BFDC: "Wits", 0x79B914: "Not present",
+        0x79D290: "No selection", 0x79CFC0: "Severe", 0x79BFDC: "Intelligence", 0x79B914: "Not present",
         0x7BCF9C: "Low risk", 0x7BCFA8: "Some risk", 0x7BCFB4: "High risk", 0x7BCFC0: "the authorities",
         0x7A297C: "Extortion charge", 0x7A2988: "Threats", 0x7A2998: "Illegal dealing",
         0x7BAAD4: "Off duty", 0x7BAB98: "Busy", 0x7BABEC: "Giving to", 0x7BAC00: "Scouting",
@@ -84,9 +85,9 @@ def catalogue():
 
     group(range(57), [f"Plan {i}" for i in range(57)])
     for base in (0x7B5CF0, 0x7B88A0):
-        group([base, base + 8, base + 16], ["Slow", "Steady", "Booming"])
+        group([base, base + 8, base + 16], ["Weak", "Normal", "Strong"])
     for base in (0x7B5D14, 0x7B88C8):
-        group([base, base + 8, base + 16, base + 28], ["Quiet", "Even", "Bold", "Varied"])
+        group([base, base + 8, base + 16, base + 28], ["Passive", "Normal", "Aggressive", "Random"])
     group([0x7C0E1C, 0x7C0E28, 0x7C0E30, 0x7C0E3C, 0x7C0E48], ["Partners", "Peaceful", "Truce", "Hostile", "At war"])
     for start in (0x7BDE94, 0x7BDF74, 0x7BE054, 0x7BE144):
         group(range(start, start + 4 * 36, 36), ["%c%s '%s' %s: %i\n"] * 4)
@@ -106,8 +107,9 @@ def catalogue():
     group([0x79AF2C, 0x79AF38, 0x79AF50, 0x79AF64, 0x79AF78, 0x79AF90, 0x79AFA8, 0x79AFB4, 0x79AFD4],
           ["Share", "Local power", "Wealth", "Blocks", "Turf", "Team count", "Percent", "Allegiance", "Heat level"])
     # Text embedded in layout records: use the record ID, never dereference a pointer.
-    skills = ["Wits", "Command", "Trade", "Gunplay", "Brawling", "Blades", "Fire",
-              "Blasting", "Pressure", "Motoring", "Sneaking"]
+    # The people's ratings carry the ordinary single words the original uses (owner decision 2026-12-23).
+    skills = ["Intelligence", "Organization", "Business", "Firearms", "Fists", "Knives", "Arson",
+              "Explosives", "Intimidation", "Driving", "Stealth"]
     for start in (0x7AA8E0, 0x7AB460 + 0x4B4, 0x7ABDE8 + 0x4B4):
         group(range(start, start + 11 * 24, 24), skills)
     group([0x79BFFC, 0x79C00C, 0x79C018, 0x79C03C, 0x79C048], skills[1:4] + skills[7:9])

@@ -22,6 +22,7 @@ LOOK_GROUPS = 8
 LOOK_GROUP_MEMBERS = 256
 DIGITIZED = ('light', 'medium', 'strong')
 CITY_SATURATION = .80  # Street masonry and the summer tree kit; 1 keeps the full colour.
+BRICK_SATURATION = 1  # Red brick inks stay a clear red, as the original street's brick is.
 
 # Plan categories supplied as IDs and class names; these contain no image data.
 PLAN_CLASSES = {
@@ -340,6 +341,15 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
                     order += convert.layout.RUN[1:]
                     for pose in convert.layout.RUN[1:]:
                         people.extend(convert.runners(people_pngs, colours, pose))
+                    # Last, the chalk line that stays on the ground after a death (people/chalk_pose.py).
+                    if any(people_pngs.glob('chalk-*.png')):
+                        order += ('outline',)
+                        people.extend(convert.outlines(people_pngs))
+                        # Then burning, kneeling, lying and sitting (people/layout.py ACTS).
+                        if any(people_pngs.glob('*-sit-*.png')):
+                            order += convert.layout.ACTS
+                            for pose in convert.layout.ACTS:
+                                people.extend(convert.acts(people_pngs, colours, pose))
         poses.write_text(' '.join(order) + '\n', encoding='ascii')
     else:
         poses.unlink(missing_ok=True)
@@ -349,6 +359,7 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
     (graphics / 'PlaceholderPeople.spr').write_bytes(framed_bank(people))
     records = [square(image) for image in cars]
     shadows = graphics / 'vehicle-shadows.tsv'
+    effects_table = graphics / 'street-effects.tsv'
     masonry = []
     if building_pngs is not None:
         from blender import extras
@@ -369,7 +380,12 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
         # Grade the finished inks, not each roof and wall. Leave the separate
         # lawn ramp alone so the park keeps its contrast against the crowns.
         masonry = buildings.INKS[:-8] if buildings.varied_lawn(building_pngs) else buildings.INKS
-        extras.grade(colours, masonry + buildings.ACCENTS, CITY_SATURATION)
+        bricks = [i for i in masonry + buildings.ACCENTS if extras.brick_red(colours[i])]
+        extras.grade(colours, [i for i in masonry + buildings.ACCENTS if i not in bricks], CITY_SATURATION)
+        extras.grade(colours, bricks, BRICK_SATURATION)
+    # Keep street inks independent of the panel, including actor-only builds with city controls.
+    city = ui_pngs is not None and (pathlib.Path(ui_pngs) / 'city').is_dir()
+    own_streets = building_pngs is not None or city
     if vehicle_pngs is not None:
         from blender.vehicles import convert as vehicles
         inks = vehicles.INKS if building_pngs is None else buildings.VEHICLE_INKS
@@ -388,19 +404,22 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
         bird_shadows, poses = flock.replace(records, vehicle_pngs, colours, other, VEHICLE_DIRECTIONS)
         table += bird_shadows
         variants += poses
+        # Flashes, flames and marks, after everything that sets a street ink.
+        from blender.vehicles import effects
+        effects_table.write_text(effects.replace(records, pathlib.Path(vehicle_pngs), colours, other, VEHICLE_DIRECTIONS,
+                                                 own_streets, building_pngs is not None), encoding='ascii')
         shadows.write_text(table, encoding='ascii')
         (graphics / 'vehicle-variants.tsv').write_text(variants, encoding='ascii')
     else:
         shadows.unlink(missing_ok=True)
+        effects_table.unlink(missing_ok=True)
         (graphics / 'vehicle-variants.tsv').unlink(missing_ok=True)
     (graphics / 'PlaceholderVehicles.spr').write_bytes(framed_bank(records))
     def write_palette(path, palette):
         path.write_text('JASC-PAL\n0100\n256\n' + ''.join(f'{r} {g} {b}\n' for r, g, b in palette), encoding='ascii')
 
-    # Keep street inks independent of the panel, including actor-only builds with city controls.
     street_palette = tiles / 'street.pal'
-    city = ui_pngs is not None and (pathlib.Path(ui_pngs) / 'city').is_dir()
-    if building_pngs is not None or city:
+    if own_streets:
         write_palette(street_palette, colours)
         colours = panel
     else:
@@ -516,6 +535,8 @@ def main():
     parser.add_argument('--explosion', choices=('a', 'b'), help='with --sound: b = juskiddink (CC BY 4.0, default, owner choice 2026-12-18), a = florianreichelt (CC0)')
     parser.add_argument('--no-music', action='store_true', help='with --sound: build effects only, without FFmpeg')
     parser.add_argument('--ffmpeg', default='ffmpeg', help='FFmpeg executable with libmp3lame for --sound')
+    parser.add_argument('--voices', type=pathlib.Path, metavar='DIR',
+                        help='AI-generated voice clips cleaned by tools/voice_pack.py; missing ones fall back to the install')
     parser.add_argument('--blender-pngs', type=pathlib.Path, help='optional directory of pre-rendered pilot PNGs')
     parser.add_argument('--tree-pngs', type=pathlib.Path, help='override the trees supplied with --vehicle-pngs')
     parser.add_argument('--vehicle-pngs', type=pathlib.Path, help='optional directory of rendered vehicle directions')
@@ -617,12 +638,21 @@ def main():
     if args.sound and not args.no_music and not shutil.which(args.ffmpeg):
         parser.error('--sound requires FFmpeg on PATH or --ffmpeg EXE')
     audio.check_destination(args.output, args.sound)
+    from sound_samples import voices
+    if args.voices is not None:
+        if args.voices.resolve() == args.output.resolve() or args.voices.resolve().is_relative_to(args.output.resolve()):
+            parser.error('--voices must be a folder outside the pack')
+        try:
+            voices.clips(args.voices)
+        except ValueError as e:
+            parser.error(f'--voices: {e}')
+    voices.reset(args.output)
     sys.argv = [sys.argv[0], str(args.output)]
     explosion = (args.explosion or 'b') if args.sound else None
     licence = 'CC0-1.0'
     if explosion is not None:
         licence += ' AND CC-BY-3.0 AND CC-BY-4.0'
-    make_placeholder_pack.main(voice_placeholders=not args.sound, licence=licence)
+    make_placeholder_pack.main(voice_placeholders=not (args.sound or args.voices), licence=licence)
     make(args.output, args.vehicle_pngs, args.people_pngs, args.building_pngs, args.overhead_pngs,
          args.portrait_pngs, args.ui_pngs, args.damage_pngs, args.cursor_pngs, args.traffic_layout, args.font_metrics,
          args.shopfront_pngs, args.tree_pngs, illustrated_trio=args.illustrated_trio, painted_trio=args.painted_trio,
@@ -639,6 +669,8 @@ def main():
         audio.generate(args.output, None if args.no_music else args.ffmpeg, explosion)
     else:
         audio.reset(args.output)
+    if args.voices is not None:
+        print(f'Copied {voices.install(args.output, args.voices)} AI-generated voice clips')
 
 
 if __name__ == '__main__':

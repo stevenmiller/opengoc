@@ -12,6 +12,7 @@ from mathutils import Vector
 HERE = Path(__file__).resolve().parent
 SOURCES = HERE / 'third_party'
 sys.path.insert(0, str(HERE))
+import pistol
 from office.props import B, C, G, M, P, kit
 
 
@@ -45,17 +46,13 @@ def thompson():
 
 
 def twins():
-    folder = SOURCES / 'colt-1911'
-    bpy.ops.wm.fbx_import(filepath=str(folder / 'colt.fbx'))
-    ob, = (o for o in bpy.context.scene.objects if o.type == 'MESH')
-    maps(ob, folder / 'maps.zip', ('BaseColor', 'Roughness', 'Metallic', 'Normal'))
-    other = ob.copy()
-    bpy.context.scene.collection.objects.link(other)
-    for item, sign in ((ob, 1), (other, -1)):
-        item.scale *= .5
-        item.scale.x *= sign
-        item.location.x = -1.17 * sign
-        item.rotation_euler.y += -.1 * sign
+    """A pair of our own army pistols, muzzles outward."""
+    size = 2.04/pistol.LENGTH
+    for sign in (1, -1):
+        gun = pistol.build()
+        gun.scale = (size*sign, size, size)
+        gun.location.x = -1.17*sign
+        gun.rotation_euler.y = -.1*sign
 
 
 def maps(ob, archive, names):
@@ -86,9 +83,10 @@ def rifle():
 
 
 def bundle(g):
-    red, cord = M('bd3421', .55), M('c7a064', .7)
+    # Sawdust-coloured sticks taped to an alarm clock.
+    stick, cord = M('b39a66', .7, grit=50), M('6c683c', .6)
     for x, z in [(-25, 0), (0, 0), (25, 0), (-13, 21), (13, 21)]:
-        C(g, x, 55, z, 12, 110, red, 2).rotation_euler.x = -pi/2
+        C(g, x, 55, z, 12, 110, stick, 2).rotation_euler.x = -pi/2
         C(g, x, -54, z, 10, 2, cord, .7).rotation_euler.x = -pi/2
     for y in (-32, 32):
         for i in range(4):
@@ -97,7 +95,8 @@ def bundle(g):
     C(g, 0, 2, 38, 19, 1, 'fff2ce')
     for angle in (1.1, -.8):
         B(g, 0, 2, 40, 29, 2.5, 1, '221e1e', .3, angle)
-    P(g, [(6, -19, 36), (25, -39, 42), (24, -61, 24), (0, -68, 8), (0, -51, 1)], 2, '222125')
+    for x, colour in ((6, 'a32018'), (-7, '20408c')):
+        P(g, [(x, -17, 36), (x*4, -38, 40), (x*3.4, -60, 24), (x, -66, 8), (x, -51, 1)], 1.7, colour)
 
 
 def build(name):

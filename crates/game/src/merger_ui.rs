@@ -48,8 +48,9 @@ impl MergerBox {
     pub fn open(art: &Art, w: &sim::world::World, sw: i32, sh: i32) -> Option<MergerBox> {
         let t = text(w)?;
         let mut mb = MsgBox::new(art, 0, 0, 320, 2, &t, 4);
-        mb.x = ((sw - mb.w) >> 1).max(0);
-        mb.y = ((sh - mb.h) >> 1).max(0);
+        let (x, y) = mb.centred(art, (sw, sh));
+        mb.x = x.max(0);
+        mb.y = y.max(0);
         Some(MergerBox { mb, held: None })
     }
 

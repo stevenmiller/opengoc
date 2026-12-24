@@ -243,7 +243,7 @@ def felt(root, way, colour, band, bow):
         plate([(way*-5.8, 73.4), (way*-4, 73.4), (way*-4, 84.4), (way*-5.8, 84.4)], -42.6, 1.6, silk, root, .4, line=0)
 
 
-def head(root, way, skin, locks, hat, band, *, build=0., beard=.5, bow=False, nose=1., smile=0.):
+def head(root, way, skin, locks, hat=None, band=None, *, build=0., beard=.5, bow=False, nose=1., smile=0.):
     skull = Skull(build)
     tone = flesh(skin, way, beard)
     parts = [skull.shell(way, tone, None)]
@@ -299,4 +299,5 @@ def head(root, way, skin, locks, hat, band, *, build=0., beard=.5, bow=False, no
     ball((way*lift(50.4), -6.4, 35.4), (1.9, 1.3, 1.), ink('#32140f', .9), root, line=0)
     ear(root, way, float(skull.depth(-5, 50)), skin)
     hair(root, way, skull, locks)
-    felt(root, way, hat, band, bow)
+    if hat:
+        felt(root, way, hat, band, bow)

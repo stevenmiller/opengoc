@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.16
+
+- The launcher, its mods window and the Individual fixes page have a new look: the settings lie on a sheet of paper on a 1920s desk, with the OpenGOC title and a large red Play button. All settings are still there. Tab, Enter and Escape now work in the launcher, and Windows' high contrast setting is respected.
+- New OpenGOC logo and program icons: a hat over an evening skyline.
+- Linux: the game program is chosen by whether its texts can be read when the folder holds several (unpacked offline installer); ./opengoc.sh remembers --game-exe; README Linux steps rewritten.
+- Vehicles and weapons page: the lieutenant tabs show only real lieutenants.
+- City Plan drags that cross the map edge finish at the last point over the map (discussion #15). GU38 (on): squad promotion waits for a free lieutenant tab (discussion #15).
+- Contributor PRs #191 (G1 listed under Gangs and hoods, still off), #192, #194-#201 (GE4, GX2, GB9, GR4, GQ6, GQ1, GW7, GW8, GA29, now on by default), #202 (GA6) and #203 (GQ7).
+- Random-city sweep (issue #1, seeds 300-339): 33 of 40 match the original at every weekly check; six fixes (successor order queue, message stacks cleared on save, multi-part lot choice, same-moment building damage, defeated-gang cleanup, FBI escort prisoner link).
+- Experimental art and the independent data pack (not shipped): many redraws closer to the original, owner-supplied pistol model for renders only, independent book layouts, menus and hover help.
+- Public issue #25: automatic order cancellations (squad, vehicle, weapon, hire rechecks and lieutenant departures) release their targets at once (original 0x687E10). GM4 (on): kerb walkers drawn on the pavement. GU40 (optional): resizable business list, map legend and Tagged Characters window.
+- Contributor PRs #210-#213: tests for four rare fixes, original scroll key order, GT1 dying pool hood finishes dying, GX7 passengers leave a car parked beside its stop.
+- Contributor PRs #204-#209: decision tape steps must be a list, notes, GQ7 list position, listed car holders test, street view glide keys and Flee, repeatable stress games.
+- Discussion #15 saves: GP9 (custody kept when another case is dropped), GU41 (stale investigators removed from the clipboard), GU42 (lawyer separates investigations from solved cases and wanted notices).
+- Public issue #28: the Set up business card shows the planned business after Confirm instead of the lot's previous occupant.
+
 ## 0.2.15
 
 - Individual fixes page in the launcher's Advanced window (every fix by area, recommended ones marked, Reset). Sharp text display option (issue #21). Extended help (GU36). Mouse wheel steps between street, Rooftop and City Plan.

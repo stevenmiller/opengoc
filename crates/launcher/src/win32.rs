@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The launcher window: one plain Win32 top-level window with standard controls (a list view with check
-//! boxes, buttons, a profile choice list, text fields and per-mod settings controls).
+//! The launcher window: one Win32 top-level window with standard controls (a list view with check
+//! boxes, buttons, a profile choice list, text fields and per-mod settings controls) on a rendered desk.
 //!
 //! Why standard controls rather than the platform crate's frame-buffer window: this app is mostly text
 //! entry and lists — profile names, executable paths, a checked list — where Windows' own controls bring
 //! selection, keyboard navigation, IME, the clipboard, DPI-scaled fonts and accessibility for free, while
 //! a hand-drawn frame would have to re-implement all of them. The mods crate's on-screen manager stays the
-//! in-game one (Ctrl+M); this window draws nothing itself. Decision: docs/decisions/mods.md.
+//! in-game one (Ctrl+M). The desk behind the controls and their painting are in [`crate::skin`]; everything
+//! else about them is Windows' own. Decision: docs/decisions/mods.md.
 //!
 //! The window is per-monitor DPI aware and resizable (a minimum size keeps the layout whole). The state
 //! is the truth: [`App::sync`] copies it into the controls, and the command / notification handlers copy
@@ -22,7 +23,9 @@ use std::ptr::{null, null_mut};
 
 use crate::fixes::Selection;
 use crate::launch::{self, LaunchMode, LaunchPlan, ModSupport};
+use crate::layout::Rect;
 use crate::settings::LauncherSettings;
+use crate::skin;
 use crate::state::{LauncherState, SettingKind};
 
 type HWND = *mut c_void;
@@ -96,21 +99,6 @@ struct NMLVGETINFOTIPW {
     l_param: isize,
 }
 
-/// `NMLVCUSTOMDRAW` up to the fields read or written here (the rest of the structure is not touched).
-#[repr(C)]
-struct NMLVCUSTOMDRAW {
-    hdr: NMHDR,
-    draw_stage: u32,
-    hdc: HDC,
-    rc: RECT,
-    item_spec: usize,
-    item_state: u32,
-    item_lparam: isize,
-    text_colour: u32,
-    text_background: u32,
-    sub_item: i32,
-}
-
 #[repr(C)]
 struct MINMAXINFO {
     reserved: POINT,
@@ -118,6 +106,15 @@ struct MINMAXINFO {
     max_position: POINT,
     min_track: POINT,
     max_track: POINT,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct MONITORINFO {
+    size: u32,
+    monitor: RECT,
+    work: RECT,
+    flags: u32,
 }
 
 #[repr(C)]
@@ -257,6 +254,15 @@ extern "system" {
     fn SetForegroundWindow(hwnd: HWND) -> i32;
     fn SetTimer(hwnd: HWND, id: usize, interval: u32, callback: *const c_void) -> usize;
     fn KillTimer(hwnd: HWND, id: usize) -> i32;
+    fn IsDialogMessageW(hwnd: HWND, msg: *mut MSG) -> i32;
+    fn GetAncestor(hwnd: HWND, which: u32) -> HWND;
+    fn GetWindow(hwnd: HWND, which: u32) -> HWND;
+    fn GetDlgCtrlID(hwnd: HWND) -> i32;
+    fn IsChild(parent: HWND, hwnd: HWND) -> i32;
+    fn IsWindowEnabled(hwnd: HWND) -> i32;
+    fn RedrawWindow(hwnd: HWND, rect: *const RECT, region: HANDLE, flags: u32) -> i32;
+    fn MonitorFromWindow(hwnd: HWND, flags: u32) -> HANDLE;
+    fn GetMonitorInfoW(monitor: HANDLE, info: *mut MONITORINFO) -> i32;
 }
 
 #[link(name = "shell32")]
@@ -295,7 +301,8 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
-    fn GetProcAddress(module: HINSTANCE, name: *const u8) -> *mut c_void;
+    pub(crate) fn GetProcAddress(module: HINSTANCE, name: *const u8) -> *mut c_void;
+    pub(crate) fn LoadLibraryW(name: *const u16) -> HINSTANCE;
 }
 
 #[link(name = "comctl32")]
@@ -322,7 +329,7 @@ const WS_VISIBLE: u32 = 0x1000_0000;
 const WS_TABSTOP: u32 = 0x0001_0000;
 const WS_DISABLED: u32 = 0x0800_0000;
 const WS_VSCROLL: u32 = 0x0020_0000;
-const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
+const WS_CLIPCHILDREN: u32 = 0x0200_0000;
 const ES_AUTOHSCROLL: u32 = 0x0080;
 const CBS_DROPDOWNLIST: u32 = 0x0003;
 const CBS_DROPDOWN: u32 = 0x0002;
@@ -337,6 +344,16 @@ const LVS_REPORT: u32 = 0x0001;
 const LVS_SINGLESEL: u32 = 0x0004;
 const LVS_SHOWSELALWAYS: u32 = 0x0008;
 const WM_DESTROY: u32 = 0x0002;
+const WM_ACTIVATE: u32 = 0x0006;
+const WM_CTLCOLOREDIT: u32 = 0x0133;
+const WM_CTLCOLORLISTBOX: u32 = 0x0134;
+const WM_CTLCOLORBTN: u32 = 0x0135;
+const WM_CTLCOLORSTATIC: u32 = 0x0138;
+/// A dialog's question for its Enter button, and the mark of an answer.
+const DM_GETDEFID: u32 = 0x0400;
+const DC_HASDEFID: isize = 0x534B;
+/// What Escape sends in a window with dialog keys.
+const ID_CANCEL: i32 = 2;
 const WM_SIZE: u32 = 0x0005;
 const WM_TIMER: u32 = 0x0113;
 const WM_CLOSE: u32 = 0x0010;
@@ -365,6 +382,8 @@ const CB_GETLBTEXT: u32 = 0x0148;
 const CB_GETLBTEXTLEN: u32 = 0x0149;
 const CB_RESETCONTENT: u32 = 0x014B;
 const CB_SETCURSEL: u32 = 0x014E;
+const CB_SETEDITSEL: u32 = 0x0142;
+const CB_SETITEMHEIGHT: u32 = 0x0153;
 const LVM_FIRST: u32 = 0x1000;
 const LVM_DELETEALLITEMS: u32 = LVM_FIRST + 9;
 const LVM_GETNEXTITEM: u32 = LVM_FIRST + 12;
@@ -393,19 +412,18 @@ const LVS_EX_DOUBLEBUFFER: u32 = 0x0001_0000;
 const LVN_GETINFOTIPW: u32 = (-158i32) as u32;
 const LVN_ITEMCHANGED: u32 = (-101i32) as u32;
 const NM_CUSTOMDRAW: u32 = (-12i32) as u32;
-const CDDS_PREPAINT: u32 = 0x0001;
-const CDDS_ITEMPREPAINT: u32 = 0x0001_0001;
-const CDRF_DODEFAULT: isize = 0;
-const CDRF_NEWFONT: isize = 0x02;
-const CDRF_NOTIFYITEMDRAW: isize = 0x20;
 const ICC_LISTVIEW_CLASSES: u32 = 0x0000_0001;
 const SW_SHOW: i32 = 5;
 const SW_SHOWNOACTIVATE: i32 = 4;
 const SW_HIDE: i32 = 0;
 const SWP_NOZORDER: u32 = 0x0004;
 const SWP_NOACTIVATE: u32 = 0x0010;
-const VK_ESCAPE: usize = 0x1B;
-const VK_SPACE: usize = 0x20;
+const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOMOVE: u32 = 0x0002;
+const GW_CHILD: u32 = 5;
+const GA_ROOT: u32 = 2;
+/// Repaint a window and everything on it.
+const RDW_ALL: u32 = 0x0001 | 0x0004 | 0x0080;
 const VK_RETURN: usize = 0x0D;
 const CW_USEDEFAULT: i32 = 0x8000_0000_u32 as i32;
 const IDC_ARROW: usize = 32512;
@@ -499,11 +517,36 @@ thread_local! {
     /// The Individual fixes list's heading rows (by item index), for the custom draw that sets them in bold; kept
     /// outside `APP` so painting works while the app is borrowed.
     static FIX_HEADINGS: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
-    static BOLD_FONT: Cell<HGDIOBJ> = const { Cell::new(null_mut()) };
     /// The view-size combo's choices are added once (they are the launcher's own list, not a profile's).
     static VIEW_COMBO_FILLED: Cell<bool> = const { Cell::new(false) };
-    /// The font is owned by the process for the window's life (controls only borrow it).
-    static FONT: Cell<HGDIOBJ> = const { Cell::new(null_mut()) };
+    /// The fonts are owned by the process for the windows' life (controls only borrow them); see [`Face`].
+    static FONTS: Cell<[HGDIOBJ; FACES.len()]> = const { Cell::new([null_mut(); FACES.len()]) };
+    /// The control that had the keyboard when its window was left (a plain window does not remember it).
+    static LAST_FOCUS: Cell<HWND> = const { Cell::new(null_mut()) };
+}
+
+/// The launcher's fonts, by their use.
+#[derive(Clone, Copy)]
+enum Face {
+    Text,
+    Strong,
+    Small,
+    Heading,
+    Play,
+    PlayMods,
+}
+
+/// Each face's name, size (logical pixels) and weight, in [`Face`]'s order.
+const FACES: [(&str, i32, i32); 6] =
+    [("Segoe UI", 15, 400), ("Segoe UI", 15, 600), ("Segoe UI", 13, 400), ("Georgia", 14, 700), ("Segoe UI", 26, 600), ("Segoe UI", 16, 600)];
+
+fn font(face: Face) -> HGDIOBJ {
+    FONTS.with(Cell::get)[face as usize]
+}
+
+/// Makes the fonts for a DPI. The old ones are returned: delete them once no control uses them.
+fn make_fonts(dpi: u32) -> [HGDIOBJ; FACES.len()] {
+    FONTS.with(|f| f.replace(FACES.map(|(name, size, weight)| make_font(name, scaled(size, dpi), weight))))
 }
 
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
@@ -615,11 +658,88 @@ unsafe fn control(parent: HWND, class: &str, text: &str, style: u32, ex: u32, id
         GetModuleHandleW(null()),
         null_mut(),
     );
-    let font = FONT.with(|f| f.get());
-    if !font.is_null() {
-        SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
+    SendMessageW(hwnd, WM_SETFONT, font(Face::Text) as usize, 0);
+    if class_is(&class, "COMBOBOX") {
+        skin::style_combo(hwnd);
     }
     hwnd
+}
+
+fn class_is(class: &[u16], name: &str) -> bool {
+    class.iter().copied().take_while(|c| *c != 0).eq(name.encode_utf16())
+}
+
+/// Puts a list inside its drawn border.
+unsafe fn place_list(h: HWND, r: Rect, dpi: u32) {
+    let line = scaled(1, dpi).max(1);
+    MoveWindow(h, r.x + line, r.y + line, r.w - 2 * line, r.h - 2 * line, 0);
+}
+
+/// The width a list has for its columns, beside its scroll bar.
+unsafe fn list_room(h: HWND) -> i32 {
+    let mut rc = RECT::default();
+    GetClientRect(h, &mut rc);
+    rc.right
+}
+
+unsafe fn place(h: HWND, r: Rect) {
+    MoveWindow(h, r.x, r.y, r.w, r.h, 0);
+}
+
+/// Puts a text field inside its drawn box.
+unsafe fn place_field(h: HWND, r: Rect, dpi: u32) {
+    // the field keeps a few pixels of its own beside the text
+    let (side, line) = (scaled(5, dpi), scaled(20, dpi));
+    MoveWindow(h, r.x + side, r.y + (r.h - line) / 2, r.w - 2 * side, line, 0);
+}
+
+/// Sizes a choice list: the closed box fills `r`, the open list hangs below it.
+unsafe fn place_combo(h: HWND, r: Rect, dpi: u32) {
+    SendMessageW(h, CB_SETITEMHEIGHT, 0, scaled(22, dpi) as isize);
+    let mut item = r.h - 6;
+    for _ in 0..2 {
+        SendMessageW(h, CB_SETITEMHEIGHT, usize::MAX, item as isize);
+        MoveWindow(h, r.x, r.y, r.w, r.h + scaled(200, dpi), 0);
+        let mut rc = RECT::default();
+        GetWindowRect(h, &mut rc);
+        item += r.h - (rc.bottom - rc.top);
+    }
+    let edit = GetWindow(h, GW_CHILD);
+    if !edit.is_null() {
+        let line = scaled(20, dpi);
+        MoveWindow(edit, scaled(5, dpi), (r.h - line) / 2, r.w - scaled(31, dpi), line, 0);
+        clear_selection(h);
+    }
+}
+
+/// A choice the launcher filled in is not a typed one: show it without the selection mark.
+unsafe fn clear_selection(combo: HWND) {
+    let edit = GetWindow(combo, GW_CHILD);
+    if edit.is_null() || GetFocus() != edit {
+        SendMessageW(combo, CB_SETEDITSEL, 0, 0);
+    }
+}
+
+/// Puts the controls in this order for the Tab key and for screen readers (a label names the control after it).
+unsafe fn tab_order(controls: &[HWND]) {
+    for pair in controls.windows(2) {
+        SetWindowPos(pair[1], pair[0], 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// Moves a window to the middle of its monitor, with the wanted client size or what fits there.
+unsafe fn open_at(hwnd: HWND, w: i32, h: i32) {
+    let mut info = MONITORINFO { size: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut info) == 0 {
+        return;
+    }
+    let mut frame = RECT::default();
+    AdjustWindowRectEx(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0);
+    let area = info.work;
+    let w = (w + frame.right - frame.left).min(area.right - area.left);
+    let h = (h + frame.bottom - frame.top).min(area.bottom - area.top);
+    let (x, y) = (area.left + (area.right - area.left - w) / 2, area.top + (area.bottom - area.top - h) / 2);
+    SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 unsafe fn combo_add(h: HWND, s: &str) {
@@ -815,6 +935,8 @@ struct App {
     fx: Option<FixesWindow>,
     /// The screenshot run: the fixes window opens off-screen and never takes the focus.
     off_screen: bool,
+    /// The settings rows drawn with a number field's box.
+    shown_numbers: [bool; crate::layout::SETTING_ROWS],
     /// The real program (not a self-test): the settings the game shares are written to its store.
     live: bool,
 }
@@ -869,6 +991,7 @@ impl App {
             update_receiver: None,
             fx: None,
             off_screen: false,
+            shown_numbers: Default::default(),
             live: false,
         }
     }
@@ -916,7 +1039,7 @@ impl App {
             let c = &mut self.c;
             c.profile_label = control(hwnd, "STATIC", "Profile:", SS_LEFT, 0, ID_PROFILE_LABEL);
             c.profile_combo = control(hwnd, "COMBOBOX", "", cbs, 0, ID_PROFILE_COMBO);
-            c.profile_name = control(hwnd, "EDIT", "", es, WS_EX_CLIENTEDGE, ID_PROFILE_NAME);
+            c.profile_name = control(hwnd, "EDIT", "", es, 0, ID_PROFILE_NAME);
             c.profile_new = control(hwnd, "BUTTON", "New", WS_TABSTOP, 0, ID_PROFILE_NEW);
             c.profile_rename = control(hwnd, "BUTTON", "Rename", WS_TABSTOP, 0, ID_PROFILE_RENAME);
             c.profile_delete = control(hwnd, "BUTTON", "Delete", WS_TABSTOP, 0, ID_PROFILE_DELETE);
@@ -926,7 +1049,7 @@ impl App {
 
             let cc = INITCOMMONCONTROLSEX { size: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32, icc: ICC_LISTVIEW_CLASSES };
             InitCommonControlsEx(&cc);
-            c.list = control(hwnd, "SysListView32", "", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, ID_LIST);
+            c.list = control(hwnd, "SysListView32", "", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_VSCROLL | WS_TABSTOP, 0, ID_LIST);
             let ex = LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_INFOTIP | LVS_EX_DOUBLEBUFFER;
             SendMessageW(c.list, LVM_SETEXTENDEDLISTVIEWSTYLE, ex as usize, ex as isize);
             list_column(c.list, 0, "Mod", 220);
@@ -939,7 +1062,7 @@ impl App {
                 let base = ID_SETTING_BASE + i as i32 * 4;
                 row.label = control(hwnd, "STATIC", "", SS_LEFT, 0, base);
                 row.choice = control(hwnd, "COMBOBOX", "", cbs, 0, base + 1);
-                row.number = control(hwnd, "EDIT", "", es | ES_NUMBER, WS_EX_CLIENTEDGE, base + 2);
+                row.number = control(hwnd, "EDIT", "", es | ES_NUMBER, 0, base + 2);
                 row.check = control(hwnd, "BUTTON", "", BS_AUTOCHECKBOX | WS_TABSTOP, 0, base + 3);
             }
             c.hint = control(
@@ -955,10 +1078,10 @@ impl App {
             c.view_combo = control(hwnd, "COMBOBOX", "", CBS_DROPDOWN | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP, 0, ID_VIEW_COMBO);
             c.ui_scale_combo = control(hwnd, "COMBOBOX", "", CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP, 0, ID_UI_SCALE_COMBO);
             c.dir_label = control(hwnd, "STATIC", "Your game (original):", SS_LEFT, 0, ID_DIR_LABEL);
-            c.dir_edit = control(hwnd, "EDIT", "", es, WS_EX_CLIENTEDGE, ID_GAME_EXE);
+            c.dir_edit = control(hwnd, "EDIT", "", es, 0, ID_GAME_EXE);
             c.dir_browse = control(hwnd, "BUTTON", "Browse...", WS_TABSTOP, 0, ID_BROWSE_DIR);
             c.prog_label = control(hwnd, "STATIC", "OpenGOC game.exe:", SS_LEFT, 0, ID_PROG_LABEL);
-            c.prog_edit = control(hwnd, "EDIT", "", es, WS_EX_CLIENTEDGE, ID_GAME_PROG);
+            c.prog_edit = control(hwnd, "EDIT", "", es, 0, ID_GAME_PROG);
             c.prog_browse = control(hwnd, "BUTTON", "Browse...", WS_TABSTOP, 0, ID_BROWSE_PROG);
             c.status = control(hwnd, "STATIC", "", SS_LEFT, 0, ID_STATUS);
             c.close_after = control(hwnd, "BUTTON", "Close launcher after starting", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_CLOSE_AFTER);
@@ -972,6 +1095,7 @@ impl App {
             ShowWindow(c.update_line, SW_HIDE);
             ShowWindow(c.update_button, SW_HIDE);
             c.play_vanilla = control(hwnd, "BUTTON", "Play vanilla (no mods)", WS_TABSTOP, 0, ID_PLAY_VANILLA);
+            skin::style_list(c.list, self.dpi);
             c.play = control(hwnd, "BUTTON", if self.mods_mode { "Play (with these mods)" } else { "Play" }, WS_TABSTOP, 0, ID_PLAY);
             if !self.mods_mode {
                 for h in [c.profile_label, c.profile_combo, c.profile_name, c.profile_new, c.profile_rename,
@@ -982,128 +1106,159 @@ impl App {
                 }
                 set_text(c.dir_label, "Your game (original):");
                 set_text(c.settings_label, "UI scale:");
+                tab_order(&[c.dir_label, c.dir_edit, c.dir_browse, c.status, c.view_label, c.view_combo, c.settings_label,
+                    c.ui_scale_combo, c.sharp_text, c.original_bugs, c.close_after, c.check_updates, c.update_line,
+                    c.update_button, c.fix_summary, c.advanced, c.play]);
+            } else {
+                tab_order(&[c.hint, c.view_label, c.view_combo, c.ui_scale_combo, c.sharp_text, c.check_updates, c.dir_label,
+                    c.dir_edit, c.dir_browse, c.prog_label, c.prog_edit, c.prog_browse, c.update_line, c.update_button,
+                    c.fix_summary, c.advanced, c.status, c.close_after, c.original_bugs, c.play_vanilla, c.play]);
             }
         }
+        self.set_fonts();
         self.relayout();
-        if self.state.safe_mode.is_some() {
-            // In addition to the default-button style, put keyboard focus on vanilla for the first Enter.
-            unsafe { SetFocus(self.c.play_vanilla) };
+    }
+
+    /// The window's first client size and its smallest one (logical pixels).
+    fn sizes(mods_mode: bool) -> [(i32, i32); 2] {
+        use crate::layout::*;
+        if mods_mode {
+            [(START_W, START_H), (MIN_W, MIN_H)]
+        } else {
+            [(SIMPLE_W, SIMPLE_H), (SIMPLE_MIN_W, SIMPLE_MIN_H)]
         }
     }
 
-    /// Grows a window whose client is smaller than the minimum for its DPI (the first window is created
-    /// for the system DPI, which on a mixed-DPI desktop can differ from the monitor it lands on).
-    fn fit_minimum(&mut self) {
-        let mut rc = RECT::default();
-        // SAFETY: live window handle, writable RECTs.
+    /// Gives the window its first size at its monitor's own DPI (it is created for the system DPI, which on a
+    /// mixed-DPI desktop can differ), in the middle of the screen and never larger than it.
+    fn fit_window(&mut self) {
+        let [(w, h), _] = App::sizes(self.mods_mode);
+        let (w, h) = (scaled(w, self.dpi), scaled(h, self.dpi));
+        // SAFETY: the live window.
         unsafe {
-            GetClientRect(self.hwnd, &mut rc);
-            let (min_w, min_h) = if self.mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 280) };
-            let (mw, mh) = (scaled(min_w, self.dpi), scaled(min_h, self.dpi));
-            if rc.right >= mw && rc.bottom >= mh {
-                return;
+            if self.off_screen {
+                let mut rc = RECT { left: 0, top: 0, right: w, bottom: h };
+                AdjustWindowRectEx(&mut rc, WS_OVERLAPPEDWINDOW, 0, 0);
+                SetWindowPos(self.hwnd, null_mut(), 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            } else {
+                open_at(self.hwnd, w, h);
             }
-            let mut wr = RECT::default();
-            GetWindowRect(self.hwnd, &mut wr);
-            let (fw, fh) = ((wr.right - wr.left) - rc.right, (wr.bottom - wr.top) - rc.bottom);
-            SetWindowPos(
-                self.hwnd,
-                null_mut(),
-                wr.left,
-                wr.top,
-                mw.max(rc.right) + fw,
-                mh.max(rc.bottom) + fh,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+        }
+    }
+
+    /// Hands every control its font (again after a DPI change).
+    fn set_fonts(&self) {
+        let c = &self.c;
+        let set = |h: HWND, face: Face| {
+            // SAFETY: a live control and a font the process keeps.
+            unsafe { SendMessageW(h, WM_SETFONT, font(face) as usize, 0) };
+        };
+        for h in [c.profile_label, c.profile_combo, c.profile_name, c.list, c.settings_label, c.view_label, c.view_combo,
+            c.ui_scale_combo, c.dir_label, c.dir_edit, c.prog_label, c.prog_edit, c.close_after, c.original_bugs,
+            c.check_updates, c.sharp_text, c.fix_summary, c.update_line]
+            .into_iter().chain(c.settings.iter().flat_map(|r| [r.label, r.choice, r.number, r.check])) {
+            set(h, Face::Text);
+        }
+        for h in [c.profile_new, c.profile_rename, c.profile_delete, c.profile_reset, c.profile_export, c.profile_import,
+            c.up, c.down, c.dir_browse, c.prog_browse, c.update_button, c.advanced, c.play_vanilla] {
+            set(h, Face::Strong);
+        }
+        for h in [c.status, c.hint] {
+            set(h, Face::Small);
+        }
+        set(c.play, if self.mods_mode { Face::PlayMods } else { Face::Play });
+        if let Some(fx) = &self.fx {
+            for (h, face) in [(fx.summary, Face::Strong), (fx.help, Face::Small), (fx.original, Face::Text), (fx.reset, Face::Strong),
+                (fx.list, Face::Text), (fx.close, Face::Strong), (fx.wheel_zoom, Face::Text)] {
+                set(h, face);
+            }
+        }
+    }
+
+    /// The window moved to a monitor with another DPI: new fonts, tick boxes and layout.
+    fn change_dpi(&mut self, dpi: u32) {
+        self.dpi = dpi.max(48);
+        let old = make_fonts(self.dpi);
+        self.set_fonts();
+        // SAFETY: the old fonts are no longer in any control; the lists are live.
+        unsafe {
+            for f in old {
+                DeleteObject(f);
+            }
+            skin::style_list(self.c.list, self.dpi);
+            if let Some(fx) = &self.fx {
+                skin::style_list(fx.list, self.dpi);
+            }
         }
         self.relayout();
+        self.relayout_fixes();
     }
 
     fn relayout(&mut self) {
         let mut rc = RECT::default();
         unsafe { GetClientRect(self.hwnd, &mut rc) };
-        if !self.mods_mode {
-            let s = |n: i32| scaled(n, self.dpi);
-            unsafe {
-                let (w, h) = (rc.right, rc.bottom);
-                MoveWindow(self.c.dir_label, s(10), s(14), s(150), s(24), 1);
-                MoveWindow(self.c.dir_edit, s(165), s(14), (w - s(275)).max(s(160)), s(24), 1);
-                MoveWindow(self.c.dir_browse, w - s(100), s(12), s(90), s(30), 1);
-                MoveWindow(self.c.view_label, s(10), s(52), s(92), s(24), 1);
-                MoveWindow(self.c.view_combo, s(105), s(52), s(170), s(184), 1);
-                MoveWindow(self.c.settings_label, s(282), s(52), s(72), s(24), 1);
-                MoveWindow(self.c.ui_scale_combo, s(356), s(52), s(70), s(104), 1);
-                MoveWindow(self.c.original_bugs, s(10), s(90), s(220), s(24), 1);
-                MoveWindow(self.c.close_after, s(240), s(90), s(260), s(24), 1);
-                MoveWindow(self.c.check_updates, s(10), s(120), s(220), s(24), 1);
-                MoveWindow(self.c.sharp_text, s(240), s(120), s(170), s(24), 1);
-                MoveWindow(self.c.update_line, s(10), s(150), s(270), s(24), 1);
-                MoveWindow(self.c.update_button, s(285), s(150), s(120), s(24), 1);
-                MoveWindow(self.c.status, s(10), s(185), w - s(20), s(36), 1);
-                MoveWindow(self.c.play, w - s(130), h - s(42), s(120), s(30), 1);
-                MoveWindow(self.c.advanced, s(10), h - s(42), s(130), s(30), 1);
-                MoveWindow(self.c.fix_summary, s(148), h - s(36), (w - s(290)).max(s(80)), s(24), 1);
-            }
-            return;
+        if rc.right <= 0 || rc.bottom <= 0 {
+            return; // minimised
         }
-        let l = crate::layout::layout(rc.right, rc.bottom, self.dpi);
-        let dpi = self.dpi;
-        let s = |n: i32| scaled(n, dpi);
-        // SAFETY: every handle is a live child of this window; MoveWindow only sets geometry.
+        let (dpi, c) = (self.dpi, &self.c);
+        let heading_font = font(Face::Heading);
+        // SAFETY: every handle is a live child of this window; only geometry is set, then everything repaints once.
         unsafe {
-            let c = &self.c;
-            let place = |h: HWND, r: crate::layout::Rect| {
-                MoveWindow(h, r.x, r.y, r.w, r.h, 1);
-            };
-            place(c.profile_label, l.profile_label);
-            // A combo box's window height is its drop-down extent (the closed part is one row).
-            let drop = s(160);
-            MoveWindow(c.profile_combo, l.profile_combo.x, l.profile_combo.y, l.profile_combo.w, l.profile_combo.h + drop, 1);
-            place(c.profile_name, l.profile_name);
-            place(c.profile_new, l.profile_new);
-            place(c.profile_rename, l.profile_rename);
-            place(c.profile_delete, l.profile_delete);
-            place(c.profile_reset, l.profile_reset);
-            place(c.profile_export, l.profile_export);
-            place(c.profile_import, l.profile_import);
-            place(c.list, l.list);
-            SendMessageW(c.list, LVM_SETCOLUMNWIDTH, 0, s(230) as isize);
-            let second = (l.list.w - s(230) - s(24)).max(s(120));
-            SendMessageW(c.list, LVM_SETCOLUMNWIDTH, 1, second as isize);
-            place(c.up, l.up);
-            place(c.down, l.down);
-            place(c.settings_label, l.settings_label);
-            for (i, band) in l.setting_rows.iter().enumerate() {
-                let (label, choice, check) = crate::layout::setting_parts(*band, dpi);
-                if let Some(row) = c.settings.get(i) {
+            if !self.mods_mode {
+                let l = crate::layout::simple_layout(rc.right, rc.bottom, dpi);
+                skin::rebuild(self.hwnd, &skin::Scene { desk: &l.desk, title: l.title, headings: &l.headings, rules: &l.rules, fields: vec![l.dir_edit], heading_font, dpi });
+                place_field(c.dir_edit, l.dir_edit, dpi);
+                place_combo(c.view_combo, l.view_combo, dpi);
+                place_combo(c.ui_scale_combo, l.ui_scale_combo, dpi);
+                for (h, r) in [(c.dir_label, l.dir_label), (c.dir_browse, l.dir_browse), (c.status, l.status), (c.view_label, l.view_label),
+                    (c.settings_label, l.ui_scale_label), (c.sharp_text, l.sharp_text), (c.original_bugs, l.original_bugs),
+                    (c.close_after, l.close_after), (c.check_updates, l.check_updates), (c.update_line, l.update_line),
+                    (c.update_button, l.update_button), (c.advanced, l.advanced), (c.fix_summary, l.fix_summary), (c.play, l.play)] {
+                    place(h, r);
+                }
+            } else {
+                let l = crate::layout::layout(rc.right, rc.bottom, dpi);
+                let numbers = self.number_rows();
+                let boxes = l.setting_rows.iter().zip(numbers).filter(|(_, n)| *n).map(|(r, _)| crate::layout::setting_parts(*r, dpi).1);
+                let fields = [l.profile_name, l.dir_edit, l.prog_edit, l.list].into_iter().chain(boxes).collect();
+                skin::rebuild(self.hwnd, &skin::Scene { desk: &l.desk, title: l.title, headings: &[], rules: &[], fields, heading_font, dpi });
+                for (h, r) in [(c.profile_name, l.profile_name), (c.dir_edit, l.dir_edit), (c.prog_edit, l.prog_edit)] {
+                    place_field(h, r, dpi);
+                }
+                for (h, r) in [(c.profile_combo, l.profile_combo), (c.view_combo, l.view_combo), (c.ui_scale_combo, l.ui_scale_combo)] {
+                    place_combo(h, r, dpi);
+                }
+                place_list(c.list, l.list, dpi);
+                let first = scaled(168, dpi);
+                SendMessageW(c.list, LVM_SETCOLUMNWIDTH, 0, first as isize);
+                let second = (l.list.w - first - scaled(24, dpi)).min(list_room(c.list) - first).max(scaled(120, dpi));
+                SendMessageW(c.list, LVM_SETCOLUMNWIDTH, 1, second as isize);
+                for (row, band) in c.settings.iter().zip(&l.setting_rows) {
+                    let (label, choice, check) = crate::layout::setting_parts(*band, dpi);
                     place(row.label, label);
-                    MoveWindow(row.choice, choice.x, choice.y, choice.w, choice.h + drop, 1);
-                    place(row.number, choice);
+                    place_combo(row.choice, choice, dpi);
+                    place_field(row.number, choice, dpi);
                     place(row.check, check);
                 }
+                for (h, r) in [(c.profile_label, l.profile_label), (c.profile_new, l.profile_new), (c.profile_rename, l.profile_rename),
+                    (c.profile_delete, l.profile_delete), (c.profile_reset, l.profile_reset), (c.profile_export, l.profile_export),
+                    (c.profile_import, l.profile_import), (c.up, l.up), (c.down, l.down), (c.settings_label, l.settings_label),
+                    (c.hint, l.hint), (c.view_label, l.view_label), (c.dir_label, l.dir_label), (c.dir_browse, l.dir_browse),
+                    (c.prog_label, l.prog_label), (c.prog_browse, l.prog_browse), (c.status, l.status), (c.sharp_text, l.sharp_text),
+                    (c.check_updates, l.check_updates), (c.update_line, l.update_line), (c.update_button, l.update_button),
+                    (c.advanced, l.advanced), (c.fix_summary, l.fix_summary), (c.close_after, l.close_after),
+                    (c.original_bugs, l.original_bugs), (c.play_vanilla, l.play_vanilla), (c.play, l.play)] {
+                    place(h, r);
+                }
             }
-            place(c.hint, l.hint);
-            place(c.view_label, l.view_label);
-            MoveWindow(c.view_combo, l.view_combo.x, l.view_combo.y, l.view_combo.w, l.view_combo.h + drop, 1);
-            MoveWindow(c.ui_scale_combo, l.ui_scale_combo.x, l.ui_scale_combo.y, l.ui_scale_combo.w, l.ui_scale_combo.h + drop, 1);
-            place(c.dir_label, l.dir_label);
-            place(c.dir_edit, l.dir_edit);
-            place(c.dir_browse, l.dir_browse);
-            place(c.prog_label, l.prog_label);
-            place(c.prog_edit, l.prog_edit);
-            place(c.prog_browse, l.prog_browse);
-            place(c.status, l.status);
-            place(c.sharp_text, l.sharp_text);
-            place(c.check_updates, l.check_updates);
-            place(c.update_line, l.update_line);
-            place(c.update_button, l.update_button);
-            place(c.advanced, l.advanced);
-            place(c.fix_summary, l.fix_summary);
-            place(c.close_after, l.close_after);
-            if self.mods_mode { place(c.original_bugs, l.original_bugs); }
-            place(c.play_vanilla, l.play_vanilla);
-            place(c.play, l.play);
+            RedrawWindow(self.hwnd, null(), null_mut(), RDW_ALL);
         }
+    }
+
+    /// Which settings rows show a number field now (its box is part of the drawn background).
+    fn number_rows(&self) -> [bool; crate::layout::SETTING_ROWS] {
+        let settings = self.state.cursor_settings();
+        std::array::from_fn(|i| settings.get(i).is_some_and(|s| matches!(s.kind, SettingKind::Number)))
     }
 
     fn read_profile_name(&self) -> String {
@@ -1117,6 +1272,13 @@ impl App {
                 crate::settings::UI_SCALE_FALLBACK_NOTE.to_string()
             } else {
                 format!("{} | {}", crate::settings::UI_SCALE_FALLBACK_NOTE, self.state.message)
+            }
+        } else if !self.mods_mode {
+            // the simple launcher has nothing to say about mods
+            if self.state.message.is_empty() {
+                "Choose your original game's executable to select its data folder.".into()
+            } else {
+                self.state.message.clone()
             }
         } else if self.state.message.is_empty() {
             self.state.support.message()
@@ -1272,7 +1434,7 @@ impl App {
                 }
             }
             let status = if !self.mods_mode {
-                if message.is_empty() { "Choose your original game's executable to select its data folder.".into() } else { message.clone() }
+                self.status_text()
             } else if let Some(note) = &self.state.safe_mode {
                 let log = Path::new(&note.crash_log).file_name().unwrap_or_default().to_string_lossy();
                 format!("SAFE MODE: profile '{}' has crash log {log}; Play vanilla is the default.", note.profile)
@@ -1282,8 +1444,14 @@ impl App {
                 format!("{} | {}", support.message(), message)
             };
             set_text(c.status, &status);
+            clear_selection(c.view_combo);
         }
         UPDATING.with(|u| u.set(false));
+        let numbers = self.number_rows();
+        if self.mods_mode && self.shown_numbers != numbers {
+            self.shown_numbers = numbers;
+            self.relayout();
+        }
         self.update_buttons();
     }
 
@@ -1542,6 +1710,7 @@ impl App {
                 self.state.close_after_start = checked;
                 self.state.save_settings();
             }
+            ID_CANCEL => self.save_and_close(),
             ID_ORIGINAL_BUGS => self.toggle_original(),
             ID_ADVANCED => self.open_fixes(),
             ID_PLAY => self.play(if self.mods_mode { LaunchMode::Mods } else { LaunchMode::Vanilla }),
@@ -1608,23 +1777,11 @@ impl App {
     }
 
     /// Enter on the focused mod list ticks / unticks the selected row (the hint promises it).
-    fn enter_pressed(&mut self) -> i32 {
-        // SAFETY: GetFocus returns this thread's focused window or null; the list may not have it.
-        if unsafe { GetFocus() } != self.c.list {
-            return 0;
-        }
+    fn enter_pressed(&mut self) {
         if let Err(e) = self.state.toggle_cursor() {
             self.state.message = e;
         }
         self.sync();
-        1
-    }
-
-    /// Space is handled by the list view itself (it toggles its check box); this only swallows the key so
-    /// it does not scroll the list.
-    fn space_pressed(&mut self) -> i32 {
-        // SAFETY: a read of this thread's focused window.
-        i32::from(unsafe { GetFocus() } == self.c.list)
     }
 
     /// **Use original behavior** (in either window): from Recommended or Custom it selects Original behavior (every
@@ -1694,7 +1851,7 @@ impl App {
                 ),
                 original: control(hwnd, "BUTTON", "Use original behavior", BS_3STATE | tab, 0, ID_FIX_ORIGINAL),
                 reset: control(hwnd, "BUTTON", "Reset to recommended", tab, 0, ID_FIX_RESET),
-                list: control(hwnd, "SysListView32", "", list_style, WS_EX_CLIENTEDGE, ID_FIX_LIST),
+                list: control(hwnd, "SysListView32", "", list_style, 0, ID_FIX_LIST),
                 close: control(hwnd, "BUTTON", "Close", tab, 0, ID_FIX_CLOSE),
                 wheel_zoom: control(hwnd, "BUTTON", WHEEL_ZOOM_LABEL, BS_AUTOCHECKBOX | tab, 0, ID_FIX_WHEEL_ZOOM),
                 rows: crate::fixes::rows(&self.state.fixes),
@@ -1715,12 +1872,11 @@ impl App {
             }
             UPDATING.with(|u| u.set(false));
             FIX_HEADINGS.with(|h| *h.borrow_mut() = fx.rows.iter().map(|r| r.fix.is_none()).collect());
-            if BOLD_FONT.with(Cell::get).is_null() {
-                BOLD_FONT.with(|f| f.set(make_font(self.dpi, 700)));
-            }
+            skin::style_list(fx.list, self.dpi);
             self.fx = Some(fx);
             enable(self.hwnd, false);
         }
+        self.set_fonts();
         self.relayout_fixes();
         self.sync_fix_controls();
         // SAFETY: the live fixes window; an off-screen one (the screenshots) is shown without activation.
@@ -1742,13 +1898,23 @@ impl App {
         // SAFETY: live window and children; MoveWindow only sets geometry.
         unsafe {
             GetClientRect(fx.hwnd, &mut rc);
-            let l = crate::layout::fixes_layout(rc.right, rc.bottom, self.dpi);
-            for (h, r) in [(fx.summary, l.summary), (fx.help, l.help), (fx.original, l.original), (fx.reset, l.reset), (fx.list, l.list), (fx.close, l.close), (fx.wheel_zoom, l.wheel_zoom)] {
-                MoveWindow(h, r.x, r.y, r.w, r.h, 1);
+            if rc.right <= 0 || rc.bottom <= 0 {
+                return; // minimised
             }
-            for (i, w) in l.columns.iter().enumerate() {
+            let dpi = self.dpi;
+            let l = crate::layout::fixes_layout(rc.right, rc.bottom, dpi);
+            skin::rebuild(fx.hwnd, &skin::Scene { desk: &l.desk, title: Rect::default(), headings: &[], rules: &[], fields: vec![l.list], heading_font: font(Face::Heading), dpi });
+            for (h, r) in [(fx.summary, l.summary), (fx.help, l.help), (fx.original, l.original), (fx.reset, l.reset), (fx.close, l.close), (fx.wheel_zoom, l.wheel_zoom)] {
+                place(h, r);
+            }
+            place_list(fx.list, l.list, dpi);
+            // the scroll bar can be wider than the layout allows for: the middle column gives way
+            let [first, middle, last] = l.columns;
+            let columns = [first, middle.min(list_room(fx.list) - first - last), last];
+            for (i, w) in columns.iter().enumerate() {
                 SendMessageW(fx.list, LVM_SETCOLUMNWIDTH, i, *w as isize);
             }
+            RedrawWindow(fx.hwnd, null(), null_mut(), RDW_ALL);
         }
     }
 
@@ -1773,7 +1939,7 @@ impl App {
                 self.state.save_settings();
                 self.sync_fix_controls();
             }
-            ID_FIX_CLOSE => self.close_fixes(),
+            ID_FIX_CLOSE | ID_CANCEL => self.close_fixes(),
             // a setting, not a fix: saved at once, passed to the game as `--no-wheel-zoom` when off
             ID_FIX_WHEEL_ZOOM => {
                 let Some(fx) = &self.fx else { return };
@@ -1842,7 +2008,7 @@ fn set_min_track(lp: LPARAM, dpi: u32, mods_mode: bool) {
     // SAFETY: for WM_GETMINMAXINFO, lpParam points to a writable MINMAXINFO.
     unsafe {
         if let Some(mm) = (lp as *mut MINMAXINFO).as_mut() {
-            let (min_w, min_h) = if mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 280) };
+            let [_, (min_w, min_h)] = App::sizes(mods_mode);
             let (w, h) = (scaled(min_w, dpi), scaled(min_h, dpi));
             // Leave room for the window frame and the title bar.
             mm.min_track = POINT { x: w + scaled(16, dpi), y: h + scaled(40, dpi) };
@@ -1850,8 +2016,67 @@ fn set_min_track(lp: LPARAM, dpi: u32, mods_mode: bool) {
     }
 }
 
-unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+/// The colour of a label's text, by what it says.
+unsafe fn label_colour(control: HWND) -> u32 {
+    match GetDlgCtrlID(control) {
+        ID_UPDATE_LINE => skin::ALERT,
+        ID_STATUS if get_text(control).starts_with("SAFE MODE") => skin::ALERT,
+        ID_STATUS | ID_HINT | ID_FIX_SUMMARY_MAIN | ID_FIX_HELP => skin::DIM,
+        _ => skin::INK,
+    }
+}
+
+/// The painting and keyboard messages both windows answer the same way. They never touch the `App`, which may be
+/// in use while Windows paints.
+unsafe fn common_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     match msg {
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => skin::label(hwnd, lp as HWND, wp as HDC, label_colour(lp as HWND)),
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => skin::field(wp as HDC),
+        WM_NOTIFY => {
+            let hdr = (lp as *const NMHDR).as_ref().filter(|h| h.code == NM_CUSTOMDRAW)?;
+            Some(match hdr.id_from as i32 {
+                ID_LIST => skin::list_row(lp, |_| None),
+                ID_FIX_LIST => skin::list_row(lp, |i| {
+                    FIX_HEADINGS.with(|h| h.borrow().get(i).copied().unwrap_or(false)).then(|| font(Face::Heading))
+                }),
+                id => skin::button(hwnd, lp, id == ID_PLAY),
+            })
+        }
+        WM_ACTIVATE => {
+            if wp & 0xFFFF == 0 {
+                let focus = GetFocus();
+                if IsChild(hwnd, focus) != 0 {
+                    LAST_FOCUS.with(|f| f.set(focus));
+                }
+                return None;
+            }
+            let last = LAST_FOCUS.with(Cell::get);
+            if last.is_null() || IsChild(hwnd, last) == 0 {
+                return None;
+            }
+            SetFocus(last);
+            Some(0)
+        }
+        _ => skin::window_message(hwnd, msg, wp),
+    }
+}
+
+/// The answer to a window's DM_GETDEFID: the button Enter presses, when it can be pressed.
+unsafe fn default_button(button: Option<(HWND, i32)>) -> LRESULT {
+    match button {
+        Some((h, id)) if IsWindowEnabled(h) != 0 => (DC_HASDEFID << 16) | id as isize,
+        _ => DC_HASDEFID << 16,
+    }
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(answer) = common_message(hwnd, msg, wp, lp) {
+        return answer;
+    }
+    match msg {
+        DM_GETDEFID => default_button(with_app(|a| {
+            if a.state.safe_mode.is_some() { (a.c.play_vanilla, ID_PLAY_VANILLA) } else { (a.c.play, ID_PLAY) }
+        })),
         WM_TIMER if wp == UPDATE_TIMER => {
             with_app(|a| a.poll_update());
             0
@@ -1871,10 +2096,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             if let Some(r) = (lp as *const RECT).as_ref() {
                 SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             }
-            with_app(|a| {
-                a.dpi = dpi.max(48);
-                a.relayout();
-            });
+            with_app(|a| a.change_dpi(dpi));
             0
         }
         WM_COMMAND => {
@@ -1911,17 +2133,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             0
         }
-        WM_KEYDOWN if wp == VK_ESCAPE => {
-            with_app(|a| a.save_and_close());
-            0
-        }
-        WM_KEYDOWN if wp == VK_RETURN => with_app(|a| a.enter_pressed()).unwrap_or(0) as isize,
-        WM_KEYDOWN if wp == VK_SPACE => with_app(|a| a.space_pressed()).unwrap_or(0) as isize,
         WM_CLOSE => {
             with_app(|a| a.save_and_close());
             0
         }
         WM_DESTROY => {
+            skin::forget(hwnd);
             PostQuitMessage(0);
             0
         }
@@ -1946,7 +2163,7 @@ fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32, mods_mode:
                 h_instance: inst,
                 h_icon: LoadIconW(inst, 1usize as *const u16),
                 h_cursor: LoadCursorW(null_mut(), IDC_ARROW as *const u16),
-                hbr_background: (16 + 1) as HANDLE, // COLOR_BTNFACE + 1: the dialog grey
+                hbr_background: (5 + 1) as HANDLE, // COLOR_WINDOW + 1, until the desk is drawn
                 lpsz_menu_name: null(),
                 lpsz_class_name: class.as_ptr(),
                 h_icon_sm: LoadIconW(inst, 1usize as *const u16),
@@ -1956,12 +2173,11 @@ fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32, mods_mode:
             }
             CLASS_REGISTERED.with(|c| c.set(true));
         }
-        let font = make_font(dpi, 400);
-        if FONT.with(|f| f.get()).is_null() {
-            FONT.with(|f| f.set(font));
+        if font(Face::Text).is_null() {
+            make_fonts(dpi);
         }
-        let (min_w, min_h) = if mods_mode { (crate::layout::MIN_W, crate::layout::MIN_H) } else { (520, 280) };
-        let mut rc = RECT { left: 0, top: 0, right: scaled(min_w, dpi), bottom: scaled(min_h, dpi) };
+        let [(w, h), _] = App::sizes(mods_mode);
+        let mut rc = RECT { left: 0, top: 0, right: scaled(w, dpi), bottom: scaled(h, dpi) };
         AdjustWindowRectEx(&mut rc, WS_OVERLAPPEDWINDOW, 0, 0);
         let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
         let (x, y) = if off_screen { (-32_000, -32_000) } else { (CW_USEDEFAULT, CW_USEDEFAULT) };
@@ -1969,7 +2185,7 @@ fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32, mods_mode:
             0,
             class.as_ptr(),
             title.as_ptr(),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x,
             y,
             w,
@@ -1982,6 +2198,7 @@ fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32, mods_mode:
         if hwnd.is_null() {
             return Err(format!("could not create the window: {}", std::io::Error::last_os_error()));
         }
+        skin::style_caption(hwnd);
         if show {
             ShowWindow(hwnd, if off_screen { SW_SHOWNOACTIVATE } else { SW_SHOW });
             UpdateWindow(hwnd);
@@ -1993,12 +2210,12 @@ fn create_window(title: &str, show: bool, off_screen: bool, dpi: u32, mods_mode:
     }
 }
 
-/// The launcher's font (Segoe UI at 15 logical pixels) in a weight (400 normal, 700 bold).
-fn make_font(dpi: u32, weight: i32) -> HGDIOBJ {
+/// A font of Windows' own, `size` physical pixels high, in a weight (400 normal, 600 strong, 700 bold).
+fn make_font(face: &str, size: i32, weight: i32) -> HGDIOBJ {
     // SAFETY: a plain GDI call with a NUL-terminated face name.
     unsafe {
         CreateFontW(
-            -scaled(15, dpi),
+            -size,
             0,
             0,
             0,
@@ -2011,12 +2228,12 @@ fn make_font(dpi: u32, weight: i32) -> HGDIOBJ {
             0,
             5, // CLEARTYPE_QUALITY
             0,
-            wide("Segoe UI").as_ptr(),
+            wide(face).as_ptr(),
         )
     }
 }
 
-/// The Individual fixes window: an owned top-level window over the launcher (`owner`), sized to its minimum.
+/// The Individual fixes window: an owned top-level window over the launcher (`owner`), at its first size, or what fits the screen.
 fn create_fixes_window(owner: HWND, dpi: u32, off_screen: bool) -> Result<HWND, String> {
     let class = wide(FIXES_CLASS_NAME);
     let title = wide(FIXES_TITLE);
@@ -2033,7 +2250,7 @@ fn create_fixes_window(owner: HWND, dpi: u32, off_screen: bool) -> Result<HWND, 
                 h_instance: inst,
                 h_icon: LoadIconW(inst, 1usize as *const u16),
                 h_cursor: LoadCursorW(null_mut(), IDC_ARROW as *const u16),
-                hbr_background: (16 + 1) as HANDLE, // COLOR_BTNFACE + 1
+                hbr_background: (5 + 1) as HANDLE, // COLOR_WINDOW + 1, until the desk is drawn
                 lpsz_menu_name: null(),
                 lpsz_class_name: class.as_ptr(),
                 h_icon_sm: LoadIconW(inst, 1usize as *const u16),
@@ -2043,46 +2260,38 @@ fn create_fixes_window(owner: HWND, dpi: u32, off_screen: bool) -> Result<HWND, 
             }
             FIXES_CLASS_REGISTERED.with(|c| c.set(true));
         }
-        let mut rc = RECT { left: 0, top: 0, right: scaled(crate::layout::FIXES_MIN_W, dpi), bottom: scaled(crate::layout::FIXES_MIN_H, dpi) };
+        let mut rc = RECT { left: 0, top: 0, right: scaled(crate::layout::FIXES_W, dpi), bottom: scaled(crate::layout::FIXES_H, dpi) };
         AdjustWindowRectEx(&mut rc, WS_OVERLAPPEDWINDOW, 0, 0);
         let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
-        let (x, y) = if off_screen {
-            (-32_000, -32_000)
-        } else {
-            // over the launcher's top-left corner
+        let (mut x, mut y) = (-32_000, -32_000);
+        if !off_screen {
+            // on the launcher's monitor
             let mut owner_rc = RECT::default();
             GetWindowRect(owner, &mut owner_rc);
-            (owner_rc.left + scaled(24, dpi), owner_rc.top + scaled(24, dpi))
-        };
-        let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW, x, y, w, h, owner, null_mut(), inst, null_mut());
+            (x, y) = (owner_rc.left, owner_rc.top);
+        }
+        let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, w, h, owner, null_mut(), inst, null_mut());
         if hwnd.is_null() {
             return Err(format!("could not open the fixes window: {}", std::io::Error::last_os_error()));
+        }
+        skin::style_caption(hwnd);
+        if !off_screen {
+            open_at(hwnd, scaled(crate::layout::FIXES_W, dpi), scaled(crate::layout::FIXES_H, dpi));
         }
         Ok(hwnd)
     }
 }
 
-/// The custom draw of the fixes list: heading rows in bold.
-unsafe fn fixes_custom_draw(lp: LPARAM) -> LRESULT {
-    let Some(cd) = (lp as *mut NMLVCUSTOMDRAW).as_mut() else { return CDRF_DODEFAULT };
-    match cd.draw_stage {
-        CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW,
-        CDDS_ITEMPREPAINT => {
-            let heading = FIX_HEADINGS.with(|h| h.borrow().get(cd.item_spec).copied().unwrap_or(false));
-            let bold = BOLD_FONT.with(Cell::get);
-            if heading && !bold.is_null() {
-                SelectObject(cd.hdc, bold);
-                CDRF_NEWFONT
-            } else {
-                CDRF_DODEFAULT
-            }
-        }
-        _ => CDRF_DODEFAULT,
-    }
-}
-
 unsafe extern "system" fn fixes_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(answer) = common_message(hwnd, msg, wp, lp) {
+        return answer;
+    }
     match msg {
+        DM_GETDEFID => default_button(with_app(|a| a.fx.as_ref().map(|f| (f.close, ID_FIX_CLOSE))).flatten()),
+        WM_DESTROY => {
+            skin::forget(hwnd);
+            0
+        }
         WM_SIZE => {
             with_app(|a| a.relayout_fixes());
             0
@@ -2106,7 +2315,6 @@ unsafe extern "system" fn fixes_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
             // SAFETY: for WM_NOTIFY, lpParam points to an NMHDR-headed notification.
             let hdr = (lp as *const NMHDR).as_ref().map(|h| (h.id_from, h.code));
             match hdr {
-                Some((id, NM_CUSTOMDRAW)) if id == ID_FIX_LIST as usize => fixes_custom_draw(lp),
                 Some((id, LVN_GETINFOTIPW)) if id == ID_FIX_LIST as usize => {
                     // SAFETY: this notification carries a writable NMLVGETINFOTIPW and buffer.
                     if let Some(info) = (lp as *mut NMLVGETINFOTIPW).as_mut() {
@@ -2126,10 +2334,6 @@ unsafe extern "system" fn fixes_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 }
                 _ => 0,
             }
-        }
-        WM_KEYDOWN if wp == VK_ESCAPE => {
-            with_app(|a| a.close_fixes());
-            0
         }
         WM_CLOSE => {
             with_app(|a| a.close_fixes());
@@ -2196,13 +2400,25 @@ pub fn run(mods_mode: bool) -> Result<(), String> {
     APP.with(|a| *a.borrow_mut() = Some(app));
     let result = (|| -> Result<(), String> {
         let title = if mods_mode { "OpenGOC Mods" } else { "OpenGOC" };
-        let hwnd = create_window(title, true, false, system_dpi(), mods_mode)?;
+        let hwnd = create_window(title, false, false, system_dpi(), mods_mode)?;
         with_app(|a| {
             a.hwnd = hwnd;
-            a.dpi = window_dpi(hwnd);
-            a.fit_minimum();
+            let dpi = window_dpi(hwnd);
+            if dpi != a.dpi {
+                a.dpi = dpi;
+                make_fonts(dpi);
+            }
+            a.fit_window();
             a.create_controls();
             a.sync();
+            // Enter starts the game at once when everything is set up; otherwise the first thing to fill in.
+            let first = if a.state.safe_mode.is_some() { a.c.play_vanilla } else { a.c.play };
+            unsafe {
+                SetFocus(if IsWindowEnabled(first) != 0 { first } else { a.c.dir_edit });
+                ShowWindow(hwnd, SW_SHOW);
+                UpdateWindow(hwnd);
+                SetForegroundWindow(hwnd);
+            }
         });
         with_app(|a| a.start_update_check(None));
         // The probe runs after the window is up, so the first frame is immediate.
@@ -2214,6 +2430,17 @@ pub fn run(mods_mode: bool) -> Result<(), String> {
                 let r = GetMessageW(&mut msg, null_mut(), 0, 0);
                 if r <= 0 {
                     break;
+                }
+                // Enter ticks a mod while the list has the keyboard (its hint says so).
+                let list = with_app(|a| a.c.list).unwrap_or(null_mut());
+                if msg.message == WM_KEYDOWN && msg.w_param == VK_RETURN && msg.hwnd == list {
+                    with_app(|a| a.enter_pressed());
+                    continue;
+                }
+                // Tab, Shift+Tab, Enter and Escape work as in any dialog.
+                let root = GetAncestor(msg.hwnd, GA_ROOT);
+                if !root.is_null() && IsDialogMessageW(root, &mut msg) != 0 {
+                    continue;
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -2353,6 +2580,7 @@ pub fn self_test(mods_mode: bool, png: Option<&Path>) -> Result<Vec<String>, Str
     let mut lines = if mods_mode { mods_self_test(png, &response, update.as_deref())? } else { vanilla_self_test()? };
     lines.push(format!("self-test: fake update response: {}", update.as_deref().unwrap_or("no newer release")));
     lines.push("self-test: disabled update check and fake response use no network".into());
+    lines.push(format!("self-test: rendered desk pictures: {}", if skin::has_pictures() { "yes" } else { "no (a plain drawn desk)" }));
     Ok(lines)
 }
 
@@ -2497,13 +2725,14 @@ fn mods_self_test(png: Option<&Path>, response: &str, update: Option<&str>) -> R
     // The window: built for real, off-screen, one frame captured.
     // SAFETY: an apartment-threaded COM initialisation for the pickers, undone at the end.
     unsafe { CoInitializeEx(null_mut(), 2) };
-    let app = App::new(state, true);
+    let mut app = App::new(state, true);
+    app.off_screen = true;
     APP.with(|a| *a.borrow_mut() = Some(app));
-    let hwnd = create_window(TITLE, false, true, 96, true)?;
+    let hwnd = create_window(TITLE, false, true, system_dpi(), true)?;
     with_app(|a| {
         a.hwnd = hwnd;
         a.dpi = window_dpi(hwnd);
-        a.fit_minimum();
+        a.fit_window();
         a.create_controls();
         a.sync();
     });
@@ -2634,6 +2863,19 @@ fn mods_self_test(png: Option<&Path>, response: &str, update: Option<&str>) -> R
         }
         None => lines.push("self-test: FAILED the frame could not be captured".into()),
     }
+    // Moving to a monitor with another DPI: new fonts and layout, with the controls still on the window.
+    let moved = with_app(|a| {
+        a.change_dpi(120);
+        let (mut client, mut play) = (RECT::default(), RECT::default());
+        // SAFETY: the live window and button.
+        unsafe {
+            GetClientRect(a.hwnd, &mut client);
+            GetClientRect(a.c.play, &mut play);
+        }
+        let l = crate::layout::layout(client.right, client.bottom, 120).play;
+        (play.right, play.bottom) == (l.w, l.h) && l.right() <= client.right && l.bottom() <= client.bottom
+    });
+    lines.push(format!("self-test: {}the window follows a DPI change", if moved == Some(true) { "" } else { "FAILED " }));
     // The start path, for real: `cmd.exe /c set` writes the environment `launch::start` built, so the
     // profile override and the process start are checked without starting the game.
     // A relative name on purpose: the command line stays free of quotes (cmd.exe has its own quoting
@@ -2708,7 +2950,7 @@ fn mods_self_test(png: Option<&Path>, response: &str, update: Option<&str>) -> R
 /// temporary settings file, driven through their own controls (button clicks and list check boxes), and captured as
 /// PNGs into `dir` in three states: Recommended, after **Use original behavior**, and Custom (a row ticked after
 /// that). Each step also checks the launch command the game would get. The user's real settings are never touched.
-pub fn fixes_screens(dir: &Path) -> Result<Vec<String>, String> {
+pub fn fixes_screens(dir: &Path, dpi: u32) -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let root = std::env::temp_dir().join(format!("opengoc-fixes-screens-{}", std::process::id()));
@@ -2728,11 +2970,11 @@ pub fn fixes_screens(dir: &Path) -> Result<Vec<String>, String> {
     let mut app = App::new(state, false);
     app.off_screen = true;
     APP.with(|a| *a.borrow_mut() = Some(app));
-    let main = create_window("OpenGOC", false, true, 96, false)?;
+    let main = create_window("OpenGOC", false, true, dpi, false)?;
     with_app(|a| {
         a.hwnd = main;
-        a.dpi = 96;
-        a.fit_minimum();
+        a.dpi = dpi;
+        a.fit_window();
         a.create_controls();
         a.sync();
     });

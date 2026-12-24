@@ -56,6 +56,7 @@
 //! Not ported: the max of 0x5B6AE0.
 
 use super::orders::{target_text, OrdBtn};
+use formats::save::objects::person::RouteHead;
 use sim::order_issue::Target;
 use super::{Btn, Organiser};
 use crate::gfx::{Art, Frame};
@@ -180,8 +181,16 @@ pub fn rows(s: &Session, lt: ObjId, kind: u8, target: Option<oi::Target>) -> [St
     r
 }
 
-fn viewed_order_rows(s: &Session, who: ObjId, p: &oi::PlanLine) -> [String; 4] {
-    let mut text = rows(s, who, p.kind, plan_target(&s.world, p));
+fn viewed_order_rows(s: &Session, who: ObjId, p: &oi::PlanLine, head: Option<&RouteHead>) -> [String; 4] {
+    // 0x5B3F18 -> 0x5B82F0: a confirmed setup names the planned business. The tile's
+    // news text can still describe a previous occupant of the lot (public issue #28).
+    let mut text = if let (9, Some(h)) = (p.kind, head) {
+        let mut text = rows(s, who, p.kind, None);
+        text[2] = super::bizcard::type_name(&s.world, i32::from(h.f_49), h.f_48);
+        text
+    } else {
+        rows(s, who, p.kind, plan_target(&s.world, p))
+    };
     if text[2].is_empty() && p.area_cells > 0 {
         text[2] = format!("{} cells", p.area_cells);
     }
@@ -588,7 +597,8 @@ impl Organiser {
         org_rec::draw_spr(f, oa, r.manpower, men - 1, ox, oy);
         btn(self, f, r.next, if i + 1 >= plans.len() { 2 } else { 0 }, Some(OrdBtn::View(1)));
         btn(self, f, r.prev, if i == 0 { 2 } else { 0 }, Some(OrdBtn::View(-1)));
-        let rws = viewed_order_rows(s, self.ord.person.unwrap_or(lt), p);
+        let head = super::cardsel::plan_head(&s.world, lt, i);
+        let rws = viewed_order_rows(s, self.ord.person.unwrap_or(lt), p, head);
         let prev_ink = art.ink.get();
         if self.skill_tips { crate::order_skills::Topic::Order(p.kind).label(f, r.rows[1], ox, oy); }
         for (rec, t) in r.rows.iter().zip(rws) {
@@ -835,17 +845,17 @@ mod tests {
         card.target = Some(recipient);
         card.money = 1234;
         let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
-        let donation = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i]);
+        let donation = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i], None);
 
         let mut card = sim::plans::world::OrderCard::new(15);
         card.f_24 = 0x1B;
         let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
-        let recruit = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i]);
+        let recruit = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i], None);
 
         let mut card = sim::plans::world::OrderCard::new(5);
         card.money = 0;
         let (i, _, _) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
-        let protection = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i]);
+        let protection = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i], None);
         assert_eq!(
             (donation[2].as_str(), donation[3].as_str(), recruit[1].as_str(), protection[3].as_str()),
             (target_text(&s, Some(Target::Person(recipient))).as_str(), "$1234", formats::tables::ui_text::exe(0x7A42E0), super::super::cardsel::level_text(0)),
@@ -998,65 +1008,13 @@ mod tests {
     #[test]
     #[ignore = "requires an installed game"]
     fn cancelled_order_targets() {
-        use super::super::targets::cells;
-        use sim::plans::{gbit, gset};
+        use sim::plans::gbit;
         let (mut s, _, lt) = scene2_orders();
-        for kind in [0x12, 6, 7, 5, 0x1F, 1, 0xC, 0x13, 9] {
+        for kind in GRID_KINDS {
             let class = super::super::reports::card_class(kind);
-            let visit = |s: &Session| {
-                let mut o = Organiser::new();
-                o.lt = Some(lt);
-                // The scenario has no export targets or spare single lots. Give both
-                // visits the same synthetic warehouse list and three-lot site.
-                o.targets_for(s);
-                let t = std::rc::Rc::make_mut(o.targets.as_mut().unwrap());
-                if class == 6 {
-                    t.grids[0x18] = t.grids[9].clone();
-                } else if class == 2 {
-                    for x in 11..14 {
-                        gset(&mut t.lots.single, x, 11);
-                        gset(&mut t.lots.three, x, 11);
-                    }
-                    t.lots.sizes = t.lots.compute_max_size();
-                }
-                o
-            };
-            let open = |o: &mut Organiser, s: &mut Session| {
-                o.ord_open_kind(s, kind);
-                o.card_open(s, kind, None);
-                if class == 2 {
-                    let t = o.targets_for(s);
-                    let c = o.ord.sel.as_mut().unwrap();
-                    let panel = &mut c.biz.as_mut().unwrap().panel;
-                    panel.sel = panel.list().iter().position(|e| e.size == 3).unwrap();
-                    c.biz_pick_row(s, &t);
-                }
-            };
-            let mut o = visit(&s);
-            open(&mut o, &mut s);
-            let c = o.ord.sel.as_mut().unwrap();
-            let (x, y) = cells(&c.layer1)[0];
-            c.sel.data.fill(0);
-            if class == 2 {
-                assert!(c.roof_press6(x + 1, y));
-                c.biz_changed(&mut s);
-            } else {
-                assert!(c.roof_press(&s.world, x, y) || c.roof_release(&s.world, x, y, x, y));
-                c.changed(&mut s);
-            }
-            assert!(c.confirm, "class {class}");
-            let picked = cells(&c.sel);
-            assert!(!picked.is_empty());
-            o.ord_click(&mut s, OrdBtn::Give);
-            assert!(o.ord.view.is_some(), "class {class}: {}", o.ord.msg);
-            let check = |o: &mut Organiser, s: &mut Session, offered| {
-                open(o, s);
-                let grid = &o.ord.sel.as_ref().unwrap().layer1;
-                for &(x, y) in &picked {
-                    assert_eq!(gbit(grid, x, y), offered, "class {class}, ({x}, {y})");
-                }
-            };
-            check(&mut o, &mut s, false);
+            let mut o = grid_visit(&s, lt, kind);
+            let picked = grid_give(&mut o, &mut s, kind, 1, None);
+            assert_eq!(grid_offered(&mut o, &mut s, kind, &picked), 0);
             o.view_open(&s, lt, 0);
             o.ord_click(&mut s, OrdBtn::Edit);
             if class != 2 { // Set up business waits for a new type before showing lots.
@@ -1065,8 +1023,8 @@ mod tests {
             }
             o.ord_click(&mut s, OrdBtn::Open(false));
             assert!(oi::plan_lines(&s.world, lt).is_empty());
-            check(&mut o, &mut s, true);
-            check(&mut visit(&s), &mut s, true);
+            assert_eq!(grid_offered(&mut o, &mut s, kind, &picked), picked.len());
+            assert_eq!(grid_offered(&mut grid_visit(&s, lt, kind), &mut s, kind, &picked), picked.len());
         }
     }
 
@@ -1102,6 +1060,284 @@ mod tests {
         o.ord_click(&mut s, OrdBtn::Give);
         assert_eq!(oi::plan_lines(&s.world, lt).len(), 1);
         assert_eq!(blocks(&s), [block(b)].into());
+    }
+
+    /// The orders of public issue #25's checks: the nine card classes with a target grid (0x5BA630 / 0x687E10).
+    const GRID_KINDS: [u8; 9] = [0x12, 6, 7, 5, 0x1F, 1, 0xC, 0x13, 9];
+
+    /// A visit for `cancelled_order_targets` and `automatic_cancels_release_targets`. The scenario has no export
+    /// targets or spare single lots: both get the same synthetic warehouse list and three-lot site.
+    fn grid_visit(s: &Session, lt: ObjId, kind: u8) -> Organiser {
+        use sim::plans::gset;
+        let class = super::super::reports::card_class(kind);
+        let mut o = Organiser::new();
+        o.lt = Some(lt);
+        o.targets_for(s);
+        let t = std::rc::Rc::make_mut(o.targets.as_mut().unwrap());
+        if class == 6 {
+            t.grids[0x18] = t.grids[9].clone();
+        } else if class == 2 {
+            for x in 11..14 {
+                gset(&mut t.lots.single, x, 11);
+                gset(&mut t.lots.three, x, 11);
+            }
+            t.lots.sizes = t.lots.compute_max_size();
+        }
+        o
+    }
+
+    /// Public issue #28: after Confirm the card names the plan, not the previous occupant of the lot.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn confirmed_setup_shows_the_picked_business() {
+        use super::super::bizcard::BizBtn;
+        let (mut s, _, lt) = scene2_orders();
+        let mut o = grid_visit(&s, lt, 9);
+        o.ord_open_kind(&s, 9);
+        o.card_open(&s, 9, None);
+        let panel = &o.ord.sel.as_ref().unwrap().biz.as_ref().unwrap().panel;
+        let (row, entry) = panel.list().iter().enumerate().skip(1).find(|(_, e)| e.size == 1).unwrap();
+        let expected = entry.clone();
+        o.biz_click(&mut s, BizBtn::Row(row as u8));
+        let (x, y) = o.ord.sel.as_ref().unwrap().layer1_cells()[0];
+        assert!(o.card_roof_press(&mut s, x, y));
+        o.ord_click(&mut s, OrdBtn::Give);
+        let i = o.ord.view.expect("confirmed plan");
+        let head = super::super::cardsel::plan_head(&s.world, lt, i).unwrap();
+        assert_eq!((head.f_48, head.f_49), (expected.group, expected.ty as u8));
+        let shown = viewed_order_rows(&s, lt, &oi::plan_lines(&s.world, lt)[i], Some(head));
+        assert_eq!(shown[2], expected.name);
+    }
+
+    /// A new card of `kind` (Set up business: its size-3 row picked).
+    fn grid_open(o: &mut Organiser, s: &mut Session, kind: u8) {
+        o.ord_open_kind(s, kind);
+        o.card_open(s, kind, None);
+        if super::super::reports::card_class(kind) == 2 {
+            let t = o.targets_for(s);
+            let c = o.ord.sel.as_mut().unwrap();
+            let panel = &mut c.biz.as_mut().unwrap().panel;
+            panel.sel = panel.list().iter().position(|e| e.size == 3).unwrap();
+            c.biz_pick_row(s, &t);
+        }
+    }
+
+    /// Picks the first offered target on a new card of `kind` and gives the order with `men`. Returns the picked
+    /// tiles.
+    fn grid_give(o: &mut Organiser, s: &mut Session, kind: u8, men: u8, person: Option<ObjId>) -> Vec<(i32, i32)> {
+        use super::super::targets::cells;
+        let class = super::super::reports::card_class(kind);
+        grid_open(o, s, kind);
+        let c = o.ord.sel.as_mut().unwrap();
+        let (x, y) = cells(&c.layer1)[0];
+        c.sel.data.fill(0);
+        if class == 2 {
+            assert!(c.roof_press6(x + 1, y));
+            c.biz_changed(s);
+        } else {
+            assert!(c.roof_press(&s.world, x, y) || c.roof_release(&s.world, x, y, x, y));
+            c.changed(s);
+        }
+        assert!(c.confirm, "class {class}");
+        let picked = cells(&c.sel);
+        assert!(!picked.is_empty());
+        o.ord.men = men;
+        o.ord.person = person;
+        o.ord_click(s, OrdBtn::Give);
+        assert!(o.ord.view.is_some(), "class {class}: {}", o.ord.msg);
+        picked
+    }
+
+    /// How many of `picked` a new card of `kind` offers.
+    fn grid_offered(o: &mut Organiser, s: &mut Session, kind: u8, picked: &[(i32, i32)]) -> usize {
+        grid_open(o, s, kind);
+        let grid = &o.ord.sel.as_ref().unwrap().layer1;
+        picked.iter().filter(|&&(x, y)| sim::plans::gbit(grid, x, y)).count()
+    }
+
+    /// Public issue #25: all nine tile classes on losing a lieutenant (0x687E10).
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn automatic_cancels_release_targets() {
+        use super::super::{player_gang, reports::lt_slots, Act};
+        let mut failures = Vec::new();
+        for action in [Act::Sack, Act::Kill, Act::Demote] {
+            for kind in GRID_KINDS {
+                let (mut s, _, lt) = scene2_orders();
+                let g = player_gang(&s);
+                let other = lt_slots(&s.world, g)[1];
+                let mut o = grid_visit(&s, lt, kind);
+                let picked = grid_give(&mut o, &mut s, kind, 1, None);
+                assert_eq!(grid_offered(&mut o, &mut s, kind, &picked), 0);
+                o.sel = Some(lt);
+                o.act(&mut s, action);
+                assert!(!lt_slots(&s.world, g).contains(&lt), "{}", o.msg);
+                o.lt = Some(other);
+                let back = grid_offered(&mut o, &mut s, kind, &picked);
+                if back != picked.len() {
+                    failures.push((action, kind, back, picked.len()));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "still taken: {failures:?}");
+    }
+
+    /// 0x5BBB30: losing one of two men drops the newest order; losing a preferred
+    /// hood instead drops his orders, even when a newer one can stay.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn squad_cancels_release_targets() {
+        use super::super::{player_gang, reports::lt_slots, Act};
+        use sim::actions;
+        let mut failures = Vec::new();
+        let mut run = |action: fn(ObjId) -> Act, preferred| {
+            let (mut s, mut o, lt) = scene2_orders();
+            let g = player_gang(&s);
+            let other = lt_slots(&s.world, g)[1];
+            let action = action(other);
+            let squad = s.world.obj(lt).child_list("hoods_a").to_vec();
+            let hood = squad[0];
+            let (picked, keep) = if preferred {
+                let mut picked = grid_give(&mut o, &mut s, 0x12, 1, Some(hood));
+                picked.extend(grid_give(&mut o, &mut s, 0x12, 1, Some(hood)));
+                let keep = grid_give(&mut o, &mut s, 0x12, 1, Some(squad[1]));
+                (picked, Some(keep))
+            } else {
+                for &h in &squad[1..] {
+                    actions::send_to_pool(&mut s.world, g, h).unwrap();
+                }
+                (grid_give(&mut o, &mut s, 0x12, 2, None), None)
+            };
+            assert_eq!(grid_offered(&mut o, &mut s, 0x12, &picked), 0);
+            o.sel = Some(hood);
+            o.act(&mut s, action);
+            assert_eq!(oi::plan_lines(&s.world, lt).len(), usize::from(preferred), "{action:?}: {}", o.msg);
+            o.lt = Some(other);
+            if let Some(keep) = keep {
+                assert_eq!(grid_offered(&mut o, &mut s, 0x12, &keep), 0);
+            }
+            if grid_offered(&mut o, &mut s, 0x12, &picked) != picked.len() {
+                failures.push((action, preferred));
+            }
+        };
+        run(|_| Act::ToPool, false);
+        run(Act::Give, false);
+        run(|_| Act::Sack, false);
+        run(|_| Act::Kill, false);
+        run(|_| Act::Promote, false);
+        run(|_| Act::ToPool, true);
+        assert!(failures.is_empty(), "still taken: {failures:?}");
+    }
+
+    /// Synthetic time budget: an export fits by car but not on foot. Both
+    /// moving and selling the last vehicle must return its site to the list.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn vehicle_cancels_release_targets() {
+        use super::super::{player_gang, reports::lt_slots, resdrag::ResOp};
+        use sim::{plans, resources};
+        let mut failures = Vec::new();
+        for op in [ResOp::TakeVehicle, ResOp::SellVehicle] {
+            let (mut s, _, lt) = scene2_orders();
+            let g = player_gang(&s);
+            let mut o = grid_visit(&s, lt, 0x1F);
+            o.holder = Some(lt);
+            let cars = resources::vehicles(&s.world, lt);
+            assert_eq!(cars.len(), 1);
+            let model = resources::vehicle_model(&s.world, cars[0]).unwrap();
+            let picked = grid_give(&mut o, &mut s, 0x1F, 1, Some(lt));
+            let (l, a) = plans::world::view(&s.world, g, lt);
+            let drive = plans::travel(l.hq, a.plans[0].pos, 0, true);
+            s.world.tables.crimes[0x1F].order_time = plans::WEEK - drive - 1;
+            s.with_serial(|w, n| plans::world::check_lieutenant(w, g, lt, n)).unwrap();
+            assert_eq!(grid_offered(&mut o, &mut s, 0x1F, &picked), 0);
+            o.res_do(&mut s, op, model);
+            assert!(resources::vehicles(&s.world, lt).is_empty(), "{}", o.msg);
+            assert!(oi::plan_lines(&s.world, lt).is_empty(), "{op:?}: {}", o.msg);
+            o.lt = Some(lt_slots(&s.world, g)[1]);
+            if grid_offered(&mut o, &mut s, 0x1F, &picked) != picked.len() {
+                failures.push(op);
+            }
+        }
+        assert!(failures.is_empty(), "still taken: {failures:?}");
+    }
+
+    /// Other recheck callers: give each a pending plan whose preferred hood
+    /// has left without a recheck. The incoming resource need not itself cause a failure.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn other_cancels_release_targets() {
+        use super::super::{player_gang, resdrag::ResOp::*, Act};
+        use sim::{actions::{self, Hire}, resources};
+        let stale = || {
+            let (mut s, mut o, lt) = scene2_orders();
+            let g = player_gang(&s);
+            let hood = s.world.obj(lt).child_list("hoods_a")[0];
+            let picked = grid_give(&mut o, &mut s, 0x12, 1, Some(hood));
+            actions::send_to_pool(&mut s.world, g, hood).unwrap();
+            (s, o, lt, g, picked)
+        };
+        let mut failures = Vec::new();
+        for op in [GiveWeapon, TakeWeapon, BuyWeapon, SellWeapon, GiveVehicle, BuyVehicle] {
+            let (mut s, mut o, lt, g, picked) = stale();
+            if matches!(op, GiveWeapon | TakeWeapon | SellWeapon) {
+                resources::buy_weapon(&mut s.world, g, lt, 0).unwrap();
+                if op == GiveWeapon {
+                    resources::take_weapon(&mut s.world, g, lt, 0).unwrap();
+                }
+            } else if op == GiveVehicle {
+                resources::buy_vehicle(&mut s.world, g, lt, 0).unwrap();
+                resources::take_vehicle(&mut s.world, g, lt, 0).unwrap();
+            }
+            o.holder = Some(lt);
+            o.res_do(&mut s, op, 0);
+            assert!(oi::plan_lines(&s.world, lt).is_empty(), "{op:?}: {}", o.msg);
+            if grid_offered(&mut o, &mut s, 0x12, &picked) != picked.len() {
+                failures.push(format!("{op:?}"));
+            }
+        }
+        for hire in [false, true] {
+            let (mut s, mut o, lt, g, picked) = stale();
+            let new = s.world.obj(lt).child_list("hoods_a")[0];
+            actions::attach(&mut s.world, new, g, if hire { "any" } else { "hoods_a" });
+            o.sel = Some(new);
+            o.act(&mut s, if hire { Act::Hire(Hire::Team(lt)) } else { Act::Give(lt) });
+            assert_eq!(actions::squad_of(&s.world, g, new), Some(Some(lt)));
+            let left = oi::plan_lines(&s.world, lt).len();
+            if left != 0 || grid_offered(&mut o, &mut s, 0x12, &picked) != picked.len() {
+                failures.push(format!("hire={hire}: {left} left"));
+            }
+        }
+        assert!(failures.is_empty(), "still taken: {failures:?}");
+    }
+
+    /// Unlike a squad edit, a street death or arrest is processed between
+    /// visits. A fresh organiser cannot inherit last week's reservations.
+    #[test]
+    #[ignore = "requires an installed game"]
+    fn weekly_cancels_release_targets() {
+        use sim::{actions, takings, world::ObjData};
+        for arrested in [false, true] {
+            let (mut s, mut o, lt) = scene2_orders();
+            let hood = s.world.obj(lt).child_list("hoods_a")[0];
+            let picked = grid_give(&mut o, &mut s, 0x12, 1, Some(hood));
+            assert_eq!(grid_offered(&mut o, &mut s, 0x12, &picked), 0);
+            drop(o);
+            // Stage the week-end lists, not just the flags: a hood still on
+            // the active list gets his life state reset by the member weekly.
+            if arrested {
+                actions::attach(&mut s.world, hood, lt, "hoods_b");
+                let ObjData::Hood(h) = &mut s.world.obj_mut(hood).data else { unreachable!() };
+                h.base.flags |= 0x80;
+            } else {
+                actions::detach(&mut s.world, hood);
+                s.world.obj_mut(hood).data.actor_mut().unwrap().bits_24b = actions::KILLED;
+            }
+            let me = s.player();
+            takings::lt_week::lieutenant_week(&mut s.world, me, lt, false, false, &mut Default::default());
+            assert!(oi::plan_lines(&s.world, lt).is_empty(), "arrested={arrested}");
+            assert_eq!(grid_offered(&mut grid_visit(&s, lt, 0x12), &mut s, 0x12, &picked), picked.len());
+        }
     }
 
     /// A direct Cancel(id) may refer to a different plan than the card on display.

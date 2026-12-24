@@ -97,6 +97,22 @@ fn pick_case(w: &World, g: u8) -> Option<Case> {
     None
 }
 
+#[test]
+fn investigating_list_ignores_an_old_assignment_bit() {
+    let Some(mut o) = open("gu41_mark") else { return };
+    let me = o.s.player() as u8;
+    let w = &mut o.s.world;
+    let c = pick_case(w, me).expect("an active investigation");
+    assert!(clipboard::investigating(w, c.d, me, true));
+    let ObjData::CrimeEvent(d) = &mut w.obj_mut(c.e).data else { unreachable!() };
+    d.bits_14a = sim::crime_events::state::DROPPED;
+    assert!(clipboard::investigating(w, c.d, me, false));
+    assert!(!clipboard::investigating(w, c.d, me, true));
+    w.obj_mut(c.d).links.retain(|l| l.field != "+0xC0");
+    assert!(clipboard::investigating(w, c.d, me, false));
+    assert!(!clipboard::investigating(w, c.d, me, true));
+}
+
 /// A civilian who hates the gang becomes a witness of the event: hostility far above fear (so the GL9 threshold 16
 /// and the detective's own withdrawal test both pass), the event's `+0x1C` link, evidence + evidence / 4 and the
 /// witness flag `+0x64` bit 16 (`CrimeEvent_add_witness` 0x723AC0). The evidence is set high first so that the

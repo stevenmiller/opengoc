@@ -1454,7 +1454,8 @@ pub struct PeopleOptions {
     pub fix_gk1: bool,
     /// BUGS.md GS1: the scan goal's target test (see [`goals::scan_due`]).
     pub fix_gs1: bool,
-    /// BUGS.md GT1: `Gang_tick` updates the hoods of its lists `+0x13C` / `+0x15C` only in life state 1.
+    /// BUGS.md GT1: `Gang_tick` updates the hoods of its lists `+0x13C` / `+0x15C` only in life state 1 (dying); with
+    /// the fix also in 4 (burning).
     pub fix_gt1: bool,
     /// BUGS.md GB2: the seen lists' "full" test can never fail (the 4th person wraps the count to 0).
     pub fix_gb2: bool,
@@ -3101,7 +3102,7 @@ fn walk_after_tick(place: Option<usize>, listed: bool) -> WalkStep {
 }
 
 /// `Gang_tick` 0x6D7C80: `HoodBase_tick` on the boss, slot `+0x4C` of the accountant / lawyer, of the hoods of
-/// `+0x13C` / `+0x15C` only in life state 1 (BUGS.md GT1; option `fix_gt1`: alive ones), of the lieutenants
+/// `+0x13C` / `+0x15C` only in life state 1, dying (BUGS.md GT1; option `fix_gt1`: also 4, burning), of the lieutenants
 /// (`+0xFC`, `+0x11C`) and gangsters (`+0x1BC`).
 pub fn gang_tick(w: &mut World, gang: ObjId, r: &mut PeopleRun) {
     if let Some(mut p) = r.load(w, gang) {
@@ -3124,7 +3125,9 @@ pub fn gang_tick(w: &mut World, gang: ObjId, r: &mut PeopleRun) {
             let id = ids[k];
             prefetch_people(w, &ids, k);
             let life = w.obj(id).data.life_state().unwrap_or(0);
-            let go = if r.opts.fix_gt1 { life == 0 || life == 4 } else { life == 1 };
+            // the original compares with 0x08000000 (dying) and 0x60000000, which the mask can never give (0x6D7CF4 /
+            // 0x6D7CFB): GT1 reads the second as 0x20000000 (burning). The dying ones must go on, or they never leave.
+            let go = life == 1 || (r.opts.fix_gt1 && life == 4);
             if go {
                 crate::draw_probe::mark_obj(pc, w, id);
                 let place = w.obj(gang).child_list(f).iter().position(|&x| x == id);

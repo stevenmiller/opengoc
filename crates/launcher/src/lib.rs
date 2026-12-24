@@ -13,10 +13,14 @@
 //! - [`settings`] — the launcher's own small settings file (game folder, program, last profile);
 //! - [`fixes`] — the bug-fix choice (Use original behavior and the Advanced → Individual fixes page), from the
 //!   shared `fix_registry` list;
-//! - [`layout`] — the control geometry (pure, unit tested);
-//! - [`win32`] — the window itself (standard Win32 controls) and the off-screen self-test frame.
+//! - [`desk`] and [`layout`] — where the desk picture, its sheet of paper and the controls sit (pure, unit tested);
+//! - [`canvas`] — smooth shapes and picture scaling (pure, unit tested);
+//! - [`skin`] — the look: the desk behind standard Win32 controls, and how those controls are painted;
+//! - [`win32`] — the windows themselves and the off-screen self-test frame.
 //! - [`entry`] — the entry point both executables share.
 
+pub mod canvas;
+pub mod desk;
 pub mod entry;
 pub mod fixes;
 pub mod layout;
@@ -25,6 +29,8 @@ pub mod safe_mode;
 pub mod settings;
 pub mod update;
 pub mod state;
+#[cfg(windows)]
+pub mod skin;
 #[cfg(windows)]
 pub mod win32;
 

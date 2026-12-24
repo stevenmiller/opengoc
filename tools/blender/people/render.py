@@ -2,7 +2,7 @@
 """Original jointed street figures. Run in background Blender, with -- <output>."""
 import sys
 import random
-from math import cos, pi, radians, sin
+from math import cos, pi, radians, sin, sqrt
 from pathlib import Path
 from string import digits
 
@@ -65,6 +65,7 @@ COLOURS = {'slate': (.055, .065, .095), 'coal': (.012, .012, .019),
            'cream': (.9, .84, .66), 'fawn': (.30, .21, .13), 'sage': (.18, .26, .17),
            'ink': (.014, .02, .12), 'tan': (.5, .32, .16),
            'marine': (.025, .105, .16), 'cadet': (.075, .13, .24), 'steel': (.12, .16, .20),
+           'patrol': (.008, .008, .10), 'harness': (.19, .062, .018),
            'midnight': (.014, .024, .045), 'indigo': (.034, .04, .145), 'smoke': (.08, .085, .105),
            'violet': (.25, .078, .28), 'jade': (.022, .29, .17), 'cornflower': (.14, .27, .54),
            # skin and hair
@@ -79,9 +80,9 @@ LISTS = {
              'hat': ['felt', 'umber', 'stone', 'coal', 'fawn'], 'band': ['coal', 'wine', 'navy', 'umber'],
              'tie': ['wine', 'mustard', 'teal', 'silk'], 'trim': ['felt', 'coal', 'charcoal', 'umber'],
              'style': ['fedora', 'wide', 'bowler', 'fedora']},
-    'officer': {'cloth': ['blue', 'ink', 'charcoal', 'navy'], 'hat': ['navy', 'ink', 'coal', 'charcoal'],
-                'band': ['navy', 'coal', 'ink', 'charcoal'], 'tie': ['brass', 'brass', 'brass', 'brass'],
-                'trim': ['navy', 'ink', 'charcoal', 'coal'], 'style': ['peaked'] * 4},
+    # Every patrolman wears the city's one uniform; only the men differ.
+    'officer': {'cloth': ['patrol'], 'hat': ['patrol'], 'band': ['patrol'], 'tie': ['brass'], 'trim': ['patrol'],
+                'style': ['peaked'], 'hem': [-.26, -.30]},
     'coat': {'cloth': ['camel', 'olive', 'rust', 'stone', 'fawn', 'tan'],
              'hat': ['tweed', 'umber', 'pewter', 'olive', 'sage'], 'band': ['coal', 'umber', 'felt', 'tweed'],
              'tie': ['wine', 'mustard', 'teal', 'cream'], 'trim': ['tweed', 'umber', 'felt', 'olive'],
@@ -92,7 +93,7 @@ LISTS = {
               'style': ['wide', 'cloche', 'bare', 'cloche'], 'hem': [-.48, -.40, -.52, -.44]},
 }
 ORIGINAL = {'suit': dict(cloth='slate', hat='felt', band='coal', tie='wine', trim='felt', pants='slate'),
-            'officer': dict(cloth='blue', hat='navy', band='navy', tie='brass', trim='navy', pants='navy'),
+            'officer': dict(cloth='patrol', hat='patrol', band='patrol', tie='brass', trim='patrol', pants='patrol'),
             'coat': dict(cloth='camel', hat='tweed', band='coal', tie='wine', trim='tweed', pants='chestnut'),
             'dress': dict(cloth='wine', hat='silk', band='wine', tie='wine', trim='silk', pants='skin')}
 SKIN = ['skin', 'fair', 'olive-skin', 'brown-skin', 'dark-skin']
@@ -112,15 +113,6 @@ TAILORED = {
         ('charcoal', 'pewter', 'charcoal', 'bare', -.12, 'vest'),
         ('marine', 'navy', 'stone', 'boater', -.11, 'plain'),
         ('fawn', 'felt', 'umber', 'wide', -.15, 'cuffs')],
-    'officer': [
-        ('marine', 'navy', 'navy', 'peaked', -.26, 'cuffs'),
-        ('steel', 'coal', 'coal', 'peaked', -.12, 'plain'),
-        ('slate', 'ink', 'ink', 'peaked', -.34, 'cuffs'),
-        ('coal', 'slate', 'slate', 'peaked', -.16, 'plain'),
-        ('cadet', 'navy', 'navy', 'peaked', -.11, 'cuffs'),
-        ('midnight', 'steel', 'steel', 'peaked', -.30, 'plain'),
-        ('indigo', 'ink', 'ink', 'peaked', -.14, 'cuffs'),
-        ('smoke', 'charcoal', 'charcoal', 'peaked', -.35, 'plain')],
     'coat': [
         ('bottle', 'camel', 'felt', 'bowler', -.38, 'cuffs'),
         ('stone', 'umber', 'pewter', 'fedora', -.43, 'cuffs'),
@@ -155,7 +147,7 @@ def outfit(model, k):
             order = [first] + rest
         pick[key] = order[k % len(order)]
     pick['detail'] = 'plain'
-    if k >= 4:
+    if k >= 4 and model in TAILORED:
         cloth, trim, hat, style, hem, detail = TAILORED[model][k-4]
         pick.update(cloth=cloth, trim=trim, hat=hat, style=style, hem=hem, detail=detail)
     pick.setdefault('pants', ORIGINAL[model]['pants'] if model != 'suit' else pick['cloth'])
@@ -175,6 +167,32 @@ def wardrobe(look):
     return paints
 
 
+# Falling forwards: the knees give, then the body tips onto its hands and goes flat. Angles from upright in
+# degrees, forwards positive for the body, back positive for thigh and shin; then the height of the pelvis.
+FORWARD = ((22, -35, 25, .80), (30, -25, 85, .46), (68, 40, 88, .40), (90, 90, 90, .164))
+# Shoulder and elbow per side, forwards negative; on the ground both lie in its plane instead, out from the side.
+REACH = (((-30, -45), (4, -20)), ((-34, -60), (-20, -35)), ((-92, -8), (-80, -14)))
+SPRAWL = {1: (108, 4), -1: (42, -22)}  # as the chalk figure (chalk_pose.py) lies
+
+# Going down on one knee, then crouching low. Per picture: pelvis height, body lean and head nod (forwards positive),
+# then thigh and knee of the front leg and of the kneeling leg (thigh forwards negative, knee bend positive), and
+# shoulder and elbow of both arms. The feet stay on the ground in every picture.
+KNEEL = ((.84, 14, -8, (-22, 40), (8, 30), (-20, -30)),
+         (.58, 22, -4, (-62, 85), (15, 80), (-30, -40)),
+         (.49, 12, -8, (-80, 85), (5, 82), (-35, -45)),
+         (.42, 40, 15, (-95, 115), (-10, 110), (-50, -70)))
+# Squatting on the heels with the thighs level, then leaning forwards and rising onto the feet.
+# Pelvis height, lean, head nod, then thigh and knee of the near leg (rising first) and the far leg; arms.
+SIT = ((.50, -8, -6, (-88, 88), (-88, 88), (-40, -50)),
+       (.53, 15, -6, (-70, 75), (-86, 84), (-35, -45)),
+       (.68, 30, -2, (-50, 65), (-46, 62), (-25, -30)),
+       (.84, 12, -8, (-20, 32), (-16, 26), (-8, -22)))
+# Lying face down: on hands and knees, down on the elbows, flat, and flat with the head and one arm raised.
+LIE_ELBOWS = (82, 62, 92, .26)
+# A burning person runs with the arms thrown up and waving, the head back.
+FLAIL = ((-150, -115), (-125, -160), (-160, -125), (-115, -150))
+
+
 class Figure:
     """Rigid mesh rig: the pelvis carries a spine and two joint chains per side."""
     def __init__(self, model, look, m, name):
@@ -190,7 +208,7 @@ class Figure:
         loft(self.spine, cloth, (0, 0, 0), (hem, .16 - hem * .44, .21 - hem * .16),
              (0, .155, .206), (.18, .124, waist), (.49, .155, shoulder), (.58, .105, .17))
         if model != 'suit':
-            loft(self.spine, trim if self.dress else m['coal'], (0, 0, .18),
+            loft(self.spine, trim if self.dress else m['harness' if model == 'officer' else 'coal'], (0, 0, .18),
                  (-.028, .14, waist + .02), (.028, .14, waist + .02))
         # A contrasting waistcoat, or two woven bands following the
         # skirt flare. Both travel with the garment in every stride.
@@ -204,13 +222,14 @@ class Figure:
                     t = z / hem
                     rings.append((z, .16 + t*(.005 - hem*.44), .211 + t*(.004 - hem*.16)))
                 loft(self.spine, trim, (0, 0, 0), *rings)
-        # Shirt front, wide folded lapels and a contrasting knot.
-        mesh(self.spine, m['linen'], [(.17, 0, .29), (.156, .125, .58), (.156, -.125, .58)], [(0, 1, 2)])
-        for s in (-1, 1):
-            mesh(self.spine, trim, [(.172, 0, .28), (.13, s * .19, .5), (.14, s * .09, .59)], [(0, 1, 2)])
-        oval(self.spine, m['brass' if model == 'officer' else look['tie']], (.18, 0, .49), .024, .04, .075)
         if model == 'officer':
-            oval(self.spine, m['brass'], (.14, .135, .44), .03, .042, .048)
+            self.uniform(m)
+        else:
+            # Shirt front, wide folded lapels and a contrasting knot.
+            mesh(self.spine, m['linen'], [(.17, 0, .29), (.156, .125, .58), (.156, -.125, .58)], [(0, 1, 2)])
+            for s in (-1, 1):
+                mesh(self.spine, trim, [(.172, 0, .28), (.13, s * .19, .5), (.14, s * .09, .59)], [(0, 1, 2)])
+            oval(self.spine, m[look['tie']], (.18, 0, .49), .024, .04, .075)
         self.hat(look, m, trim, cloth)
         self.limbs = {}
         for s in (-1, 1):
@@ -222,6 +241,8 @@ class Figure:
             loft(leg, pants, (0, 0, 0), (-.46, .089, .081), (-.06, .126, .102), (.04, .11, .09))
             loft(knee, pants, (0, 0, 0), (-.42, cuff, cuff), (-.14, .096, .084), (.05, .084, .078))
             oval(foot, m['coal'], (.054, 0, -.029), .159, .087, .064)
+            if model == 'officer':      # tall black boots
+                loft(knee, m['coal'], (0, 0, 0), (-.42, .094, .092), (-.20, .102, .092), (-.06, .108, .098))
             arm = joint(self.spine, 'shoulder', (0, s * shoulder, .494))
             elbow = joint(arm, 'elbow', (0, 0, -.31))
             loft(arm, cloth, (0, 0, 0), (-.36, .082, .072), (0, .11, .096), (.065, .066, .063))
@@ -232,6 +253,25 @@ class Figure:
             self.limbs[s] = leg, knee, foot, arm, elbow
         self.prop = loft(self.limbs[-1][-1], m['coal'], (.054, 0, -.43),
                          (-.145, .038, .035), (.146, .038, .035))
+
+    def uniform(self, m):
+        """A buttoned tunic: shield, belt plate and a brown strap from the right shoulder, front and back."""
+        for z in (.27, .37, .47):
+            oval(self.spine, m['brass'], (.152, 0, z), .02, .02, .02)
+        oval(self.spine, m['brass'], (.150, .115, .42), .035, .052, .062)
+        oval(self.spine, m['brass'], (.150, 0, .18), .022, .05, .034)
+        for face in (1, -1):
+            steps = [i/6 for i in range(7)]
+            points = [(face*self.chest(side + .33*t - .165, .55 - .36*t), side + .33*t - .165, .55 - .36*t)
+                      for t in steps for side in (-.034, .034)]
+            mesh(self.spine, m['harness'], points, [(i, i+1, i+3, i+2) for i in range(0, 12, 2)])
+
+    @staticmethod
+    def chest(y, z):
+        """How far the front of the tunic stands out at this height and side, and a strap's thickness."""
+        t = (z-.18)/.31 if z < .49 else 1 - (z-.49)/.09
+        depth, width = (.124 + .031*t, .18 + .055*t) if z < .49 else (.105 + .05*t, .17 + .065*t)
+        return depth*sqrt(max(0, 1 - (y/width)**2)) + .016
 
     def hat(self, look, m, trim, cloth):
         head, style = self.head, look['style']
@@ -283,7 +323,61 @@ class Figure:
                 oval(head, hat, (.014, 0, .17), .192, .165, .083).rotation_euler.y = radians(9)
                 oval(head, band, (.012, 0, .2), .05, .04, .06)
 
+    def act(self, action, f):
+        """The extra blocks (layout.ACTS): kneeling, lying, squatting and the burning run and fall."""
+        self.prop.hide_render = True
+        self.spine.rotation_euler.y = self.spine.rotation_euler.z = 0
+        self.head.rotation_euler.z = 0
+        for limb in self.limbs.values():
+            limb[0].rotation_euler.x = limb[4].rotation_euler.x = 0
+        if action == 'burn':
+            hip, gait = layout.run_phase('run', f)
+            self.hip.rotation_euler.y, self.hip.location.z = 0, hip
+            self.spine.rotation_euler.y = radians(10)
+            self.head.rotation_euler.y = radians(-22)
+            for s, (leg, knee, foot, arm, elbow) in self.limbs.items():
+                leg.rotation_euler.y, knee.rotation_euler.y, foot.rotation_euler.y = gait[s]
+                arm.rotation_euler.x = radians(s * 18)
+                arm.rotation_euler.y = radians(FLAIL[f][s < 0])
+                elbow.rotation_euler.y = radians(-35)
+            return
+        if action == 'burnfall':
+            self.forward(f)
+            return
+        if action == 'lie':
+            if f == 1:
+                self.forward(2)
+                body, thigh, shin, height = LIE_ELBOWS
+                self.hip.rotation_euler.y, self.hip.location.z = radians(body), height
+                for s, (leg, knee, foot, arm, elbow) in self.limbs.items():
+                    leg.rotation_euler.y, knee.rotation_euler.y = radians(thigh - body), radians(shin - thigh)
+                    arm.rotation_euler.x = radians(s * 14)
+                    arm.rotation_euler.y, elbow.rotation_euler.y = radians(-38), radians(-95)
+            else:
+                self.forward((2, None, 3, 3)[f])
+            if f == 3:
+                # Pushing up on one arm, the head lifted off the ground.
+                self.head.rotation_euler.y = radians(-48)
+                arm, elbow = self.limbs[1][3:]
+                arm.rotation_euler.x, elbow.rotation_euler.x = radians(70), radians(95)
+            return
+        table = KNEEL if action == 'kneel' else SIT
+        hip, lean, nod, near, far, (shoulder, bend) = table[f]
+        self.hip.rotation_euler.y, self.hip.location.z = 0, hip
+        self.spine.rotation_euler.y = radians(lean)
+        self.head.rotation_euler.y = radians(nod)
+        for s, (leg, knee, foot, arm, elbow) in self.limbs.items():
+            thigh, bent = near if s == -1 else far
+            leg.rotation_euler.y, knee.rotation_euler.y = radians(thigh), radians(bent)
+            # Soles flat, except the kneeling leg rests on its toes.
+            kneeling = action == 'kneel' and s == 1 and f >= 2
+            foot.rotation_euler.y = 0 if kneeling else -(leg.rotation_euler.y + knee.rotation_euler.y)
+            arm.rotation_euler.x = radians(s * 8)
+            arm.rotation_euler.y, elbow.rotation_euler.y = radians(shoulder), radians(bend)
+
     def pose(self, action, f, direction):
+        if action in layout.ACTS:
+            return self.act(action, f)
         run = action in layout.RUN
         walk, shoot, fall = action in layout.WALK, action == 'shoot', action == 'fall'
         stride, passing, swing_angle = 0, 0, 0
@@ -329,6 +423,32 @@ class Figure:
             if shoot and s == -1:
                 arm.rotation_euler.y = radians((-78, -88, -83, -78)[f])
                 elbow.rotation_euler.y = radians(-15)
+        # The people who fall forwards are drawn in the odd directions only, the others in the even ones
+        # (street_draw.rs: fall_direction). Both lie with the head at the same end as the chalk line after them.
+        for limb in self.limbs.values():
+            limb[0].rotation_euler.x = limb[4].rotation_euler.x = 0
+        if fall and direction % 2:
+            self.forward(f)
+
+    def forward(self, f):
+        body, thigh, shin, height = FORWARD[f]
+        self.hip.rotation_euler.y, self.hip.location.z = radians(body), height
+        flat = f == layout.FRAMES - 1
+        self.head.rotation_euler.y = radians(-8 if flat else -18)
+        self.head.rotation_euler.z = radians(62 if flat else 0)
+        for s, (leg, knee, foot, arm, elbow) in self.limbs.items():
+            leg.rotation_euler.x = radians(s * (8 if flat else 4))
+            leg.rotation_euler.y, knee.rotation_euler.y = radians(thigh - body), radians(shin - thigh)
+            # Soles down while standing, toes along the ground once the knees are on it.
+            foot.rotation_euler.y = radians(-shin if f == 0 else 60)
+            if flat:
+                shoulder, bend = SPRAWL[s]
+                arm.rotation_euler.x, elbow.rotation_euler.x = radians(s * shoulder), radians(s * bend)
+                arm.rotation_euler.y = elbow.rotation_euler.y = 0
+            else:
+                shoulder, bend = REACH[f][s < 0]
+                arm.rotation_euler.x = radians(s * 10)
+                arm.rotation_euler.y, elbow.rotation_euler.y = radians(shoulder), radians(bend)
 
 
 def main(output):
@@ -337,8 +457,11 @@ def main(output):
     scene = bpy.context.scene
     scene.world = bpy.data.worlds.new('Sky')
     studio.rig(scene)
+    only = [a for a in sys.argv[sys.argv.index('--')+2:] if not a.startswith('--')]
     for name in layout.OUTFITS:
         model = name.rstrip(digits)
+        if only and model not in only and name not in only:
+            continue
         k = int(name[len(model):] or 0)
         look = outfit(model, k)
         paints = wardrobe(look)
@@ -348,6 +471,12 @@ def main(output):
             poses = layout.RUN
         elif '--walk-only' in sys.argv:
             poses = layout.WALK
+        elif '--fall-only' in sys.argv:
+            poses = ('fall',)
+        elif '--acts-only' in sys.argv:
+            poses = layout.ACTS
+        if '--acts' in sys.argv:
+            poses = (*poses, *layout.ACTS)
         for pose in poses:
             for f in range(layout.FRAMES):
                 for d in range(layout.DIRECTIONS):

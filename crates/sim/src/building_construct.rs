@@ -1487,3 +1487,20 @@ mod hot_spot_flag_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod gx4_tests {
+    use super::*;
+
+    /// BUGS.md GX4: the test for a covered block reads (column, column). With the fix it reads the block itself.
+    #[test]
+    fn the_dock_groups_own_block_decides() {
+        let only = |c: (i32, i32)| move |x: i32, y: i32| (x, y) == c;
+        // block (5, 9) is covered: the original looks at (5, 5) and keeps its quarter
+        assert_eq!(dock_quadrant_opt(&only((5, 9)), 5, 9, false), 0);
+        assert_eq!(dock_quadrant_opt(&only((5, 9)), 5, 9, true), 3, "the nearest free quarter, 7 rows away");
+        // block (5, 5) is covered: only the original gives up the free quarter of (5, 9)
+        assert_eq!(dock_quadrant_opt(&only((5, 5)), 5, 9, false), 3);
+        assert_eq!(dock_quadrant_opt(&only((5, 5)), 5, 9, true), 0);
+    }
+}

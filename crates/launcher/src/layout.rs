@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The launcher window's layout: a plain rectangle for every control, from the client size and the DPI.
+//! The launcher windows' layouts: a plain rectangle for every control, from the client size and the DPI.
 //!
-//! Pure (no Win32), so the sizes are unit tested: nothing sits outside the client area and the list keeps
-//! a usable height at the minimum window size. The window cannot be made smaller than [`MIN_W`] ×
-//! [`MIN_H`] logical pixels.
+//! Every control lies on the sheet of paper of the desk picture ([`crate::desk`]). Pure (no Win32), so the sizes
+//! are unit tested: nothing leaves the sheet and the lists keep a usable height at the smallest window sizes.
+
+use crate::desk::{Desk, MAIN, MODS};
 
 /// A control's place in the client area (physical pixels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -28,17 +29,139 @@ impl Rect {
     }
 }
 
-/// The smallest client width the window allows (logical pixels at 96 dpi).
-pub const MIN_W: i32 = 760;
-/// The smallest client height the window allows.
-pub const MIN_H: i32 = 670;
-/// How many setting rows exist as controls (the built-in mods declare at most two; more than this are not
+/// The simple launcher: first and smallest client size (logical pixels at 96 dpi).
+pub const SIMPLE_W: i32 = 860;
+pub const SIMPLE_H: i32 = 600;
+pub const SIMPLE_MIN_W: i32 = 700;
+pub const SIMPLE_MIN_H: i32 = 480;
+/// The mods window: first and smallest client size.
+pub const START_W: i32 = 1000;
+pub const START_H: i32 = 800;
+pub const MIN_W: i32 = 820;
+pub const MIN_H: i32 = 620;
+/// How many setting rows exist as controls (the built-in mods declare at most three; more than this are not
 /// reachable from the launcher and the in-game Ctrl+M screen still shows them).
 pub const SETTING_ROWS: usize = 4;
+/// The sheet widths the two launchers' controls need.
+const SIMPLE_PAPER: i32 = 591;
+const MODS_PAPER: i32 = 731;
 
-/// Every control's rectangle.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Logical pixel to physical pixel.
+fn scaler(dpi: u32) -> impl Fn(i32) -> i32 {
+    move |n| ((i64::from(n) * i64::from(dpi.max(48)) + 48) / 96) as i32
+}
+
+/// The OpenGOC title, centred over the sheet (no width when a small window has no room for it).
+fn title_over(desk: &Desk) -> Rect {
+    let full = (99.0 * desk.scale()).round() as i32;
+    let h = full.min(desk.paper.y * 7 / 10);
+    if h * 3 < full {
+        return Rect::default();
+    }
+    let w = h * 494 / 187;
+    Rect { x: desk.paper.x + (desk.paper.w - w) / 2, y: (desk.paper.y - h) / 2, w, h }
+}
+
+/// The simple launcher's controls, with the drawn headings and the lines under them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimpleLayout {
+    pub desk: Desk,
+    pub title: Rect,
+    pub headings: [(&'static str, Rect); 3],
+    pub rules: [Rect; 4],
+    pub dir_label: Rect,
+    pub dir_edit: Rect,
+    pub dir_browse: Rect,
+    pub status: Rect,
+    pub view_label: Rect,
+    pub view_combo: Rect,
+    pub ui_scale_label: Rect,
+    pub ui_scale_combo: Rect,
+    pub sharp_text: Rect,
+    pub original_bugs: Rect,
+    pub close_after: Rect,
+    pub check_updates: Rect,
+    pub update_line: Rect,
+    pub update_button: Rect,
+    pub advanced: Rect,
+    pub fix_summary: Rect,
+    pub play: Rect,
+}
+
+impl SimpleLayout {
+    /// Every control (`name`, rect), for the tests.
+    pub fn rects(&self) -> Vec<(&'static str, Rect)> {
+        vec![
+            ("dir_label", self.dir_label),
+            ("dir_edit", self.dir_edit),
+            ("dir_browse", self.dir_browse),
+            ("status", self.status),
+            ("view_label", self.view_label),
+            ("view_combo", self.view_combo),
+            ("ui_scale_label", self.ui_scale_label),
+            ("ui_scale_combo", self.ui_scale_combo),
+            ("sharp_text", self.sharp_text),
+            ("original_bugs", self.original_bugs),
+            ("close_after", self.close_after),
+            ("check_updates", self.check_updates),
+            ("update_line", self.update_line),
+            ("update_button", self.update_button),
+            ("advanced", self.advanced),
+            ("fix_summary", self.fix_summary),
+            ("play", self.play),
+        ]
+    }
+}
+
+/// Lays out the simple launcher for a client of `w` x `h` physical pixels at `dpi` (96 = 100 %). A client below the
+/// minimum is laid out as the minimum, so nothing collapses while a window is being created.
+pub fn simple_layout(w: i32, h: i32, dpi: u32) -> SimpleLayout {
+    let s = scaler(dpi);
+    let desk = Desk::new(MAIN, w.max(s(SIMPLE_MIN_W)), h.max(s(SIMPLE_MIN_H)), dpi, SIMPLE_PAPER, false);
+    let paper = desk.paper;
+    // One block of controls in the middle of the sheet, however large the window is.
+    let (cw, ch) = ((paper.w - s(40)).min(s(720)), s(382));
+    let (x, y) = (paper.x + (paper.w - cw) / 2, paper.y + (paper.h - ch) / 2);
+    let right = x + cw;
+    let at = |dx: i32, dy: i32, w: i32, h: i32| Rect { x: x + s(dx), y: y + s(dy), w: s(w), h: s(h) };
+    let wide = |dy: i32, h: i32| Rect { x, y: y + s(dy), w: cw, h };
+    let from_right = |dy: i32, w: i32, h: i32| Rect { x: right - s(w), y: y + s(dy), w: s(w), h: s(h) };
+    let dir_browse = from_right(56, 90, 28);
+    let view_combo = at(74, 156, 150, 28);
+    let ui_scale_label = at(242, 160, 64, 20);
+    let half = 226;
+    let update_button = from_right(249, 108, 28);
+    let update_line = at(half, 253, 0, 20);
+    SimpleLayout {
+        title: title_over(&desk),
+        headings: [("Your game", wide(0, s(18))), ("Display", wide(128, s(18))), ("Options", wide(196, s(18)))],
+        rules: [wide(20, 1.max(s(1))), wide(148, 1.max(s(1))), wide(216, 1.max(s(1))), wide(288, 1.max(s(1)))],
+        dir_label: at(0, 32, 300, 20),
+        dir_edit: Rect { w: dir_browse.x - s(10) - x, ..at(0, 56, 0, 28) },
+        dir_browse,
+        status: wide(88, s(36)),
+        view_label: at(0, 160, 74, 20),
+        view_combo,
+        ui_scale_label,
+        ui_scale_combo: at(308, 156, 80, 28),
+        sharp_text: at(410, 159, 130, 22),
+        original_bugs: at(0, 224, 220, 22),
+        close_after: at(half, 224, 260, 22),
+        check_updates: at(0, 252, 220, 22),
+        update_line: Rect { w: update_button.x - s(6) - update_line.x, ..update_line },
+        update_button,
+        advanced: at(0, 320, 122, 34),
+        fix_summary: Rect { w: right - s(196) - s(10) - x - s(134), ..at(134, 327, 0, 20) },
+        play: from_right(302, 196, 64),
+        desk,
+    }
+}
+
+/// The mods window's controls.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
+    pub desk: Desk,
+    pub title: Rect,
     pub profile_label: Rect,
     pub profile_combo: Rect,
     pub profile_name: Rect,
@@ -126,77 +249,68 @@ impl Layout {
     }
 }
 
-/// Lays the controls out for a client area of `w` × `h` physical pixels on a monitor with `dpi`
-/// (96 = 100 %). Sizes below the minimum are laid out as if the window were the minimum, so nothing
-/// collapses while a window is being created.
+/// Lays out the mods window for a client of `w` x `h` physical pixels at `dpi` (below the minimum it is laid out as
+/// the minimum).
 pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
-    // Logical pixel → physical pixel.
-    let s = |n: i32| -> i32 { ((i64::from(n) * i64::from(dpi.max(48)) + 48) / 96) as i32 };
-    let (w, h) = (w.max(s(MIN_W)), h.max(s(MIN_H)));
-    let (m, gap, row, btn) = (s(10), s(6), s(24), s(30));
+    let s = scaler(dpi);
+    let desk = Desk::new(MODS, w.max(s(MIN_W)), h.max(s(MIN_H)), dpi, MODS_PAPER, false);
+    let paper = desk.paper;
+    let cw = paper.w - s(34);
+    let (x, right) = (paper.x + s(17), paper.x + s(17) + cw);
+    let (top, bottom) = (paper.y + s(12), paper.bottom() - s(13));
+    let up_from = |dy: i32| bottom - s(dy);
 
-    // Profile band: label, the profile list, the name field and the three profile buttons.
-    let profile_label = Rect { x: m, y: m, w: s(52), h: row };
-    let profile_combo = Rect { x: profile_label.right() + gap, y: m, w: s(140), h: row };
-    let profile_name = Rect { x: profile_combo.right() + gap, y: m, w: s(110), h: row };
-    let profile_new = Rect { x: profile_name.right() + gap, y: m, w: s(48), h: btn };
-    let profile_rename = Rect { x: profile_new.right() + gap, y: m, w: s(58), h: btn };
-    let profile_delete = Rect { x: profile_rename.right() + gap, y: m, w: s(58), h: btn };
-    let profile_reset = Rect { x: profile_delete.right() + gap, y: m, w: s(78), h: btn };
-    let profile_export = Rect { x: profile_reset.right() + gap, y: m, w: s(64), h: btn };
-    let profile_import = Rect { x: profile_export.right() + gap, y: m, w: s(64), h: btn };
-
-    // The bottom band, from the bottom up.
-    let play = Rect { x: w - m - s(180), y: h - m - btn, w: s(180), h: btn };
-    let play_vanilla = Rect { x: play.x - gap - s(170), y: play.y, w: s(170), h: btn };
-    let close_after = Rect { x: m, y: play.y + (btn - row) / 2, w: s(204), h: row };
-    let original_bugs = Rect {
-        x: close_after.right() + gap,
-        y: close_after.y,
-        w: (play_vanilla.x - gap - close_after.right() - gap).max(s(110)),
-        h: row,
+    // The profile row.
+    let mut at = x;
+    let mut next = |w: i32, gap: i32| {
+        let r = Rect { x: at, y: top, w: s(w), h: s(28) };
+        at = r.right() + s(gap);
+        r
     };
-    let status = Rect { x: m, y: play.y - gap - s(20), w: w - 2 * m, h: s(20) };
+    let profile_label = next(52, 0);
+    let profile_label = Rect { y: top + s(4), h: s(20), ..profile_label };
+    let profile_combo = next(128, 6);
+    let profile_name = next(104, 6);
+    let profile_new = next(48, 5);
+    let profile_rename = next(70, 5);
+    let profile_delete = next(62, 5);
+    let profile_reset = next(68, 5);
+    let profile_export = next(64, 5);
+    let profile_import = next(64, 0);
 
-    let update_line = Rect { x: m, y: status.y - gap - row, w: s(280), h: row };
-    let update_button = Rect { x: update_line.right() + gap, y: update_line.y, w: s(120), h: row };
-    let advanced = Rect { x: w - m - s(130), y: update_line.y, w: s(130), h: row };
-    let fix_summary = Rect { x: advanced.x - gap - s(190), y: update_line.y, w: s(190), h: row };
-    let prog_label = Rect { x: m, y: update_line.y - gap - row, w: s(150), h: row };
-    let prog_edit = Rect { x: prog_label.right() + gap, y: prog_label.y, w: 0, h: row };
-    let prog_browse = Rect { x: w - m - s(90), y: prog_label.y, w: s(90), h: btn };
-    let prog_edit = Rect { w: (prog_browse.x - gap - prog_edit.x).max(s(120)), ..prog_edit };
-
-    let dir_label = Rect { x: m, y: prog_label.y - gap - row, w: s(150), h: row };
-    let dir_edit = Rect { x: dir_label.right() + gap, y: dir_label.y, w: 0, h: row };
-    let dir_browse = Rect { x: w - m - s(90), y: dir_label.y, w: s(90), h: btn };
-    let dir_edit = Rect { w: (dir_browse.x - gap - dir_edit.x).max(s(120)), ..dir_edit };
-
-    // The view-size choice, directly under the game folder it belongs with (label + combo; a custom size is
-    // typed into the combo's edit field and validated by `settings::valid_view_size`).
-    let view_label = Rect { x: m, y: dir_label.y - gap - row, w: s(150), h: row };
-    let view_combo = Rect { x: view_label.right() + gap, y: view_label.y, w: s(170), h: row };
-    let ui_scale_combo = Rect { x: view_combo.right() + gap, y: view_combo.y, w: s(70), h: row };
-    let sharp_text = Rect { x: ui_scale_combo.right() + 2 * gap, y: view_combo.y, w: s(100), h: row };
-    let check_updates = Rect { x: sharp_text.right() + gap, y: view_combo.y, w: s(210), h: row };
-
-    let hint = Rect { x: m, y: view_label.y - gap - s(30), w: w - 2 * m, h: s(30) };
-
-    // The settings band, above the hint.
-    let rows_h = SETTING_ROWS as i32 * (row + gap);
-    let settings_label = Rect { x: m, y: hint.y - gap - rows_h - s(18), w: w - 2 * m, h: s(18) };
-    let setting_rows: Vec<Rect> = (0..SETTING_ROWS)
-        .map(|i| Rect { x: m, y: settings_label.bottom() + gap + i as i32 * (row + gap), w: w - 2 * m, h: row })
+    // The bottom rows, from the bottom up.
+    let play = Rect { x: right - s(196), y: up_from(48), w: s(196), h: s(48) };
+    let play_vanilla = Rect { x: play.x - s(10) - s(176), y: up_from(41), w: s(176), h: s(34) };
+    let close_after = Rect { x, y: up_from(49), w: s(230), h: s(22) };
+    let original_bugs = Rect { x, y: up_from(23), w: s(200), h: s(22) };
+    let status = Rect { x, y: up_from(85), w: cw, h: s(35) };
+    let row = |dy: i32, dx: i32, w: i32| Rect { x: x + s(dx), y: up_from(dy), w: s(w), h: s(28) };
+    let text = |dy: i32, dx: i32, w: i32| Rect { x: x + s(dx), y: up_from(dy) + s(4), w: s(w), h: s(20) };
+    let update_line = text(114, 0, 214);
+    let update_button = row(114, 220, 112);
+    let advanced = Rect { x: right - s(120), ..row(114, 0, 120) };
+    let fix_summary = Rect { x: advanced.x - s(10) - s(205), ..text(114, 0, 205) };
+    let browse = |dy: i32| Rect { x: right - s(90), ..row(dy, 0, 90) };
+    let field = |dy: i32| Rect { w: right - s(100) - x - s(148), ..row(dy, 148, 0) };
+    let view_combo = row(216, 148, 130);
+    let ui_scale_combo = row(216, 286, 76);
+    let sharp_text = Rect { y: up_from(216) + s(3), h: s(22), ..row(216, 378, 100) };
+    let check_updates = Rect { x: sharp_text.right() + s(6), w: s(212), ..sharp_text };
+    let hint = Rect { x, y: up_from(259), w: cw, h: s(38) };
+    let cell = (cw - s(12)) / 2;
+    let setting_rows: Vec<Rect> = (0..SETTING_ROWS as i32)
+        .map(|i| Rect { x: x + (i % 2) * (cell + s(12)), y: up_from(322) + (i / 2) * s(31), w: cell, h: s(28) })
         .collect();
+    let settings_label = Rect { x, y: up_from(346), w: cw, h: s(20) };
 
-    // The list fills what is left of the middle, with Up / Down beside it.
-    let list_y = profile_combo.y + row + 2 * gap;
-    let list_bottom = (settings_label.y - 2 * gap).max(list_y + s(60));
-    let up = Rect { x: w - m - s(86), y: list_y, w: s(86), h: btn };
-    let down = Rect { x: up.x, y: up.bottom() + gap, w: up.w, h: btn };
-    let list = Rect { x: m, y: list_y, w: (up.x - gap - m).max(s(300)), h: (list_bottom - list_y).max(s(60)) };
+    // The list fills what is left, with Move up / Move down beside it.
+    let list_y = top + s(37);
+    let up = Rect { x: right - s(92), y: list_y, w: s(92), h: s(30) };
+    let down = Rect { y: up.bottom() + s(6), ..up };
+    let list = Rect { x, y: list_y, w: up.x - s(8) - x, h: settings_label.y - s(8) - list_y };
 
     Layout {
+        title: title_over(&desk),
         profile_label,
         profile_combo,
         profile_name,
@@ -212,16 +326,16 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
         settings_label,
         setting_rows,
         hint,
-        view_label,
+        view_label: text(216, 0, 144),
         view_combo,
         ui_scale_combo,
         sharp_text,
-        dir_label,
-        dir_edit,
-        dir_browse,
-        prog_label,
-        prog_edit,
-        prog_browse,
+        dir_label: text(182, 0, 146),
+        dir_edit: field(182),
+        dir_browse: browse(182),
+        prog_label: text(148, 0, 146),
+        prog_edit: field(148),
+        prog_browse: browse(148),
         status,
         check_updates,
         update_line,
@@ -232,26 +346,31 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
         original_bugs,
         play_vanilla,
         play,
+        desk,
     }
 }
 
-/// The three parts of one settings row: the label, the choice list and the check box (the two controls
-/// are shown one at a time).
+/// The three parts of one settings row: the label, the choice list (or number field) and the check box (one of the
+/// last two is shown at a time).
 pub fn setting_parts(band: Rect, dpi: u32) -> (Rect, Rect, Rect) {
-    let s = |n: i32| -> i32 { ((i64::from(n) * i64::from(dpi.max(48)) + 48) / 96) as i32 };
-    let label = Rect { x: band.x + s(16), y: band.y, w: s(150), h: band.h };
-    let choice = Rect { x: label.right() + s(6), y: band.y, w: band.w.min(s(240)), h: band.h };
-    let check = Rect { x: label.right() + s(6), y: band.y, w: band.w.min(s(260)), h: band.h };
+    let s = scaler(dpi);
+    let label = Rect { x: band.x + s(10), y: band.y + s(4), w: s(116), h: s(20) };
+    let rest = band.right() - label.right() - s(6);
+    let choice = Rect { x: label.right() + s(6), y: band.y, w: rest.min(s(150)), h: band.h };
+    let check = Rect { x: choice.x, y: band.y + s(3), w: rest, h: s(22) };
     (label, choice, check)
 }
 
-/// The smallest client size of the Individual fixes window (logical pixels at 96 dpi).
-pub const FIXES_MIN_W: i32 = 900;
+/// The Individual fixes window: first and smallest client size (logical pixels at 96 dpi).
+pub const FIXES_W: i32 = 980;
+pub const FIXES_H: i32 = 700;
+pub const FIXES_MIN_W: i32 = 820;
 pub const FIXES_MIN_H: i32 = 560;
 
 /// The Individual fixes window's controls.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FixesLayout {
+    pub desk: Desk,
     /// "Fix selection: Recommended / Original behavior / Custom (n ...)".
     pub summary: Rect,
     /// Two lines of help.
@@ -283,96 +402,103 @@ impl FixesLayout {
 /// Lays out the Individual fixes window for a client of `w` x `h` physical pixels at `dpi` (below the minimum it is
 /// laid out as the minimum, like the main window).
 pub fn fixes_layout(w: i32, h: i32, dpi: u32) -> FixesLayout {
-    let s = |n: i32| -> i32 { ((i64::from(n) * i64::from(dpi.max(48)) + 48) / 96) as i32 };
-    let (w, h) = (w.max(s(FIXES_MIN_W)), h.max(s(FIXES_MIN_H)));
-    let (m, gap, row, btn) = (s(10), s(6), s(24), s(30));
-    let summary = Rect { x: m, y: m, w: w - 2 * m, h: row };
-    let help = Rect { x: m, y: summary.bottom() + gap / 2, w: w - 2 * m, h: s(40) };
-    let original = Rect { x: m, y: help.bottom() + gap, w: s(220), h: btn };
-    let reset = Rect { x: original.right() + gap, y: original.y, w: s(180), h: btn };
-    let close = Rect { x: w - m - s(110), y: h - m - btn, w: s(110), h: btn };
-    let list_y = original.bottom() + gap;
-    let list = Rect { x: m, y: list_y, w: w - 2 * m, h: (close.y - gap - list_y).max(s(120)) };
-    let wheel_zoom = Rect { x: m, y: close.y, w: close.x - gap - m, h: btn };
-    let first = s(150);
-    let last = s(130);
+    let s = scaler(dpi);
+    let desk = Desk::new(MODS, w.max(s(FIXES_MIN_W)), h.max(s(FIXES_MIN_H)), dpi, MODS_PAPER, true);
+    let paper = desk.paper;
+    let (x, cw) = (paper.x + s(18), paper.w - s(36));
+    let (top, bottom) = (paper.y + s(12), paper.bottom() - s(12));
+    let summary = Rect { x, y: top, w: cw, h: s(22) };
+    let help = Rect { x, y: summary.bottom() + s(3), w: cw, h: s(38) };
+    let reset = Rect { x: x + cw - s(190), y: help.bottom() + s(6), w: s(190), h: s(30) };
+    let original = Rect { x, y: reset.y + s(4), w: s(220), h: s(22) };
+    let close = Rect { x: x + cw - s(110), y: bottom - s(32), w: s(110), h: s(32) };
+    let list_y = reset.bottom() + s(8);
+    let list = Rect { x, y: list_y, w: cw, h: close.y - s(10) - list_y };
+    let wheel_zoom = Rect { x, y: close.y + s(5), w: close.x - s(8) - x, h: s(22) };
+    let (first, last) = (s(172), s(120));
     // the middle column takes the rest, less the vertical scroll bar and the borders
-    let middle = (list.w - first - last - s(34)).max(s(300));
-    FixesLayout { summary, help, original, reset, list, close, wheel_zoom, columns: [first, middle, last] }
+    let middle = (list.w - first - last - s(26)).max(s(300));
+    FixesLayout { desk, summary, help, original, reset, list, close, wheel_zoom, columns: [first, middle, last] }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const DPIS: [u32; 5] = [96, 120, 144, 168, 192];
+
+    fn physical(n: i32, dpi: u32) -> i32 {
+        (i64::from(n) * i64::from(dpi) / 96) as i32
+    }
+
+    /// Every control has a size and lies on the sheet, and no two share a pixel.
+    fn check(what: &str, paper: Rect, client: Rect, rects: &[(&'static str, Rect)]) {
+        assert!(client.contains(&paper), "{what}: the sheet {paper:?} leaves {client:?}");
+        for (i, (name, r)) in rects.iter().enumerate() {
+            assert!(r.w > 0 && r.h > 0, "{what}: {name} has no size: {r:?}");
+            assert!(paper.contains(r), "{what}: {name} is off the sheet: {r:?} on {paper:?}");
+            for (other, o) in &rects[i + 1..] {
+                let apart = r.right() <= o.x || o.right() <= r.x || r.bottom() <= o.y || o.bottom() <= r.y;
+                assert!(apart, "{what}: {name} {r:?} covers {other} {o:?}");
+            }
+        }
+    }
+
     #[test]
-    fn every_control_fits_the_client_and_nothing_collides() {
-        for dpi in [96u32, 120, 144, 192] {
-            for (w, h) in [(760, 670), (900, 700), (1200, 900), (1920, 1080)] {
-                let d = ((w as i64 * dpi as i64) / 96) as i32;
-                let e = ((h as i64 * dpi as i64) / 96) as i32;
+    fn the_simple_launcher_fits_its_sheet_at_every_size() {
+        for dpi in DPIS {
+            for (w, h) in [(SIMPLE_MIN_W, SIMPLE_MIN_H), (SIMPLE_W, SIMPLE_H), (SIMPLE_W, 500), (SIMPLE_MIN_W, 900), (1920, 1040), (2560, 700)] {
+                let (d, e) = (physical(w, dpi), physical(h, dpi));
+                let l = simple_layout(d, e, dpi);
+                let what = format!("simple {w}x{h} at {dpi} dpi");
+                check(&what, l.desk.paper, Rect { x: 0, y: 0, w: d, h: e }, &l.rects());
+                for (name, r) in l.headings {
+                    assert!(l.desk.paper.contains(&r), "{what}: heading {name}");
+                }
+                assert!(l.dir_edit.w >= physical(300, dpi) && l.fix_summary.w >= physical(190, dpi));
+                assert!(l.update_line.w >= physical(207, dpi), "{what}: the update line keeps room for its text");
+                assert!(l.title.bottom() <= l.desk.paper.y);
+            }
+        }
+    }
+
+    #[test]
+    fn the_mods_window_fits_its_sheet_at_every_size() {
+        for dpi in DPIS {
+            for (w, h) in [(MIN_W, MIN_H), (START_W, START_H), (START_W, 650), (MIN_W, 900), (1200, 900), (1920, 1040), (2560, 700)] {
+                let (d, e) = (physical(w, dpi), physical(h, dpi));
                 let l = layout(d, e, dpi);
-                let client = Rect { x: 0, y: 0, w: d, h: e };
-                for (name, r) in l.rects() {
-                    assert!(r.w > 0 && r.h > 0, "{name} at {dpi} dpi has no size: {r:?}");
-                    assert!(client.contains(&r), "{name} at {dpi} dpi is outside the client: {r:?} in {client:?}");
-                }
-                // The list is between the profile band and the settings band, and Up / Down sit beside it.
-                assert!(l.list.y > l.profile_combo.y);
-                assert!(l.list.bottom() <= l.settings_label.y);
-                assert!(l.up.x >= l.list.right());
-                assert!(l.down.bottom() <= l.list.bottom() + 1);
-                // The bottom buttons do not overlap each other or the checkbox.
-                assert!(l.play_vanilla.right() <= l.play.x);
-                assert!(l.close_after.right() <= l.original_bugs.x);
-                assert!(l.original_bugs.right() <= l.play_vanilla.x);
-                assert!(l.ui_scale_combo.right() <= l.sharp_text.x && l.sharp_text.right() <= l.check_updates.x);
-                assert!(l.update_line.right() <= l.update_button.x);
-                assert!(l.update_button.bottom() <= l.status.y);
-                assert!(l.update_button.right() <= l.fix_summary.x && l.fix_summary.right() <= l.advanced.x);
-                assert!(l.advanced.bottom() <= l.status.y && l.advanced.y >= l.prog_browse.bottom());
-                assert!(l.profile_delete.right() <= l.profile_reset.x);
-                assert!(l.profile_reset.right() <= l.profile_export.x);
-                assert!(l.profile_export.right() <= l.profile_import.x);
-                // The settings rows are inside the band between label and hint.
+                let what = format!("mods {w}x{h} at {dpi} dpi");
+                check(&what, l.desk.paper, Rect { x: 0, y: 0, w: d, h: e }, &l.rects());
+                assert!(l.list.h >= physical(100, dpi), "{what}: the list keeps a usable height, {}", l.list.h);
                 for r in &l.setting_rows {
-                    assert!(r.y >= l.settings_label.bottom());
-                    assert!(r.bottom() <= l.hint.y);
+                    let (label, choice, check) = setting_parts(*r, dpi);
+                    assert!(label.right() <= choice.x && label.right() <= check.x);
+                    assert!(r.contains(&choice) && r.contains(&check));
+                    assert!(check.w >= physical(190, dpi), "{what}: a setting's check box keeps room for its text");
                 }
-                let (label, choice, check) = setting_parts(l.setting_rows[0], dpi);
-                assert!(label.right() <= choice.x && label.right() <= check.x);
-                assert!(choice.right() <= l.setting_rows[0].right());
-                assert!(check.right() <= l.setting_rows[0].right());
             }
         }
     }
 
     #[test]
     fn a_too_small_client_is_laid_out_at_the_minimum() {
-        let small = layout(200, 200, 96);
-        let min = layout(MIN_W, MIN_H, 96);
-        assert_eq!(small, min, "a window smaller than the minimum lays out like the minimum");
+        assert_eq!(layout(200, 200, 96), layout(MIN_W, MIN_H, 96));
+        assert_eq!(simple_layout(200, 200, 96), simple_layout(SIMPLE_MIN_W, SIMPLE_MIN_H, 96));
+        assert_eq!(fixes_layout(100, 100, 96), fixes_layout(FIXES_MIN_W, FIXES_MIN_H, 96));
     }
 
     #[test]
     fn the_fixes_window_fits_and_its_list_is_usable() {
-        for dpi in [96u32, 120, 144, 192] {
-            for (w, h) in [(FIXES_MIN_W, FIXES_MIN_H), (1200, 800), (1920, 1080)] {
-                let (d, e) = ((w as i64 * dpi as i64 / 96) as i32, (h as i64 * dpi as i64 / 96) as i32);
+        for dpi in DPIS {
+            for (w, h) in [(FIXES_MIN_W, FIXES_MIN_H), (FIXES_W, FIXES_H), (1200, 800), (1920, 1040)] {
+                let (d, e) = (physical(w, dpi), physical(h, dpi));
                 let l = fixes_layout(d, e, dpi);
-                let client = Rect { x: 0, y: 0, w: d, h: e };
-                for (name, r) in l.rects() {
-                    assert!(r.w > 0 && r.h > 0 && client.contains(&r), "{name} at {dpi} dpi: {r:?}");
-                }
-                assert!(l.summary.bottom() <= l.help.y && l.help.bottom() <= l.original.y);
-                assert!(l.original.right() <= l.reset.x && l.original.bottom() <= l.list.y);
-                assert!(l.list.bottom() <= l.close.y);
-                assert!(l.list.bottom() <= l.wheel_zoom.y && l.wheel_zoom.right() <= l.close.x, "the wheel box sits beside Close");
-                assert!(l.wheel_zoom.w >= (400 * dpi as i32) / 96, "the wheel box keeps room for its text");
+                check(&format!("fixes {w}x{h} at {dpi} dpi"), l.desk.paper, Rect { x: 0, y: 0, w: d, h: e }, &l.rects());
+                assert!(l.wheel_zoom.w >= physical(560, dpi), "the wheel box keeps room for its text");
                 assert!(l.columns.iter().sum::<i32>() <= l.list.w, "the columns fit the list at {dpi} dpi");
-                assert!(l.list.h >= (200 * dpi as i32) / 96, "the list keeps a usable height");
+                assert!(l.list.h >= physical(200, dpi), "the list keeps a usable height");
             }
         }
-        assert_eq!(fixes_layout(100, 100, 96), fixes_layout(FIXES_MIN_W, FIXES_MIN_H, 96));
     }
 }

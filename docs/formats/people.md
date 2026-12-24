@@ -76,5 +76,19 @@ animation exists for every variant: e.g. layer 2 has 452 sprites but animations 
 using such variants presumably never play those animations `TODO(verify)`. Layers 1/2/3/9 and 0/8 share frame
 numbering; layer 24 (8 sprites) is only used by animations 55, 97, 98.
 
+**Layer 24 is the chalk outline of a body**, the same for every look (all 1,632 looks have variant 0): one line drawing
+per direction. Animation 55 is the death action (0xD) of every body set that has one. It has 9 frames in each of its 8
+directions: frames 0–7 are the fallen body with a growing layer 16 under it, frame 8 is layer 24 alone. The die goal
+kills him (life state 2) in the tick he reaches frame 8 (`hood_goals::die_slide`), so a dead person on the street is
+always the outline. Animations 97 and 98 (actions 0x2E and 0x2F) are layer 24 alone, one frame per direction: 97 has
+the outlines of the even directions of animation 55, 98 those of the odd ones, each for two directions. No code that
+sets them is known.
+
+**The two falls.** Animations 38–41 (actions 0x17–0x1A) and 43–46 (actions 0x1C–0x1F) have ten frames and only four
+drawings each, one per pair of directions (0/1, 2/3, 4/5, 6/7). The first set ends on the body of the even directions
+of animation 55, the second on that of the odd ones: the person sinks to the knees and falls forwards, head the way he
+faced. `fall_facing` sets the matching direction when he is down. Animation 48 (action 0x17 of the burning body set)
+has the second set's body; it never reaches the death action and ends on a burnt body.
+
 `TODO(verify)`: which animation index is walk / stand / shoot / die …, what each layer is (body, legs, head, hat,
 weapon …), and how a person's look is chosen from the groups.

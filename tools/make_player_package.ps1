@@ -118,6 +118,12 @@ $oldTarget = $env:CARGO_TARGET_DIR
 if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
 try {
     $env:CARGO_TARGET_DIR = Join-Path $repo 'target'
+    $launcherArt = if ($env:OPENGOC_LAUNCHER_ART) { $env:OPENGOC_LAUNCHER_ART } else { Join-Path $repo 'target/launcher-art' }
+    foreach ($name in @('desk.jpg', 'desk-mods.jpg')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $launcherArt $name) -PathType Leaf)) {
+            Write-Warning "No $name in $launcherArt, so this launcher shows a plain drawn desk. Run tools/make_launcher_art.py first for the rendered one."
+        }
+    }
     Write-Host 'make_player_package: building plain game and launcher'
     foreach ($args in @(@('build', '--release', '-p', 'game'), @('build', '--release', '-p', 'launcher'))) {
         $result = Invoke-Native $cargo.Source $args $repo

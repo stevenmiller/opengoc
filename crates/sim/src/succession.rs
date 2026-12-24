@@ -400,10 +400,7 @@ pub fn world_succession_with_clock(w: &mut World, gi: usize, clock: Option<fn() 
         // +0xBC = +0xC0 = 0, the current route deleted, out of +0x13C.
         set_link(w, h, "+0xBC", None);
         set_link(w, h, "+0xC0", None);
-        if let ObjData::Hood(p) = &mut w.obj_mut(h).data {
-            p.base.routes.clear();
-        }
-        w.obj_mut(h).links.retain(|l| !l.field.starts_with("routes"));
+        clear_split_current_order(w, h);
         match hood_fate(s, run.free_slots, lt, hf) {
             Fate::Leaves => {
                 run.leaving += 1;
@@ -718,8 +715,10 @@ fn new_gang(w: &mut World, g: ObjId, difficulty: u8, explosives: u32, ids: &mut 
     d.pos_2d0.y = (office_xy[1] as i16);
     d.pos_2d6.x = (office_xy[0] as i16);
     d.pos_2d6.y = (office_xy[1] as i16);
-    // 0x6D1410: 0x461300 (copy) then the leader's vt +8, i.e. retired (life state 3, game list +0x24), not
-    // freed (run 14, was `remove_object`)
+    // The temporary hood-base's assignment (0x6D2082 / 0x6D294E) copies the leader's queue.
+    // It is discarded, but OrderQueue_copy (0x569660) still constructs each queued order.
+    temporary_queue_copy(w, leader);
+    // The leader's vt +8 retires him (life state 3, game list +0x24), rather than freeing him.
     crate::actions::detach(w, leader);
     crate::actions::retire(w, leader);
     let ng = w.add_object(Class::Gang, ObjData::Gang(d), None);
@@ -793,6 +792,19 @@ fn new_gang(w: &mut World, g: ObjId, difficulty: u8, explosives: u32, ids: &mut 
         }
     }
     Some(ng)
+}
+
+/// The split loop deletes the current order (+0x54), not the queued orders (+0x88).
+fn clear_split_current_order(w: &mut World, hood: ObjId) {
+    if let Some(c) = w.obj_mut(hood).data.civilian_mut() {
+        c.base.route = None;
+    }
+    w.obj_mut(hood).links.retain(|l| !l.field.starts_with("route."));
+}
+
+fn temporary_queue_copy(w: &mut World, leader: ObjId) {
+    let queued = w.obj(leader).data.hood_base().map_or(0, |h| h.routes.len());
+    w.order_serial = w.order_serial.wrapping_add(queued as i16);
 }
 
 /// The tiles handed to a new gang by 0x6D1410: `(list position, owner list)`: owner list -> `+0xB4(gang, 0)`
@@ -1377,6 +1389,37 @@ fn draws_since(a: u32, b: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_keeps_the_queue_and_counts_its_discarded_copy() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skip: installed scenario needed for the synthetic order check");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let hood = w.list(crate::world::GameList::Hoods).iter().copied()
+            .find(|&h| w.obj(h).class == Class::Hood).expect("a hood");
+        let order = formats::save::objects::person::Route {
+            head: crate::tick::people::new_order(&mut w.order_serial), steps: Vec::new(),
+        };
+        let ObjData::Hood(h) = &mut w.obj_mut(hood).data else { unreachable!() };
+        h.base.routes = vec![order.clone(), order.clone()];
+        h.base.base.base.route = Some(order);
+        let target = w.gangs[0].boss;
+        set_link(&mut w, hood, "route.+0x1C", Some(target));
+        set_link(&mut w, hood, "routes_88[0].+0x1C", Some(target));
+        w.order_serial = i16::MAX;
+        let seed = w.rng.seed;
+        clear_split_current_order(&mut w, hood);
+        temporary_queue_copy(&mut w, hood);
+        assert!(w.obj(hood).data.civilian().unwrap().base.route.is_none());
+        assert_eq!(w.obj(hood).data.hood_base().unwrap().routes.len(), 2);
+        assert!(w.obj(hood).link("route.+0x1C").is_none());
+        assert_eq!(w.obj(hood).link("routes_88[0].+0x1C").and_then(|r| r.obj()), Some(target));
+        assert_eq!(w.order_serial, i16::MAX.wrapping_add(2));
+        assert_eq!(w.rng.seed, seed);
+    }
 
     /// A gang made after its leader's death is a new object (`Gang_ctor` 0x6CAB20): it does not go on with the old
     /// gang's counters of the week or intel records, and its ledger belongs to it after the weekly recalculation.

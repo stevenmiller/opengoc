@@ -95,12 +95,13 @@ class ReviewTests(unittest.TestCase):
                     review.render(root/name, 'blender', 1, True, True, used)
                 return set(runs)
 
-            blender = {'portrait', 'people', 'vehicle', 'building', 'overhead', 'damage', 'cursor', 'desk-props',
+            blender = {'portrait', 'people', 'people-chalk', 'vehicle', 'street-sundries', 'building', 'overhead', 'damage', 'cursor', 'desk-props',
                        'opus-tabs', 'opus-buildings'}
             plain = {'enamel', 'ui', 'pointers'}
             self.assertEqual(build('first', cache), blender | plain)
             self.assertEqual(build('second', cache), plain)
             self.assertEqual((root/'second/people/people.png').read_text(), 'picture')
+            self.assertEqual((root/'second/people/people-chalk.png').read_text(), 'picture')
             self.assertEqual((root/'second/ui/desk-props.png').read_text(), 'picture')
             shutil.rmtree(cache.folder)
             self.assertEqual(build('uncached', None), blender | plain)

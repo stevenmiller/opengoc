@@ -39,6 +39,16 @@ pub fn scroll_dir(vk: u32) -> Option<(i32, i32)> {
     })
 }
 
+/// The scrolling keys in the order 0x708190 reads them (scan codes 0xC8, 0xD0, 0xCB, 0xCD, 0x4F, 0x50, 0x51, 0x4B, 0x4D,
+/// 0x47, 0x48, 0x49).
+const SCROLL_KEYS: [u32; 12] = [0x26, 0x28, 0x25, 0x27, 0x61, 0x62, 0x63, 0x64, 0x66, 0x67, 0x68, 0x69];
+
+/// The direction of the scrolling keys that `held` says are down: the first in [`SCROLL_KEYS`], whichever was pressed
+/// first. It takes the 400 ms, so the original skips the others in that frame.
+pub fn scroll_held(held: impl Fn(u32) -> bool) -> Option<(i32, i32)> {
+    SCROLL_KEYS.into_iter().find(|&k| held(k)).and_then(scroll_dir)
+}
+
 /// The views' Space latch (`+0x1C5` / `+0x86`): set on a frame without Space.
 static SPACE_ARMED: AtomicBool = AtomicBool::new(false);
 
@@ -87,6 +97,20 @@ mod tests {
             assert_eq!((a.0 + b.0, a.1 + b.1), (0, 0));
         }
         assert_eq!(super::scroll_dir(0x65), None, "pad 5 stops");
+    }
+
+    /// Two scrolling keys held: the order of the original's key table decides, not the last press (0x7081AF..0x7083A2).
+    #[test]
+    fn the_first_scrolling_key_of_the_table_wins() {
+        let dir = |down: &[u32]| scroll_held(|k| down.contains(&k));
+        assert_eq!(dir(&[]), None);
+        assert_eq!(dir(&[0x27, 0x26]), Some((0, -1)), "Up before Right");
+        assert_eq!(dir(&[0x25, 0x28]), Some((0, 1)), "Down before Left");
+        assert_eq!(dir(&[0x69, 0x64]), scroll_dir(0x64), "pad 4 before pad 9");
+        assert_eq!(dir(&[0x67, 0x27]), scroll_dir(0x27), "the arrows before the pad");
+        for k in 0..0x100 {
+            assert_eq!(dir(&[k]), scroll_dir(k), "key {k:#x} alone");
+        }
     }
 
     #[test]

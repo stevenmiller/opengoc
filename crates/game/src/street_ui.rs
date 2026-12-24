@@ -87,6 +87,9 @@ pub struct Street {
     pub auto: Option<AutoScroll>,
     /// No key scrolls the view until after this time (`DAT_007BE3C4`).
     pub key_due: u64,
+    /// A scrolling key was pressed over the view and one is still down: the original reads its key table every frame, so a
+    /// held key goes on scrolling ([`Street::held_key_step`]).
+    pub key_down: bool,
     /// The client's top-left on the screen (`+0xA8/+0xAC`; set by the front end, (4, 45) below the frame's title
     /// bar and icon strip): view pixel = screen point − `at`.
     pub at: (i32, i32),
@@ -185,6 +188,7 @@ impl Street {
             flip_pending: false,
             auto: None,
             key_due: 0,
+            key_down: false,
             at: (0, 0),
             rdrag: None,
             size: (w, h),
@@ -251,9 +255,10 @@ impl Street {
 
     /// A cursor or numeric-pad key while the view has the mouse (0x708190): the view glides (0x707EB0, shift 1) until the
     /// block next to the one in its middle, (`dx`, `dy`) blocks away on the map, is centred. Flipped, the directions are
-    /// reversed. One step in 400 ms (`DAT_007BE3C4`), also while the key is held. Returns whether it started.
+    /// reversed. One step in 400 ms (`DAT_007BE3C4`), also while the key is held. Not while a Flip Screen glide is
+    /// pending (`+0x140`, 0x709F8E), whose turn it would drop. Returns whether it started.
     pub fn key_scroll(&mut self, (dx, dy): (i32, i32), now: u64) -> bool {
-        if now <= self.key_due {
+        if now <= self.key_due || self.auto.is_some_and(|a| a.flip) {
             return false;
         }
         self.key_due = now + KEY_SCROLL_MS;
@@ -271,6 +276,16 @@ impl Street {
         let (sx, sy) = StreetView::scroll_for(block(a - b, dx), block(a + b, dy), self.view.w, self.view.h, self.view.flip);
         self.auto = Some(AutoScroll { to: (sx & !3, sy), shift: 1, flip: false, wait: false });
         true
+    }
+
+    /// The frame's look at the scrolling keys: `dir` = the direction of those still down ([`crate::view_keys::scroll_held`]),
+    /// `mouse` = the view has the mouse (0x709F9A calls 0x708190 every frame then). Returns whether a scroll started.
+    pub fn held_key_step(&mut self, dir: Option<(i32, i32)>, mouse: bool, now: u64) -> bool {
+        self.key_down &= dir.is_some();
+        match dir {
+            Some(d) if self.key_down && mouse => self.key_scroll(d, now),
+            _ => false,
+        }
     }
 
     /// One step of the automatic scroll (0x707EB0, every frame while `+0x144`): x moves by |dx| >> shift + 1 (at
@@ -852,6 +867,40 @@ mod tests {
         st.auto_step();
         st.auto_stop();
         assert!(st.auto.is_none() && !st.view.flip);
+    }
+
+    /// A held scrolling key steps every 400 ms from the press on, only while the view has the mouse, and stops when it is up.
+    #[test]
+    fn a_held_key_goes_on_scrolling() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Ok(s) = Session::new_game(&g, "Scene2.dat") else { return };
+        let mut st = Street::new(&g, &s, 792, 551).unwrap();
+        st.centre_on_tile(&s, 100, 80);
+        let right = Some((1, 0));
+        assert!(!st.held_key_step(right, true, 900), "no key was pressed");
+        st.key_down = true;
+        let steps: Vec<u64> = (1000..2300).step_by(20).filter(|&t| st.held_key_step(right, true, t)).collect();
+        assert_eq!(steps, [1000, 1420, 1840, 2260]);
+        assert!(!st.held_key_step(right, false, 3000), "another window has the mouse");
+        assert!(st.held_key_step(right, true, 3020));
+        assert!(!st.held_key_step(None, true, 4000) && !st.held_key_step(right, true, 5000), "the key is up");
+    }
+
+    /// A scrolling key during a Flip Screen glide does nothing (0x709F8E): the view arrives and turns. The next key works.
+    #[test]
+    fn a_scroll_key_does_not_drop_a_pending_flip() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let Ok(s) = Session::new_game(&g, "Scene2.dat") else { return };
+        let mut st = Street::new(&g, &s, 792, 551).unwrap();
+        st.centre_on_tile(&s, 100, 80);
+        let to = (st.view.sx + 400, st.view.sy);
+        st.auto = Some(AutoScroll { to, shift: 2, flip: true, wait: false });
+        assert!(st.auto_step());
+        assert!(!st.key_scroll((1, 0), 1000), "the flip is pending");
+        assert_eq!(st.auto.unwrap().to, to);
+        while st.auto_step() {}
+        assert!(st.view.flip, "the view turned");
+        assert!(st.key_scroll((1, 0), 1000), "the refused key did not use up the 400 ms");
     }
 
     /// Run 58 c (owner play-test M3): the right-button drag scrolls the street view by the mouse's move (0x7079B0),

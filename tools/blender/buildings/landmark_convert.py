@@ -7,6 +7,8 @@ from . import emblems, overhead_layout as layout, overhead_convert as overhead
 
 # Use only spare map slots. Do not re-quantize streets, water or ordinary roofs.
 INKS = list(range(1, 64)) + list(range(192, 256))
+# Brighter whites, not brighter roofs: a curve about the slate midtones.
+LEVELS = [max(0, min(255, round(85 + (i - 85) * 1.21))) for i in range(256)] * 3 + list(range(256))
 
 
 def pictures(source):
@@ -20,7 +22,7 @@ def pictures(source):
             turns = 4 if key == 124 else 2 if key == 103 else 1
             for turn in range(turns):
                 model = raw.rotate(-90*turn)
-                roof = model.resize((60, 60), Image.Resampling.LANCZOS).point(overhead.ROOF_LEVELS)
+                roof = model.resize((60, 60), Image.Resampling.LANCZOS).point(LEVELS)
                 plan = model.resize((24, 24), Image.Resampling.LANCZOS)
                 plan = ImageEnhance.Contrast(plan).enhance(1.35)
                 emblems.stamp(roof, family, key, turn)

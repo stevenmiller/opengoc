@@ -165,7 +165,7 @@ def plan(b, p):
     b.block(-1, -1, 86, 51, '383630')
     paints = overhead.paints_for()
     angle, side = .32, 25
-    for j, row in enumerate(((1, 3, 16, 2), (17, 15, 8, 18), (15, 2, 5, 17))):
+    for j, row in enumerate(((1, 3, 16, 2), (17, 15, 8, 18), (15, 2, 3, 17))):
         for i, kind in enumerate(row):
             m = overhead.Top()
             overhead.plan_piece(m, kind)

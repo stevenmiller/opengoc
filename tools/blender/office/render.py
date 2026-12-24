@@ -1,44 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render the original office backgrounds. Run with Blender in factory mode.
+"""Render the front end backgrounds (settings.py) and the loose desk props. Run with Blender in factory mode.
 
 blender -b --factory-startup -t 2 --python-exit-code 1 -P render.py -- OUT [page ...]
 """
 
+import shutil
 import sys
 from math import cos, pi, sin, tau
 from pathlib import Path
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from office import props as t
+import pistol
+from office import props as t, settings
 from office.props import B, C, G, M, P, T, area, kit, ring
-
-COLT = Path(__file__).resolve().parents[1] / 'third_party' / 'colt-1911'
 
 
 def sidearm(parent, x, y, angle, scale):
-    """Lay the credited shop model flat, keeping the old slide's length and top edge."""
-    if not COLT.is_dir():
-        from office.sidearm import sidearm as original
-        return original(parent, x, y, angle, scale)
-
-    from gunshop import maps
-    before = set(bpy.context.scene.objects)
-    bpy.ops.wm.fbx_import(filepath=str(COLT / 'colt.fbx'))
-    model, = (ob for ob in bpy.context.scene.objects if ob not in before and ob.type == 'MESH')
-    maps(model, COLT / 'maps.zip', ('BaseColor', 'Roughness', 'Metallic', 'Normal'))
-    bpy.context.view_layer.update()
-    flat = Matrix.Rotation(-pi / 2, 4, 'X') @ model.matrix_world
-    points = [flat @ v.co for v in model.data.vertices]
-    low, high = (Vector(map(f, zip(*points))) for f in (min, max))
-    factor = 1.86 / (high.x - low.x)
-    offset = Vector((-.96, .21, 0)) - factor * Vector((low.x, high.y, low.z))
+    """An army pistol on its right side, muzzle to the left. The blueing is paler than in the shop, to read in the shade."""
     group = G(parent, x, y, .3, angle)
     group.scale = (scale,) * 3
-    model.parent = group
-    model.matrix_basis = Matrix.Translation(offset) @ Matrix.Scale(factor, 4) @ flat
+    gun = pistol.build(group, ('3b444f', '49535f'))
+    gun.scale = (1.86 / pistol.LENGTH,) * 3
+    gun.rotation_euler.x = -pi / 2
+    gun.location = (-.03, -.42, .16)
     return group
 
 
@@ -79,16 +66,7 @@ def watch(p, x, y, a):
         ring(q, 2 + 4 * i, -49 - 15 * sin(i / 6) - i, 2, 3.4, 1, t.gold)
 
 
-def play(p, x, y, a, n=4):
-    q = G(p, x, y, 0, a)
-    q.scale = (0.83,) * 3
-    t.card(q, 0, 0, 0.02, 0, "A", False)
-    t.card(q, 35, -8, 0.31, 1.6, 5, True)
-    t.chips(q, 76, 31, n, "922523")
-    t.chips(q, 107, 8, max(1, n - 2), "161923")
-
-
-def rig(label):
+def rig():
     s = kit.rig()
     s.world.color = (0.1, 0.132, 0.2)
     s.cycles.samples = 16
@@ -117,83 +95,24 @@ def rig(label):
         slat.visible_glossy = False
     p = G(None, -320, -240)
     B(p, 320, 240, -11, 960, 800, 22, t.walnut, 0, -0.08)
-    ink = {
-        "load": "42281d",
-        "hall": "4c2020",
-        "scene-select": "1f3935",
-        "advanced": "44251b",
-        "game-options": "3a2922",
-    }.get(label, "24312c")
+    ink = "24312c"
     B(p, 320, 231, 1.5, 444, 377, 3, M(ink, 0.52, 0, 0, 117), 1.4)
     P(p, [(108, 53, 3.28), (532, 53, 3.28), (532, 409, 3.28), (108, 409, 3.28)], 1.25, t.gold, True)
     return s, G(p, z=3.2)
 
 
 def scene(output, label):
-    s, p = rig(label)
-    if label == "main":
-        t.lamp(p, 99, 43)
-        t.telephone(p, 563, 123, -0.2)
-        t.cash(p, 78, 174, 0.22)
-        t.cash(p, 86, 171, 0.07, 16)
-        t.ledger(p, 562, 395, -0.19)
-        sidearm(p, 113, 381, -0.32, 0.91)
-        play(p, 94, 271, -0.36)
-    elif label == "new-game":
-        t.lamp(p, 105, 42)
-        t.telephone(p, 569, 109, 0.12)
-        t.cash(p, 142, 174, 0.16)
-        t.cash(p, 161, 177, -0.04, 16)
-        t.ledger(p, 575, 369, -0.16)
-        sidearm(p, 128, 369, -0.23, 0.8)
-        play(p, 363, 405, -0.18, 3)
-    elif label == "details":
-        t.lamp(p, 111, 48)
-        t.ledger(p, 539, 174, 0.19)
-        envelope(p, 91, 214, -0.2)
-        watch(p, 452, 320, 0.17)
-        t.cash(p, 579, 389, 0.3)
-        play(p, 97, 366, -0.4, 3)
-    elif label == "scene-select":
-        t.lamp(p, 46, 65)
-        t.ledger(p, 154, 368, -0.18)
-        writing(p, 501, 343, 0.18)
-        envelope(p, 318, 352, 0.08)
-        watch(G(p, z=10), 543, 407, -0.4)
-    elif label == "advanced":
-        t.lamp(p, 60, 37)
-        t.telephone(p, 562, 107, -0.07)
-        t.ledger(p, 570, 351, 0.16)
-        writing(p, 66, 303, -0.18)
-        watch(G(p, z=10), 111, 348, 0.27)
-    elif label == "game-options":
-        t.lamp(p, 57, 27)
-        t.telephone(p, 594, 99, 0.06)
-        envelope(p, 107, 387, -0.15)
-        t.cash(p, 535, 387, 0.11)
-        t.cash(p, 518, 391, -0.17, 16)
-    elif label == "load":
-        t.lamp(p, 69, 43)
-        writing(p, 512, 343, 0.19)
-        t.cash(p, 328, 301, -0.31)
-        t.cash(p, 344, 303, -0.2, 16)
-        play(p, 130, 340, -0.18)
-        sidearm(p, 302, 389, 0.10, 0.74)
-    elif label == "hall":
-        t.lamp(p, 90, 48)
-        t.drink(p, 555, 102)
-        t.cash(p, 113, 187, -0.1)
-        watch(p, 328, 351, 0.11)
-        play(p, 43, 425, -0.3, 3)
+    """Pages that share a place share its photograph."""
+    place = settings.PLACES[label]
+    path = output / ("office-" + label + ".png")
+    if place in taken:
+        shutil.copyfile(taken[place], path)
     else:
-        raise ValueError(label)
-    if label in ("new-game", "main"):
-        kit.light((-1.54, -1.84, 1.58), 42, (1, 0.88, 0.75), 0.5, (-1.8, -1.47, 0), 1.48)
-    s.render.filepath = str(output / ("office-" + label + ".png"))
-    bpy.ops.render.render(write_still=True)
-    kit.motor.remove_stamps(Path(s.render.filepath))
+        settings.shoot(place, path)
+        taken[place] = path
 
 
+taken = {}
 PAGES = ("main", "new-game", "details", "scene-select", "advanced", "game-options", "load", "hall")
 if __name__ == "__main__":
     target, *pages = sys.argv[sys.argv.index("--") + 1 :]
@@ -201,9 +120,6 @@ if __name__ == "__main__":
     folder.mkdir(parents=True, exist_ok=True)
     for page in pages or PAGES:
         scene(folder, page)
-    # Keep a credit on partial refreshes: an earlier page may still use the model.
-    credit = folder / 'office-credits.md'
-    if COLT.is_dir():
-        credit.write_bytes((COLT / 'ATTRIBUTION.md').read_bytes())
-    elif not pages:
-        credit.unlink(missing_ok=True)
+    # No page uses a credited model now.
+    if not pages:
+        (folder / 'office-credits.md').unlink(missing_ok=True)

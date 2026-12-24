@@ -755,6 +755,11 @@ impl Organiser {
         let t = self.acc.tips.iter().rev().find(|t| x >= t.r.0 && y >= t.r.1 && x < t.r.0 + t.r.2 && y < t.r.1 + t.r.3).filter(|t| t.id != 0)?;
         let lt0 = org_rec::lt_tabs().map(|l| if self.small { l.group.rec.r640.tip } else { l.group.rec.r800.tip });
         let text = lt0.filter(|&b| (b..b + 8).contains(&t.id)).and_then(|b| self.acc.lt_texts.get(usize::from(t.id - b))).cloned();
+        // In the independent book a blank Pool key can look like an empty roster.
+        // Explain the temporary order lock without changing which keys take a click.
+        if t.id == 399 && self.pool_lock && self.page == Page::Lieutenants && org_art::game_dir().is_some_and(|g| g.is_independent()) {
+            return Some((t.id, Some("Hood pool: switch to Reports first".into()), t.at));
+        }
         // Fan text tooltips (run 82 ao)
         let text = text.or_else(|| t.id.checked_sub(org_rec::FAN_TIP).and_then(|i| self.acc.tip_texts.get(usize::from(i))).cloned());
         Some((t.id, text, t.at))

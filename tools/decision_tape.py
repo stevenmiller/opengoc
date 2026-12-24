@@ -165,6 +165,8 @@ def replay(engine, tape):
     require(tape, "version", "initial", "seed", "start", "steps")
     if type(tape["seed"]) is not int or type(tape["version"]) is not int or tape["version"] != 1:
         raise ValueError("unsupported tape")
+    if type(tape["steps"]) is not list:
+        raise ValueError("tape steps are not a list")
     check_start(engine, tape)
     previous = []
     for index, step in enumerate(tape["steps"]):

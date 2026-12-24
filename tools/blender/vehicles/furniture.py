@@ -8,9 +8,12 @@ FRAME = 192, 160
 # Extra room below the bottom-centre anchor for feet projecting towards the viewer.
 RENDER = FRAME[0], FRAME[1] + 16
 PROPS = {
+    1: ('crate-heap', 4, 15, 7),
+    2: ('dustbins', 4, 15, 7),
     5: ('bench', 4, 27, 12),
     6: ('coach', 1, 0, 0),
     15: ('engine', 2, 0, 0),
+    19: ('cartons', 4, 15, 7),
     21: ('grave-bed', 1, 14, 7),
     22: ('headstone', 1, 8, 4),
     23: ('cross', 1, 6, 3),
@@ -36,12 +39,13 @@ TREES = {
     40: (1, 3.05, 1.40, 6.20),
 }
 FORMS = ('linden', 'plane', 'oval', 'vase')
-# Four turntables per type. Stagger the two special tints across species
-# so the same tile choice does not always mean the same colour.
+# Four turntables per type. Each type keeps its one season, as the original's
+# single picture does: 38 is an autumn tree, 39 and 40 are green. The four
+# crown forms give the variety; two autumn crowns are a deeper copper.
 PARK_TINTS = {
-    38: ('copper', 'green', 'blue', 'green'),
-    39: ('blue', 'green', 'copper', 'green'),
-    40: ('green', 'green', 'copper', 'blue'),
+    38: ('copper', 'rust', 'copper', 'rust'),
+    39: ('green', 'green', 'green', 'green'),
+    40: ('green', 'green', 'green', 'green'),
 }
 
 

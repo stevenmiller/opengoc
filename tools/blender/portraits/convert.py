@@ -30,7 +30,15 @@ def atlas(folder):
                     sheet.paste(frame, (i*size, y))
                     boxes[size, name, i] = (i*size, y, (i+1)*size, y+size)
                 y += size
-    indexed = sheet.convert('RGB').quantize(colors=254, dither=Image.Dither.NONE)
+    # The police blue covers few pixels of the whole wardrobe. Count its cells again and again, so that the
+    # reduction keeps a real navy instead of the nearest suit.
+    votes = 14
+    ballot = Image.new('RGB', (sheet.width, sheet.height + votes*max(SIZES)))
+    ballot.paste(sheet.convert('RGB'))
+    for i in range(votes*ballot.width//max(SIZES)):
+        box = boxes[max(SIZES), 'uniform', i % 2]
+        ballot.paste(sheet.crop(box).convert('RGB'), (i*max(SIZES) % ballot.width, sheet.height + i*max(SIZES)//ballot.width*max(SIZES)))
+    indexed = ballot.quantize(colors=254, dither=Image.Dither.NONE).crop((0, 0, *sheet.size))
     rgb = indexed.getpalette()[:254*3]
     rgb.extend([0] * (254*3 - len(rgb)))
     palette = [(0, 0, 0), *zip(rgb[::3], rgb[1::3], rgb[2::3]), (251, 247, 235)]

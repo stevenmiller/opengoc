@@ -21,8 +21,11 @@
 //! ending, starting what the menu launches (`STRESS_SEEDS`, `STRESS_UI` events per seed, default 20 000).
 //!
 //! A failing game prints its source, seed, week, the panic with its place and the last actions; the same source and
-//! seed repeat it. All files are written below a temp folder, which is the current directory while the test runs (the
-//! port's `Saved Games` is relative to it); the install is only read.
+//! seed repeat it: each game has a process of its own, a new, empty temp folder and a clock that only the harness
+//! moves, so neither an earlier game's settings and saves nor a busy computer changes what the player does. The `trace` in a game's result line is a hash
+//! of its actions and saves; two runs of one game print the same one. The folder is the current directory while the
+//! game runs (the port's `Saved Games` is relative to it); it is deleted after a clean game and kept, with its path
+//! printed, after a failure. The install is only read.
 
 use crate::gfx::{Art, Frame};
 use crate::plan::Marker;
@@ -44,9 +47,18 @@ const SCREEN: (i32, i32) = (800, 600);
 static BEAT: AtomicU64 = AtomicU64::new(0);
 static LOG: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static PANIC: Mutex<String> = Mutex::new(String::new());
+/// The running game's trace so far ([`trace`]).
+static TRACE: AtomicU64 = AtomicU64::new(0);
+
+/// Folds `bytes` into the running game's trace (FNV-1a).
+fn trace(bytes: &[u8]) {
+    let h = bytes.iter().fold(TRACE.load(Ordering::Relaxed), |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3));
+    TRACE.store(h, Ordering::Relaxed);
+}
 
 fn note(text: String) {
     BEAT.fetch_add(1, Ordering::Relaxed);
+    trace(text.as_bytes());
     if std::env::var_os("STRESS_TRACE").is_some() {
         eprintln!("    {text}");
     }
@@ -274,7 +286,7 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// One pass of the window loop's per-frame work, without the clock.
+    /// One pass of the window loop's per-frame work; it takes 40 ms of the held clock.
     fn frame(&mut self) {
         let (w, h) = SCREEN;
         let (mx, my) = self.mouse;
@@ -287,6 +299,7 @@ impl Run<'_> {
         crate::crt::leave(&mut self.s.world);
         self.ui.layer_switch = None;
         self.ui.ms += 40;
+        street_balloons::advance(40);
         self.ui.blink = self.ui.ms / 1000 % 2 == 0;
         if self.ui.organiser.is_none() && self.ui.picking.is_none() && self.s.week_box.is_none() {
             crate::open_week_proc(&self.s, &mut self.ui);
@@ -972,6 +985,7 @@ impl Run<'_> {
         let path = self.dir.join("stress.01");
         note(format!("save / load (keep {keep})"));
         let bytes = crate::save_out::file_bytes(&mut self.s).unwrap_or_else(|e| panic!("BROKEN SAVE: save failed: {e}"));
+        trace(&bytes);
         crate::save_out::write_atomic(&path, &bytes).unwrap_or_else(|e| panic!("BROKEN SAVE: write failed: {e}"));
         let mut loaded = Session::load(self.g, &path.to_string_lossy()).unwrap_or_else(|e| panic!("BROKEN SAVE: the saved game does not load: {e}"));
         crate::playscript::reload(self.g, &self.s).unwrap_or_else(|e| panic!("BROKEN SAVE: reload check: {e}"));
@@ -1228,12 +1242,25 @@ fn play(g: &GameDir, art: &Art, source: &Source, seed: u32, weeks: usize, dir: P
     format!("{played} weeks, {} save checks, ending {:?}", run.saves, run.s.game_over.map(|o| o.code))
 }
 
-/// The temp folder (also the current directory), the UI's tables and the panic recorder.
-fn setup() -> (GameDir, PathBuf) {
+/// A new, empty folder of this process below the temp folder. Windows gives process numbers out again, so a folder that
+/// is already there belongs to an earlier run and is left alone.
+fn new_folder() -> PathBuf {
+    let temp = std::env::temp_dir();
+    for n in 0u32.. {
+        let p = temp.join(format!("opengoc-stress-{}-{n}", std::process::id()));
+        match std::fs::create_dir(&p) {
+            Ok(()) => return p,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => panic!("temp folder {}: {e}", p.display()),
+        }
+    }
+    unreachable!("a free folder name")
+}
+
+/// The UI's tables, the held clock and the panic recorder.
+fn setup() -> GameDir {
     let g = GameDir::locate(&[]).expect("set OPENGOC_GAME_DIR to the installed game folder");
-    let root = std::env::temp_dir().join(format!("opengoc-stress-{}", std::process::id()));
-    std::fs::create_dir_all(&root).expect("temp folder");
-    std::env::set_current_dir(&root).expect("temp folder");
+    street_balloons::hold_still(true);
     crate::org_art::init(&g);
     crate::msglog::init(&g);
     crate::tagged::init(&g);
@@ -1244,12 +1271,24 @@ fn setup() -> (GameDir, PathBuf) {
         let ours: Vec<&str> = trace.lines().filter(|l| l.contains("crates")).take(14).collect();
         *PANIC.lock().unwrap_or_else(|e| e.into_inner()) = format!("{info}\n{}", ours.join("\n"));
     }));
-    (g, root)
+    g
 }
 
-/// Runs `work` on its own thread; a panic is its report, two minutes without a heartbeat end the process.
-fn guarded(name: &str, g: &GameDir, work: impl FnOnce(&GameDir, &Art) -> String + Send + 'static) -> Option<String> {
+/// Undoes [`setup`]'s process-wide parts.
+fn finish() {
+    street_balloons::hold_still(false);
+    let _ = std::panic::take_hook();
+}
+
+/// Runs `work` on its own thread in a folder of its own ([`new_folder`]), which is the current directory meanwhile; a
+/// panic is its report, two minutes without a heartbeat end the process.
+fn guarded(name: &str, g: &GameDir, work: impl FnOnce(&GameDir, &Art, PathBuf) -> String + Send + 'static) -> Option<String> {
     LOG.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    TRACE.store(0xCBF2_9CE4_8422_2325, Ordering::Relaxed);
+    let before = std::env::current_dir().expect("current folder");
+    let folder = new_folder();
+    std::env::set_current_dir(&folder).expect("temp folder");
+    let dir = folder.clone();
     let t0 = Instant::now();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let g = g.clone();
@@ -1258,7 +1297,7 @@ fn guarded(name: &str, g: &GameDir, work: impl FnOnce(&GameDir, &Art) -> String 
         .stack_size(16 << 20)
         .spawn(move || {
             let art = Art::load(&g).expect("load UI art");
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&g, &art)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&g, &art, dir)));
             let _ = tx.send(r.map_err(|_| PANIC.lock().unwrap_or_else(|e| e.into_inner()).clone()));
         })
         .expect("spawn");
@@ -1271,23 +1310,45 @@ fn guarded(name: &str, g: &GameDir, work: impl FnOnce(&GameDir, &Art) -> String 
                 if now != beat {
                     (beat, since) = (now, Instant::now());
                 } else if since.elapsed() > Duration::from_secs(120) {
-                    println!("STRESS HANG {name}: no progress for 120 s\n{}", log_tail());
+                    println!("STRESS HANG {name}: no progress for 120 s; its files are in {}\n{}", folder.display(), log_tail());
                     std::process::exit(3);
                 }
             }
             Err(e) => break Err(format!("the game thread ended: {e}")),
         }
     };
+    std::env::set_current_dir(before).expect("current folder");
     match outcome {
         Ok(summary) => {
-            println!("STRESS ok   {name}: {summary} in {:.0} s", t0.elapsed().as_secs_f64());
+            println!("STRESS ok   {name}: {summary}, trace {:016x} in {:.0} s", TRACE.load(Ordering::Relaxed), t0.elapsed().as_secs_f64());
+            if let Err(e) = std::fs::remove_dir_all(&folder) {
+                println!("(could not delete {}: {e})", folder.display());
+            }
             None
         }
         Err(why) => {
-            println!("STRESS FAIL {name} after {:.0} s: {why}\n  last actions:\n{}", t0.elapsed().as_secs_f64(), log_tail());
+            println!("STRESS FAIL {name} after {:.0} s: {why}\n  its files are in {}\n  last actions:\n{}", t0.elapsed().as_secs_f64(), folder.display(), log_tail());
             Some(format!("{name}: {}", why.lines().take(2).collect::<Vec<_>>().join(" ")))
         }
     }
+}
+
+/// Plays one game of `test` in a process of its own, picked by `vars` (the settings a game changes, such as the street
+/// zoom, live as long as the process); its report goes on to this one's output.
+fn in_own_process(test: &str, name: &str, vars: &[(&str, String)]) -> Option<String> {
+    let out = std::process::Command::new(std::env::current_exe().expect("this test program"))
+        .args([&format!("stress_tests::{test}"), "--exact", "--ignored", "--nocapture"])
+        .envs(vars.iter().map(|(n, v)| (n, v)))
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .expect("start a game");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let report = text.find("STRESS ").map_or("", |i| &text[i..]);
+    // without the test program's own lines
+    for l in report.lines().take_while(|l| !l.starts_with("test ") && !l.starts_with("failures:")) {
+        println!("{l}");
+    }
+    (!out.status.success() || !report.starts_with("STRESS ok")).then(|| format!("{name}: {}", report.lines().next().unwrap_or("no report")))
 }
 
 fn seeds() -> Vec<u32> {
@@ -1299,7 +1360,7 @@ fn seeds() -> Vec<u32> {
 #[test]
 #[ignore = "long headless stress run; needs the game install (see the module notes)"]
 fn stress_play() {
-    let (g, root) = setup();
+    let g = GameDir::locate(&[]).expect("set OPENGOC_GAME_DIR to the installed game folder");
     let env = |n: &str| std::env::var(n).ok();
     let weeks: usize = env("STRESS_WEEKS").and_then(|v| v.parse().ok()).unwrap_or(10);
     let only: Vec<String> = env("STRESS_ONLY").map(|v| v.split(',').map(str::to_ascii_lowercase).collect()).unwrap_or_default();
@@ -1309,18 +1370,25 @@ fn stress_play() {
     let list: Vec<(Source, u32)> = sources(&g, &seeds())
         .into_iter()
         .filter(|(s, _)| only.is_empty() || only.iter().any(|p| s.name().to_ascii_lowercase().starts_with(p.as_str())))
-        .enumerate()
-        .filter(|(i, _)| i % shards == shard)
-        .map(|(_, s)| s)
         .collect();
+    let all = list.len();
+    let list: Vec<(usize, (Source, u32))> = list.into_iter().enumerate().filter(|(i, _)| i % shards == shard).collect();
     assert!(!list.is_empty(), "no game matches STRESS_ONLY");
     let mut failures = Vec::new();
-    for (source, seed) in list {
-        let name = format!("{} seed {seed}", source.name());
-        let dir = root.clone();
-        failures.extend(guarded(&name, &g, move |g, art| play(g, art, &source, seed, weeks, dir)));
+    if list.len() > 1 {
+        for (i, (source, seed)) in &list {
+            // the shard that holds this game only
+            failures.extend(in_own_process("stress_play", &format!("{} seed {seed}", source.name()), &[("STRESS_SHARD", format!("{i}/{all}"))]));
+        }
+        assert!(failures.is_empty(), "{} failing game(s):\n{}", failures.len(), failures.join("\n"));
+        return;
     }
-    let _ = std::panic::take_hook();
+    let g = setup();
+    for (_, (source, seed)) in list {
+        let name = format!("{} seed {seed}", source.name());
+        failures.extend(guarded(&name, &g, move |g, art, dir| play(g, art, &source, seed, weeks, dir)));
+    }
+    finish();
     assert!(failures.is_empty(), "{} failing game(s):\n{}", failures.len(), failures.join("\n"));
 }
 
@@ -1402,12 +1470,33 @@ fn menu(g: &GameDir, art: &Art, seed: u32, events: usize) -> String {
 #[test]
 #[ignore = "long headless front-end stress run; needs the game install (see the module notes)"]
 fn stress_menu() {
-    let (g, _) = setup();
+    let list = seeds();
+    if list.len() > 1 {
+        let failures: Vec<String> =
+            list.iter().filter_map(|s| in_own_process("stress_menu", &format!("menu seed {s}"), &[("STRESS_SEEDS", s.to_string())])).collect();
+        assert!(failures.is_empty(), "{} failing run(s):\n{}", failures.len(), failures.join("\n"));
+        return;
+    }
+    let g = setup();
     let events: usize = std::env::var("STRESS_UI").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
     let mut failures = Vec::new();
-    for seed in seeds() {
-        failures.extend(guarded(&format!("menu seed {seed}"), &g, move |g, art| menu(g, art, seed, events)));
+    for seed in list {
+        failures.extend(guarded(&format!("menu seed {seed}"), &g, move |g, art, _| menu(g, art, seed, events)));
     }
-    let _ = std::panic::take_hook();
+    finish();
     assert!(failures.is_empty(), "{} failing run(s):\n{}", failures.len(), failures.join("\n"));
+}
+
+/// A game never starts among another one's saves: the Options page's Load button would be there in one run and not in the
+/// next, and the random player would go another way.
+#[test]
+fn each_game_gets_an_empty_folder() {
+    let a = new_folder();
+    std::fs::write(a.join("stress.01"), b"x").unwrap();
+    let b = new_folder();
+    assert_ne!(a, b);
+    assert_eq!(std::fs::read_dir(&b).unwrap().count(), 0);
+    for p in [a, b] {
+        std::fs::remove_dir_all(p).unwrap();
+    }
 }

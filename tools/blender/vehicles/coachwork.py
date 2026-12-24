@@ -429,10 +429,11 @@ def truck(m, model, body, flowing):
     if model == 'crates':
         m.crates_load()
     elif model == 'delivery':
-        # Canvas stretched over three bowed hoops, tucked inside the rails.
+        # An army-green tilt stretched over three bowed hoops, tucked inside the rails.
+        tilt = m.paint('Waxed tilt', (.165, .158, .052), 0, .85)
         def hoop(x, h):
             return [(x, y, z) for y, z in outline(-.66, .66, 1.06, h, .363)]
-        shell(m, m.canvas, [hoop(x, h) for x, h in
+        shell(m, tilt, [hoop(x, h) for x, h in
                             ((-2.742, 1.858), (-2.586, 1.931), (-2.141, 1.889), (-1.688, 1.931),
                              (-1.243, 1.889), (-.798, 1.931), (-.623, 1.858))])
         for x in (-2.586, -1.688, -.798):
@@ -445,11 +446,13 @@ def streetcar(m, body):
     oak = m.paint('Varnished doors', (.40, .10, .033))
     sash = m.paint('Upper lights', (.16, .28, .33), .2, .28)
     gold = m.paint('Coach lining', (.93, .52, .12), .22)
-    # Rounded vestibules, a deep green skirt and an ivory window belt.
+    belt = m.paint('Window belt', (.40, .095, .034), .1, .42)
+    slate = m.paint('Slate roof', (.075, .055, .042), .15, .6)
+    # Rounded vestibules, a red-brown skirt and a lighter belt of the same round the windows.
     box((0, 0, .34), (6.10, 1.74, .20), m.dark)
     loft(m, body, (.39, -3.06, 3.06, .90, .14), (.50, -3.10, 3.10, .99, .16),
          (1.10, -3.10, 3.10, .99, .16))
-    loft(m, m.ivory, (1.08, -3.09, 3.09, .97, .16), (1.95, -3.06, 3.06, .95, .16))
+    loft(m, belt, (1.08, -3.09, 3.09, .97, .16), (1.95, -3.06, 3.06, .95, .16))
     for z, radius in ((.52, .031), (1.08, .048)):
         bead(m, gold, radius, deck(z, -3.10, 3.10, .99, .16))
 
@@ -487,12 +490,12 @@ def streetcar(m, body):
         m.disc((side*3.18, 0, .82), .14, .04, m.lamp if side > 0 else m.red, 'x')
 
     # Two curved roof levels with a glazed clerestory between them.
-    roof(m, m.cast_iron, -3.18, 3.18, 1.07, 1.94, .14, .16)
+    roof(m, slate, -3.18, 3.18, 1.07, 1.94, .14, .16)
     box((0, 0, 2.12), (4.66, 1.04, .22), m.timber, .08)
     for side in SIDES:
         for i in range(-4, 5):
             box((i*.50, side*.52, 2.13), (.41, .05, .15), m.dark)
-    roof(m, m.zinc, -2.39, 2.39, .62, 2.22, .12, .15)
+    roof(m, slate, -2.39, 2.39, .62, 2.22, .12, .15)
     # A trailing pole with a sprung base and a grooved contact wheel.
     m.disc((.69, 0, 2.40), .23, .12, m.dark, 'z')
     m.piping([(.69, 0, 2.44), (-1.42, 0, 2.99)], .065, m.cast_iron)

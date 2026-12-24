@@ -112,11 +112,11 @@ impl MapWins {
         }
     }
 
-    fn set_geom(&mut self, w: Win, g: Geom, resize: bool) {
+    fn set_geom(&mut self, art: &Art, w: Win, g: Geom, resize: bool) {
         match w {
             Win::Legend => {
                 if let Some(l) = &mut self.legend {
-                    l.geom = g;
+                    l.set_geom(art, g, resize);
                 }
             }
             Win::LtList => {
@@ -136,7 +136,8 @@ impl MapWins {
     /// A press on a window's title bar (or the building window's edge) starts its drag (slot 12 0x7360C0 / 15).
     fn drag_begin(&mut self, art: &Art, w: Win, mx: i32, my: i32) -> bool {
         let (zone, resizable) = match w {
-            Win::Legend => (self.legend.as_ref().and_then(|l| l.zone(art, mx, my)), false),
+            // GU40 (an OpenGOC option, off by default): the legend's edges resize it
+            Win::Legend => (self.legend.as_ref().and_then(|l| l.zone(art, mx, my)), Legend::resizable()),
             Win::LtList => (self.lt_list.as_ref().and_then(|l| l.zone(art, mx, my)), false),
             Win::Building => (self.building.as_ref().and_then(|b| b.zone(mx, my)), true),
         };
@@ -153,7 +154,7 @@ impl MapWins {
             return;
         };
         let _ = d.step(&mut g, Borders::of(art), self.screen, mx, my);
-        self.set_geom(w, g, matches!(d.kind, crate::windrag::Kind::Resize(_)));
+        self.set_geom(art, w, g, matches!(d.kind, crate::windrag::Kind::Resize(_)));
         self.drag = if end { None } else { Some((w, d)) };
     }
 }
@@ -457,6 +458,25 @@ impl Organiser {
                 self.clip.remove_person(&s.world, s.player(), id);
             }
         }
+    }
+
+    /// GU40: show the resize pointer on an exposed legend edge, not through another window.
+    pub fn legend_resize_zone(&self, art: &Art, mx: i32, my: i32) -> Option<u32> {
+        if !Legend::resizable() {
+            return None;
+        }
+        if let Some((Win::Legend, drag)) = self.wins.drag {
+            return Some(drag.zone());
+        }
+        for win in self.wins.order.iter().rev() {
+            match win {
+                Win::Building if self.wins.building.as_ref().is_some_and(|b| b.zone(mx, my).is_some()) => return None,
+                Win::LtList if self.wins.lt_list.as_ref().is_some_and(|l| l.zone(art, mx, my).is_some()) => return None,
+                Win::Legend => return self.wins.legend.as_ref()?.zone(art, mx, my).filter(|z| (1..=8).contains(z)),
+                _ => {}
+            }
+        }
+        None
     }
 
     /// The mouse at frame (mx, my): the lists' hover rows.

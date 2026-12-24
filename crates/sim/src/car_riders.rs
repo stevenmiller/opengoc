@@ -10,6 +10,7 @@
 //! arrival walk of `Vehicle_move` does not use it (it follows `node[1]`, see [`deliver_out`]), and the removal only
 //! moves the cursor off a removed node, so nothing depends on it across ticks.
 
+use crate::behaviour::Pos;
 use crate::world::{Link, ObjId, Ref, World};
 
 /// The passengers in list order.
@@ -59,9 +60,9 @@ pub fn getting_out(w: &World, car: ObjId) -> Vec<ObjId> {
 
 static FIX_GX7: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `--fix-bug GX7` (BUGS.md GX7, run 35 L): a car's arrival is sent only when it stops on its stop `+0x12C`, so an
-/// F.B.I. arrest team is not let out of its new truck at the headquarters (the first stop step of `Vehicle_go_to`'s
-/// way-point takes the tile the truck was placed on, which is not taken). A process flag (the game sets it from
+/// `--fix-bug GX7` (BUGS.md GX7, run 35 L): a car that only waits on a tile and drives on to its stop `+0x12C` sends
+/// no arrival, so an F.B.I. arrest team is not let out of its new truck at the headquarters (the first stop step of
+/// `Vehicle_go_to`'s way-point takes the tile the truck was placed on, which is not taken). See [`stays_on_board`]. A process flag (the game sets it from
 /// `--fix-bug`); default off = the original.
 pub fn set_fix_gx7(on: bool) {
     FIX_GX7.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -72,19 +73,18 @@ pub fn fix_gx7() -> bool {
     FIX_GX7.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// With [`fix_gx7`]: whether the car stands on its stop `+0x12C` (the place it was sent to).
-fn at_its_stop(w: &World, car: ObjId) -> bool {
-    w.obj(car).data.vehicle().is_none_or(|v| v.base.pos.x == v.pos.x && v.base.pos.y == v.pos.y)
+/// With [`fix_gx7`]: whether the passengers stay in a car that takes the tile `at`: it drives on from here
+/// (way-point `+8` == 1) and its stop `+0x12C` is elsewhere. A car that stays for good lets them out even beside its
+/// stop, as in the original: it does not move again, so there is no later arrival.
+pub fn stays_on_board(fix: bool, drives_on: bool, at: Pos, stop: Pos) -> bool {
+    fix && drives_on && (at.x, at.y) != (stop.x, stop.y)
 }
 
 /// Sends code 6 (sender 0: "the car arrived") to the passengers of every car that stopped this tick
 /// (`Vehicle_move` case 2 → slot `+0x5C(0, 6)`). The handlers are the people's own ([`crate::tick::messages`]);
 /// officers' handler 6 is still a stub there (a message without a sender is counted as one).
 pub fn deliver_out(w: &mut World, st: &mut crate::tick::TickState) {
-    let mut cars = std::mem::take(&mut w.riders_out);
-    if fix_gx7() {
-        cars.retain(|&c| at_its_stop(w, c));
-    }
+    let cars = std::mem::take(&mut w.riders_out);
     if cars.is_empty() {
         return;
     }

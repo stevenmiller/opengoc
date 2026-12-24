@@ -748,6 +748,9 @@ pub struct World {
     /// 0x496FF0, `Hood_die` 0x6F84B0 and `Hood_arrest` 0x6F8F90, read by the plan walk of 0x49B700 (results 4 / 7),
     /// cleared by `Lieutenant_week` 0x48E140 right after that walk; 0 after a load (the ctor zeroes them). `lt_flags.rs`.
     pub lieutenant_week_flags: std::collections::BTreeMap<ObjId, u8>,
+    /// Each gang's lieutenant list `+0xFC` in the original's order while a lieutenant of it is in another one's street
+    /// squad (docs/BUGS.md GQ7; not saved): the original leaves him in the list, `lt_week` puts him back at his place.
+    pub lieutenant_order: std::collections::BTreeMap<ObjId, Vec<ObjId>>,
     /// The four gangs' message logs (game `+0x24D4`; not saved; `message_log.rs`).
     pub message_log: crate::message_log::MessageLogs,
     /// Report entries of kinds 0x14 / 0x13 made this week (0x439920 / 0x439830): the payload pointers the save does
@@ -1012,6 +1015,7 @@ impl World {
             police_pool_stale: Vec::new(),
             lieutenant_at: Default::default(),
             lieutenant_week_flags: Default::default(),
+            lieutenant_order: Default::default(),
             message_log: Default::default(),
             week_news: Vec::new(),
             gang_week_takings: [[0; 2]; crate::gang_slots::MAX_GANGS],

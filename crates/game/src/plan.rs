@@ -539,6 +539,22 @@ fn court(pixels: &[u8], kind: usize, x: i32, y: i32) -> Option<&[u8]> {
     pixels.get(offset..offset + SIZE)
 }
 
+/// The original's overlay tile of a landmark block lets the colour show inside its rim, round the picture. An overlay
+/// tile with no colour-key pixel (the pack's landmark tiles) hides the colour.
+fn pack_tint_hidden(eco: Option<&[u8]>) -> bool {
+    eco.is_some_and(|e| !e.is_empty() && !e.contains(&0))
+}
+
+/// Pack only: the overlay colour as a 2-pixel band round the edge of a landmark stamp `(x, y, w, h)`, so a coloured
+/// landmark block keeps its picture and still shows its colour (the original shows it round the picture).
+fn tint_frame(f: &mut Frame, rgb: u32, (x, y, w, h): (i32, i32, i32, i32)) {
+    const BAND: i32 = 2;
+    f.fill(x, y, w, BAND, rgb);
+    f.fill(x, y + h - BAND, w, BAND, rgb);
+    f.fill(x, y + BAND, BAND, h - 2 * BAND, rgb);
+    f.fill(x + w - BAND, y + BAND, BAND, h - 2 * BAND, rgb);
+}
+
 fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, layers: Option<&Layers>, marks: Option<&[Marker]>, sel: Option<Selection>) {
     f.set_clip(v.x, v.y, v.x + v.w, v.y + v.h);
     let (bw, bh) = (w.game.city.blocks_w as i32, w.game.city.blocks_h as i32);
@@ -578,11 +594,17 @@ fn draw_all(f: &mut Frame, art: &Art, w: &World, v: &View, flags: Overlays, laye
                     // the lot rebuilds' block types stop at 0x44 (run 49 f6), so this is a guard only.
                     _ => f.fill(x, y, BLOCK, BLOCK, 0xFF00FF),
                 }
-                if colour.is_none() {
-                    if let Some(ra) = crate::rooftop::art() {
-                        let lot = ra.landmarks.plan(&w.game.city.blocks, bw as usize, bi);
-                        for (stamp, dx, dy) in lot.into_iter().chain(ra.landmarks.singles(b)) {
-                            f.sprite(&art.map_rgb, stamp, x + dx, y + dy);
+                // The original's overlay tile carries the block's own picture over the colour, so an overlay keeps
+                // every block's picture. The pack's stamps go on in both cases (feedback 2026-12-22).
+                if let Some(ra) = crate::rooftop::art() {
+                    let lot = ra.landmarks.plan(&w.game.city.blocks, bw as usize, bi);
+                    for (stamp, dx, dy) in lot.into_iter().chain(ra.landmarks.singles(b)) {
+                        f.sprite(&art.map_rgb, stamp, x + dx, y + dy);
+                    }
+                    if let (Some(c), Some((stamp, dx, dy))) = (colour, lot) {
+                        if pack_tint_hidden(art.eco.get(t).map(Vec::as_slice)) {
+                            let palette = if OVERLAY_COLOURS.contains(&c) { &art.symbol_rgb } else { &art.rgb };
+                            tint_frame(f, palette[usize::from(c)], (x + dx, y + dy, i32::from(stamp.w), i32::from(stamp.h)));
                         }
                     }
                 }
@@ -856,6 +878,26 @@ impl Pick {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coloured_pack_landmark_keeps_its_picture_and_shows_a_band() {
+        // an overlay tile with a colour-key hole lets the colour through; a solid one (the pack's) needs the band
+        assert!(!pack_tint_hidden(None));
+        assert!(!pack_tint_hidden(Some(&[])));
+        assert!(!pack_tint_hidden(Some(&[5, 0, 5])));
+        assert!(pack_tint_hidden(Some(&[5, 6, 7])));
+        let mut f = Frame::new(40, 40);
+        f.fill(0, 0, 40, 40, 0x111111);
+        tint_frame(&mut f, 0xABCDEF, (8, 8, 24, 24));
+        let px = |x: i32, y: i32| f.px[(y * f.w + x) as usize];
+        for (x, y) in [(8, 8), (9, 9), (31, 31), (30, 20), (20, 8), (8, 20)] {
+            assert_eq!(px(x, y), 0xABCDEF, "band at {x},{y}");
+        }
+        // the picture inside the band and the ground outside it are untouched
+        for (x, y) in [(10, 10), (20, 20), (29, 29), (7, 8), (32, 20)] {
+            assert_eq!(px(x, y), 0x111111, "no band at {x},{y}");
+        }
+    }
 
     #[test]
     fn plan_courts_are_optional_and_position_stable() {

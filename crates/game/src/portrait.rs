@@ -326,6 +326,24 @@ pub struct Portrait {
     palette: Option<Arc<[u32; 256]>>,
 }
 
+impl Portrait {
+    /// Change Details: sample the two thumbnails from the same photo as the main preview.
+    pub fn detail_tiles(&self, f: &mut Frame, rgb: &[u32; 256], x: i32, y: i32) {
+        let rgb = self.palette.as_deref().unwrap_or(rgb);
+        for (top, span) in [(y, 60), (y + 32, 34)] {
+            let mut tile = [0; 28 * 28];
+            for (i, pixel) in tile.iter_mut().enumerate() {
+                let u = (80 - span) / 2 + (i % 28) as i32 * span / 28;
+                let v = 4 + (i / 28) as i32 * span / 28;
+                *pixel = self.px[((v * self.size / 80) * self.size + u * self.size / 80) as usize];
+            }
+            f.fill(x, top, 32, 31, 0x39281B);
+            f.rect(x + 1, top + 1, 30, 30, 0xD9BD89);
+            f.tile(rgb, &tile, 28, x + 2, top + 2);
+        }
+    }
+}
+
 /// Builds the card portrait of a person (0x53F130 -> 0x53D690; `None` without the Heads art or for an object
 /// without a face).
 pub fn build(w: &World, id: ObjId) -> Option<Portrait> {

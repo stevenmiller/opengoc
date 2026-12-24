@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Complete the office series: score plaques, menus, desk and money clip."""
+"""Complete the office series: the remaining menu pages, the desk around the book and the money clip."""
 import sys
 from math import cos, sin, tau
 from pathlib import Path
@@ -7,9 +7,9 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from office import props as t
+from office import props as t, settings
 from office.props import B, C, G, M, P, T, area, kit, ring
-from office.render import envelope, play, rig, watch, writing
+from office.render import envelope, rig, watch, writing
 
 
 def reel(p, x, y, angle):
@@ -29,28 +29,9 @@ def reel(p, x, y, angle):
     C(spool, 0, 0, 32, 6, 1, t.black)
 
 
-def plaques(p):
-    # The score rows use screen positions. Keep the engraving field almost black.
-    for row in range(4):
-        for col in range(2):
-            x, y = 165+304*col, 68+96*row
-            B(p, x, y, 6, 298, 86, 12, t.bronze, 3)
-            B(p, x, y, 12, 294, 82, 3, t.gold, 1)
-            B(p, x, y, 14, 290, 78, 3, '231917', 1)
-            for dy in (-31, 31):
-                C(p, x+135, y+dy, 16, 3, 1.8, t.gold, .7)
-    B(p, 320, 11, 5, 210, 22, 5, '251b1a', 1)
-    watch(p, 354, 472, -.15)
-
-
 def other_page(name):
-    s, p = rig(name)
-    if name == 'hall2':
-        kit.camera((0, 0, 12), (0, 0, 0), 50)
-        s.camera.data.type = 'ORTHO'
-        s.camera.data.ortho_scale = 6.4
-        plaques(p)
-    elif name == 'network':
+    s, p = rig()
+    if name == 'network':
         t.telephone(p, 87, 245, -.27)
         t.telephone(p, 553, 245, .27)
         for y in (118, 345):
@@ -59,24 +40,6 @@ def other_page(name):
                 C(p, x, y+18, 3, 8, 5, t.gold, .8)
         writing(p, 506, 443, -.28)
         watch(p, 112, 404, .16)
-    elif name == 'short':
-        t.lamp(p, 57, 32)
-        t.ledger(p, 604, 195, .12)
-        envelope(p, 80, 380, .22)
-        watch(p, 107, 278, -.52)
-        play(p, 510, 392, -.48)
-    elif name == 'lessons':
-        writing(p, 38, 159, .28)
-        t.lamp(p, 586, 20)
-        for j in range(6):
-            x = 137+70*j
-            B(p, x, 295, 2, 57, 62, 4, '354f42', 1)
-            B(p, x-12, 298, 6, 18, 38, 8, 'a88b62', 1)
-            B(p, x+13, 288, 9, 18, 22, 14, t.cream, 1)
-        P(p, [(106, 351, 4), (239, 351, 4), (239, 245, 4), (434, 245, 4)], 2, t.gold)
-        P(p, [(419, 235, 4), (434, 245, 4), (419, 255, 4)], 2, t.gold)
-        play(p, 52, 404, -.2)
-        t.drink(p, 546, 372)
     elif name == 'credits':
         for y in (90, 380):
             B(p, 320, y, 1, 700, 58, 2, '100f12')
@@ -337,6 +300,9 @@ if __name__ == '__main__':
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     for name in names or ('hall2', 'network', 'credits', 'short', 'lessons', 'desk', 'tender'):
+        if name in settings.PLACES:
+            settings.shoot(settings.PLACES[name], folder / ('extension-' + name + '.png'))
+            continue
         scene = desk() if name == 'desk' else tender() if name == 'tender' else other_page(name)
         path = folder / ('extension-' + name + '.png')
         scene.render.filepath = str(path)

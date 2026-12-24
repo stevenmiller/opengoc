@@ -375,7 +375,8 @@ pub enum BuyWeapons {
 /// Bug GA6: the first case never adds the weapons it paid for, and the second always adds the two to weapon 1
 /// (`+0x338`), whatever was paid. `fix_ga6`: add the missing weapons to weapon 1 and the pair to the weapon whose price
 /// was paid. Which type the first case meant is not observable (the original adds nothing there): weapon 1 is a
-/// choice of the fix (run 50 c).
+/// choice of the fix (run 50 c). With an overdrawn budget the original's count is negative and only the money moves;
+/// `fix_ga6` buys nothing then.
 pub fn buy_weapons(
     stock: &mut WeaponStock,
     gang_size: i32,
@@ -388,7 +389,11 @@ pub fn buy_weapons(
     let missing = gang_size - total;
     if missing >= 1 {
         let p = prices[4];
-        let affordable = *budget / p;
+        let mut affordable = *budget / p;
+        if fix_ga6 {
+            // an overdrawn budget buys nothing: a negative count would sell weapons the gang does not have
+            affordable = affordable.max(0);
+        }
         if missing < affordable {
             *budget -= missing * p;
             *cash -= missing * p;
@@ -664,6 +669,21 @@ mod tests {
         assert_eq!(r.seed, 999_831_591);
         let mut r = GameRng::new(0x1234);
         assert_eq!(attack_strategies(AttackKind::Business, 4, &mut r, false), vec![4, 3]);
+    }
+
+    #[test]
+    fn overdrawn_budget_buys_no_weapons() {
+        let start = WeaponStock { w10: 0, w9: 0, w2: 0, w1: 1, w3: 0 };
+        let run = |fix| {
+            let (mut st, mut budget, mut cash) = (start, -900, 5000);
+            let r = buy_weapons(&mut st, 4, &mut budget, &mut cash, &DEFAULT_WEAPON_PRICES, fix);
+            (st, budget, cash, r)
+        };
+        let ask = BuyWeapons::NeedMoney(DEFAULT_WEAPON_PRICES[4] * 3);
+        // with the fix nothing is bought, sold or paid; the money goal is still made
+        assert_eq!(run(true), (start, -900, 5000, ask));
+        // the original's arithmetic is kept without it
+        assert_eq!(run(false), (start, 0, 5900, ask));
     }
 
     /// Golden values: 0x4B76B0 in the emulator (Gang_size stubbed): money, stock and the Gain Money target.

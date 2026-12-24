@@ -6,6 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from corners import soften
+import dollar
 import mixed
 import sans
 
@@ -79,9 +80,11 @@ def figures(w, h, ch, offer):
     if ch == '2':
         paths = [sans.arc(.48, .26, .47, .26, -166, 40) + [(0, 1), (1, 1)]]
     elif ch == '$':
-        # Leave the bowls open instead of filling them with a solid stem.
-        paths = [sans.SERPENT, [(.5, -.12), (.5, .08)], [(.5, .92), (.5, 1.12)]]
         height = min(height, (h-weight)/1.24)
+        paths = [sans.SERPENT]
+        # One bar from end to end, a pixel wide so that the bowls stay open. Upright, it stands on a pixel column.
+        middle = .5 if slant or w % 2 else .5+.5/width
+        stem = dollar.bar(middle, .5, .5, min(dollar.REACH, (h-weight)/height))
     for path in paths:
         points = [((w/2 + (u-.5)*width + (.5-v)*slant)*scale,
                    (h/2 + (v-.5)*height)*scale) for u, v in path]
@@ -89,6 +92,8 @@ def figures(w, h, ch, offer):
         for x, y in points:
             r = weight*scale/2
             pen.ellipse((x-r, y-r, x+r, y+r), 255)
+    if ch == '$':
+        pen.line([((w/2 + (u-.5)*width + (.5-v)*slant)*scale, (h/2 + (v-.5)*height)*scale) for u, v in stem], 255, scale)
     coverage = plate.resize((w, h), Image.Resampling.BOX)
     return mixed.amount(coverage, offer)
 

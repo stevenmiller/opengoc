@@ -259,15 +259,7 @@ def rim(obj, width):
 
 def dollar(at, height, root=None, small=False, tilt=0):
     root = seat(at, height/19.6, (0, tilt, 0)) if root is None else root
-    gold, w = foil(*GOLD), 3.7 if small else 3.3
-    rx, r = 7.3, 9.8-w/2
-    q = r/2
-    keys = [(rx*.98, q*1.02), (rx*.80, q*1.62), (rx*.38, r*.97), (-.02*rx, r), (-rx*.62, r*.88), (-rx*.99, q*1.12),
-            (-rx*.80, q*.45), (-rx*.30, q*.13), (rx*.30, -q*.13), (rx*.80, -q*.45), (rx*.99, -q*1.12),
-            (rx*.62, -r*.88), (.02*rx, -r), (-rx*.38, -r*.97), (-rx*.80, -q*1.62), (-rx*.98, -q*1.02)]
-    path = curve(keys, 8)
-    cast([Vector((0, -12.6)), Vector((0, 12.6))], [2.5]*2, -.8, 3, .3, gold, root, line=.5)
-    cast(path, [w]*len(path), -2.2, 4.4, 1., gold, root, line=.7)
+    kit.dollar(0, 0, 7.1, 7.9, 3.3 if small else 2.9, foil(*GOLD), root, reach=1.6, bar=kit.lit_gold(), bar_width=2.7 if small else 2.4)
     return root
 
 

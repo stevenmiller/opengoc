@@ -45,9 +45,10 @@ def quantize(atlas, colours, inks):
     return indexed.point(inks + [0] * (256 - len(inks)), 'L')
 
 
-def indexed_sprites(paths, columns, colours, inks):
+def indexed_sprites(paths, columns, colours, inks, also=()):
     # Quantize one atlas so every direction shares the same palette. Filter in
     # premultiplied alpha before reducing the silhouette to a single transparent ink.
+    # `also` names larger pictures that are printed later in the same inks: they count towards the palette.
     rows = (len(paths) + columns - 1) // columns
     atlas = Image.new('RGB', (layout.WIDTH * columns, layout.HEIGHT * rows), (110, 110, 110))
     boxes = []
@@ -60,6 +61,14 @@ def indexed_sprites(paths, columns, colours, inks):
         mask = image.getchannel('A')
         atlas.paste(image, xy, mask)
         boxes.append(((*xy, xy[0] + layout.WIDTH, xy[1] + layout.HEIGHT), mask))
+    if also:
+        ballot = Image.new('RGB', (atlas.width, atlas.height + layout.HEIGHT*-(-len(also)//columns)), (110, 110, 110))
+        ballot.paste(atlas)
+        for i, path in enumerate(also):
+            with Image.open(path) as raw:
+                image = raw.crop(raw.getbbox()).resize((layout.WIDTH, layout.HEIGHT), Image.Resampling.LANCZOS)
+            ballot.paste(image, (i % columns*layout.WIDTH, atlas.height + i//columns*layout.HEIGHT), image)
+        atlas = ballot
     indexed = quantize(atlas, colours, inks)
     for box, mask in boxes:
         image = indexed.crop(box)
@@ -71,7 +80,9 @@ def bodies(source, colours, inks=INKS, summer=False):
     models = layout.CURRENT_MODELS if summer else layout.MODELS
     keys = [(model, d) for model in models for d in range(layout.DIRECTIONS)]
     paths = [source / layout.filename(*key) for key in keys]
-    return zip(keys, indexed_sprites(paths, layout.DIRECTIONS, colours, inks))
+    # The train rides on the street's inks too: a dozen votes for each of its three pictures.
+    train = [p for name in ('coach-00', 'engine-00', 'engine-01') if (p := source / f'{name}.png').exists()]
+    return zip(keys, indexed_sprites(paths, layout.DIRECTIONS, colours, inks, train*12))
 
 
 def shadow(d, tram=False):

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Blender stills for the organiser. Use the same scale, materials and lights as the office."""
 import sys
-from math import pi
+from math import cos, pi, sin, tau
 from pathlib import Path
 from random import Random
 
@@ -35,58 +35,99 @@ def drawers(parent, columns):
 
 
 def vault():
-    kit.camera((0, -5.7, 2.15), (0, 0, 1.48), 38)
-    # The room is open to the camera, with box walls on three sides.
-    drawers(G(None, 0, -325), 12)
-    for side in (-1, 1):
-        drawers(G(None, side*260, -25, 0, side*pi/2), 14)
-    B(None, 0, 0, 349, 590, 850, 19, '302c2a')
-    for i in range(23):
-        for j in range(-2, 3):
-            B(None, (i-11)*24, j*215+43*(i%5)-86, -5, 214.6, 23.7, 10, t.walnut, .32, pi/2)
-    B(None, 0, 35, .1, 305, 247, .6, M('601b19', .8, 0, 0, 110))
-    for w in (141, 146):
-        P(None, [(-w, 148, .6), (w, 148, .6), (w, -78, .6), (-w, -78, .6)], .65, 'c5964f', True)
-    # Near edge of the console, behind the three independent controls.
-    B(None, 0, 320, 90, 320, 6, 54, t.walnut, 1)
-    B(None, 0, 324, 98, 320, 3, 34, '272224', .6)
-    B(None, 0, 324, 116, 320, 3, 1.2, t.gold, .35)
-    # A green writing table, turned legs and brass ferrules.
-    desk = G(None, -14, 4)
-    for x in (-97, 97):
-        for y in (-37, 37):
-            lathe(desk, x, y, 0, [(6, 2), (5, 11), (7, 44), (9, 49), (7, 54), (7, 72)], t.walnut)
-            C(desk, x, y, 1, 6.2, 9, t.gold, .4)
-            C(desk, x, y, 49, 9, 2, t.gold)
-    B(desk, 0, 0, 70, 210, 86, 15, t.walnut, 1)
-    for x in (-69, 0, 69):
-        B(desk, x, 44, 70, 66, 2, 12, t.walnut, .8)
-        B(desk, x, 46, 70, 11, 3, 2, t.gold, .7)
-    B(desk, 0, 0, 80, 225, 100, 7, t.walnut, 1.6)
-    B(desk, 0, 0, 80, 225.5, 100.5, 1, t.bronze)
-    B(desk, 0, 0, 83.6, 207, 85, .8, '194039')
-    for x, y, n, angle in [(53, 10, 3, -.12), (12, 7, 2, .26), (29, -21, 1, .1)]:
-        stack = G(desk, x, y, 84, angle)
-        stack.scale = (.31,)*3
-        for height in range(n):
-            t.cash(stack, 0, 0, -.1*height, 16*height)
-    letter = G(desk, -53, 8, 84, -.14)
-    B(letter, 0, 0, .25, 52, 32, .5, t.cream)
-    P(letter, [(-26, -16, .55), (0, 3, .55), (26, -16, .55)], .35, '9c794d')
-    C(letter, 0, 3, .6, 4.4, 1.5, 'af2115', .5)
-    # Hanging enamel shade with a hot, recessed opal bulb.
-    lamp = G(None, -12, 7, 224)
-    C(lamp, 0, 0, 31, 1.2, 160, t.black)
-    C(lamp, 0, 0, 110, 12, 6, t.bronze, 1)
-    C(lamp, 0, 0, 24, 9, 14, t.bronze, 1.2)
-    lathe(lamp, 0, 0, 0, [(43, 0), (42, 3), (19, 22), (17, 26), (0, 26)], M('174039', .2, .4))
-    for z, r in [(0, 43), (24, 18), (32, 9)]:
-        ring(lamp, 0, 0, z, r, 1.5, t.gold)
-    lathe(lamp, 0, 0, 0, [(0, -10), (7, -8), (11, -3), (12, 7), (0, 8)], M('ffdfae', light=6))
-    area((-.12, -.07, 2.11), (0, 0, .75), 165, (1, .72, .39), .62)
-    area((-1.6, -2.85, 2.96), (1.4, 1.5, 1.1), 215, (.62, .79, 1), 2.2)
-    area((1.6, .76, 3.24), (-1, 2.8, 1.4), 125, (1, .75, .46), 1.6)
-    area((1.1, -2.9, 1.5), (-1.9, 1.9, 1.3), 62, (1, .67, .4), 1.6)
+    """Look through the open door of a strongroom: bars, a steel table and a barrow of ingots under one green lamp."""
+    kit.camera((-.42, -6.6, 1.98), (-.24, 0, 1.22), 40)
+    iron, edge = M('1d2a26', .5, .45, grit=26), M('33493a', .42, .4)
+    dark = M('12171c', .6, .3, grit=20)
+    # The steel front, one plate to each side of the opening.
+    left, right, sill, head = -118, 142, 12, 218
+    for x0, x1, z0, z1 in ((-420, left, -60, 420), (right, 420, -60, 420), (left, right, -60, sill), (left, right, head, 420)):
+        B(None, (x0+x1)/2, 210, (z0+z1)/2, x1-x0, 26, z1-z0, dark)
+    for k, m in ((0, edge), (9, iron)):
+        for x in (left+k/2, right-k/2):
+            B(None, x, 226-3*k, (sill+head)/2, 9, 18, head-sill, m, 1.5)
+        for z in (sill+k/2, head-k/2):
+            B(None, (left+right)/2, 226-3*k, z, right-left, 18, 9, m, 1.5)
+    for x in (left-22, right+22):
+        for z in range(sill, head+1, 38):
+            axis = G(None, x, 225, z)
+            axis.rotation_euler.x = pi/2
+            C(axis, 0, 0, 0, 3.4, 4, iron, 1, 20)
+    for z in (74, 186):     # the catches on the closing side
+        B(None, right+34, 229, z, 26, 16, 30, iron, 3)
+    # The door has swung towards us on its left hinges and shows its bolt work.
+    door = G(None, left-12, 226, 0, 2.52)
+    B(door, 74, 0, 129, 148, 24, 196, M('26402f', .55, .2, grit=24), 4)
+    B(door, 74, -14, 129, 126, 6, 172, M('203326', .55, .2, grit=30), 3)
+    hub = G(door, 78, -20, 128)
+    hub.rotation_euler.x = -pi/2
+    steel = M('6c7378', .3, .7)
+    ring(hub, 0, 0, 8, 36, 2.6, steel)
+    C(hub, 0, 0, 0, 13, 14, steel, 3)
+    for i in range(6):
+        a = i*tau/6 + .3
+        P(hub, [(0, 0, 8), (46*cos(a), 46*sin(a), 8)], 2.2, steel)
+        C(hub, 47*cos(a), 47*sin(a), 5, 4.2, 6, steel, 2, 24)
+    for z in (62, 96, 160, 194):
+        P(door, [(116, -20, z), (158, -20, z)], 4, steel)
+    # Inside: boards, a brick back wall, the deposit boxes and a barred pen.
+    for i in range(15):
+        B(None, -140+20*i, 20, 7, 19.4, 400, 4, ('8a4a20', '6e3515', '9a5a2a')[i % 3], .4)
+    B(None, 0, -190, 190, 640, 10, 420, '3a3248')
+    for row in range(17):
+        for col in range(15):
+            B(None, -190+27*col+13*(row % 2), -184, 22+15*row, 25.4, 4, 13.2, ('54475c', '4a3f52', '5f4d5c')[(3*row+col) % 3], .6)
+    boxes = G(None, 92, -172, 12)
+    boxes.scale = (.62, .62, .62)
+    drawers(boxes, 6)
+    for x in (-196, 210):
+        B(None, x, 0, 190, 10, 400, 420, '2a2836')
+    rail = M('8b8794', .3, .8)
+    for x in range(-100, 4, 13):
+        P(None, [(x, 96, 10), (x, 96, 260)], 1.5, rail)
+    for k in range(7):          # the gate of the pen stands open into the room
+        P(None, [(2+3*k, 96-22*k, 10), (2+3*k, 96-22*k, 260)], 1.4, rail)
+    for z in (30, 128, 214):
+        P(None, [(-108, 96, z), (0, 96, z), (22, -38, z)], 1.6, rail)
+    table = G(None, -46, 10, 12)
+    top = M('6f8fa6', .3, .25)
+    B(table, 0, 0, 69, 118, 76, 6, top, 1.5)
+    B(table, 0, 0, 62, 108, 66, 10, '35424e', 1)
+    for x in (-50, 50):
+        for y in (-30, 30):
+            B(table, x, y, 30, 8, 8, 62, '35424e', 1)
+    barrow = G(None, 84, 118, 9, -.14)
+    B(barrow, 0, 0, 18, 78, 42, 5, 'a3621f', 1)
+    for x in (-28, 28):
+        axis = G(barrow, x, 24, 10)
+        axis.rotation_euler.x = pi/2
+        C(axis, 0, 0, -3, 10, 6, t.black, 2, 40)
+        C(axis, 0, 0, 3, 4, 2, t.bronze, .6, 24)
+    P(barrow, [(40, -14, 20), (52, -14, 62), (52, 14, 62), (40, 14, 20)], 1.8, rail)
+    gold = M('b87a2a', .3, .75)
+    for layer, count in enumerate((4, 3, 2)):
+        for i in range(count):
+            bar = B(barrow, (i-(count-1)/2)*17, 0, 25+9.4*layer, 15, 36, 8.6, gold, 2)
+            bar.scale.x = 1
+    # Outside again: the ledge below, two conduits and their junction box.
+    B(None, 0, 250, -6, 900, 50, 12, M('55636d', .4, .4), 2)
+    for x, w in ((186, 3), (232, 5), (241, 3)):
+        P(None, [(x, 236, 6), (x, 236, 420)], w*.6, M('4b565d', .3, .6))
+    B(None, 234, 240, 150, 22, 14, 46, M('46535c', .4, .5), 3)
+    B(None, 186, 238, 146, 9, 10, 18, M('7b868c', .3, .6), 1.5)
+    shade = G(None, -40, 250, 306)
+    lathe(shade, 0, 0, 0, [(74, 0), (72, 4), (30, 26), (0, 30)], M('2a3030', .3, .4))
+    C(shade, 0, 0, -4, 10, 6, M('fff6e4', light=5), 3)
+    lamp = G(None, 26, -40, 196)
+    C(lamp, 0, 0, 20, 1, 160, t.black)
+    lathe(lamp, 0, 0, 0, [(34, 0), (33, 3), (14, 17), (9, 24), (0, 24)], M('1d6a43', .25, .3))
+    lathe(lamp, 0, 0, 0, [(0, -5), (6, -4), (8, 2), (0, 5)], M('ffe2ae', light=7))
+    kit.light((.26, .40, 1.86), 60, (1, .72, .42), .12)
+    area((-.4, -.4, 2.3), (-.4, -.1, .6), 26, (.62, .70, 1), .9)
+    area((1.0, -1.2, 2.0), (.8, -.7, .3), 30, (1, .62, .30), .5)
+    # Barely enough on the outside to find the wheel and the frame.
+    area((-.6, -5.0, 3.2), (-1.9, -2.6, 1.1), 74, (.50, .78, .74), 1.8)
+    area((2.8, -4.6, 2.2), (1.6, -2.1, 1.1), 26, (.60, .68, 1), 1.4)
 
 
 def skyline():

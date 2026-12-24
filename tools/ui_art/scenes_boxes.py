@@ -6,7 +6,7 @@ import bpy
 from mathutils import Vector
 
 import key_models as k
-from key_models import ball, cast, cord, curve, ink, loft, mesh, plate
+from key_models import ball, cord, curve, ink, loft, mesh, plate
 import order_models as o
 from order_models import (arm, at, blob, box, crop, dim, halo, hand, lamp, look, note, person, shape, shoe, stroke, tommy,
                           trouser, wall, wide)
@@ -72,18 +72,13 @@ def desk(z=-6, colour='#7a4322', y=-6):
     box(-60, 60, -60, z, y, colour, 30, .4, .3)
 
 
-def dollar(at_, scale, colour=None, width=1., line=.8, y=-6):
-    """The sign itself: one bar through both bowls."""
+def dollar(at_, scale, colour=None, width=1., line=.8, y=-6, bar=None):
+    """The sign itself (key_models.dollar), `scale` high from the middle to just short of the bar's end."""
     gold = colour or k.foil((.02, '#753c05'), (.30, '#b4691a'), (.52, '#f2a01c'), (.66, '#f6bc48'), (.90, '#fdeec0'))
-    x0, z0 = at_
-    keys = [(.98, .43), (.80, .69), (.38, .82), (0, .85), (-.62, .75), (-.99, .47), (-.80, .19), (-.30, .055), (.30, -.055),
-            (.80, -.19), (.99, -.47), (.62, -.75), (0, -.85), (-.38, -.82), (-.80, -.69), (-.98, -.43)]
-    path = curve([(x0+a*.72*scale, z0+b*scale) for a, b in keys], 8)
-    n = len(path)-1
-    widths = [scale*width*(.29+.09*max(0, 1-abs(i/n-.5)/.18)) for i in range(n+1)]
-    cast([Vector((x0, z0-1.18*scale)), Vector((x0, z0+1.18*scale))], [.20*scale]*2, y+.12*scale, .3*scale, .05*scale, gold, None,
-         line=wide(line*.7))
-    cast(path, widths, y, .42*scale, .1*scale, gold, None, line=wide(line))
+    if not colour and not bar:
+        bar = k.lit_gold()
+    k.dollar(*at_, .69*scale, .79*scale, .28*scale*width, gold, None, y, .42*scale, .09*scale, wide(line), 1.46, bar,
+             max(.2*scale, 1.25*o.unit))
 
 
 def bowtie(root, colour):
@@ -216,7 +211,7 @@ def gold():
                                    (2, 3, -40), (-5, -3, 16))):
         note((x, 8-i*.4, z), 3.4, (0, a, 0), tone=('#a9ae92', '#c3c6aa', '#989c84')[i % 3])
     halo(0, 0, 16, '#f6cf4a', -1.5, 1.)
-    dollar((0, 0), 11.2, width=1.1, line=1.0, y=-8)
+    dollar((0, 0), 11.2, line=1.0, y=-8)
 
 
 def crew():
@@ -456,7 +451,7 @@ def profits():
     for i in range(-3, 4):
         box(-30, 30, i*5-.14*o.unit, i*5+.14*o.unit, 15.4, '#b4bcc4', .4, 0)
         box(i*5-.14*o.unit, i*5+.14*o.unit, -30, 30, 15.4, '#b4bcc4', .4, 0)
-    dollar((-.4, 0), 12.2, width=1.05, line=.7, y=0)
+    dollar((-.4, 0), 12.2, line=.7, y=0)
     stroke([(-17, -2, -2), (-10.4, -2, 5.0), (-5.4, -2, 1.0), (-1.0, -2.6, 6.4), (4.6, -2.6, -1.4), (9.0, -2, 6.6), (17, -2, 11)], .72*o.unit**.6, '#d8281a', line=.2, glow=.2)
     stroke([(-17, -5, -8.4), (-9.0, -5, -7.0), (-3.4, -5, -11.4), (2.4, -5, -8.2), (7.4, -5, -9.0), (11.0, -5, 1.0), (17, -5, 13)], .72*o.unit**.6, '#22409a', line=.2, glow=.2)
 
@@ -466,7 +461,7 @@ def constable():
     halo(0, 0, 21, '#b0b2b6', 15.9, .9)
     green = ink('#2fae46', .5, glow=.3)
     for x, z in ((-11.6, 9.4), (11.6, 9.4), (-12.4, -2.4), (12.4, -2.4), (-4.4, 13.8), (4.8, 13.8), (-12, -12.4), (12, -12.4)):
-        dollar((x, z), 3.6, green, width=1.1, line=.35, y=10)
+        dollar((x, z), 4.3, green, width=.9, line=.35, y=10)
     navy = '#1e2c58'
     root = person((0, 0, 6.6), 3.7, navy, shirt=navy, tie=navy, turn=(4, 0, 0))
     cap(root, '#22356a')
@@ -498,7 +493,7 @@ def arch():
             box(-1.25*r/11, 1.25*r/11, -1.6, 1.6, 0, ('#b86a46', '#a4583a', '#c47a52')[(i+int(r)) % 3], 3, .2, .2, slab)
     halo(0, 2, 13, '#2c4a44', 14, .9)
     copper = k.foil((.05, '#143a24'), (.35, '#3f7a4a'), (.60, '#78b478'), (.86, '#bfe0b0'), (.97, '#f0fbe6'))
-    dollar((0, 0), 12.4, copper, width=1.0, line=.9, y=-4)
+    dollar((0, 0), 12.4, copper, line=.9, y=-4)
 
 
 def accounts():
@@ -571,49 +566,75 @@ def lawyer():
 
 
 def heavy():
-    """The bodyguard: crowbar on his shoulder, his car behind him."""
+    """The bodyguard: a drum gun across his chest, the boss's car behind him."""
     look(3)
-    wall('#7c5a3c')
-    box(-40, 40, 7.4, 30, 14, '#6a4630', 1, 0)
-    car = at(4, 8, 0, 1, (0, 0, 0))
-    shape([(-22, -12), (22, -12), (22, 3), (12.6, 4), (9.4, 11.4), (-7.6, 11.4), (-11, 4), (-22, 3)], 0, '#8d8f90', 5, .8, .45, car, rough=.35)
-    for x0, x1 in ((-6.6, 0), (1.4, 8)):
-        box(x0, x1, 4.4, 10, -.6, '#cfe0e2', .5, .2, .25, car, glow=.3)
+    wall('#8a5e44')
+    for i in range(6):
+        box(-40, 40, 14.6-i*2.7, 14.9-i*2.7, 15.4, '#6e4632', .5, 0)
+    # A saloon seen from the side: roof, windows either side of him, bonnet and headlamp.
+    car = at(.6, 8, -.6, 1)
+    body, dark = ink('#b4aa98', .35, glow=.08), ink('#6d655a', .5)
+    shape([(-24, -14), (24, -14), (24, 2.6), (15.6, 3.8), (13.4, 12.4), (11.8, 13.6), (-24, 13.6)], 0, body, 5, .9, .5, car)
+    for x0, x1 in ((-14.6, -6.8), (-5.4, 3.0), (4.4, 12.0)):
+        box(x0, x1, 4.6, 11.4, -.4, dark, .6, .5, .3, car)
+        box(x0+.6, x1-.6, 5.2, 10.8, -.8, '#cfe2e6', .5, .4, 0, car, glow=.35)
+    box(-24, 24, 2.6, 3.4, -.6, dark, .6, .1, 0, car)
+    round_plate(16.2, .6, 2.1, 5.8, '#fff2c0', 1.4, .5, .45, glow=.4)
     coat = '#7c3f20'
-    person((1.0, 0, 6.6), 4.2, coat, hat=('#6e2a1a', '#d8281a'), turn=(4, 0, 22), tilt=(3, 0, 0), tie='#c8281a')
-    bar = k.foil((.05, '#101318'), (.40, '#39424c'), (.70, '#78868f'), (.93, '#e8f0f2'))
-    cord(curve([(8.0, -11, -12.6), (-2, -12, -4.6), (-9.4, -12, 2.4), (-12.4, -12, 5.4), (-12.6, -12, 8.4), (-9.6, -12, 9.4), (-7.6, -12, 7.6)], 8), 1.15, bar, None,
-         line=wide(.55))
-    arm(None, [(-7.6, -2, -3), (-11.4, -6, -10), (-4.6, -11.4, -4.0)], '#8c4a28', r=2.5, tip=1.9, fist=1.9)
-    arm(None, [(9.8, -2, -3), (12.0, -6, -11), (5.6, -11.4, -11.0)], '#8c4a28', r=2.5, tip=1.9, fist=1.9)
+    person((1.0, 0, 5.8), 4.2, coat, hat=('#6e2a1a', '#d8281a'), turn=(4, 0, 18), tilt=(3, 0, 0), tie='#c8281a')
+    gun = tommy((-1.4, -11, -4.6), 2.5, (0, 47, 0), line=.5)
+    gun.scale.x = -2.5
+    arm(None, [(-7.8, -2, -4), (-12.4, -6, -9.6), (-7.0, -12.4, -.6)], '#8c4a28', r=2.5, tip=1.9, fist=1.8)
+    arm(None, [(9.8, -2, -4), (12.6, -6, -11.6), (4.6, -13, -9.6)], '#8c4a28', r=2.5, tip=1.9, fist=1.8)
 
 
 # --- single frames ---------------------------------------------------------
 
-def pals():
+# A crowd on the pavement: place, size, turn, coat, felt, legs. The two in front stand clear of the rest.
+CROWD = ((-4.7, 7, 7.6, 2.35, 10, '#9a6432', '#c06e2c', '#4a3422'), (.1, 9, 9.0, 2.35, 0, '#8c2024', '#7c1a1e', '#3a1416'),
+         (4.8, 7, 7.7, 2.35, -12, '#25252d', '#3c3c48', '#1e1e24'),
+         (-9.4, 0, 4.4, 3.0, 20, '#6c6a2e', '#5c5a26', '#55534a'), (9.4, -1, 4.4, 3.0, -20, '#77797a', '#54582a', '#5a5a34'))
+
+
+def _limbs(root, coat, legs, front, **hand_):
+    for t in (-1, 1):
+        trouser(root, [(t*.85, 0, -5), (t*1.0, 0, -10)], legs, 1.15, .9)
+        bend = [(t*2.4, 0, -2.5), (t*3.0, -.3, -4.2), (t*1.5, -1.6, -4.9)] if front else [(t*2.4, 0, -2.5), (t*2.9, 0, -4.4), (t*2.6, 0, -6.4)]
+        arm(root, bend, coat, r=.85, tip=.66, **hand_)
+
+
+def _crowd(ringed):
+    """`ringed` men stand inside one red line, as if drawn round them with a pencil."""
     look(2)
-    wall('#8a2a22')
-    halo(0, 8, 20, '#c8a094', 15.9, .8, .6)
-    # a red edge round the pair, as if ringed with a pencil
-    red = '#e0281a'
-    for s in (-1, 1):
-        root = person((s*7.0, 5, 7.6), 2.9, red, shirt=red, tie=red, hat=(red, red), turn=(4, 0, -s*24), tilt=(2, 0, 0), skin=red, eyes=False)
-        flat = ink(red, 1, glow=1.)
-        for part in [*root.children_recursive]:
+    wall('#b9a6a0')
+    halo(0, 9, 20, '#ded0ca', 15.9, .9, .6)
+    box(-40, 40, -40, -13.6, 14, '#8f7f78', 1, 0)
+    red, back = '#e8241a', 12 if len(ringed) > 1 else 3.5
+    flat = ink(red, 1, glow=1.)
+    for i in ringed:
+        x, y, z, size, turn, *_ = CROWD[i]
+        root = person((x, back, z), size, red, shirt=red, tie=red, hat=(red, red), turn=(4, 0, turn), tilt=(2, 0, 0), skin=red, eyes=False)
+        _limbs(root, red, red, y < 5, fist=0, cuff=None)
+        for part in root.children_recursive:
             if part.type == 'MESH':
                 part.data.materials.clear()
                 part.data.materials.append(flat)
                 part.modifiers.clear()
                 puff = part.modifiers.new('Rim', 'SOLIDIFY')
                 puff.thickness, puff.offset = .36*o.unit**.3, 1
-        for t in (-1, 1):
-            cord([(s*7.0+t*2.6, 5, -6), (s*7.0+t*3.0, 5, -19)], 4.0, flat, None, line=0)
-            cord(curve([(s*7.0+t*7.0, 5, .6), (s*7.0+t*8.6, 5, -5), (s*7.0+t*7.0, 5, -11.6)], 6), 3.1, flat, None, line=0)
-    for s, coat, felt, legs in ((-1, '#5e6030', '#6e6a34', '#4c4a48'), (1, '#6d6f70', '#4e5a34', '#4a4a26')):
-        root = person((s*7.0, 0, 7.6), 2.9, coat, hat=(felt, '#2c1a12'), turn=(4, 0, -s*24), tilt=(2, 0, 0), tie='#d8d2c0')
-        for t in (-1, 1):
-            trouser(root, [(t*.85, 0, -5), (t*1.0, 0, -9)], legs, 1.15, .9)
-            arm(root, [(t*2.4, 0, -2.5), (t*3.0, -.2, -4.4), (t*2.4, -.6, -6.2)], coat, r=.85, tip=.66)
+    for x, y, z, size, turn, coat, felt, legs in CROWD:
+        root = person((x, y, z), size, coat, hat=(felt, '#2c1a12'), turn=(4, 0, turn), tilt=(2, 0, 0), tie='#d8d2c0' if y < 5 else '#2a1c18', shirt='#f4efe2')
+        _limbs(root, coat, legs, y < 5)
+
+
+def pals():
+    """The whole gang."""
+    _crowd(range(5))
+
+
+def pal():
+    """One man out of the crowd."""
+    _crowd((4,))
 
 
 def pointer():
@@ -875,5 +896,5 @@ def office():
 
 BUILDERS = {fn.__name__.rstrip('_'): fn for fn in (
     week, turned, grave, stranger, jailed, gang, gold, crew, bats, gunner, wanted, squeal, justice, ballot, evidence, shield, upsleeve,
-    leaving, rosette, profits, payoff, constable, arch, accounts, books_man, lawyer, heavy, pals, pointer, report, alert, clip, exit, back, next_,
+    leaving, rosette, profits, payoff, constable, arch, accounts, books_man, lawyer, heavy, pals, pal, pointer, report, alert, clip, exit, back, next_,
     hostage, slumped, body, market, premises, office)}

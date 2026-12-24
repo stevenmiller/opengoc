@@ -212,6 +212,29 @@ def parse_heads(data):
     return {'files': files, 'clothes': clothes, 'outfits': outfits, 'parts': parts, 'faces': faces}
 
 
+def act_picture(action, body, frame, frames):
+    """(block, picture) of the five extra pose blocks for an action, as street_draw.rs act_picture draws it."""
+    def staged(*stages):
+        return stages[min(len(stages) - 1, frame * len(stages) // max(1, frames))]
+    if body == 12 and action in (1, 3, 50):
+        return 'burn', frame * 4 // max(1, frames) % 4
+    if body == 12 and action == 23:
+        return 'burnfall', 0 if frame < 2 else 1 if frame < 5 else 2 if frame < 8 else 3
+    if action == 6:
+        return staged(('sit', 2), ('sit', 0), ('sit', 0), ('sit', 1), ('sit', 3)) if body in (1, 2, 3) else None
+    return {17: lambda: staged(('kneel', 0), ('kneel', 1), ('kneel', 2)),
+            20: lambda: staged(('kneel', 0), ('kneel', 1), ('kneel', 2)),
+            18: lambda: staged(('lie', 0), ('lie', 1), ('lie', 2)),
+            19: lambda: staged(('lie', 3), ('lie', 1), ('lie', 0), ('kneel', 1), ('kneel', 0)),
+            21: lambda: staged(('kneel', 2), ('kneel', 3)),
+            22: lambda: ('lie', 2 + frame % 2),
+            33: lambda: staged(('sit', 2), ('sit', 0)),
+            34: lambda: ('sit', 0),
+            35: lambda: staged(('sit', 0), ('sit', 1), ('sit', 2), ('sit', 3)),
+            45: lambda: ('kneel', 2),
+            48: lambda: staged(('lie', 2), ('lie', 1), ('lie', 0), ('kneel', 2))}.get(action, lambda: None)()
+
+
 def parse_actions(data):
     """The encrypted actions table: (action names, [(body set name, animation per action)])."""
     lines = decrypt(data).decode('latin-1').splitlines()
@@ -768,11 +791,18 @@ class Sheet:
                 anim = anim_of(body, action)
                 n = frames_in(anim)
                 for direction in range(8):
-                    old_frame = 0 if which == 0 else (n - 1 if which == -2 else n // 2)
+                    last = n - 2 if 'outline' in poses else n - 1
+                    old_frame = 0 if which == 0 else (last if which == -2 else n // 2)
                     new_frame = {0: 0, -1: 2, -2: 3}[which]
                     a, b = pair(original_look(model, 0), anim, direction, max(0, old_frame),
                                 new_picture(pose, 0, m, direction, new_frame))
                     s.add(f'{model} {pose} dir {direction} (orig {n} frames)', a, b)
+                if pose == 'fall' and 'outline' in poses:
+                    # The last frame of the original death is the chalk outline; the one before it still has the body.
+                    for direction in range(8):
+                        a, b = pair(original_look(model, 0), anim, direction, max(0, n - 1),
+                                    new_picture('outline', 0, m, direction, 0))
+                        s.add(f'{model} outline dir {direction} (orig frame {n - 1} of {n})', a, b)
 
         for pose, action, blocks in (('walk', 0, ('walk', 'walk1', 'walk2')), ('run', 1, ('run', 'run1', 'run2'))):
             if not all(b in poses for b in blocks):
@@ -802,7 +832,9 @@ class Sheet:
             uses = users.get(anim, [])
             body, set_name, action, name = uses[0] if uses else (0, 'no table entry', 2, '')
             shooting = action in (7, 8) and body in (1, 2, 3, 9, 10)
-            if action == 13 or 23 <= action <= 26 or 28 <= action <= 31:
+            if action in (46, 47) and 'outline' in poses:
+                pose = 'outline'
+            elif action == 13 or 23 <= action <= 26 or 28 <= action <= 31:
                 pose = 'fall'
             elif action in (1, 3):
                 pose = 'run'
@@ -818,6 +850,7 @@ class Sheet:
                     continue
                 frame = len(frames) // 2
                 new_frame, block = frame % 4, pose
+                acted = act_picture(action, body, frame, len(frames)) if 'sit' in poses else None
                 if action == 13:
                     new_frame = 3
                 elif pose in ('walk', 'run') and f'{pose}1' in poses:
@@ -827,8 +860,21 @@ class Sheet:
                     new_frame = 0
                 elif pose == 'stand':
                     new_frame = 0
+                turned = direction % 8
+                # The two falls and their outlines, and the picture of a stage (street_draw.rs: fall_direction, fall_picture)
+                if 23 <= action <= 26 or action == 46:
+                    turned = turned | 1 if body == 12 else turned & 6
+                elif 28 <= action <= 31 or action == 47:
+                    turned |= 1
+                if pose == 'fall' and action != 13:
+                    new_frame = 0 if frame < 2 else 1 if frame < 5 else 2 if frame < 8 else 3
+                if acted:
+                    (pose, new_frame), block = acted, acted[0]
+                    # lying is drawn in the odd directions, like the falls (street_draw.rs: lies)
+                    if action in (18, 19, 22, 48):
+                        turned |= 1
                 a, b = pair(original_look('suit', 0), anim, direction, frame,
-                            new_picture(block, 0, 0, direction % 8, new_frame))
+                            new_picture(block, 0, 0, turned, new_frame))
                 s.add(f'anim {anim} {set_name}: {name}{more} d{direction} ({len(frames)}f) > {pose}', a, b)
         self.notes.append(f'The original has {len(people["anims"])} people animations, {total_frames} animation frames '
                           f'and {len(people["sprites"])} layer sprites; the pack has {len(new)} pictures in '
@@ -836,10 +882,11 @@ class Sheet:
 
         for pose in poses:
             base = pose.rstrip('12')
-            action = {'walk': 0, 'stand': 2, 'run': 1, 'shoot': 7, 'fall': 13}.get(base, 2)
+            action = {'walk': 0, 'stand': 2, 'run': 1, 'shoot': 7, 'fall': 13, 'outline': 13}.get(base, 2)
             anim = anim_of(gun if base == 'shoot' else 0, action)
             n = frames_in(anim)
-            frame = {'fall': max(0, n - 1), 'shoot': n // 2}.get(base, {'': 0, '1': 1, '2': 2}[pose[len(base):]])
+            body = n - 2 if 'outline' in poses else n - 1
+            frame = {'fall': max(0, body), 'outline': max(0, n - 1), 'shoot': n // 2}.get(base, {'': 0, '1': 1, '2': 2}[pose[len(base):]])
             s = self.section('people', f'Every outfit variant: {pose} ({rounds * 4} outfits x 8 directions)',
                              'first of 4 pictures (fall: last); originals are representative looks in rotation')
             for r in range(rounds):
@@ -873,6 +920,10 @@ class Sheet:
 
         variants = {r[0]: (r[1], r[2]) for r in rows('vehicle-variants.tsv') if len(r) == 3}
         shadows = {r[0]: r[1] for r in rows('vehicle-shadows.tsv') if len(r) == 2}
+        effects = {}
+        for r in rows('street-effects.tsv'):
+            if len(r) == 5:
+                effects.setdefault(r[0], []).append(r[2:])
 
         def stand_in(t, d):
             spec, pixels = new[t * 16 + d]
@@ -896,6 +947,18 @@ class Sheet:
                 continue
             doors += len(parts)
             directions = len(anims[0])
+            if t in effects:
+                # Its own table (effects.py): every direction and frame against the original's.
+                s = self.section('motors', f'Type {t}: {len(anims)} animations, every picture', '')
+                counted.update(range(t * 16, t * 16 + 16))
+                for anim, (dirs, frames, first) in enumerate(effects[t]):
+                    counted.update(range(first, first + dirs * frames))
+                    for d in range(dirs):
+                        for f in range(frames):
+                            a, b = shared_canvas(old_stack(t, anim, d, f), layered(new, [first + d * frames + f], npal))
+                            if visible(a) or visible(b):  # many flashes have dark frames
+                                s.add(f'type {t} anim {anim} dir {d} frame {f}', a, b)
+                continue
             stand = all(stand_in(t, d) for d in range(16))
             if stand:
                 stand_types.append(t)

@@ -487,6 +487,9 @@ def controls(image, page, studio):
                 d.rounded_rectangle((x-97, y+66, x+169, y+185), 5, fill=(16,13,10,162))
     elif page in ('gameoptions','details','new','short'):
         d.rectangle((0,0,639,479), fill=(6,5,5,35))
+    if page == 'hall2':
+        for x, y, w, h in panels[page]:
+            d.rounded_rectangle((x+w+6, y+2, x+w+214, y+h-2), 5, fill=(10,8,7,118))
     if page == 'gameoptions':
         for y in (220,262,304):
             d.rounded_rectangle((399,y,577,y+18),4,fill=(31,25,18,165),outline=(211,192,160,175))

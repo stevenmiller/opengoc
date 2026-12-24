@@ -4,9 +4,10 @@ from functools import partial
 from math import cos, pi, sin
 
 from key_models import cord, curve, ink
+import lieutenant as cast
+from lieutenant import Dress, Look
 from order_models import halo, person, wall
 from scenes_boxes import surface
-from scenes_clipboard import moustache
 
 FLAGS = {'red': ('#b3120e', '#ff4a3c'), 'green': ('#0c6a26', '#3cc85c'), 'blue': ('#173a94', '#5c94f0'), 'gold': ('#c8740e', '#ffc85a')}
 
@@ -34,12 +35,15 @@ def likeness():
     """The face alone, close up."""
     wall('#4a3426')
     halo(-6, 8, 18, '#a8845c', 15.9, .9)
-    root = person((0, 0, -1.2), 10.4, '#4a4038', shirt='#fbf6ea', tie='#8a2a1c', locks='#8a7a68', turn=(4, 0, -10), skin='#d89a70')
-    moustache(root, '#7a6a5a', .46)
+    cast.light()
+    look = Look(flesh='#e0a57c', lid='#bb7f5c', locks='#8a7a68', brows='#6a5a4c', hair='parted', gaze=1.0, smile=.8)
+    _, root, top, cloth = cast.figure((0, 0, -11.4), 2.0, look, Dress('#4a4038', '#5a4f45', silk='#8a2a1c', chalk=''), turn=6, face=-13)
+    cast.sides(cloth, root)
     wire = ink('#2a221c', .3)
     for s in (-1, 1):
-        cord([(s*.42+.32*cos(2*pi*i/24), -1.16, .02+.27*sin(2*pi*i/24)) for i in range(24)], .055, wire, root, closed=True, line=0)
-    cord(curve([(-.12, -1.18, .06), (0, -1.24, .12), (.12, -1.18, .06)], 4), .05, wire, root, line=0)
+        cord([(s*14.4+9.6*cos(2*pi*i/32), -41.5, 51.4+8.6*sin(2*pi*i/32)) for i in range(32)], 1.05, wire, top, closed=True, line=0)
+        cord([(s*24, -41, 53), (s*34, -20, 55), (s*37, -2, 56)], .9, wire, top, line=0)
+    cord(curve([(-5, -43, 53), (0, -46, 55), (5, -43, 53)], 4), .95, wire, top, line=0)
 
 
 def turnout():

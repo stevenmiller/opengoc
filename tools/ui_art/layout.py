@@ -80,6 +80,14 @@ GUTTER = {'800': 354, '640': 279}
 PAGES = (55, 48, 747, 575)
 RIGHT_PAGE = 409
 
+# Torn stock slips in clippings.py, in the large book's pixels.
+# Each live item and its transfer controls share a photograph's centre line.
+STOCK_PHOTOS = {
+    12: [(10, 5+59.6*i, 110, 55+59.6*i) for i in range(6)],
+    14: [(12, 8, 124, 76), (12, 90, 124, 158), (12, 173, 124, 243)],
+    15: [(116, 38, 226, 100), (116, 138, 226, 206), (116, 240, 226, 314)],
+}
+
 # The front end: a 640 x 480 background per page and one button bank drawn through that page's palette.
 MENU_SIZE = (640, 480)
 MAIN_MENU = 'Main Menu.bmp'
@@ -292,6 +300,13 @@ def round_key(res, first, state):
 
 def side_slots(w, h, count):
     """Left, top, width and height of the tabs down the edge of a spread: 8 lieutenants or 5 gangs."""
+    # The compact lieutenant strip has room for exactly eight full-height
+    # pressed tabs. A shorter pitch leaves a sliver of hat above empty tabs.
+    if count == 8 and h == SIZES['640', 0, 30][1]:
+        step = h // count
+        for i in range(count):
+            yield 4, 2+i*step, w-4, step-2
+        return
     step = round(h/(count+.2)) if count == 8 else round(h/count)
     for i in range(count):
         yield 4, 3+i*step, w-4, step-1

@@ -480,7 +480,7 @@ fn drive_vehicle(w: &mut World, st: &mut DriveCtx, id: ObjId, v: &mut Vehicle, t
                     // kind-2 way-point: take the tile, wait, move on (vehicle_stop.rs)
                     let o = super::vehicle_stop::stop_step(&mut m, pos, &mut s, map, core.flags_60, &mut core.state_4f, plan, speed, d, stubs);
                     n0 += usize::from(o.pushed);
-                    if o.riders_out {
+                    if o.riders_out && !crate::car_riders::stays_on_board(crate::car_riders::fix_gx7(), o.drives_on, pos, dest) {
                         riders_out.push(id);
                     }
                     if o.d > 0 {

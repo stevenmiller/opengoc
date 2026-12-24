@@ -78,7 +78,7 @@ impl WeekProc {
         }
         let done = self.step.checked_sub(1);
         let mut m = MsgBox::new(art, OPEN.0, OPEN.1, OPEN.2, 3, &text(s, done), SET);
-        (m.x, m.y) = ((screen.0 - m.w) >> 1, (screen.1 - m.h) >> 1);
+        (m.x, m.y) = m.centred(art, screen);
         Some(m)
     }
 }

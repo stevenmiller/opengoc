@@ -33,29 +33,72 @@ def merchandise(w, h, kind, state):
     return p.image(threshold=.5)
 
 
+def foot(p, w, h, seed):
+    """The foot of the open book: the bottom of a newspaper over a tan desk pad, a gold tank watch on a
+    plaited strap, two sharpened pencils with their shavings and the brass cap of a pen."""
+    import numpy as np
+    p.paint(p.full(), kit.leather(w, h, seed, (176, 112, 62), (112, 64, 34)))
+    y, x = np.mgrid[:p.ss*h, :p.ss*w].astype(np.float32) / p.ss
+    p.tone(.10*np.exp(-((x/w - .55)/.35)**2), 1.0)
+    # newspaper, its lower edge rolled under
+    sheet = p.poly([(0, 0), (w, 0), (w, .36*h), (w*.5, .39*h), (0, .37*h)])
+    p.paint(p.poly([(0, .39*h), (w, .38*h), (w, .44*h), (0, .46*h)]), (150, 40, 44))
+    p.shadow(sheet, 0, 2, 3, .45)
+    p.paint(sheet, kit.stock(w, h, seed, (234, 230, 216)))
+    for col in range(12, w-28, 78):
+        for j in range(5):
+            yy = 4+j*7
+            p.paint(p.rect(col, yy, col+62-(j*13+col) % 19, yy+2), SLATE, .55)
+    p.tone(sheet*np.clip((y - .29*h)/(.08*h), 0, 1), -.28)
+    # plaited strap with its buckle, then the watch
+    strap = p.poly([(0, .50*h), (w*.60, .64*h), (w*.60, .86*h), (0, .78*h)])
+    plait = (np.floor((x + y)/6) + np.floor((x - y)/6)) % 2
+    p.paint(strap, (118, 84, 46))
+    p.tone(strap*(plait - .5)*.22, 1.0)
+    p.shadow(strap, 2, 3, 4, .35)
+    p.bevel(strap, 2, .4)
+    buckle = np.clip(p.rect(w*.555, h*.66, w*.585, h*.90, 1) - p.rect(w*.562, h*.70, w*.578, h*.86), 0, 1)
+    p.paint(buckle, kit.brushed(w, h, seed+3))
+    case = p.rect(w*.245, h*.40, w*.37, h*.96, 2)
+    p.shadow(case, 3, 3, 4, .5)
+    p.paint(case, kit.brushed(w, h, seed+1))
+    p.bevel(case, 2, .55)
+    dial = p.rect(w*.258, h*.48, w*.357, h*.88, 1)
+    p.paint(dial, (236, 236, 228))
+    p.bevel(1 - dial, 1, .35, inside=dial)
+    cx, cy, rx, ry = w*.3075, h*.68, w*.040, h*.17
+    for k in range(12):
+        t = k*np.pi/6
+        p.paint(p.line([(cx + rx*.82*np.sin(t), cy - ry*.82*np.cos(t)), (cx + rx*np.sin(t), cy - ry*np.cos(t))], 1.1), SLATE)
+    p.paint(p.line([(cx, cy), (cx - rx*.15, cy - ry*.62)], 1.6), SLATE)
+    p.paint(p.line([(cx, cy), (cx + rx*.75, cy - ry*.15)], 1.2), SLATE)
+    # two pencils and a little heap of shavings
+    for (x0, y0, x1, y1) in ((w*.56, h*.66, w*.88, h*.48), (w*.60, h*.94, w*.76, h*.72)):
+        n = np.hypot(x1 - x0, y1 - y0); ux, uy = (x1 - x0)/n, (y1 - y0)/n; px_, py_ = -uy*4.5, ux*4.5
+        body = p.poly([(x0 + px_, y0 + py_), (x1 - ux*14 + px_, y1 - uy*14 + py_), (x1 - ux*14 - px_, y1 - uy*14 - py_), (x0 - px_, y0 - py_)])
+        p.shadow(body, 2, 3, 3, .4)
+        p.paint(body, (138, 92, 52))
+        p.bevel(body, 1.5, .5)
+        cone = p.poly([(x1 - ux*14 + px_, y1 - uy*14 + py_), (x1, y1), (x1 - ux*14 - px_, y1 - uy*14 - py_)])
+        p.paint(cone, (214, 170, 120))
+        p.paint(p.poly([(x1 - ux*4 + px_*.3, y1 - uy*4 + py_*.3), (x1, y1), (x1 - ux*4 - px_*.3, y1 - uy*4 - py_*.3)]), (40, 38, 40))
+    for k, (sx, sy) in enumerate(((.88, .46), (.905, .52), (.925, .44), (.94, .55), (.895, .58))):
+        flake = p.poly([(w*sx, h*sy), (w*sx + 9, h*sy - 4), (w*sx + 12, h*sy + 6), (w*sx + 2, h*sy + 9)])
+        p.paint(flake, (190, 146, 98) if k % 2 else (150, 104, 62))
+        p.bevel(flake, 1, .5)
+    cap = p.rect(w*.845, h*.72, w*1.02, h*1.02, 8)
+    p.shadow(cap, 2, -2, 4, .45)
+    ys = y/h
+    p.paint(cap, np.dstack([np.clip(.35 + .55*np.sin(np.clip((ys - .72)/.3, 0, 1)*np.pi), 0, 1)*c/255 for c in (214, 176, 96)]))
+
+
 def pad(w, h, seed, role):
     p = kit.Pic(w, h)
     metal = kit.brushed(w, h, seed, *kit.NICKEL)
     shade = kit.SECTION if role != 'case' else (204, 213, 212)
     paper = kit.stock(w, h, seed, shade)
     if role == 'foot':
-        p.paint(p.full(), kit.wood(w, h, seed))
-        p.paint(p.rect(0, 0, w, .52*h), kit.leather(w, h, seed))
-        p.paint(p.rect(0, 0, w, .42*h, 5), paper)
-        for x in range(12, w-28, 78):
-            for j in range(6):
-                y = 5+j*6
-                p.paint(p.rect(x, y, x+62-(j*13+x)%19, y+2), SLATE, .48)
-        p.paint(p.rect(0, .46*h, w, .49*h), metal)
-        for y in (h*.66, h*.83):
-            p.paint(p.rect(w*.6, y, w*.92, y+12, 5), SLATE)
-            p.paint(p.rect(w*.62, y, w*.90, y+9, 4), metal)
-            p.paint(p.rect(w*.64, y, w*.86, y+10), RUST)
-        p.paint(p.rect(0, h*.69, w*.44, h*.89, 6), kit.LEATHER_DARK)
-        cx, cy = w*.24, h*.76
-        p.paint(p.circle(cx, cy, 27), metal)
-        p.paint(p.circle(cx, cy, 23), paper)
-        p.paint(p.line([(cx-15, cy-7), (cx, cy), (cx+7, cy-18)], 2), SLATE)
+        foot(p, w, h, seed)
     elif role == 'file':
         # Five live rows. Stop the stack short of the separate page keys.
         right = w - round(w*.095)

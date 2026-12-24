@@ -145,7 +145,7 @@ def eyes(m, f, k, woman, hair, skin, front, eye):
         m.cord(INK, [(-2, -19.5, 47), (0, -20.5, 48.4), (2, -19.5, 47)], .43)
 
 
-def lips(m, f, k, skin, hair, woman, front):
+def lips(m, f, k, skin, hair, woman, front, moustache=False):
     red = 'a92b38' if woman else shade(skin, .79)
     width = 5.85 + .24*f.fullness + .28*woman
     for s in (-1, 1):
@@ -163,7 +163,7 @@ def lips(m, f, k, skin, hair, woman, front):
         m.patch([seam, top], red)
         m.cord('602b2a', seam, .22)
         m.bead(shade(skin, .58), *seam[-1], .37, .28, .48)
-        if k >= 2 and not woman:
+        if moustache:
             heavy = max(0, f.jaw*.155)
             m.cord(hair, [front(s*x, z, .78) for x, z in
                    ((.1, 34.5), (2, 34.4), (4.6, 34), (6.1, 33.5), (7, 31.7 if k == 3 else 33.3))],
@@ -219,7 +219,7 @@ def hairdo(m, f, k, colour, woman, age):
             m.bead(colour, side*15, -3, 53.5, 1.28, 5, 6)
 
 
-def sitting(m, number, take, f=Features(), tint=None):
+def sitting(m, number, take, f=Features(), tint=None, moustache=False):
     """All six takes share the same skull. Only the study varies its features."""
     woman = layout.female(number)
     skin = layout.complexion(number)
@@ -230,7 +230,7 @@ def sitting(m, number, take, f=Features(), tint=None):
     if tint:
         tint(skin, woman, age)
     eyes(m, f, take, woman, hair, skin, front, eye)
-    lips(m, f, k, skin, hair, woman, front)
+    lips(m, f, k, skin, hair, woman, front, moustache)
     hairdo(m, f, k, hair, woman, age)
     # Turn slightly into the light without moving the neck or clothing.
     m.vertices = [(x*cos(f.tilt)-y*sin(f.tilt), x*sin(f.tilt)+y*cos(f.tilt), z)

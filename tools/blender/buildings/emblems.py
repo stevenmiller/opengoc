@@ -51,8 +51,9 @@ def glyph(name):
         poly([(5, 9), (26, 9), (30, 29), (1, 29)], RUST)
         box(7, 14, 24, 17, PAPER); box(12, 21, 19, 24, GOLD)
     elif name == 'coin':
-        oval(16, 16, 15); oval(16, 16, 12, GOLD)
-        box(15, 5, 17, 27); line([(22, 10), (11, 10), (10, 14), (21, 18), (20, 22), (9, 22)])
+        from ui_art import dollar
+        oval(16, 16, 15); oval(16, 16, 12.6, GOLD)
+        line(dollar.bowls(16, 16, 5, -6.2), 3); box(15, 5, 16, 26)
     elif name == 'key':
         oval(10, 10, 9); oval(10, 10, 4, PAPER)
         line([(15, 15), (28, 28)], 6); line([(22, 22), (17, 27)])
@@ -252,6 +253,21 @@ def narrow(family, horizontal):
     return im
 
 
+def small_coin(size):
+    """At plan scale the sign is cut by the pixel: five across, with the bar clear at both ends."""
+    disc = Image.new('RGBA', (8*size, 8*size))
+    d = ImageDraw.Draw(disc)
+    d.ellipse((0, 0, 8*size-1, 8*size-1), INK)
+    d.ellipse((9, 9, 8*size-10, 8*size-10), GOLD)
+    disc = disc.resize((size, size), Image.Resampling.BOX)
+    rows = (4, 4, 15, 20, 14, 5, 30, 4, 4)
+    for y, row in enumerate(rows):
+        for x in range(5):
+            if row >> 4-x & 1:
+                disc.putpixel(((size-4)//2+x, (size-len(rows)+1)//2+y), (*bytes.fromhex(INK[1:]), 255))
+    return disc
+
+
 def stamp(image, family, key, turn):
     """Enamel plaque with a category-coloured rim. The original roof remains visible around it."""
     unit = image.width // 3
@@ -276,5 +292,7 @@ def stamp(image, family, key, turn):
     art = narrow(family, horizontal) if short else glyph(SIGNS[family, key])
     margin = 4 if size == 36 else border
     icon = art.resize((pw-2*margin, ph-2*margin), Image.Resampling.LANCZOS)
+    if plan and not short and SIGNS[family, key] == 'coin':
+        icon = small_coin(icon.width)
     image.paste(icon, (x+margin, y+margin), icon)
     return image

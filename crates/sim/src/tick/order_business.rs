@@ -267,8 +267,96 @@ pub(super) fn set_order_pos(p: &mut Person, to: Pos) {
     o.pos_14 = formats::save::objects::Pos { x: to.x, y: to.y, f_4: to.sx as u8, f_5: to.sy as u8 };
 }
 
+// Tile mutations by an earlier actor must be visible inside the same tick.
+struct LiveStreets<'a> {
+    map: &'a crate::map::Map,
+    blocks: &'a [formats::save::city::Block],
+    width: usize,
+    height: usize,
+}
+
+impl crate::behaviour::StreetMap for LiveStreets<'_> {
+    fn tile(&self, x: i16, y: i16) -> Option<crate::behaviour::TileView> {
+        if x < 0 || y < 0 { return None; }
+        let (x, y) = (x as usize, y as usize);
+        if x / 5 >= self.width || y / 5 >= self.height { return None; }
+        let bi = (y / 5).checked_mul(self.width)?.checked_add(x / 5)?;
+        let block = self.blocks.get(bi)?;
+        let physical = block.tiles.get((y % 5) * 5 + x % 5)?;
+        let anchor = if matches!(physical.kind, 3 | 9) && physical.a != -1 {
+            if !(0..5).contains(&physical.a) || !(0..5).contains(&physical.b) { return None; }
+            block.tiles.get((physical.b * 5 + physical.a) as usize)?
+        } else { physical };
+        let t = crate::map::Tile::from_saved(physical);
+        let a = crate::map::Tile::from_saved(anchor);
+        Some(crate::behaviour::TileView {
+            kind: a.kind as i8,
+            flags: (a.bits38 >> 3) & 0xFFFF_07FF,
+            busy: (a.bits38 & 7) as u8,
+            building_type: t.building_type as i16,
+            main: t.main,
+            street_ok: t.flags28 & 1 != 0,
+            street_kind: t.street_kind,
+        })
+    }
+    fn door_on_side(&self, building_type: i16, side: u8) -> bool {
+        crate::behaviour::StreetMap::door_on_side(&crate::objects_week::Streets(self.map), building_type, side)
+    }
+    fn street_kind_used(&self, kind: u8) -> bool {
+        self.map.kind_has_pavement(kind)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn order_tile_test_observes_same_tick_anchor_damage() {
+    use crate::behaviour::StreetMap;
+    use formats::save::city::{Block, Kind3, Tile, TileBase};
+    let mut map = crate::map::Map::from_spec("size 1 1");
+    map.tile_mut(1, 1).unwrap().kind = 9;
+    map.tile_mut(1, 1).unwrap().bits38 = 0x800;
+    map.tile_mut(2, 1).unwrap().kind = 9;
+    map.tile_mut(2, 1).unwrap().anchor = Some((1, 1));
+    let building = Building {
+        bits_28: 0, b_34: 0, b_35: 0, bits_40_hi: 0, bits_38_a: 2, bits_38_b: 0x40,
+        bits_38_c: 0, b_3c: 0, bits_40_lo: 0,
+    };
+    let k3 = Kind3 {
+        b_44: 0, w_4e: 0, w_54: 0, b_50: 0, b_51: 0, w_56: 0, b_52: 0,
+        w_58: [0; 4], b_4c: 0, v_48: 0, w_64: [0; 3], v_60: 0,
+    };
+    let base = TileBase {
+        b_7: 9, b_4: 0, b_5: 0, b_6: 0, sub_count: 0, subs: vec![], b_8: 0,
+        path_words: vec![], path_bytes: vec![], path_c: 0, path_e: 0, path_10: 0, path_12: 0,
+    };
+    let tile = Tile { kind: 9, a: -1, b: -1, base, body: TileBody::Kind9 { building, k3, v_6c: 0 } };
+    let mut tiles = vec![tile; 25];
+    tiles[7].a = 1;
+    tiles[7].b = 1;
+    if let TileBody::Kind9 { building, .. } = &mut tiles[7].body {
+        building.bits_38_a = 0;
+        building.bits_38_b = 0x100;
+    }
+    let blocks = [Block {
+        b_68: 0, b_69: 0, b_6e: 0, b_6f: 0, v_64: 0,
+        v_6a: formats::save::objects::GangBytes::ZERO, b_78: 0,
+        v_79: formats::save::objects::GangBytes::ZERO, tiles,
+    }];
+    let streets = LiveStreets { map: &map, blocks: &blocks, width: 1, height: 1 };
+    assert_eq!(map.virtual_tile(2, 1).unwrap().bits38 & 7, 0);
+    let live = streets.tile(2, 1).unwrap();
+    assert_eq!((live.flags, live.busy), (0x40, 2));
+    let mut rng = crate::rng::GameRng::new(0);
+    assert!(!crate::behaviour::building_enterable(&mut rng, &streets, 2, 1));
+    assert_eq!(rng.seed, 0, "current damage rejects the part before a door draw");
+}
+
 pub(super) fn enterable(w: &mut World, r: &PeopleRun, x: i16, y: i16) -> bool {
-    crate::behaviour::building_enterable(&mut w.rng, &crate::objects_week::Streets(r.d.map), x, y)
+    let streets = LiveStreets {
+        map: r.d.map, blocks: &w.game.city.blocks,
+        width: w.game.city.blocks_w as usize, height: w.game.city.blocks_h as usize,
+    };
+    crate::behaviour::building_enterable(&mut w.rng, &streets, x, y)
 }
 
 /// `Pos_street_tile_near` 0x609F40(x, y, gang `gi`) for a building tile (kind 1..10, flags without 0x480, not
@@ -288,7 +376,10 @@ pub(super) fn enterable(w: &mut World, r: &PeopleRun, x: i16, y: i16) -> bool {
 pub(super) fn street_tile_near(w: &mut World, r: &PeopleRun, gi: u8, x: i16, y: i16) -> bool {
     use crate::behaviour::StreetMap;
     let map = r.d.map;
-    let streets = crate::objects_week::Streets(map);
+    let streets = LiveStreets {
+        map, blocks: &w.game.city.blocks,
+        width: w.game.city.blocks_w as usize, height: w.game.city.blocks_h as usize,
+    };
     let Some(t) = streets.tile(x, y) else { return false };
     if !(t.kind > 0 && t.kind < 11 && t.flags & 0x480 == 0 && t.busy == 0) {
         return false;

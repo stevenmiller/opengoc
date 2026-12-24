@@ -89,8 +89,11 @@ def run(log, args, cwd=ROOT, env=None):
 
 
 def render(work, blender, jobs, opus_tabs=False, opus_buildings=False, cache=None):
-    def studio(script, target):
-        return [blender, '-b', '--factory-startup', '-t', '2', '--python-exit-code', '1', '-P', script, '--', target]
+    def studio(script, target, threads=None):
+        # OPENGOC_BLENDER_THREADS: threads per Blender (default 2, light enough to share the PC). The cache key is
+        # always made with 2, so another thread count reuses the same renders.
+        threads = threads or os.environ.get('OPENGOC_BLENDER_THREADS', '2')
+        return [blender, '-b', '--factory-startup', '-t', threads, '--python-exit-code', '1', '-P', script, '--', target]
 
     def blend(step, script, target, *extra):
         log = work/f'{step}.log'
@@ -101,7 +104,7 @@ def render(work, blender, jobs, opus_tabs=False, opus_buildings=False, cache=Non
         if cache is None:
             into(target)
         # The arguments, without the Blender path and the work folder.
-        elif cache.render(step, target, into, [script], [*studio(script.name, 'OUT')[1:], *extra]):
+        elif cache.render(step, target, into, [script], [*studio(script.name, 'OUT', '2')[1:], *extra]):
             log.write_text('Copied from the render cache.\n')
 
     def kit(name):
@@ -115,6 +118,10 @@ def render(work, blender, jobs, opus_tabs=False, opus_buildings=False, cache=Non
             blend('desk-props', ROOT/'tools/blender/office/desk_props.py', target)
         else:
             blend(name, script, target, *(['--damage'] if name == 'damage' else []))
+        if name == 'vehicle':
+            blend('street-sundries', script.with_name('sundries.py'), target)
+        if name == 'people':
+            blend('people-chalk', script.with_name('chalk_pose.py'), target)
         if name == 'cursor':
             run(work/'pointers.log', [sys.executable, ROOT/'tools/ui_art/cursors.py', target])
         if name == 'portrait':

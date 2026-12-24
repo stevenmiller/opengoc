@@ -239,10 +239,6 @@ def mouth(m, k, woman, hair, skin, front):
         m.cord(shade(red, 1.18), lower, radii)
         m.cord('502928', seam, .24)
         m.bead(shade(skin, .63), *seam[-1], .37, .23, .48)
-        if not woman and k >= 2:
-            m.cord(hair, [front(s*x, z, .67) for x, z in ((.1, 34.3), (2.5, 34.3), (5, 33.7),
-                                                           (7.7, 31.3 if k == 3 else 33.3))],
-                   [.36, .96, 1.14 if k == 3 else .6, .16])
 
 
 def coiffure(m, k, woman, colour):
@@ -328,7 +324,7 @@ def main():
         if not only or name in only:
             models = [Model() for _ in range(6)]
             for i, m in enumerate(models):
-                sitting(m, number, i)
+                sitting(m, number, i, moustache=i in layout.MOUSTACHES.get(number, ()))
             studio.shoot(scene, models, root / f'{name}.png')
     for name, build in wardrobe.SHEETS.items():
         if not only or name in only:

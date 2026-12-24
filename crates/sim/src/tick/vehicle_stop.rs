@@ -35,6 +35,8 @@ pub struct StopOut {
     pub popped: bool,
     /// An owned vehicle took its tile: its passengers get out (`car_riders::deliver_out`).
     pub riders_out: bool,
+    /// The way-point's `+8` is 1: the car waits here and drives on (else it stays for good).
+    pub drives_on: bool,
 }
 
 /// The lane counters (`+0x2C` bits 8-11 / 12-15 / 16-19 / 20-23) of the lanes in `bits` (lane 4, 1, 2, 8).
@@ -81,7 +83,7 @@ pub fn stop_step(
     d: i32,
     _stubs: &mut Stubs,
 ) -> StopOut {
-    let mut out = StopOut { d, pushed: false, popped: false, riders_out: false };
+    let mut out = StopOut { d, pushed: false, popped: false, riders_out: false, drives_on: false };
     let (px, py) = (i32::from(pos.x), i32::from(pos.y));
     let tile_f = |map: &Map| map.tile(px, py).map_or(0, |t| t.flags2c);
     let owned = m.flags_54 & 4 != 0;
@@ -101,6 +103,7 @@ pub fn stop_step(
         }
     }
     let Some(head) = m.queue.first().copied() else { return out };
+    out.drives_on = head.b8 == 1;
     if head.b8 != 1 {
         out.d = 0;
         m.flags_158 &= !2;
@@ -156,6 +159,26 @@ mod lane_tests {
         assert_eq!(lane_sum(0, 0xF), 0);
         // the lane bits 0-3 (a tile's lane masks) are not counters
         assert_eq!(lane_sum(0xF, 0xF), 0);
+    }
+
+    /// BUGS.md GX7: a sent car takes the tile it stands on, waits and drives on; one that parks takes its tile for good,
+    /// perhaps beside its stop (seen in the original: a police car on (79, 85), sent to (79, 84)). Both let the
+    /// passengers out; with the fix only the first keeps them on board.
+    #[test]
+    fn gx7_only_a_car_that_drives_on_keeps_its_passengers() {
+        let at = Pos { x: 79, y: 85, sx: 48, sy: 48 };
+        let near = Pos { x: 79, y: 84, sx: 72, sy: 72 };
+        let far = Pos { x: 135, y: 60, sx: 48, sy: 48 };
+        for (b8, stop, kept) in [(1, far, true), (0, near, false), (0, far, false), (1, at, false)] {
+            let mut map = Map::from_spec("");
+            let mut m = Mover { flags_54: 4, queue: vec![Waypoint { kind: 2, pos: at, b8, b9: b8, dx: 0, dy: 0 }], ..Default::default() };
+            let mut state = 3;
+            let o = stop_step(&mut m, at, &mut SlotState::default(), &mut map, 0, &mut state, Some(0), 1, 10, &mut Stubs::default());
+            assert!(o.riders_out, "the original lets them out ({b8})");
+            assert_eq!(o.drives_on, b8 == 1);
+            assert!(!crate::car_riders::stays_on_board(false, o.drives_on, at, stop), "without the fix");
+            assert_eq!(crate::car_riders::stays_on_board(true, o.drives_on, at, stop), kept, "way-point +8 {b8}, stop {stop:?}");
+        }
     }
 
     /// `+0x88`'s lane bits by the tile's street kind (the original clears some lanes and sets others; the other

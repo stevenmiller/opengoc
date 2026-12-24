@@ -377,8 +377,9 @@ impl Organiser {
         let (sw, sh) = if small { (640, 480) } else { (800, 600) };
         let mut mb = MsgBox::new(art, 0, 0, 200, 2, again_text(), 4);
         let (fw, fh) = (mb.w + 2 * crate::winframe::LEFT, mb.h + crate::winframe::TOP + crate::winframe::LEFT);
-        mb.x = ((sw - mb.w) >> 1).max(0);
-        mb.y = ((sh - mb.h) >> 1).max(0);
+        let (x, y) = mb.centred(art, (sw, sh));
+        mb.x = x.max(0);
+        mb.y = y.max(0);
         mb.pressed = match self.armed {
             Some(Btn::Acc(AccBtn::BoxYes)) => Some(0),
             Some(Btn::Acc(AccBtn::BoxNo)) => Some(1),

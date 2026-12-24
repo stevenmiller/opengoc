@@ -11,6 +11,10 @@ ACCENTS = list(range(32, 44))
 # Bottle green and a dim, nearly neutral reflection. Without these small
 # swatches the much larger river supplies the nearest dark trim and glass.
 JOINERY = ((15, 43, 23), (40, 41, 40))
+# A clear red brick ramp, light to dark. The trained inks alone come out a
+# brown-red, so the redder brick would print browner than it is painted.
+BRICK = ((206, 60, 42), (176, 34, 24), (144, 24, 18), (112, 19, 15), (82, 16, 13))
+FIXED = BRICK + JOINERY
 
 
 def mask(shape):
@@ -198,8 +202,8 @@ def pieces(source, colours, shapes):
             turf.paste(atlas.crop((64, y+80, 160, y+112)), (0, 32*i))
         street.quantize(turf, colours, INKS[-8:])
     masonry = INKS[:-8] if lawns else INKS
-    indexed = street.quantize(atlas, colours, masonry[:-len(JOINERY)])
-    for slot, rgb in zip(masonry[-len(JOINERY):], JOINERY):
+    indexed = street.quantize(atlas, colours, masonry[:-len(FIXED)])
+    for slot, rgb in zip(masonry[-len(FIXED):], FIXED):
         colours[slot] = rgb
     # Use the same joinery for the base walls and their optional dressings.
     # Keep the full palette for the railings and stone on a fenced verge.

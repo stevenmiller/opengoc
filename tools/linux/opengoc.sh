@@ -1,11 +1,14 @@
 #!/bin/sh
 # Start OpenGOC from this unpacked package and remember the game folder, so the
 # long form with --game-exe and --game-dir is only needed once.
-#   ./opengoc.sh                    use the remembered folder (asked on the first run)
+#   ./opengoc.sh                    use the remembered choice (asked on the first run)
 #   ./opengoc.sh "/path/to/game"    use this game folder and remember it
+#   ./opengoc.sh --game-exe "/path/to/game/game.exe" [--game-dir ...]
+#                                   use this executable and remember it
 #   ./opengoc.sh --windowed         anything else is passed to ./opengoc unchanged
 # The game folder is only read. The choice is kept in
-# ${XDG_CONFIG_HOME:-$HOME/.config}/opengoc/game-dir.
+# ${XDG_CONFIG_HOME:-$HOME/.config}/opengoc/game-dir (a folder) or game-exe
+# (an executable, and on its second line the --game-dir folder if one was given).
 set -u
 
 prog=${0##*/}
@@ -22,6 +25,7 @@ else
     exit 1
 fi
 conf_file=$conf_dir/game-dir
+conf_exe=$conf_dir/game-exe
 
 say() { printf '%s\n' "$*"; }
 warn() { printf '%s: %s\n' "$prog" "$*" >&2; }
@@ -37,9 +41,13 @@ usage() {
     say ""
     say "  ./$prog                    start with the remembered game folder"
     say "  ./$prog \"/path/to/game\"    use this game folder and remember it"
+    say "  ./$prog --game-exe \"/path/to/game/game.exe\""
+    say "                             use this game executable and remember it (for a"
+    say "                             folder holding several executables)"
     say "  ./$prog --windowed         further arguments go to ./opengoc as they are"
     say ""
-    say "The remembered folder is stored in ${conf_file}."
+    say "The remembered folder is stored in ${conf_file}, a remembered"
+    say "executable in ${conf_exe}."
 }
 
 case ${1:-} in
@@ -51,16 +59,43 @@ esac
 
 [ -x "$game" ] || die "$game is missing or not executable; unpack the whole package (or build one with tools/package_linux.sh)."
 
-# A command line that already selects the game goes through untouched.
-for a in "$@"; do
-    case $a in
-    --game-dir | --game-exe)
-        exec "$game" "$@"
-        ;;
+absolute() {
+    case $1 in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$PWD" "$1" ;;
     esac
-done
+}
 
-dir=
+# A command line that already selects the game goes through untouched. One that
+# names the executable is remembered after a clean exit.
+sel_exe= sel_dir= selected= prev=
+for a in "$@"; do
+    case $prev in
+    --game-exe) sel_exe=$a ;;
+    --game-dir) sel_dir=$a ;;
+    esac
+    case $a in
+    --game-dir | --game-exe) selected=1 ;;
+    esac
+    prev=$a
+done
+if [ -n "$selected" ]; then
+    [ -n "$sel_exe" ] || exec "$game" "$@"
+    "$game" "$@"
+    status=$?
+    if [ "$status" -eq 0 ]; then
+        sel_exe=$(absolute "$sel_exe")
+        if [ -n "$sel_dir" ]; then sel_dir=$(absolute "$sel_dir"); fi
+        if mkdir -p "$conf_dir" 2>/dev/null && { printf '%s\n' "$sel_exe" && if [ -n "$sel_dir" ]; then printf '%s\n' "$sel_dir"; fi; } >"$conf_exe" 2>/dev/null; then
+            say "Remembered the game executable in $conf_exe; next time just run ./$prog"
+        else
+            warn "could not write $conf_exe; give the game executable again next time"
+        fi
+    fi
+    exit "$status"
+fi
+
+dir= exe= exe_dir=
 if [ $# -gt 0 ]; then
     case $1 in
     -*) ;;
@@ -71,7 +106,19 @@ if [ $# -gt 0 ]; then
     esac
 fi
 
-if [ -z "$dir" ] && [ -r "$conf_file" ]; then
+if [ -z "$dir" ] && [ -r "$conf_exe" ]; then
+    exe=$(sed -n '1p' "$conf_exe" 2>/dev/null)
+    exe_dir=$(sed -n '2p' "$conf_exe" 2>/dev/null)
+    if [ -n "$exe" ] && [ -f "$exe" ] && { [ -z "$exe_dir" ] || [ -d "$exe_dir" ]; }; then
+        say "Using the remembered game executable: $exe"
+        say "Give a game folder with: ./$prog \"/path/to/game\""
+    else
+        warn "the remembered game executable is gone; using the remembered folder or asking again"
+        exe= exe_dir=
+    fi
+fi
+
+if [ -z "$dir" ] && [ -z "$exe" ] && [ -r "$conf_file" ]; then
     remembered=$(sed -n '1p' "$conf_file" 2>/dev/null)
     if [ -n "$remembered" ] && [ -d "$remembered" ]; then
         dir=$remembered
@@ -83,7 +130,7 @@ if [ -z "$dir" ] && [ -r "$conf_file" ]; then
 fi
 
 n=0
-while [ -z "$dir" ]; do
+while [ -z "$dir" ] && [ -z "$exe" ]; do
     n=$((n + 1))
     [ "$n" -le "$tries" ] || die "no game folder after $tries tries; run: ./$prog \"/path/to/game\""
     [ -t 0 ] || die "no game folder given and none remembered; run: ./$prog \"/path/to/game\""
@@ -102,15 +149,15 @@ while [ -z "$dir" ]; do
     fi
 done
 
-case $dir in
-/*) ;;
-*) dir=$PWD/$dir ;;
-esac
-while [ "$dir" != / ] && [ "${dir%/}" != "$dir" ]; do dir=${dir%/}; done
-[ -d "$dir" ] || die "no such folder: $dir; run ./$prog \"/path/to/game-install\" with the folder containing your original game's files"
+if [ -z "$exe" ]; then
+    dir=$(absolute "$dir")
+    while [ "$dir" != / ] && [ "${dir%/}" != "$dir" ]; do dir=${dir%/}; done
+    [ -d "$dir" ] || die "no such folder: $dir; run ./$prog \"/path/to/game-install\" with the folder containing your original game's files"
+fi
 
-# Let OpenGOC identify the unique matching 32-bit game executable. Do not
-# guess by file size: installs can contain several unrelated executables.
+# Let OpenGOC identify the game's 32-bit executable in the folder (with several,
+# the one whose data it can read). Do not guess by file size: installs can
+# contain several unrelated executables.
 
 if command -v ldd >/dev/null 2>&1; then
     missing=$(ldd "$game" 2>/dev/null | grep 'not found')
@@ -121,12 +168,24 @@ if command -v ldd >/dev/null 2>&1; then
     fi
 fi
 
+if [ -n "$exe" ]; then
+    if [ -n "$exe_dir" ]; then set -- --game-dir "$exe_dir" "$@"; fi
+    set -- --game-exe "$exe" "$@"
+    say "Starting $game with the game executable $exe."
+    "$game" "$@"
+    exit $?
+fi
+
 set -- --game-dir "$dir" "$@"
 
 say "Starting $game with the game folder $dir."
 "$game" "$@"
 status=$?
 
+# A folder chosen now replaces a remembered executable.
+if [ "$status" -eq 0 ] && [ -e "$conf_exe" ]; then
+    rm -f "$conf_exe" 2>/dev/null || warn "could not remove $conf_exe; it is still used when no folder is given"
+fi
 if [ "$status" -eq 0 ] && [ "$dir" != "$(sed -n '1p' "$conf_file" 2>/dev/null)" ]; then
     if mkdir -p "$conf_dir" 2>/dev/null && printf '%s\n' "$dir" >"$conf_file" 2>/dev/null; then
         say "Remembered the game folder in $conf_file; next time just run ./$prog"

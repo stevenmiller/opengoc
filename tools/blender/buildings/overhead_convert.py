@@ -1,30 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Reduce the overhead renders to the pack's 20 px and 32 px tiles and one shared map palette."""
-from PIL import Image, ImageEnhance
+from PIL import Image
 
 from . import overhead_layout as layout
 
-# Own 128 slots of the map palette (map.pal). Slot 0 stays black: it is the colour key of overlay tiles
-# and of the raised railway. The remaining slots keep the pack's panel colours.
-INKS = list(range(64, 192))
-
-# The organiser zoom needs brighter whites, not brighter roads. Set levels
-# about the asphalt midtones after shrinking. Use one curve across mixed
-# tiles, edges and variants; the fourth channel keeps its original alpha.
-ROOF_LEVELS = [max(0, min(255, round(85 + (i - 85) * 1.21))) for i in range(256)] * 3 + list(range(256))
+# Slot 0 stays black: it is the colour key of overlay tiles and of the raised railway. Only the map tiles
+# use map.pal, so they may take every other slot. A kit with the optional joined landmarks shares it.
+INKS = list(range(1, 256))
+SHARED = list(range(64, 192))
 
 
-def read(source, name, size, contrast=1):
+def read(source, name, size):
     path = source / name
     with Image.open(path) as raw:
         want = size * layout.SAMPLES
         if raw.mode != 'RGBA' or raw.size != (want, want):
             raise ValueError(f'expected a {want} px RGBA render: {path}')
-        image = raw.resize((size, size), Image.Resampling.LANCZOS)
-        # Restore the skylights and parapet shadows lost to shrinking.
-        if contrast != 1:
-            image = ImageEnhance.Contrast(image).enhance(contrast)
-        return image.point(ROOF_LEVELS) if size == layout.ROOF_SIZE else image
+        # The models stand on the printed pixel grid: average each cell, never its neighbours.
+        return raw.resize((size, size), Image.Resampling.BOX)
 
 
 def solid(image, name, transparent):
@@ -46,93 +39,116 @@ def octagon(size, radius):
     return region(size, lambda x, y: max(abs(x - c), abs(y - c)) <= radius and abs(x - c) + abs(y - c) <= radius * 1.5)
 
 
-def inset(size, margin):
-    return region(size, lambda x, y: margin <= x < size - margin and margin <= y < size - margin)
-
-
 def roof_key(n):
     """Pixels of a rooftop piece that an overlay colour replaces (the land use of the tile)."""
     size = layout.ROOF_SIZE
-    if n in layout.QUADS:
-        paved = layout.QUADS[n].split()
-        return region(size, lambda x, y: ('t' if y < size // 2 else 'b') + ('l' if x < size // 2 else 'r') not in paved)
-    if n == 19:
-        return inset(size, 0)
     if n in layout.LAWNS:
         return octagon(size, 6.5)
+    if n in layout.ROOF_KEYS:
+        return region(size, lambda x, y: layout.keyed(layout.ROOF_KEYS[n], x, y))
     if 57 <= n < layout.ROOFS and n not in layout.RAIL_ROOFS:
-        return inset(size, 2)
+        return region(size, lambda x, y: 2 <= x < 18 and 2 <= y < 18)
     return bytes(size * size)
 
 
+def plots_key(size):
+    """An ordinary block's eight plots (`layout.court_plots`): each plot takes the overlay colour, the centre court,
+    the rim and a one-pixel line of ground between neighbouring plots stay as drawn, like the original's 3 x 3
+    pattern of lots (feedback 2026-12-22: one flat colour square read as a different picture)."""
+    holes = set()
+    for px, py in layout.court_plots():
+        for y in range(py + (py > 4), py + 8):
+            for x in range(px + (px > 4), px + 8):
+                holes.add((x, y))
+    return region(size, lambda x, y: (x, y) in holes)
+
+
 def plan_key(n):
-    size = layout.PLAN_SIZE
-    return inset(size, 3 if n not in (5, 25, 26, 27, 28, 29, 30, 31, 32, 33) and n < 62 else 5) if n in layout.PLAN_BLOCKS else bytes(size * size)
+    if n in layout.COURTS:
+        return plots_key(layout.PLAN_SIZE)
+    return region(layout.PLAN_SIZE, lambda x, y: layout.keyed(layout.PLAN_KEYS.get(n, ()), x, y))
+
+
+def picture_block(source, n):
+    """The framed mount of a civic block with its own model laid on top, and the bare card around it."""
+    name = layout.plan_name(n)
+    base = read(source, name, layout.PLAN_SIZE)
+    mark = source / f'mark-plan-{layout.PICTURES[n]}.png'
+    if not mark.is_file():
+        return base, plan_key(n)        # an older kit draws the picture into the block
+    from ..vehicles.map_symbols import cutout, outlined
+    model = outlined(cutout(mark, layout.PLAN_SIZE))
+    base.alpha_composite(model)
+    solid_model = model.getchannel('A').tobytes()
+    card = region(layout.PLAN_SIZE, lambda x, y: 4 <= x < 28 and 4 <= y < 28)
+    return base, bytes(k and not a for k, a in zip(card, solid_model))
 
 
 def pieces(source):
     """Every picture as (kind, number, RGB image, transparent mask, keyed mask)."""
     for n in range(layout.ROOFS):
-        image = read(source, layout.roof_name(n), layout.ROOF_SIZE, 1.45 if n in layout.REPEATS else 1)
+        image = read(source, layout.roof_name(n), layout.ROOF_SIZE)
         yield 'roof', n, image, solid(image, layout.roof_name(n), n in layout.RAIL_ROOFS), roof_key(n)
     # Older kits have only the numbered base set. Opt in per complete row.
     for base, numbers in layout.VARIANTS.items():
         if not all((source / layout.roof_name(n)).is_file() for n in numbers):
             continue
         for n in numbers:
-            image = read(source, layout.roof_name(n), layout.ROOF_SIZE, 1 if base in layout.LAWNS else 1.45)
+            image = read(source, layout.roof_name(n), layout.ROOF_SIZE)
             yield 'roof', n, image, solid(image, layout.roof_name(n), False), roof_key(base)
     for n in range(layout.BORDERS):
         image = read(source, layout.border_name(n), layout.ROOF_SIZE)
         yield 'border', n, image, solid(image, layout.border_name(n), False), bytes(layout.ROOF_SIZE ** 2)
     for n in range(layout.PLAN):
-        blocks = n in (1, 2, 3, 8) or 10 <= n <= 18
-        image = read(source, layout.plan_name(n), layout.PLAN_SIZE, 1.75 if blocks else 1)
-        yield 'plan', n, image, solid(image, layout.plan_name(n), False), plan_key(n)
+        if n in layout.PICTURES:
+            image, key = picture_block(source, n)
+        else:
+            image, key = read(source, layout.plan_name(n), layout.PLAN_SIZE), plan_key(n)
+        # Block 61 is only the raised line. The clear sides print black, as the bank has no mask.
+        yield 'plan', n, image, solid(image, layout.plan_name(n), n == 61), key
     for n in range(layout.LOWBORDERS):
         image = read(source, layout.lowborder_name(n), layout.PLAN_SIZE)
         yield 'low', n, image, solid(image, layout.lowborder_name(n), False), bytes(layout.PLAN_SIZE ** 2)
 
 
-def quantize(everything, colours):
-    """Shared map inks, with a separate ramp for sunlit roofs, stone and flags."""
-    height = sum(image.height for _, _, image, _, _ in everything)
-    atlas = Image.new('RGB', (layout.PLAN_SIZE, height), (110, 110, 110))
-    boxes, top = [], 0
-    for _, _, image, _, _ in everything:
-        atlas.paste(image.convert('RGB'), (0, top))
-        boxes.append((0, top, image.width, top + image.height))
-        top += image.height
-    # Ignore the atlas padding and train on four-level steps so tiny flecks
-    # don't exhaust the ramp. Reserve a quarter of the inks for highlights.
-    groups = [[], []]
-    training = atlas.point([(i//4)*4+2 for i in range(256)] * 3)
-    for box in boxes:
-        pixels = iter(training.crop(box).tobytes())
-        for r, g, b in zip(pixels, pixels, pixels):
-            groups[r + 2*g + b >= 512].append((r, g, b))
-    ramp = []
-    for pixels, budget in zip(groups, (96, 32)):
-        if pixels:
-            strip = Image.new('RGB', (len(pixels), 1))
-            strip.putdata(pixels)
-            cut = strip.quantize(colors=budget, method=Image.Quantize.MEDIANCUT)
-            ramp.extend(cut.getpalette()[:3*budget])
-    # Nearest colour only, never diffuse a light pixel into adjacent tiles.
+def ramp(images, count):
+    """Shared inks. A colour counts by the root of its area, so a red parapet is not lost to the roads."""
+    tally = {}
+    for image in images:
+        for n, (r, g, b, a) in image.convert('RGBA').getcolors(1 << 16):
+            if a >= 128:
+                cell = tuple(v // 4 * 4 + 2 for v in (r, g, b))
+                tally[cell] = tally.get(cell, 0) + n
+    pixels = [c for c in sorted(tally) for _ in range(max(1, round(tally[c] ** .5)))]
+    strip = Image.new('RGB', (len(pixels), 1))
+    strip.putdata(pixels)
+    cut = strip.quantize(colors=count, method=Image.Quantize.MEDIANCUT, kmeans=1)
+    values = cut.getpalette()[:3 * count]
+    found = [tuple(values[i:i+3]) for i in range(0, len(values), 3)]
+    return found + [found[-1]] * (count - len(found))
+
+
+def quantize(everything, colours, inks):
+    """Nearest colour only, never diffuse a light pixel into adjacent tiles."""
+    found = ramp([image for _, _, image, _, _ in everything], len(inks))
     palette = Image.new('P', (1, 1))
-    palette.putpalette(ramp)
-    indexed = atlas.quantize(palette=palette, dither=Image.Dither.NONE)
-    for i in range(0, len(ramp), 3):
-        colours[INKS[i//3]] = tuple(ramp[i:i+3])
-    indexed = indexed.point(INKS + [0] * (256 - len(INKS)), 'L')
-    return [indexed.crop(box).tobytes() for box in boxes]
+    palette.putpalette([v for c in found for v in c])
+    for slot, colour in zip(inks, found):
+        colours[slot] = colour
+    slots = inks + [inks[0]] * (256 - len(inks))
+    return [image.convert('RGB').quantize(palette=palette, dither=Image.Dither.NONE).point(slots, 'L').tobytes()
+            for _, _, image, _, _ in everything]
+
+
+def slots(source):
+    return SHARED if any(source.glob('landmark-*.png')) else INKS
 
 
 def tiles(source, colours):
     """(kind, number, plain pixels, overlay pixels) for each piece; `colours` receives the palette."""
     everything = list(pieces(source))
     out = []
-    for (kind, n, image, hole, key), plain in zip(everything, quantize(everything, colours)):
+    for (kind, n, image, hole, key), plain in zip(everything, quantize(everything, colours, slots(source))):
         plain = bytes(0 if h else p for h, p in zip(hole, plain))
         over = bytes(0 if k else p for k, p in zip(key, plain))
         out.append((kind, n, plain, over))
@@ -146,18 +162,46 @@ def courts(tiles_dir, colours, source):
         bank.unlink(missing_ok=True)
         return
     palette = Image.new('P', (1, 1))
-    slots = INKS * 2
-    palette.putpalette([channel for slot in slots for channel in colours[slot]])
+    inks = slots(source)
+    order = (inks * 4)[:256]
+    palette.putpalette([channel for slot in order for channel in colours[slot]])
     data = bytearray()
     for n in layout.COURTS:
         for v in range(1, 4):
             name = f'court-{n:02d}-{v}.png'
-            image = read(source, name, layout.PLAN_SIZE, 1.75)
+            image = read(source, name, layout.PLAN_SIZE)
             solid(image, name, False)
             inner = image.crop((4, 4, 28, 28)).convert('RGB')
             indices = inner.quantize(palette=palette, dither=Image.Dither.NONE)
-            data.extend(indices.point(slots, 'L').tobytes())
+            data.extend(indices.point(order, 'L').tobytes())
     bank.write_bytes(data)
+
+
+# Pieces 8 to 12 of the border bank, which the rooftop view never asks for (rooftop.rs: border_piece): bare paving cut by
+# a road on two sides, its dark kerbs and the worn joint in the middle, as (kerbs, joint) boxes of x0, y0, x1, y1.
+CUTS = {8: (((5, 0, 20, 1), (5, 19, 20, 20)), (11, 9, 20, 11)), 9: (((0, 0, 15, 1), (0, 19, 15, 20)), (0, 9, 9, 11)),
+        10: (((0, 5, 1, 20), (19, 5, 20, 20)), (9, 11, 11, 20)), 11: (((0, 0, 1, 15), (19, 0, 20, 15)), (9, 0, 11, 9)),
+        12: ((), None)}
+
+
+def road_cuts(path, colours):
+    """Lay them with the paving of our own border piece 0, which fills its right-hand side."""
+    size = layout.ROOF_SIZE
+    data = bytearray(path.read_bytes())
+    paving = [[data[4 + size*y + x] for x in range(size - 5, size - 1)] for y in range(size)]
+    kerb, joint = (min(INKS, key=lambda i: sum((a - b)**2 for a, b in zip(colours[i], rgb)))
+                   for rgb in ((34, 26, 20), (150, 92, 60)))
+    for piece, (kerbs, middle) in CUTS.items():
+        start = 4 + size*size*piece
+        for y in range(size):
+            for x in range(size):
+                # Shift each strip of the paving, or its few columns would read as stripes.
+                ink = paving[(y + 7*(x//4) + 3*piece) % size][x % 4 if x//4 % 2 else 3 - x % 4]
+                for box, colour in (*((k, kerb) for k in kerbs), *(((middle, joint),) if middle else ())):
+                    if box[0] <= x < box[2] and box[1] <= y < box[3]:
+                        ink = colour
+                data[start + size*y + x] = ink
+    path.write_bytes(data)
 
 
 def replace(tiles_dir, colours, source):
@@ -185,6 +229,7 @@ def replace(tiles_dir, colours, source):
             for row in rows:
                 print(*row, sep='\t', file=out)
     patch('medborders.tyl', layout.ROOF_SIZE, 4, 'border', layout.BORDERS, lambda n, p, o: ((n, p),))
+    road_cuts(tiles_dir / 'medborders.tyl', colours)
     patch('maptiles.tyl', layout.PLAN_SIZE, 0, 'plan', layout.PLAN, lambda n, p, o: ((n, p),))
     patch('EcoOverlay.tyl', layout.PLAN_SIZE, 0, 'plan', layout.PLAN, lambda n, p, o: ((n, o),))
     patch('lowborders.tyl', layout.PLAN_SIZE, 4, 'low', layout.LOWBORDERS, lambda n, p, o: ((n, p),))

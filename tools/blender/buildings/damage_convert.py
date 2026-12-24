@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Cut the separate damage kit and build the optional street effect bank."""
-import math
-from random import Random
 import struct
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from . import convert, damage_layout, layout
+from ..vehicles import fire
 
 
 def indexed(source, name, colours):
@@ -59,40 +58,10 @@ def pile(source, colours):
 
 def overlays(colours):
     # Damage.dat with NO simulation scripts. The marker scripts address one
-    # bank of 16 frames. Use the unused high end of the street palette.
-    colours[251:256] = [(75, 53, 45), (149, 48, 24), (237, 83, 22), (255, 163, 37), (255, 232, 129)]
+    # bank of 16 frames, and start several of them close together.
+    colours[fire.SOOT:fire.SOOT+5] = fire.HEAT
     data = bytearray(struct.pack('<IBB', 0, 1, 16))
-    rng = Random(412)
-    for frame in range(16):
-        image = Image.new('L', (48, 56))
-        draw = ImageDraw.Draw(image)
-        # The marker emits several overlapping bursts. Expand, lift, and
-        # split the plume into drifting embers rather than looping it.
-        size = 6 + min(frame, 5)*2 - max(0, frame-10)*2
-        for i in range(5):
-            cx = 24 + (i-2)*size*.37
-            cy = 42 - frame*1.3 + rng.uniform(-3, 3)
-            height = size*rng.uniform(.85, 1.5)
-            for y in range(image.height):
-                rise = (cy-y)/height
-                if not -.5 < rise < 1:
-                    continue
-                centre = cx + math.sin(frame+i+y*.34)*rise*4
-                for x in range(image.width):
-                    radius = (x-centre)/(size*.51)
-                    heat = 1 - radius**2 - (rise if rise > 0 else -2*rise)**2
-                    heat += rng.uniform(-.12, .12) - max(0, frame-9)*.16
-                    if heat > 0:
-                        ink = min(255, 251+int(heat*5))
-                        image.putpixel((x, y), max(ink, image.getpixel((x, y))))
-        for _ in range(14):
-            x, y = rng.randrange(4, 44), rng.randrange(2, 40)
-            draw.line((x, y, x-1, y+2), fill=rng.choice((253, 254)))
-        if frame >= 12:
-            for y in range(image.height):
-                for x in range(image.width):
-                    if (x + 3*y) % 5 < frame-11:
-                        image.putpixel((x, y), 0)
+    for image in fire.blast():
         data.extend(struct.pack('<6hI', *image.size, 0, 0, *image.size, 0))
         data.extend(image.tobytes())
     return bytes(data)

@@ -56,6 +56,11 @@ def example():
 
 
 class Decisions(unittest.TestCase):
+    def test_steps_must_be_a_list(self):
+        for steps in ({}, "", None, 0):
+            with self.subTest(steps=steps), self.assertRaisesRegex(ValueError, "not a list"):
+                replay(Fixture(), dict(example(), steps=steps))
+
     def test_round_trip(self):
         tape = json.loads(canonical(example()))
         self.assertEqual(tape, example())

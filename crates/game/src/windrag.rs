@@ -96,6 +96,19 @@ impl Geom {
         hit_test((self.x, self.y, self.w, self.h), b, style, mx, my)
     }
 
+    /// GU40: keep the original list layout as the minimum. When dragging a left or top edge,
+    /// keep the opposite edge fixed even when the pointer goes past the minimum.
+    pub fn list_minimum(&mut self, old: (i32, i32), min: (i32, i32)) {
+        if self.x != old.0 {
+            self.x -= (min.0 - self.w).max(0);
+        }
+        if self.y != old.1 {
+            self.y -= (min.1 - self.h).max(0);
+        }
+        self.w = self.w.max(min.0);
+        self.h = self.h.max(min.1);
+    }
+
     /// `Window_moved` 0x736B90 for a sprite frame: x and the client width rounded down to 4s.
     pub fn moved(&mut self) {
         self.x &= !3;

@@ -63,7 +63,7 @@ Most players never need this: keep **Use original behavior** clear for the recom
 - Untick a fix to keep the original game's behavior for that one issue; tick it to use the fix. Changes are saved at once and used the next time you press **Play**.
 - **Reset to recommended** puts every fix back to its recommended state.
 - **Use original behavior** (in the launcher or in the window) unticks every fix. If you then tick a fix, your selection becomes **Custom**: the box shows a mixed mark and the launcher says how many fixes differ from the recommended set.
-- **Experimental** fixes are listed in their own group at the end. They are off unless you tick them, because what the original intended there is not certain. Some, such as `G1` (generated skills) and `GJ1` (crossing traffic), can change how a whole campaign plays out.
+- **Experimental** fixes are listed in their own group at the end. They are off unless you tick them, because what the original intended there is not certain. Some, such as `GJ1` (crossing traffic), can change how a whole campaign plays out.
 
 The window also holds one setting that is not a fix: **Mouse wheel zoom** (ticked by default), on the row beside **Close**. With it ticked, the mouse wheel zooms between the street view, the Rooftop view and the City Plan, one view per notch, and the new view is centred where the pointer was; on the organiser's map pages it swaps the Rooftop and City Plan windows the same way. Untick it to turn the wheel zoom off (the launcher then starts the game with `--no-wheel-zoom`). The original reads no mouse wheel; scrolling the organiser's lists with the wheel is the separate `GU33` fix.
 
@@ -102,8 +102,9 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | AI and weekly planning | `GX1` | Give a breakaway gang all the remaining vehicles it inherits, not just one. |
 | AI and business accounting | `G8` | Do not carry a previously skimmed amount into a later takings calculation. |
 | AI and business accounting | `OD1` | Credit the gang with the takings actually transferred from a completed order. |
+| People and street behavior | `G1` | Give new hoods the skills named by the original table's own labels. **Off by default**: it changes the skills of every new hood in every gang from week one, and with them the balance of the original. Turn it on under Gangs and hoods. It changes nothing if you have the community `Character Generation.txt`, which already corrects this. |
 | People and street behavior | `GS1` | Correct the scan-goal timing test. |
-| People and street behavior | `GT1` | Update the affected gang hoods in the life-state check. |
+| People and street behavior | `GT1` | A pool hood who is on fire burns to death instead of burning on. |
 | People and street behavior | `GT2` | Let the week end if the game clock wraps past its maximum value during the week; the original never ends such a week. |
 | People and street behavior | `GB2` | Stop adding seen people when the four-entry list is full. |
 | People and street behavior | `GB3` | Decrement sightings for the hood's gang, not gang 0. |

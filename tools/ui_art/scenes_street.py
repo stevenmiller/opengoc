@@ -5,13 +5,18 @@ They print at twenty pixels and less, so each holds one object and few tones.
 """
 from functools import partial
 from math import cos, pi, sin
+from pathlib import Path
+import sys
 
 import key_models as k
 from key_models import ball, cord, curve, fuse, ink, loft, plate
 import order_models as o
-from order_models import arm, at, blob, box, dim, halo, hand, look, person, shape, shoe, stroke, tommy, trouser, wall, wide
+from order_models import arm, at, blob, box, dim, halo, hand, lamp, look, person, shape, shoe, stroke, tommy, trouser, wall, wide
 from scenes_boxes import dollar, round_plate, spike
 from scenes_city import BRASS, STEEL, revolver, streets
+
+sys.path.append(str(Path(__file__).resolve().parents[1]/'blender'))
+import pistol
 
 SAND, RED = '#d8bf8a', '#e0281a'
 GANG = {'red': '#e02a1c', 'green': '#1fb03a', 'blue': '#5a94dc', 'gold': '#f29a24'}
@@ -266,19 +271,19 @@ def nix():
 # --- the message log -------------------------------------------------------
 
 def automatic(where=(0, 0, 0), scale=1., turn=(0, -28, 0)):
-    """The boss's own: muzzle at the upper right."""
+    """The boss's own army pistol: muzzle at the upper right."""
     root = at(*where, scale, turn)
-    steel, grip = k.foil(*STEEL), ink('#6a4022', .5)
-    box(-9.4, 11.4, 1.0, 5.4, -1.2, steel, 2.4, .6, .8, root)
-    box(-9.0, 9.4, -.6, 1.2, -1, '#4a525a', 2.0, .2, .6, root)
-    plate([(-8.8, -.4), (-3.2, -.4), (-5.4, -11.4), (-11.6, -11.0)], -1.4, 2.8, grip, root, .6, line=wide(.8))
-    cord(curve([(-3.4, 0, -.6), (-2.8, 0, -4.2), (.8, 0, -4.0), (1.0, 0, -.6)], 6), .65, ink('#4a525a', .4), root, line=wide(.5))
+    gun = pistol.build(root, ('b4bec8', 'c6cfd8'))
+    gun.location, gun.scale, gun.rotation_euler.z = (-.4, 0, -2.6), (.116,)*3, pi
+    k.outline(pistol.contour(gun, -1), wide(.55))
     return root
 
 
 def sidearm():
     _sand('#ffd878')
     automatic((.6, -1, .4), 1.05)
+    for x, z in ((-12, 14), (10, -4)):
+        lamp((x, -26, z), 5200, '#fff4e0', 5)
 
 
 def copcap():
@@ -497,24 +502,24 @@ def boarded():
 
 def sellout():
     _sand()
-    dollar((0, 0), 13.4, ink('#157060', .35, glow=.12), width=1.25, line=1.0)
+    dollar((0, 0), 12.7, ink('#157060', .35, glow=.12), line=1.0, bar=ink('#2f9c84', .35, glow=.12))
 
 
 def every():
     _sand()
-    dollar((0, 0), 13.4, width=1.25, line=1.0)
+    dollar((0, 0), 12.7, line=1.0)
 
 
 def owned():
     _sand()
-    dollar((-4.8, 2.4), 11.0, width=1.5, line=.9, y=2)
+    dollar((-4.8, 2.4), 10.7, line=.9, y=2)
     person((6.0, -4, -5.0), 3.3, '#1c1c22', shirt='#fbf6ea', tie='#1c1c22', hat=('#1c1c22', '#5a5a62'), eyes=False, turn=(4, 0, -8), line=.5)
 
 
 def racket():
     """Paying for protection."""
     _sand()
-    dollar((2.8, 2.6), 11.0, width=1.5, line=.9, y=2)
+    dollar((2.8, 2.6), 10.7, line=.9, y=2)
     revolver((1.0, -5, -4.4), 1.8, (0, 0, 0), line=.8)
 
 
@@ -546,7 +551,7 @@ def homeward():
 def wage():
     wall('#f4e6cc', glow=.15)
     halo(-6, 8, 16, '#fff8e4', 15.9, .8)
-    dollar((0, 0), 13.0, width=1.25, line=1.1)
+    dollar((0, 0), 12.7, line=1.1)
 
 
 def arcade():

@@ -1819,3 +1819,42 @@ mod assets_bribe_tests {
         assert_eq!(card.money, 0x12345);
     }
 }
+
+#[cfg(test)]
+mod ga19_tests {
+    use super::*;
+
+    struct Zero;
+    impl Handlers for Zero {
+        fn run(&mut self, _: &mut GoalTree, _: &mut GoalNode) -> u8 {
+            0
+        }
+    }
+    impl GameRand for Zero {
+        fn game_rand(&mut self) -> i32 {
+            0
+        }
+    }
+
+    /// BUGS.md GA19: once a rival knows the headquarters, the original refuses every new place. With the fix the first
+    /// free place that no rival knows is taken.
+    #[test]
+    fn a_known_headquarters_moves_to_a_place_no_rival_knows() {
+        let tile = |rival_knows: bool| {
+            let mut known = [false; crate::gang_slots::MAX_GANGS];
+            known[1] = true; // the gang itself
+            known[2] = rival_knows;
+            HqTile { kind: 2, business: 10, flags: 0, state: 0, known }
+        };
+        let run = |hq_known, fix| {
+            let inp = HqSafetyInput { me: 1, hq: Some(tile(hq_known)), hideaway: None, same: false, list: vec![tile(true), tile(false)] };
+            let mut tree = GoalTree { root: None, present: [0; 61], next_id: 0, counts: [0; 61] };
+            let mut node = tree.new_node(40);
+            hq_safety_opt(&mut tree, &mut node, &inp, &mut Zero, fix).hq
+        };
+        assert_eq!(run(true, false), None, "the original asks the headquarters, not the new place");
+        assert_eq!(run(true, true), Some(1), "the first place is known to a rival");
+        assert_eq!(run(false, false), None, "nobody knows the headquarters: it stays");
+        assert_eq!(run(false, true), None);
+    }
+}

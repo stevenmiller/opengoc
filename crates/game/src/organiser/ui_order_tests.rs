@@ -804,6 +804,33 @@ fn press(o: &mut Organiser, s: &mut Session, f: &mut Frame, art: &Art, b: Btn) -
     true
 }
 
+/// 0x5E6C20: an order category locks the pool, not the people in it. Starting a
+/// generated city exercises the independent roster without needing art or a save.
+#[test]
+fn independent_first_week_pool_returns_after_orders() {
+    let Some(root) = crate::pack_table_tests::generated_pack("week-one-pool") else { return };
+    let g = formats::GameDir::without_executable(&root).with_pack(&root, false).with_independent(vec![]);
+    let setup = crate::setup::Setup::default();
+    let s = Session::new_city(&g, &setup, &Default::default(), 1).unwrap();
+    let gang = player_gang(&s);
+    let roster = pool_hoods(&s.world, gang, 0);
+    // The starting headcount also includes the HQ manager, lieutenant and his squad hood.
+    assert_eq!(roster.len(), setup.hoods as usize - 3);
+    let mut o = Organiser::new();
+    assert_eq!(o.mode_states(&s)[0], 0);
+    o.rep.panel = reports::Panel::Orders;
+    o.rep.cat = Some(3);
+    o.lt_cat_update(&s);
+    assert_eq!(o.mode_states(&s)[0], 2);
+    o.rep.panel = reports::Panel::Reports;
+    o.lt_cat_update(&s);
+    assert_eq!(o.mode_states(&s)[0], 0);
+    o.mode_click(&s, 0);
+    assert!(o.pool_on);
+    assert_eq!(pool_hoods(&s.world, gang, 0), roster);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// Vehicles on the Accountant and the Lawyer page opens the gang's vehicles with the way to the market, as the
 /// mode group's Vehicles does (0x5312D0). The page came up without any panel there.
 #[test]

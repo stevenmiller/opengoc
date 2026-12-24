@@ -4,6 +4,7 @@ from math import pi
 
 import bpy
 
+from buildings import mapkit
 from . import render as car
 
 
@@ -42,13 +43,44 @@ def train(engine, car=car):
             b((j, 0, 2.59), (.42, .92, .15), car.dark)
 
 
-def render(scene, directory):
+# The map tells the traffic apart by kind, not by address: pale yellow saloons, red and cream sports cars,
+# amber trucks, the blue-black police car, a brown tram and an olive train.
+YELLOW, AMBER = (.93, .83, .34), (.93, .50, .15)
+MAP_PAINTS = {
+    'sedan': YELLOW, 'taxi': YELLOW, 'coupe': (.82, .03, .05), 'van': AMBER, 'delivery': AMBER, 'crates': AMBER,
+    'pickup': AMBER, 'parcel': AMBER, 'police': (.035, .03, .07), 'tram': (.15, .09, .05),
+}
+FITTINGS = {   # everything the shared bodies wear, kept close to the paint so that 7 pixels stay one car
+    'sedan': {'glass': (.50, .46, .20), 'canvas': (.93, .83, .34), 'dark': (.80, .70, .26), 'timber': (.6, .5, .2),
+              'cast_iron': (.80, .70, .26), 'zinc': (.80, .70, .26)},
+    'coupe': {'canvas': (.92, .80, .62), 'glass': (.75, .58, .45), 'timber': (.92, .80, .62), 'dark': (.25, .02, .02)},
+    'van': {'ivory': (.90, .55, .20), 'zinc': (.70, .42, .12), 'glass': (.25, .12, .03), 'canvas': (.95, .58, .24),
+            'timber': (.72, .40, .12), 'dark': (.22, .11, .04)},
+    'delivery': {'canvas': (.50, .46, .22), 'glass': (.22, .14, .05), 'timber': (.72, .40, .12), 'dark': (.22, .11, .04)},
+    'police': {'glass': (.05, .06, .16), 'dark': (.015, .015, .03), 'canvas': (.03, .03, .08), 'ivory': (.10, .10, .26)},
+    'tram': {'cast_iron': (.05, .04, .03), 'brass': (.12, .08, .05), 'zinc': (.115, .08, .05), 'ivory': (.18, .11, .065), 'dark': (.03, .025, .02), 'timber': (.14, .08, .04)},
+    'engine': {'dark': (.10, .10, .03), 'timber': (.17, .15, .04), 'zinc': (.22, .20, .055), 'brass': (.30, .26, .08),
+               'lamp': (.80, .02, .02), 'rubber': (.02, .02, .01)},
+    'coach': {'timber': (.13, .11, .085), 'zinc': (.14, .125, .10), 'ivory': (.105, .095, .08), 'dark': (.06, .055, .05)},
+}
+FITTINGS['taxi'] = FITTINGS['sedan']
+FITTINGS['crates'] = FITTINGS['pickup'] = FITTINGS['parcel'] = FITTINGS['van']
+
+
+def dress(name):
+    """Repaint the shared fittings for one kind of body."""
     car.motor_paints()
+    for part, rgb in FITTINGS[name].items():
+        setattr(car, part, car.paint(f'{name} {part}', rgb, .05, .6))
+
+
+def render(scene, directory):
     scene.camera.location = (0, 0, 20)
     scene.camera.rotation_euler = (0, 0, 0)
     scene.camera.data.ortho_scale = 10
     scene.render.resolution_x = scene.render.resolution_y = 240
-    scene.view_settings.exposure = .25
+    scene.view_settings.exposure = .5
+    mapkit.plain_view(scene)
     # The road bank starts half a turn away from the street view (road_frame).
     # Additional body choices live in a separate optional bank, never in 0..119.
     for base, name, count in [(0, 'sedan', 16), (16, 'coupe', 16), (32, 'van', 16),
@@ -57,10 +89,11 @@ def render(scene, directory):
                               (118, 'coach', 2), (120, 'taxi', 16), (136, 'parcel', 16)]:
         car.chassis = bpy.data.objects.new(name, None)
         bpy.context.collection.objects.link(car.chassis)
+        dress(name)
         if name in ('engine', 'coach'):
             train(name == 'engine')
         else:
-            body = car.paint(name, car.PAINTS.get(name, (.44, .051, .035)), .18, .26)
+            body = car.paint(name, MAP_PAINTS[name], .05, .5)
             if name == 'tram':
                 car.tram(body)
             elif name == 'parcel' and name not in car.PAINTS:

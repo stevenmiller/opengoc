@@ -97,8 +97,21 @@ DISPLAY = {
 }
 
 
-def letter(ch, role, fallback):
+def dollar(role):
+    """The S of the face, a little shorter, and one whole-pixel bar over it that stands clear at both ends."""
     width, height, cap, top, thick, thin = FACES[role]
+    gap, inset, bar = {'TITLE': (3, 1, 2), 'HEADLINE': (2, 2, 3), 'LEADER': (1, 1, 1)}[role]
+    image = letter('S', role, None, (cap-2*inset, top+inset), True)
+    left = (width-gap-bar)//2
+    ImageDraw.Draw(image).rectangle((left, top-1, left+bar-1, top+cap), 255)
+    return image
+
+
+def letter(ch, role, fallback, fit=None, plain=False):
+    if ch == '$':
+        return dollar(role)
+    width, height, cap, top, thick, thin = FACES[role]
+    cap, top = fit or (cap, top)
     title = role == 'TITLE'
     if ch in 'Il!i':
         width = round(width * .45)
@@ -106,7 +119,7 @@ def letter(ch, role, fallback):
         width = round(width * 1.28)
     elif ch in 'fjrt':
         width = round(width * .68)
-    elif ch.isupper() and title:
+    elif ch.isupper() and title and not plain:
         width += 6
     elif ch in '.,:;\'"`':
         width = round(width * .48)
@@ -133,7 +146,7 @@ def letter(ch, role, fallback):
     nib = [(-a, .74), (1, -b), (a, -.74), (-1, b)] if title else [
         (-a, -.55*b), (-.55*a, -b), (.55*a, -b), (a, -.55*b),
         (a, .55*b), (.55*a, b), (-.55*a, b), (-a, .55*b)]
-    for path in paths(ch, title):
+    for path in sans.PATHS[ch] if plain else paths(ch, title):
         previous = None
         for u, v in path:
             x = a + u*(width-gap-thick)

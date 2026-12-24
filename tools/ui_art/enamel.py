@@ -21,6 +21,8 @@ PORTRAITS = {'hat', 'bust_hat', 'bare', 'bust', 'uniform', 'trio', 'crowd'}
 TRANSFERS = {'give_weapon', 'return_weapon'}
 OFFICE_CREDIT = None
 ART = {}
+# Set while the organiser's map tool strip (file 4) is drawn.
+BAIZE = False
 WEAPON_ART = {}
 OFFICE = {
     'main': 'main', 'new': 'new-game', 'details': 'details', 'missions': 'scene-select',
@@ -257,28 +259,29 @@ def print_cutout(shot, w, h):
 
 
 def on_stock(layer):
-    """Key the list sprites only after printing the rim and shadow on the pad tint."""
-    import kit
-    paper = Image.new('RGBA', layer.size, kit.SECTION)
+    """Key the list sprites only after printing the rim and shadow on the tone of the photograph behind."""
+    import clippings
+    paper = Image.new('RGBA', layer.size, clippings.GROUND)
     paper.alpha_composite(layer)
     paper.putalpha(layer.getchannel('A').point(lambda a: 255 if a >= 12 else 0))
     return paper
 
 
-def sale_card(picture, state, size):
-    """An ivory print on stock with a short cast shadow inside the button."""
+def sale_cut(picture, state, size):
+    """An article cut out of the advertisement: a white contour, red while it is held, none when it is spoken for."""
+    import clippings
     w, h = size
-    tile = Image.new('RGBA', (w, h))
-    draw = ImageDraw.Draw(tile)
-    for offset, colour in ((4, '#b6aa93'), (3, '#958770'), (2, '#746752')):
-        draw.rounded_rectangle((offset, offset+1, w-6+offset, h-6+offset), 3, colour)
-    pressed = state == 'pressed'
-    stock = '#d8c6a3' if state in ('dim', 'disabled') else '#f7edcf'
-    draw.rounded_rectangle((1, 1, w-6, h-6), 3, stock, '#bc3821' if pressed else '#ab9672', 2 if pressed else 1)
-    if not pressed:
-        draw.line((4, 2, w-9, 2), '#fffbe5')
-    shot = ImageOps.contain(picture.crop(picture.getbbox()), (w-14, h-14), Image.Resampling.BICUBIC)
-    tile.alpha_composite(print_cutout(shot, w-5, h-6))
+    shot = ImageOps.contain(picture.crop(picture.getbbox()), (w-4, h-4), Image.Resampling.BICUBIC)
+    layer = Image.new('RGBA', (w, h))
+    layer.paste(shot, ((w-shot.width)//2, (h-shot.height)//2))
+    body = layer.getchannel('A').point(lambda a: 255 if a >= 96 else 0)
+    tile = Image.new('RGBA', (w, h), (255, 255, 255, 0))
+    if state not in ('dim', 'disabled'):
+        rim = body.filter(ImageFilter.MaxFilter(3))
+        tile.paste('#ee1208' if state == 'pressed' else '#fffdf4', (0, 0), rim)
+    ground = Image.new('RGBA', (w, h), clippings.GROUND)
+    ground.alpha_composite(layer)
+    tile.paste(ground, (0, 0), body)
     return tile
 
 
@@ -305,7 +308,7 @@ def weapon(w, h, name, state):
     if cut is None:
         return None
     if state in ('normal', 'pressed', 'disabled'):
-        return sale_card(cut, state, (w, h))
+        return sale_cut(cut, state, (w, h))
     shot = ImageOps.contain(cut, (w-3, h-3), Image.Resampling.BICUBIC)
     return on_stock(print_cutout(shot, w, h))
 
@@ -334,7 +337,7 @@ def vehicle(name, state, w, h, market=False):
     elif state == 'pressed':
         image = ImageEnhance.Brightness(image).enhance(.72)
     if market:
-        return sale_card(image, state, (w, h))
+        return sale_cut(image, state, (w, h))
     shot = ImageOps.contain(image, (w-3, h-3), Image.Resampling.BICUBIC)
     return on_stock(print_cutout(shot, w, h))
 
@@ -344,6 +347,9 @@ def backdrop(w, h, name='', circular=False):
     high, low = (242,222,182), (133,96,70)
     if circular:
         high, low = (255,246,211), (160,148,114)
+    elif BAIZE and name in ('zoom', 'zoom_in', 'flag_roof'):
+        # The organiser's City Plan tools sit on a mossy green baize (the street toolbar keeps its ivory).
+        high, low = (176,184,104), (70,88,40)
     elif name in ('zoom', 'zoom_in', 'flag_roof', 'car', '2', '8', '20'):
         high, low = (219,206,135), (103,102,49)
     elif name in ('fire', 'grave', 'scales', 'files', '12', '19', '26', '38'):
@@ -526,8 +532,8 @@ def accounts(image):
     path = [(277,38), (262,23), (227,23), (211,39), (211,55), (226,67),
             (264,75), (278,86), (278,101), (262,115), (226,115), (208,100)]
     for ink, width in [('#52230c', 24), ('#ffce45', 14)]:
-        d.line((267, 20, 267, 149), ink, width-4)
         d.line([(x+23, y+15) for x,y in path], ink, width, joint='curve')
+        d.line((267, 20, 267, 149), ink, width-4)
     d.line((248,37,283,37), '#fff3bf', 5)
 
 

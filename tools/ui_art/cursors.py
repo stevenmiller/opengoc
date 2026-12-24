@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import sys
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageColor, ImageDraw
 
 # Share specifications with the packer when invoked beside render.py.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,32 +14,34 @@ from loading import scenes
 
 IVORY, SKY, GOLD = '#fff7d7', '#47cdff', '#c3964b'
 BRONZE, INK, HONEY = '#86552b', '#1c1d23', '#ffd68e'
-BLUE = '#3255eb'
 RED = '#d82a2d'  # the Fan palette remaps the red face for slots 4–7
 WHITE = '#ffffff'
 NICKEL = ('#fffaea', '#ece1c6', '#d5c5a0', '#c3b189', '#a8946d')
 TONES = 14  # flat colours kept from each lit object
 
 
+# The glass of each bead: the four gangs, the law, everyone else, and the ring round a chosen man.
+BEADS = ('#e02424', '#22b03c', '#2c4be0', '#f08a1c', '#5cc4f2', '#ececec', None)
+# Passers-by, two by two, in coats of brown, tan, rust and mustard.
+COATS = ('#7a4a30', '#c08a58', '#b4561e', '#c4a02c')
+
+
 def dot(i, size):
-    """A one-pixel lip, specular pinprick and coloured glass centre."""
+    """A glass bead lit from the upper left, in a dark setting. The last of the large ones is only a white ring."""
     im = Image.new('RGBA', size)
-    d = ImageDraw.Draw(im)
-    if i >= 7:
-        n = i - 7
-        colour = [BRONZE, '#ad6a45', GOLD, HONEY][n % 4]
-        d.rounded_rectangle((0, 0, 3, 3), 1, '#503532')
-        d.rectangle((1, 1, 2, 2), colour)
-        d.point((1 + n // 4 % 2, 1 + n // 8), IVORY)
-    elif i == 6:
-        d.rounded_rectangle((0, 0, 5, 5), 2, outline=WHITE)
-    else:
-        colour = [RED, '#25ae48', BLUE, '#f2971d', SKY, WHITE][i]
-        d.rounded_rectangle((0, 0, 5, 5), 2, INK)
-        d.rounded_rectangle((1, 1, 4, 4), 1, colour)
-        d.point((2, 1), IVORY)
-        if i == 4:
-            d.line((2, 4, 3, 4), BLUE)
+    middle, r = (size[0]-1)/2, size[0]/2
+    colour = BEADS[i] if i < 7 else COATS[(i-7) % 4]
+    for y in range(size[1]):
+        for x in range(size[0]):
+            dx, dy = (x-middle)/r, (y-middle)/r
+            d = math.hypot(dx, dy)
+            if d >= .93:
+                continue
+            if colour is None or i < 7 and d > .7:
+                im.putpixel((x, y), ImageColor.getrgb(INK if colour or d <= .7 else WHITE))
+                continue
+            light = 1.02 - .34*(dx + dy) - .25*d*d
+            im.putpixel((x, y), tuple(min(255, round(v*light + max(0, light-1)*110)) for v in ImageColor.getrgb(colour)))
     return im
 
 

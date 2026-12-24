@@ -129,7 +129,8 @@ CARD_KEYS = ('cross', 'priority', 'privacy', 'wait', 'check')
 L[7] = {
     **_seq(0, 'round', CARD_KEYS, 'n'), **_seq(5, 'round', CARD_KEYS, 'p'),
     **_seq(10, 'round', CARD_KEYS, 'b'),
-    **{i: ('plate',) for i in range(15, 45)}, 45: ('curl',), 46: ('paper', True, None),
+    # 15-44 are spare cells, a flat orange fill in the large set (empty in the small one, see entry).
+    **{i: ('spare',) for i in range(15, 45)}, 45: ('curl',), 46: ('paper', True, None),
     **_seq(47, 'arrow', ['up', 'down', 'up', 'down', 'up', 'down']), 53: ('plate',),
     **_pair(54, 'round', 'cross'), **_pair(56, 'round', 'document'), 58: ('round', None, 'b'),
     **_pair(59, 'round', 'check'), 61: ('round', None, 'b'), **_pair(62, 'round', 'cross'), 64: ('round', None, 'b'),
@@ -139,7 +140,7 @@ L[7] = {
     **_seq(97, 'arrow', ['up', 'up', 'up', 'down', 'down', 'down']), **{103 + k: ('number', k + 1) for k in range(10)},
 }
 L[8] = {0: ('digit', '-', 'gold'), 1: ('digit', '+', 'gold'), 2: ('clip',), 3: ('paper', True, None),
-        **{i: ('plate',) for i in range(4, 25)}, 25: ('paper', True, None)}
+        **{i: ('spare',) for i in range(4, 25)}, 25: ('paper', True, None)}
 L[27] = {
     0: ('tender', 'roll'), **_tender(1, 'knob', 4), **_tender(5, 'offer'),
     **_seq(16, 'digit', '+-%', 'gold'), 19: ('clear',), **_tender(20, 'balance'),
@@ -203,7 +204,7 @@ LEGAL = ('gazette','hat','cuffs','shop','scales','badge')
 L[9] = {0: ('stack', LEGAL), 1: ('stack', verbs.LEGAL), **_tiles(2, LEGAL, 'p'),
         **_tiles(14, verbs.LEGAL, 'p'), **_tiles(18, verbs.LEGAL, 'b'), 22: ('round', 'coin', 'n'),
         **_seq(23, 'arrow', ['down', 'down', 'up', 'up']), **_pair(27, 'round', 'document'), 29: ('round', None, 'b'),
-        30: ('arrow', 'up')}
+        30: ('arrow', 'up'), 37: ('alertkey', False), 38: ('alertkey', True)}
 # 0x475570: separate page and perpetrator navigation, including disabled faces.
 for up, down in (((26, 27, 44), (24, 25, 43)), ((31, 32, 33), (34, 35, 36))):
     for frames, direction in ((up, 'up'), (down, 'down')):
@@ -214,7 +215,8 @@ CASES = verbs.CRIMES
 L[11] = {0: ('stack', CASES, True), **_tiles(1, CASES, 'p'), **_tiles(12, CASES, 'b')}
 # Keep the original overlay records (12:0 and 27:19), but write directly on the note.
 L[12] = {0: ('clear',), **_tender(1, 'balance'),
-         **_tiles(12, ['left', 'right', 'left', 'right'])}
+         12: ('handover', 'pistol', 'left'), 13: ('handover', 'pistol', 'right'),
+         14: ('handover', 'car', 'left'), 15: ('handover', 'car', 'right')}
 # The separate card-chart socket at 14/15 shows the open ledger, not a rail chart.
 FINANCE = ('chart','document','bare','dollar','gazette')
 L[13] = {0: ('stack', FINANCE), 1: ('stack', (36,)), **_tiles(2, FINANCE, 'p'),
@@ -242,27 +244,30 @@ L[16] = {
     **_pair(67, 'tile', 'car'), 69: ('tile', 'car', 'b'),
     **{i: ('tile', 'document', 'n') for i in range(76, 80)}, **_seq(80, 'arrow', ['up', 'up', 'down', 'down']), 84: ('outline',),
 }
-L[17] = {0: ('pad', 'stock'), **_seq(1, 'digit', digits, 'ink'), 11: ('round', 'coin', 'n'),
-         **{i: ('pad', 'stock') for i in range(12, 16)}, **_seq(16, 'digit', digits, 'ink')}
+# Newsprint advertisements behind the weapon and vehicle rows (clippings.py).
+L[17] = {0: ('clipping', 0), **_seq(1, 'digit', digits, 'ink'), 11: ('round', 'coin', 'n'),
+         **{i: ('clipping', i) for i in range(12, 16)}, **_seq(16, 'digit', digits, 'ink')}
 L[18] = {**{3 * k + s: ('round', ic, 'npb'[s]) for k, ic in enumerate(['dollar', 'cuffs', 'pistol', 'bowl', 'document', 'badge', 'gazette']) for s in range(3)},
          **{21+i: ('arrow', 'up' if i < 3 else 'down', 'npb'[i%3]) for i in range(6)},
          27: ('streets', False), 28: ('streets', True)}
 L[19] = {i: ('news',) for i in range(16)}
 L[20] = {**{3 * k + s: ('tile', ic if s < 2 else None, 'npb'[s]) for k, ic in enumerate(['shop', 'dollar', 'plan', 'crowd', 'bribe', 'hat', 'gazette', 'trend', 'chart', 'trend', 'compare']) for s in range(3)}}
-# No line graph before week two. Only the disabled face is a gap.
-L[20][23] = ('clear',)
+# No line graph before week two: like the original's, the disabled Line Graph face is a blank tile in the button's
+# place (feedback 2026-12-22: an empty gap there read as a missing button).
 for k, subject in enumerate(('power', 'cash', 'map', 'crew', 'respect', 'crime', 'poster')):
     L[20][3*k] = ('graph', subject, False)
     L[20][3*k+1] = ('graph', subject, True)
 L[21] = {0: ('spread', True)}
 L[22] = {**{i: ('plate', str(i + 1)) for i in range(10)}, 10: ('plate', '+1'), 11: ('plate', '+2'),
-         **_trip(12, 'left'), 15: ('card', True), **_seq(16, 'scene', ['deposit']*3 + ['withdraw']*3), 25: ('round', 'badge', 'n'),
+         **{12 + k: ('backarrow', st) for k, st in enumerate('npb')}, 15: ('card', True), **_seq(16, 'scene', ['deposit']*3 + ['withdraw']*3), 25: ('round', 'badge', 'n'),
          26: ('paper', True, None), 27: ('card', True), 28: ('tile', 'check', 'n'), 29: ('tile', 'cross', 'n'),
          30: ('tile', 'check', 'p'), 31: ('tile', 'cross', 'p'), 32: ('plate',), 33: ('rail',),
          **_seq(34, 'scene', ['dial', 'dial', 'new_city', 'new_city', 'ship', 'ship', 'note', 'note', 'exit', 'exit']),
-         44: ('tile', 'bomb', 'n'), 45: ('tile', 'note', 'n'), 46: ('card',), **_pair(47,'tile','down'), **_pair(49,'tile','left'), **_pair(51,'tile','right'),
+         44: ('sound', 'bang', 'grip'), 45: ('sound', 'note', 'grip'), 46: ('card',), **_pair(47,'tile','down'), **_pair(49,'tile','left'), **_pair(51,'tile','right'),
          **_pair(53, 'tile', 'plan'), **_pair(55, 'tile', 'document'), **_seq(57, 'scene', ['disc', 'disc', 'disc']),
-         60: ('tile', 'bomb', 'p'), 61: ('tile', 'note', 'p'), 62: ('tile', 'cross', 'n'), 63: ('tile', 'cross', 'p'),
+         # effects and music on (60, 61) and off (62, 63)
+         **{60 + k: ('sound', name, state) for k, (name, state) in
+            enumerate((('bang', 'on'), ('note', 'on'), ('bang', 'off'), ('note', 'off')))},
          **_seq(64, 'scene', ['trophy', 'trophy', 'trophy']), 67: ('tile', 'play', 'n'), 68: ('tile', 'stop', 'n')}
 L[23] = {0: ('scene', 'vault')}
 L[24] = {0: ('rail',), **{i: ('sidetab', True) for i in range(1, 6)}, **{i: ('sidetab', False) for i in range(6, 11)},
@@ -295,4 +300,9 @@ SMALL_ORDER = {24: ('pad', 'stock'), **_seq(34, 'arrow', ('up', 'up', 'down', 'd
 def entry(file, index800, w, h, res='800'):
     if file == 7 and 24 <= index800 <= 44 and res == '640':
         return SMALL_ORDER.get(index800, ('merchandise', (index800-25)//3, (index800-25)%3))
+    if file == 7 and 15 <= index800 <= 23 and res == '640':
+        return ('clear',)
+    if file == 8 and 4 <= index800 <= 24 and res == '640':
+        # the small details card keeps two runs of the digits 0-9 here
+        return ('slabdigit', str((index800-4) % 10)) if index800 < 24 else ('curl', 'bottom')
     return L.get(file, {}).get(index800) or by_shape(w, h)

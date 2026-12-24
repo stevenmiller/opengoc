@@ -18,6 +18,39 @@ FRONTS = ('shop', 'works', 'cafe', 'hall', 'bank', 'depot', 'rowhouse')
 MODELS = (265, 267, 268, 245, 293, 263, 269, 253, 294, 273, 307, 264, 295)
 
 
+def skyline(size):
+    """A dusk waterfront for the Gangs card. Keep a legible roofline at both book sizes."""
+    w, h = size
+    image = Image.new('RGBA', size)
+    d = ImageDraw.Draw(image)
+    water = h - 6
+    for y in range(water):
+        d.line((0, y, w, y), tuple(a + (b-a)*y//water for a, b in
+                                   zip((58, 77, 95), (255, 197, 113))))
+    d.ellipse((w-32, 7, w-19, 20), fill='#ffecc1')
+    for x in range(0, w, 7):
+        d.rectangle((x, water-8-(x*11)%16, x+6, water), fill='#81635a')
+    # Alternating towers, stepped crowns and window lights.
+    for i, rise in enumerate((20, 29, 22, 42, 25, 33, 21, 16, 28, 18, 23)):
+        x, end = w*i//11, w*(i+1)//11
+        y = water - rise
+        ink = '#26313b' if i%2 else '#3f3b41'
+        if rise > 26:
+            d.rectangle((x+2, y-4, end-3, y), fill=ink)
+            d.line(((x+end)//2, y-8, (x+end)//2, y), fill=ink)
+        d.rectangle((x, y, end-1, water), fill=ink)
+        for row in range(y+3, water-1, 4):
+            for col in range(x+2, end-1, 3):
+                if (col*5 + row*3) % 7 < 3:
+                    d.line((col, row, col, row+1), fill='#ffcf7a')
+    d.rectangle((0, water, w, h), fill='#233643')
+    for x in range(3, w, 9):
+        y = water+1+x%5
+        d.line((x, y, x+3, y), fill='#be975d')
+    d.rectangle((0, 0, w-1, h-1), outline='#574534')
+    return image
+
+
 def fit_building_switch(image, res, index):
     """The page ends partway through the lower key. Keep the live rectangle
     and fit a complete miniature and rim above the page edge, after insetting.

@@ -61,8 +61,9 @@ a list of 15 invented names in this file (NAMES15); profit group i % 15; capacit
 i % 8; land value min 20 + 8 * (i % 8), max min + 120; set-up time 2 + i % 5; contents i % 5; populace i % 4;
 inherent costs 10 + 3 * (i % 7); stock value 5 + 2 * (i % 6); size 1 + i % 3; inherent profit i % 4; building
 reference i % 8; set-up cost 1000 + 500 * i; union i % 4; capacity 4 + i % 5; goods flags (liquor, stolen,
-counterfeit, supplier, consumer) k = 0 to 4 are 1 when (i + k) % 4 == 0, else 0; the five phrases are the plain
-English words "a", "The", "At the", "Of the", "On the". Cross-check: every profit group has a column of
+counterfeit, supplier, consumer) k = 0 to 4 are 1 when (i + k) % 4 == 0, else 0; the five phrases are the name
+after the plain English words "a" (or "an"), "the", "at the", "of the", "on the" (the game prints a phrase alone, so
+it carries the name: the job card's place row, the newspaper). Cross-check: every profit group has a column of
 INCOME_GROUPS (64), every building reference a column of the running costs table (the generator assumes at least 8
 columns), every capacity group a column of ILLEGAL_PROFIT. TODO(verify): the roles of the record indices (the
 engine's production code treats types 2 and 8 specially); the invented rows do not give those two a role.
@@ -125,9 +126,10 @@ road, paving and grass, middle and extra floors masonry, tops roofs), the same i
 location r, doors on all four sides in the middle except category 11 (none), no storeys except categories 3, 7, 8, 9
 and 11, which take sequence r % 3 (category 3 every fourth record also the next). 3 sequences of 2 middle floors, 1
 extra piece when the sequence number is odd, 3 tops; 4 colours in each of the two colour lists, 2 overlay
-locations, 4 special locations and one rubble record of 16 locations for each of the 3 rubble lists. The pieces are
-the generated placeholder bank's: the rendered building art is cut for the original's location grids and needs its
-own grids before it can be used with this file.
+locations, 4 special locations and one rubble record of 16 locations for each of the 3 rubble lists. For a rendered
+street bank, locations-v2 replaces just the grids, assembling staggered cells from the project's module layouts.
+With the rendered rooftop bank, the flag selects a matching overhead tile instead of cycling through kerbs.
+Generate data after art so that the matching banks can be detected.
 
 DAMAGE_DAT (`world/damage.json`, rule damage-v1, step 10): the marker scripts of burning and destroyed buildings and
 the frame count of each overlay bank (the generated Damage.dat bank has 16 frames). Script 0 (a burning building,
@@ -544,7 +546,7 @@ ILLEGAL_COUNT = 15
 ILLEGAL_NAMES = ["Back Room Game", "Night Market", "Salvage Ring", "Cellar Still", "Shadow Bank", "Courier Ring",
                  "Cage Matches", "Tin Mint", "Dockside Racket", "Rooftop Club", "Quiet Lounge", "Lucky Draw",
                  "Chop Shop", "Smoke House", "Hidden Auction"]
-ILLEGAL_PHRASES = ["a", "The", "At the", "Of the", "On the"]
+PHRASE_WORDS = ("the", "at the", "of the", "on the")
 ILLEGAL_TEXT_MAX = 40
 ILLEGAL_FIELDS = ("profit_group", "capacity_group", "running_cost_group", "land_value_min", "land_value_max",
                   "setup_time", "contents_kind", "populace_kind", "inherent_costs", "stock_value", "size_tiles",
@@ -570,7 +572,7 @@ def illegal_economics_table():
                 5 + 2 * (i % 6), 1 + i % 3, i % 4, i % 8]
         tail = [i % 4, 4 + i % 5] + [1 if (i + k) % 4 == 0 else 0 for k in range(5)]
         out.append({"name": ILLEGAL_NAMES[i], "head": head, "setup": 1000 + 500 * i, "tail": tail,
-                    "phrases": list(ILLEGAL_PHRASES)})
+                    "phrases": _phrases(ILLEGAL_NAMES[i])})
     return out
 
 
@@ -1079,7 +1081,8 @@ def economy_knobs(knobs=None):
 
 
 def _phrases(name):
-    return ["An" if name[0] in "AEIOU" else "A", "The", "At the", "Of the", "On the"]
+    """The five phrases of a business: the name after "a" / "an", "the", "at the", "of the", "on the"."""
+    return [("an " if name[0] in "AEIOU" else "a ") + name] + [f"{w} {name}" for w in PHRASE_WORDS]
 
 
 def economics_table(knobs=None):
@@ -1558,6 +1561,128 @@ def validate_locations(d):
         raise ValueError("locations: special or colour lists are malformed")
 
 
+def rendered_locations():
+    """Keep the generated record and save IDs but dress them with our rendered modules."""
+    from blender.buildings import layout
+
+    d = locations_table()
+    d["provenance"] = PROVENANCE_WORLD.replace("locations-v1", "locations-v2")
+    # A render can supply multiple sets of IDs. Take the first picture at
+    # each coordinate. The street renderer stacks each column separately;
+    # the odd ones start half a cell higher and have an extra bottom cell.
+    def module(name):
+        return {(x, y): p for p, x, y in reversed(layout.MODULES[name])}
+
+    def grid(pieces, height=LOC_COLS):
+        return {"rows": LOC_ROWS, "cols": height,
+                "cells": [[pieces.get((x, y), 0) for y in range(height - 1 + x % 2)]
+                          for x in range(LOC_ROWS)]}
+
+    # Fill missing road cells with the road half of the opposite kerb.
+    road = {}
+    kerbs = {side: module("kerb_" + side) for side in "nswe"}
+    for x, y in module("pavement"):
+        # Choose the strip whose paved edge is furthest from the cell.
+        u, v = layout.surfaces.ground(x * 32 + 16, y * 32 + 16 * (1 - x % 2))
+        distance = {"s": u, "n": 96 - u, "w": v, "e": 96 - v}
+        side = max((s for s in kerbs if (x, y) in kerbs[s]), key=distance.get)
+        road[x, y] = kerbs[side][x, y]
+    for name in layout.MODULES:
+        if name.split("-")[0] == "asphalt":
+            road.update(module(name))
+
+    def street(i, flip):
+        # Map axes project up-right and down-right. Face paving into
+        # the block; turning the camera swaps both axes.
+        if 0x21 <= i <= 0x24:
+            i %= 4
+        if i < 0x14:
+            edge = i % 8 if i < 16 else i - 12
+            side = ("s", "n", "w", "e", "s", "e", "n", "w")[edge]
+            if flip:
+                side = {"w": "e", "e": "w", "s": "n", "n": "s"}[side]
+            return road | module(("kerb_" if edge < 4 else "bend_") + side)
+        if i in (0x25, 0x26, 0x27, 0x36):
+            return road
+        if 0x44 <= i <= 0x47:
+            # The four straight banks touch land at -x, +x, -y and +y.
+            side = ("sw", "ne", "nw", "se")[(i - 0x44) ^ int(flip)]
+            return module("water") | module("quay_" + side)
+        if 0x48 <= i <= 0x5A:
+            return module("water")
+        if 0x37 <= i <= 0x3F:
+            return module("lawn")
+        return module("pavement")
+
+    for i, loc in enumerate(d["locations"]):
+        if i < LOC_TABLE[1]:
+            loc["grids"] = [grid(street(i, flip)) for flip in (False, True)] * 2
+            continue
+        if i < LOC_RECORDS:
+            if d["records"][i]["bytes"]:
+                name = ("shop", "flats", "bank")[i % 3]
+            else:
+                name = "pavement"
+        elif i < LOC_RECORDS + LOC_SEQUENCES * 6:
+            seq, slot = divmod(i - LOC_RECORDS, 6)
+            name = (("storey", "balcony", "office")[seq] if slot < 2 else
+                    "attic" if slot == 2 else ("roof", "mansard", "pitched")[slot - 3])
+        elif i in d["lists"][2]:
+            name = "viaduct"
+        elif i in d["words"][:3]:
+            # No projecting trim over the rendered walls.
+            loc["grids"] = [grid({})] * 4
+            continue
+        elif i in d["lists"][0]:
+            name = "cutaway"
+        elif i in d["lists"][1]:
+            name = "cutbase"
+        else:
+            name = "pavement"
+        loc["grids"] = [grid(module(name), layout.height(name) // 32)] * 4
+    return d
+
+
+def fit_rooftops(d):
+    """Rooftop View draws the last location's flag, not its street grid (0x756FE0).
+    Match the pack's street roles and building sequences to citymap.py's artwork.
+    """
+    from blender.buildings import overhead_layout as art
+
+    # Paved quarters face the inside of each block (new_city::pavement_ring).
+    # The two avenue directions have different corner and tram-line looks.
+    ground = {i: i % 8 for i in range(0x14)}
+    ground.update({0x15: 2, 0x16: 3, 0x17: 0, 0x18: 1,
+                   0x19: 7, 0x1A: 4, 0x1B: 6, 0x1C: 5,
+                   0x1D: 4, 0x1E: 5, 0x1F: 7, 0x20: 6,
+                   0x25: 20, 0x26: 21, 0x27: 22, 0x36: 19})
+    ground.update({i: i % 4 for i in range(0x21, 0x25)})
+    # new_city::finish can replace an avenue lane's plain road with a worn road.
+    ground.update({i: 24 for i in range(0x30, 0x35)})
+    ground.update({i: art.LAWNS[i - 0x37] for i in range(0x37, 0x40)})
+    # Straight quays, turns, open water and the two sides of the bridge.
+    ground.update(zip(range(0x44, 0x50), art.WATER))
+    ground.update({i: 49 for i in range(0x50, 0x55)})
+    ground.update(zip(range(0x55, 0x5B), range(50, 56)))
+
+    locs = d["locations"]
+    for i, loc in enumerate(locs):
+        loc["flag"] = ground.get(i, 18)  # full pavement
+    for i, record in enumerate(d["records"]):
+        if record["bytes"]:
+            locs[i]["flag"] = (59, 62, 74)[i % 3]
+    for seq, (middle, extra, tops) in enumerate(d["sequences"]):
+        # A storey can be exposed as well as a finished roof.
+        flat, mansard, pitched = ((59, 73, 57), (60, 74, 62), (70, 75, 79))[seq]
+        for i in middle + extra:
+            locs[i]["flag"] = flat
+        for i, roof in zip(tops, (flat, mansard, pitched)):
+            locs[i]["flag"] = roof
+    for i in d["lists"][2]:
+        locs[i]["flag"] = 88  # open rail deck
+    d["provenance"] += " Roofs: rendered overhead bank."
+
+
 def locations_text(d=None):
     import json
     d = locations_table() if d is None else d
@@ -1767,9 +1892,21 @@ def exe_text():
     return json.dumps(catalogue(), sort_keys=True, indent=2) + "\n"
 
 
+def tooltip_index():
+    from pack_tooltips import index_and_data
+    return index_and_data()[0]
+
+
+def tooltip_data():
+    from pack_tooltips import index_and_data
+    return index_and_data()[1]
+
+
 FAMILIES = {
     "UI_LAYOUT": organiser_layout,
     "EXE_TEXT": exe_text,
+    "TOOLTIPS": tooltip_index,
+    "TOOLTIPS_DAT": tooltip_data,
     "ORDER_SKILLS": lambda: (pathlib.Path(__file__).resolve().parents[1] / "docs/player/order-skills.md").read_text(encoding="ascii"),
     "EXE_RULES": encounter_classes,
     "SCENARIO_STATE": scenario_template,
@@ -1814,6 +1951,10 @@ def target(fam):
         return "Help/order-skills.md"
     if fam == "EXE_TEXT":
         return "world/words.json"
+    if fam == "TOOLTIPS":
+        return "Help/Tooltips.idx"
+    if fam == "TOOLTIPS_DAT":
+        return "Help/Tooltips.dat"
     if fam == "SCENARIO_STATE":
         return "Scenarios/" + SCENARIO_LIST[0][2]
     if fam == "NAMES":
@@ -1845,7 +1986,14 @@ def write_pack(out, families=None, knobs=None):
             raise ValueError(f"unknown family {fam}; known: {', '.join(FAMILIES)}")
         path = out / target(fam)
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = FAMILIES[fam](knobs=knobs) if fam in KNOB_FAMILIES else FAMILIES[fam]()
+        if fam == "LOCATIONS":
+            tiles = out / "Graphics/Map Graphics"
+            locations = rendered_locations() if (tiles / "street-variants.tsv").is_file() else locations_table()
+            if (tiles / "roof-variants.tsv").is_file():
+                fit_rooftops(locations)
+            text = locations_text(locations)
+        else:
+            text = FAMILIES[fam](knobs=knobs) if fam in KNOB_FAMILIES else FAMILIES[fam]()
         path.write_bytes(text if isinstance(text, bytes) else text.encode("ascii"))
         written.append(path)
     return written

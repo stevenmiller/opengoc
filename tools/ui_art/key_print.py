@@ -19,6 +19,8 @@ MASTERS = tuple(f'{name}-{cut}' for name in SUBJECTS for cut in CANVAS)
 SIDE = 432
 SHEET = 'card-keys.png'
 PAPER, CORNER, SHADE, EDGE = '#f4ead0', '#cdb38a', '#6d4a30', '#2a1a14'
+# The organiser's City Plan tool keys (bank 4) are faced with mossy green baize, not card.
+BAIZE = ('#969a4a', '#5c5832')
 
 
 def save(folder, studio):
@@ -68,10 +70,10 @@ def seat(res, bank, frame):
     return None
 
 
-def paper(size, grain):
+def paper(size, grain, tones=(PAPER, CORNER)):
     """Tea-stained card: light at the upper left, one soft step darker at the lower right."""
     w, h = size
-    near, far = (Image.new('RGB', (1, 1), c).getpixel((0, 0)) for c in (PAPER, CORNER))
+    near, far = (Image.new('RGB', (1, 1), c).getpixel((0, 0)) for c in tones)
     sheet = Image.new('RGB', size)
     for y in range(h):
         for x in range(w):
@@ -153,7 +155,8 @@ def stamp(shots, res, bank, frame, size, pixels, colours):
     inside = right-left, bottom-top
     first = 6+3*SUBJECTS.index(name)
     a, b, c, d = seat(res, 0, first)[1] if bank == 0 else rect
-    page = proof(shots[f'{name}-{CUTS[res]}'], CANVAS[CUTS[res]], inside, muted, (c-a, d-b))
+    stock = paper(inside, Random(1927), BAIZE) if bank == 4 else None
+    page = proof(shots[f'{name}-{CUTS[res]}'], CANVAS[CUTS[res]], inside, muted, (c-a, d-b), stock)
     target = Image.frombytes('L', size, pixels)
     if not target.crop(rect).getextrema()[0]:
         raise ValueError(f'Key would change mask: {res}/{bank}:{frame}')

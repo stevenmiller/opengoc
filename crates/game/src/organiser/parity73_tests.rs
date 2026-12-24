@@ -97,6 +97,59 @@ fn held_pool_candidates_have_no_promote_or_send_control() {
     }
 }
 
+/// GU38: a full roster must not charge for a ninth, invisible lieutenant.
+#[test]
+fn squad_promotion_at_the_last_tab() {
+    let Some(mut s) = scene() else { return };
+    let gang = player_gang(&s);
+    let leaders = reports::lt_slots(&s.world, gang);
+    let lt = leaders[0];
+    let hood = s.world.obj(lt).child_list("hoods_a")[0];
+    let mut o = Organiser::new();
+    o.lt = Some(lt);
+    o.small = false;
+    for candidate in s.world.obj(gang).child_list("any").to_vec() {
+        if s.world.obj(candidate).class == Class::Hood {
+            o.act_on(&mut s, Act::Hire(Hire::Pool), candidate);
+        }
+    }
+    let pool = s.world.obj(gang).child_list("hoods_a").to_vec();
+    let squad = leaders.iter().flat_map(|&l| s.world.obj(l).child_list("hoods_a").iter().copied());
+    let others: Vec<_> = pool.into_iter().chain(squad).filter(|&p| p != hood).collect();
+    for p in others.into_iter().take(8 - leaders.len()) {
+        actions::promote(&mut s.world, gang, p).unwrap();
+    }
+    let full = reports::lt_slots(&s.world, gang);
+    assert_eq!(full.len(), 8);
+    let bill = sim::hoods::wage_bill(&s.world, gang);
+    o.promotion_limit_fix = true;
+    o.promote_hood_ask(&mut s, hood);
+    assert!(!o.box_open());
+    o.lt_tab_boxes.push((100, 100, 40, 20));
+    o.lt_drag = Some((3, hood));
+    o.lt_drop(&mut s, 110, 110);
+    assert!(!o.box_open());
+    assert_eq!(actions::squad_of(&s.world, gang, hood), Some(Some(lt)));
+    assert_eq!(sim::hoods::wage_bill(&s.world, gang), bill);
+
+    // Original controls: promoted but not in the eight visible slots until one is freed.
+    o.promotion_limit_fix = false;
+    o.lt_drag = Some((3, hood));
+    o.lt_drop(&mut s, 110, 110);
+    if o.box_open() {
+        o.top_answer(&mut s, 2);
+    }
+    let all = s.world.obj(gang).child_list("t1f_a");
+    assert_eq!(all.len(), 9);
+    let ninth = all[8];
+    assert_eq!(reports::lt_slots(&s.world, gang), full);
+    actions::demote(&mut s.world, gang, full[7]).unwrap();
+    assert_eq!(reports::lt_slots(&s.world, gang)[7], ninth);
+    o.promotion_limit_fix = true;
+    actions::demote(&mut s.world, gang, ninth).unwrap();
+    assert!(!o.promotion_blocked(&s));
+}
+
 #[test]
 fn a_team_filled_by_personnel_actions_rejects_the_next_drop() {
     let Some(mut s) = scene() else { return };

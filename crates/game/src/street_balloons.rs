@@ -50,12 +50,26 @@ static SKEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 
 /// Milliseconds since the first call (the front end's GetTickCount), plus [`advance`].
 pub fn now_ms() -> u64 {
+    #[cfg(test)]
+    if STILL.load(std::sync::atomic::Ordering::Relaxed) {
+        return SKEW.load(std::sync::atomic::Ordering::Relaxed);
+    }
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + SKEW.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Moves the clock of [`now_ms`] on (the `--png` clicks, which come without real time between them).
 pub fn advance(ms: u64) {
     SKEW.fetch_add(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+static STILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Takes real time out of [`now_ms`]: with `on` only [`advance`] moves it (the stress harness, whose games must not
+/// depend on how busy the computer is).
+#[cfg(test)]
+pub fn hold_still(on: bool) {
+    STILL.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The double-click state of 0x765550 (`DAT_00902C80` down, `DAT_00902C7C` deadline, `DAT_00902C78` hold).

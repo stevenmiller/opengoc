@@ -23,7 +23,6 @@ class Look(NamedTuple):
     slate: str    # pitched roof covering
     head: str     # window heads: flat, segment, round, hood
     bays: int     # rhythm of the upper windows, 0 to 3
-    name: str     # painted on the fascia; surnames only, never a trade
 
 
 RED = ('brick_red', 'limestone', 'limestone', 'cream', 'oak', 'bottle')
@@ -44,9 +43,6 @@ FRONTS = (
     ('bottle', 'bottle', 'cream'), ('oxblood', 'oxblood', 'cream'), ('oak', 'rust', 'cream'),
     ('black', 'canvas', 'bottle'), ('cream', 'bottle', 'bottle'), ('navy', 'canvas', 'rust'),
 )
-NAMES = ('KELLER & CO', 'BAXTER BROS', 'LINDQVIST', 'MARCHETTI', 'HOBBS & SON', 'A. ROSEN', 'DOYLE & CO', 'WHITLOCK',
-         'VAN HOUTEN', 'PELL & PELL', 'ZIEGLER', 'TROWBECK', 'OSTROW BROS', 'J. FENWICK', 'CASTELVI', 'HARKNELL',
-         'NOVOTNY', 'M. ABELSON', 'STURGIS & CO', 'QUIMBY', 'BRANDT BROS', 'E. HOLLOWAY', 'PASTERNAK', 'THORNBURY')
 HEADS = ('segment', 'flat', 'round', 'hood', 'segment', 'flat')
 SLATES = ('slate', 'copper', 'slate_blue', 'slate', 'tile', 'slate_blue', 'slate', 'slate')
 
@@ -75,7 +71,7 @@ def look(column, part=None):
     if base[0].startswith('board'):
         head = 'flat'
     return Look(*base, *FRONTS[(i + 2*row) % len(FRONTS)], SLATES[(i + 3*row) % len(SLATES)],
-                head, (i + row) % 4, NAMES[(5*column + row) % len(NAMES)])
+                head, (i + row) % 4)
 
 
 # Every module replaced by the option, drawn once per column.

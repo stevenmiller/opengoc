@@ -149,6 +149,8 @@ pub(super) struct LtMap {
     /// the coordinates of `law.drag`. The release paints the rectangle's blocks (`CityPlan_paint_area` 0x4ED4F0
     /// flag 8, [`Organiser::plan_area_release`]).
     pub plan_area: Option<(bool, i32, i32)>,
+    /// Last point over the City Plan during a left drag, in frame pixels (0x4EC770).
+    pub plan_end: Option<(i32, i32)>,
     /// Run 76 a: the City Plan windows' block label (0x4EC3D0: `CityPlanView_update` 0x4EC770 makes it every frame
     /// the left button is held over the client while no drag has the mouse, `DAT_007B3B7C` = 0, so also in the
     /// press's first frame of a drag or a card pick; shown until 4 s after the last frame, `+0x1F8`, drawn by
@@ -999,11 +1001,11 @@ impl Organiser {
 
     /// The left button comes up after a press on a City Plan window with Lieutenant's Area on (`CityPlanView_update`
     /// 0x4EC770 → `CityPlan_paint_area` 0x4ED4F0, flag 8 part): the blocks of the rectangle from the press's block to
-    /// the release's (clamped to the window, as 0x4ED310 follows the cursor only over the map) toggle in the selected
+    /// the last block under the pointer in the window (0x4ED310) toggle in the selected
     /// lieutenant's grid `+0x164` unless another lieutenant has them, where the gang is present
     /// ([`crate::overlays::paint_area`]). A job card's select mode 3 / 4 / 7 then toggles the same rectangle in
     /// its selection (0x4ED4F0's second part, [`Self::card_plan_click`] on the same release). `(x, y)` as the release
-    /// hands them to `fire`. Returns the blocks toggled.
+    /// receives them, in frame pixels. Returns the blocks toggled.
     pub(super) fn plan_area_release(&mut self, s: &mut Session, x: i32, y: i32) -> usize {
         let Some((spread, ax, ay)) = self.ltmap.plan_area.take() else { return 0 };
         let Some(v) = self.pick_view(spread) else { return 0 };
@@ -1014,8 +1016,7 @@ impl Organiser {
         let small = self.small;
         let frame = move |x: i32, y: i32| if small { ((x * 4).div_euclid(5), (y * 4).div_euclid(5)) } else { (x, y) };
         let (ax, ay) = frame(ax, ay);
-        let (fx, fy) = frame(x, y);
-        let (fx, fy) = (fx.clamp(v.x, v.x + v.w - 1), fy.clamp(v.y, v.y + v.h - 1));
+        let (fx, fy) = (x.clamp(v.x, v.x + v.w - 1), y.clamp(v.y, v.y + v.h - 1));
         let (Some(a), Some(b)) = (v.drag_anchor(ax, ay), v.drag_block(fx, fy)) else { return 0 };
         crate::overlays::paint_area(&mut s.world, lt, a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
     }
@@ -1041,6 +1042,7 @@ impl Organiser {
             let selects = self.card_mode().drags() || self.law_police_map();
             if self.law.drag.is_none() && selects && self.ltmap.pick.is_none() && self.hit(x, y) == Some(map) && starts(at) {
                 self.law.drag = Some(at);
+                self.ltmap.plan_end = Some((x, y));
                 self.armed = Some(map);
             }
             if self.law.drag.is_some_and(|d| !starts(d)) {
@@ -1071,7 +1073,7 @@ impl Organiser {
         let police = self.law_police_map();
         let area = self.ltmap.plan_area.filter(|a| a.0 == spread).map(|a| (a.1, a.2));
         let anchor = self.law.drag.filter(|_| self.card_mode().drags() || police).or(area);
-        if let (Some((ax, ay)), Some((mx, my))) = (anchor, self.ltmap.mouse) {
+        if let (Some((ax, ay)), Some((mx, my))) = (anchor, self.ltmap.plan_end.or(self.ltmap.mouse)) {
             let (ax, ay) = if self.small { ((ax * 4).div_euclid(5), (ay * 4).div_euclid(5)) } else { (ax, ay) };
             let (mx, my) = (mx.clamp(v.x, v.x + v.w - 1), my.clamp(v.y, v.y + v.h - 1));
             if let (Some((b0x, b0y)), Some((b1x, b1y))) = (v.drag_anchor(ax, ay), v.drag_block(mx, my)) {
@@ -1362,6 +1364,24 @@ mod tests {
         assert_eq!(blocks((x, y + 28), (x, y + 28)), [(8, 8)]);
         let (cut, _) = px(4, 8);
         assert_eq!(blocks((cut, y + 10), (x, y + 10)), [(8, 8)], "the cut column does not start it");
+
+        // A held frame off the page used to disarm the release but leave the rectangle attached.
+        let (x, y) = (v.x + x - v.sx, v.y + y + 10 - v.sy);
+        for back in [false, true] {
+            let outside = v.x + v.w + 1;
+            o.click(&mut s, x + plan::BLOCK, y);
+            o.held(x + 2 * plan::BLOCK, y);
+            o.held(outside, y);
+            let end = if back { x + 3 * plan::BLOCK } else { outside };
+            o.held(end, y);
+            o.release(&mut s, end, y);
+            assert!(o.law.drag.is_none() && o.ltmap.plan_end.is_none());
+            let mut selected: Vec<_> = o.ord.sel.as_ref().unwrap().sel_cells().iter().map(|&(x, y)| (x / 5, y / 5)).collect();
+            selected.sort();
+            selected.dedup();
+            let want = if back { vec![(8, 8), (11, 8)] } else { vec![(8, 8), (9, 8), (10, 8)] };
+            assert_eq!(selected, want);
+        }
     }
 
     /// The strip the order verbs lie on covers the City Plan: a press beside a verb is not one on the map.

@@ -186,6 +186,64 @@ pub fn text_at(exe: &[u8], va: u32, max: usize) -> Option<String> {
     None
 }
 
+/// An AI goal node type's log name at `va`: the exe's `"<name> | "` without the separator.
+fn goal_name_at(exe: &[u8], va: u32) -> Option<String> {
+    text_at(exe, va, 48).and_then(|s| s.strip_suffix(" | ").map(str::to_string))
+}
+
+/// A newspaper string at `va`, taken only when its directives match the fallback's: another version that moved it
+/// cannot hand the builders a format with other arguments.
+fn news_at(exe: &[u8], va: u32, fallback: &str) -> Option<String> {
+    text_at(exe, va, 128).filter(|s| directives(s) == directives(fallback))
+}
+
+/// Whether [`ExeTexts::load`] finds all of its AI goal names and newspaper strings in `exe`, in the forms it accepts.
+/// Used to tell the game apart from other 32-bit programs in the same folder (installer helpers, launchers).
+pub(crate) fn exe_texts_readable(exe: &[u8]) -> bool {
+    GOAL_NAME_VA.iter().all(|&va| goal_name_at(exe, va).is_some())
+        && NEWS_TABLE.iter().all(|&(va, fallback)| news_at(exe, va, fallback).is_some())
+}
+
+/// A fabricated 32-bit PE image (no game bytes) that [`exe_texts_readable`] accepts: one section over the addresses
+/// read, holding `"G<i> | "` at each goal name and, at each newspaper string, `N` and the fallback's directives.
+#[cfg(test)]
+pub(crate) fn fake_readable_exe() -> Vec<u8> {
+    let (base, rva, raw) = (0x40_0000u32, 0x30_0000u32, 0x1000usize);
+    let size = 0x10_0000usize;
+    let mut exe = fake_pe32_header(raw + size);
+    let sec = 0x80 + 24 + 0xE0;
+    exe[0x86..0x88].copy_from_slice(&1u16.to_le_bytes());
+    exe[0x94..0x96].copy_from_slice(&0xE0u16.to_le_bytes());
+    exe[0x80 + 52..0x80 + 56].copy_from_slice(&base.to_le_bytes());
+    exe[sec + 12..sec + 16].copy_from_slice(&rva.to_le_bytes());
+    exe[sec + 16..sec + 20].copy_from_slice(&(size as u32).to_le_bytes());
+    exe[sec + 20..sec + 24].copy_from_slice(&(raw as u32).to_le_bytes());
+    let mut put = |va: u32, text: &str| {
+        let at = raw + (va - base - rva) as usize;
+        exe[at..at + text.len()].copy_from_slice(text.as_bytes());
+        exe[at + text.len()] = 0;
+    };
+    for (i, &va) in GOAL_NAME_VA.iter().enumerate() {
+        put(va, &format!("G{i} | "));
+    }
+    for &(va, fallback) in NEWS_TABLE {
+        put(va, &format!("N{}", directives(fallback).iter().map(|d| format!("%{d}")).collect::<String>()));
+    }
+    exe
+}
+
+/// `len` zero bytes with the MZ / PE32 (i386) header fields the folder scan checks.
+#[cfg(test)]
+pub(crate) fn fake_pe32_header(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0; len];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+    bytes[0x84..0x86].copy_from_slice(&0x14cu16.to_le_bytes());
+    bytes[0x98..0x9a].copy_from_slice(&0x10bu16.to_le_bytes());
+    bytes
+}
+
 /// The folder of the first readable install of this process (set by [`ExeTexts::load`]).
 static INSTALL_DIR: std::sync::OnceLock<GameDir> = std::sync::OnceLock::new();
 
@@ -263,14 +321,16 @@ impl ExeTexts {
         for (i, (slot, &va)) in t.goals.iter_mut().zip(&GOAL_NAME_VA).enumerate() {
             if let Some(w) = &words {
                 slot.clone_from(&w[&(i as u32)]);
-            } else if let Some(name) = text_at(&exe, va, 48).and_then(|s| s.strip_suffix(" | ").map(str::to_string)) {
+            } else if let Some(name) = goal_name_at(&exe, va) {
                 *slot = name;
             }
         }
         for (slot, &(va, fallback)) in t.news.iter_mut().zip(NEWS_TABLE) {
-            // a string is taken only when its directives match the fallback's: another version that moved it
-            // cannot hand the builders a format with other arguments
-            if let Some(s) = lookup(va, 128).filter(|s| directives(s) == directives(fallback)) {
+            let found = match &words {
+                Some(w) => w.get(&va).cloned().filter(|s| directives(s) == directives(fallback)),
+                None => news_at(&exe, va, fallback),
+            };
+            if let Some(s) = found {
                 *slot = s;
             }
         }

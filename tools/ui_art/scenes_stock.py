@@ -38,8 +38,8 @@ def _car(model, colour, view, exposure=.25):
 
 
 BUILDERS = {
-    'sedan': _car('sedan', (.115, .130, .105), (4.4, -10, 2.2), .45),
-    'truck': _car('delivery', (.42, .155, .022), (6.2, -10, 3.6)),
+    'sedan': _car('sedan', (.135, .140, .105), (4.4, -10, 2.2), .45),
+    'truck': _car('van', (.42, .19, .035), (6.2, -10, 3.4)),
     'coupe': _car('coupe', (.56, .012, .022), (9, -8, 4)),
     **{name: _gun(name, exposure) for name, exposure in (('twins', .75), ('tommy', .6), ('rifle', .5), ('shotgun', .5), ('revolver', .6))},
     'bundle': _gun('dynamite', .4),

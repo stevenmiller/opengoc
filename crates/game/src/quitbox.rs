@@ -36,8 +36,9 @@ impl QuitBox {
     /// 0x738EB0 for a screen of `sw` x `sh`.
     pub fn open(art: &Art, sw: i32, sh: i32) -> QuitBox {
         let mut mb = MsgBox::new(art, 0, 0, 0, 2, text(), 4);
-        mb.x = ((sw - mb.w) >> 1).max(0);
-        mb.y = ((sh - mb.h) >> 1).max(0);
+        let (x, y) = mb.centred(art, (sw, sh));
+        mb.x = x.max(0);
+        mb.y = y.max(0);
         QuitBox { mb, held: None }
     }
 

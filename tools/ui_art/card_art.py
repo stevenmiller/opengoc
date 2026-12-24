@@ -61,20 +61,20 @@ def marker(w, h, colour, above):
             bx = x + direction*offset
             by = y + (offset if above else -offset)
             d.line([(bx, end), (bx, by), (x+direction*12, by)], ink)
-    # Paint the pointer inside a separate, bounded patch so resampling
-    # cannot bleed over a face, even with both marks on one button.
-    width, height = (19, 8) if compact else (23, 10)
-    triangle = Image.new('RGBA', (width*4, height*4))
+    # Print every scanline as a single span. A filtered, one-bit triangle
+    # broke the fine outline into flecks along its sloping edges.
+    width, height = (21, 8) if compact else (25, 11)
+    mid = width//2
+    triangle = Image.new('RGBA', (width, height))
     pen = ImageDraw.Draw(triangle)
-    mid, base = width*2, height*4-1
-    pen.polygon([(0, base), (mid, 0), (2*mid-1, base)], '#2b2119')
-    pen.polygon([(5, base-2), (mid, 3), (2*mid-6, base-2)], '#efcd8c')
-    for x, scale in ((9, 1.24), (2*mid-10, .77)):
-        tone = tuple(round(c*scale) for c in colour)
-        pen.polygon([(mid, 6), (mid, base-4), (x, base-4)], tone)
-    pen.line([(mid-10, 16), (mid, 8)], '#fff4cd', 2)
+    light, shade = (tuple(min(255, round(c*scale)) for c in colour) for scale in (1.28, .84))
+    for row in range(height):
+        half = round(row*mid/(height-1))
+        pen.line((mid-half, row, mid+half, row), '#362419')
+        if 1 < row < height-1:
+            pen.line((mid-half+1, row, mid, row), light)
+            pen.line((mid+1, row, mid+half-1, row), shade)
     if above:
         triangle = ImageOps.flip(triangle)
-    image.paste(triangle.resize((width, height), Image.Resampling.LANCZOS),
-                ((left+right-width+1)//2, top-height+1 if above else bottom))
+    image.alpha_composite(triangle, ((left+right-width+1)//2, top-height+1 if above else bottom))
     return keyed(image)

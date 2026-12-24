@@ -794,6 +794,21 @@ fn push_both(c: &Ctx, l: &mut [Vec<Target>], k: usize, b: usize, id: ObjId) {
     }
 }
 
+/// GU41: the assignment bit can outlive the investigation. Do not advertise the
+/// detective on a dropped or solved case, even if the old bit is still set.
+pub(super) fn investigating(w: &World, id: ObjId, me: u8, fix: bool) -> bool {
+    if me >= 4 || sim::patrol::officer::bits_90(w, id) & (0x10 << me) == 0 {
+        return false;
+    }
+    if !fix {
+        return true;
+    }
+    let Some(e) = w.obj(id).link("+0xC0").and_then(Ref::obj) else { return false };
+    !w.is_removed(e)
+        && matches!(&w.obj(e).data, ObjData::CrimeEvent(d) if d.bits_14a == sim::crime_events::state::INVESTIGATING)
+        && sim::gang_ai_handlers2::event_has_gang(w, e, usize::from(me))
+}
+
 /// The people lists' passes over the game's person lists (every list but the building owners' 23..26 / 31 and
 /// 53..56, [`people_lists_owners`]; run 79 o: split so the accountant's tab test can stop before the tile scan).
 fn people_lists_people(c: &Ctx, l: &mut [Vec<Target>]) {
@@ -907,14 +922,10 @@ fn people_lists_people(c: &Ctx, l: &mut [Vec<Target>]) {
             push(l, 38, ch);
             push(l, 33, ch);
         }
+        let fix = crate::fixes::global().has("GU41");
         for id in sim::police_week::force_people(w) {
             both(l, 7, 38, id);
-            let b90 = match &w.obj(id).data {
-                ObjData::T11(x) => x.bits_90,
-                ObjData::T12(x) => x.base.bits_90,
-                _ => 0,
-            };
-            if c.me < 4 && b90 >> (4 + c.me) & 1 != 0 {
+            if investigating(w, id, c.me, fix) {
                 both(l, 9, 40, id);
             }
         }

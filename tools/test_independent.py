@@ -21,7 +21,7 @@ class IndependentTests(unittest.TestCase):
             independent.build(out, 'blender', full=True)
             commands = [call.args[0] for call in run.call_args_list]
             renders = [cmd for cmd in commands if cmd[0] == 'blender']
-            self.assertEqual(len(renders), 7)
+            self.assertEqual(len(renders), 9)  # seven kits, the people and the vehicles in two steps
             for cmd in renders:
                 self.assertTrue(cmd[cmd.index('-P') + 1].is_file())
             art, data = commands[-2:]

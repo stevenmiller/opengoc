@@ -130,9 +130,42 @@ fn gangster_to_pool_hood(w: &mut World, g: ObjId, c: ObjId) -> Option<ObjId> {
     Some(h)
 }
 
+/// A second lieutenant of a street order (docs/BUGS.md GQ7) goes back from the squad `+0x114` to the gang's lieutenants
+/// `+0xFC`, where the original still has him: the World's one owner list took him out for the week. The weeklies below
+/// put every squad member into a lieutenant's hoods `+0x1A0`, which a save can only hold as plain hoods.
+///
+/// He goes back to his old place: the original's `+0xFC` is the same from the order to the next week (0x6DA6D0 with two
+/// lieutenants in four campaigns of the original program). Lieutenants hired since stand after him, as they were added.
+fn second_lieutenants_home(w: &mut World, g: ObjId) {
+    let order = w.lieutenant_order.remove(&g).unwrap_or_default();
+    let mut leaders: Vec<ObjId> = Vec::new();
+    for f in ["t1f_a", "t1f_b", "t1c"] {
+        for &l in w.obj(g).child_list(f) {
+            leaders.push(l);
+            leaders.extend(w.obj(l).child_list("type1c"));
+        }
+    }
+    for l in leaders {
+        for m in w.obj(l).child_list("hoods").to_vec() {
+            if w.obj(m).class == Class::T1F && owned_by(w, m, l, "hoods") {
+                attach(w, m, g, "t1f_a");
+                if let Some(n) = order.iter().position(|&x| x == m) {
+                    let list = w.obj_mut(g).children.iter_mut().find(|c| c.field == "t1f_a").unwrap();
+                    list.ids.retain(|&x| x != m);
+                    let at = list.ids.iter().rposition(|x| order[..n].contains(x)).map_or(0, |k| k + 1);
+                    list.ids.insert(at, m);
+                }
+                drop_links(w, m, &["+0xBC"]);
+                crate::patrol::officer::set_link(w, m, "+0xC0", Some(m));
+            }
+        }
+    }
+}
+
 /// The hood-list weeklies of `Gang_week_update` 0x6CFB30 for gang `i` (with the business takings).
 pub fn gang_lists_week(w: &mut World, i: usize, fix_stale_skim: bool, fix_gw6: bool, out: &mut Booked) {
     let g = w.gangs[i].boss;
+    second_lieutenants_home(w, g);
     // pool +0x13C: alive → vt +0x50 (HoodBase_week), else List_remove 0x4A1740 + vt +8
     for h in w.obj(g).child_list("hoods_a").to_vec() {
         if !owned_by(w, h, g, "hoods_a") {
@@ -646,6 +679,43 @@ mod dying_lieutenant_tests {
 
         assert_eq!(w.obj(h).owner, Some((g, "hoods_a")));
         assert_eq!(w.obj(h).link("+0x74").and_then(Ref::obj), Some(g));
+    }
+
+    /// GQ7: two lieutenants sent out by one street order are both lieutenants again after the week, and the game saves.
+    #[test]
+    fn second_lieutenant_of_a_street_squad_goes_back_to_the_gang() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let tables = formats::tables::Tables::load(&dir).expect("tables");
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").expect("scenario")).expect("save");
+        let raw = save.raw.clone();
+        let mut w = World::from_save(save, tables).after_game_load();
+        let (i, pool) = (0..w.gangs.len())
+            .map(|i| (i, w.obj(w.gangs[i].boss).child_list("hoods_a").to_vec()))
+            .find(|(_, pool)| pool.len() >= 5)
+            .expect("a gang with five free hoods");
+        let g = w.gangs[i].boss;
+        let first = crate::actions::promote(&mut w, g, pool[0]).expect("first lieutenant");
+        let second = crate::actions::promote(&mut w, g, pool[1]).expect("second lieutenant");
+        let third = crate::actions::promote(&mut w, g, pool[2]).expect("third lieutenant");
+        crate::actions::promote(&mut w, g, pool[3]).expect("fourth lieutenant");
+        let mut list = w.obj(g).child_list("t1f_a").to_vec();
+        // two of them join the first one's squad, the later one first
+        for m in [third, second] {
+            crate::street_order::join_squad(&mut w, m, first);
+            crate::patrol::officer::set_link(&mut w, m, "+0xC0", Some(first));
+        }
+        list.push(crate::actions::promote(&mut w, g, pool[4]).expect("a lieutenant made during the week"));
+
+        gang_lists_week(&mut w, i, false, false, &mut Booked::default());
+
+        assert_eq!(w.obj(g).child_list("t1f_a"), &list[..], "everyone at his old place");
+        assert_eq!(w.obj(second).owner, Some((g, "t1f_a")));
+        assert_eq!(w.obj(second).link("+0xBC").and_then(Ref::obj), None);
+        assert_eq!(w.obj(second).link("+0xC0").and_then(Ref::obj), Some(second));
+        for f in ["hoods", "hoods_a", "hoods_b"] {
+            assert!(!w.obj(first).child_list(f).contains(&second), "{f}");
+        }
+        let _ = w.to_save(raw); // refuses a lieutenant in a hood list
     }
 
     #[test]

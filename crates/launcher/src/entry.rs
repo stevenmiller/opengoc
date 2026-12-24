@@ -2,7 +2,7 @@
 //! The entry point both launcher executables share (OpenGOC.exe, the simple vanilla launcher, and
 //! OpenGOC Mods.exe, the full profile and mod manager): the mode comes from the executable's own name, so the two
 //! builds run the same code. `--self-test` checks the selected window headlessly; `--fixes-screens <dir>` captures
-//! the Advanced → Individual fixes page in three states; `--probe <path>` reads the
+//! the launcher and the Advanced → Individual fixes page in three states (`--dpi <n>`: at that DPI, 96 without it); `--probe <path>` reads the
 //! selected program's mod-support answer and exits without running it.
 
 use std::path::PathBuf;
@@ -57,7 +57,8 @@ pub fn main() {
         // the Individual fixes page in three states, as PNGs (headless, temporary settings)
         #[cfg(windows)]
         {
-            let (lines, ok) = match crate::win32::fixes_screens(std::path::Path::new(dir)) {
+            let dpi = arg(&args, "--dpi").and_then(|v| v.parse().ok()).filter(|d| (96..=480).contains(d)).unwrap_or(96);
+            let (lines, ok) = match crate::win32::fixes_screens(std::path::Path::new(dir), dpi) {
                 Ok(lines) => (lines, true),
                 Err(text) => (text.lines().map(str::to_string).collect::<Vec<_>>(), false),
             };

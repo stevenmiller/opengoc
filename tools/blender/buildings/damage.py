@@ -202,8 +202,13 @@ def build(m, name, builders, allowance):
         m.box('tar', 0, 88, -16, 96, 8, 80)
         rubble(m, rng, 45, 46, -16, 49, 230)
     elif name == 'pile':
-        rubble(m, rng, 48, 48, 0, 14, 75)
-        plank(m, 'oak', 39, 39, 3, .8, 23, 3, 4)
+        # Splintered joists thrown across each other over a little brick.
+        rubble(m, rng, 48, 48, 0, 15, 45)
+        for i in range(17):
+            length = rng.uniform(20, 42)
+            angle = rng.gauss(.75, .5) + (3.14 if i % 2 else 0)
+            u, v = 48 + rng.uniform(-13, 13) - .5*length*cos(angle), 48 + rng.uniform(-13, 13) - .5*length*sin(angle)
+            plank(m, ('oak', 'rust', 'oak', 'clay')[i % 4], u, v, 1 + .55*i, angle, length, rng.uniform(2, 4), rng.uniform(-3, 9))
     elif name == 'half':
         builders['attic'](m)
         allowance(m, 'attic')

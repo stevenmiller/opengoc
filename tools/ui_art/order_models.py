@@ -16,6 +16,8 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == '__main__':
+    sys.modules['order_models'] = sys.modules[__name__]     # lieutenant.py shares our page size
 import key_models as k
 from key_models import ball, cord, curve, fuse, ink, loft, mesh, plate, seat
 import order_plan as plan
@@ -133,20 +135,53 @@ def hair(root, colour, line=.4):
     ball((0, .42, .05), (1.06, .78, 1.02), mat, root, line=wide(line))
 
 
+SCULPTED = 6.5      # a face this many printed pixels wide shows its features
+
+
+def printed(root):
+    """How wide the two units of a head print."""
+    size, up = 2., root
+    while up:
+        size, up = size*up.scale.x, up.parent
+    return size/unit
+
+
+def face(top, skin, locks, gaze, wide_, look):
+    """The sculpted head of lieutenant.py on the neck of a small bust."""
+    from lieutenant import Look, head, tone
+    small_ = 1.3 if wide_ < 10 else 1.15 if wide_ < 14 else 1.
+    kept = dict(flesh=skin, lid=tone(skin, .84), hollow=tone(skin, .55), locks=locks or '#33221c', hair='parted' if locks else 'cropped',
+                gaze=gaze, eyes=small_, brow=2.3*small_, glow=.14)
+    head(at(0, 0, -1.47, .0278, (0, 0, 0), top), Look(**{**kept, **look}))
+
+
 def person(where, scale, coat, shirt='#efe4c8', tie='#a32a1c', hat=None, tilt=(0, 0, 0), lift=.05, locks=None,
-           skin=SKIN, turn=(6, 0, 0), eyes=True, nod=(0, 0, 0), body=True, parent=None, line=.42):
+           skin=SKIN, turn=(6, 0, 0), eyes=True, nod=(0, 0, 0), body=True, parent=None, line=.42, look=None):
+    """`look` casts a sculpted face (lieutenant.Look). One too small for that gets simple eyes."""
     root = at(*where, scale, turn, parent)
     flesh = ink(skin, .7, glow=.3)
     cloth = ink(coat, .8, glow=.12)
     if body:
         k.suit(root, cloth, shirt, tie, flesh, not small, wide(line))
     top = at(0, 0, 0, 1, nod, root)
-    k.skull(top, flesh, eyes, wide(line))
-    if locks:
-        hair(top, locks)
+    across = printed(root)
+    if eyes and across >= SCULPTED:
+        root['face'] = top
+        face(top, skin, locks, max(-1.6, min(1.6, -.06*(turn[2]+nod[2]))), across, look or {})
+    else:
+        k.skull(top, flesh, eyes, wide(line))
+        if locks:
+            hair(top, locks)
     if hat:
         k.fedora(top, ink(hat[0], .8, glow=.08), ink(hat[1], .8), tilt, lift, wide(line))
     return root
+
+
+def gape(root, x, y, z, size, colour):
+    """An open mouth. On a sculpted face it goes between the lips, whichever way the head is thrown."""
+    if root.get('face'):
+        root, x, y, z = root['face'], 0, -1.20, -.86
+    ball((x, y, z), size, ink(colour, .8), root, line=0)
 
 
 def arm(root, points, coat, skin=SKIN, r=.62, tip=.46, cuff='#f3ead2', fist=.52, line=.42):
@@ -649,7 +684,7 @@ def extort():
     halo(-4, 8, 18, '#b8301f', 15.9, .8)
     brown = '#a8622c'
     victim = person((-1.4, 3, 8.4), 3.9, brown, hat=None, locks='#5a3018', turn=(-8, 10, -8), tie='#e6dcc0', nod=(-14, 8, 0), skin='#e2ab78')
-    ball((0, -1.02, -.78), (.32, .12, .26), ink('#4a1410', .8), victim, line=0)
+    gape(victim, 0, -1.02, -.78, (.32, .12, .26), '#4a1410')
     arm(None, [(-9.6, 3, .4), (-13, 0, -4), (-15.4, -2, -10)], brown, r=2.4, tip=1.8, fist=2)
     arm(None, [(6.6, 3, .8), (12, 0, .6), (12.6, -3, 6.2)], brown, r=2.4, tip=1.8, fist=2.0)
     blue = '#2f66a4'
@@ -774,7 +809,7 @@ def punch():
     person((10.4, 5, 7.4), 3.7, '#70757c', hat=('#565a60', '#242428'), turn=(6, 0, -42), tie='#2a2c34')
     victim = person((1.2, 1, 6.6), 3.5, '#f1e9d6', shirt='#f1e9d6', tie='#a8301e', locks='#c08a2e', turn=(14, -10, -14), nod=(6, -8, 0),
                     skin='#e2ab78')
-    ball((.05, -1.04, -.80), (.34, .12, .24), ink('#4a1410', .8), victim, line=0)
+    gape(victim, .05, -1.04, -.80, (.34, .12, .24), '#4a1410')
     stroke([(13, -2, -1), (10, -6, 2.2), (4.6, -5, 1.4)], lambda t: 2.6-.8*t, '#7c8188', line=.42, soft=7)
     blob((3.6, -5.6, 1.2), 1.7, SKIN, line=.35)
     stroke([(3.4, 1, -15), (2.6, 1, -7)], 4.4, '#5a4128', line=.4)
@@ -851,7 +886,7 @@ def hit():
     stroke([(-2.6, 0, -9), (4.0, -3, -11.4), (6.6, -3, -19)], lambda t: 3.8-1.1*t, olive, line=.4, soft=8)
     root = person((-7.4, 0, 6.2), 3.5, '#5e5c26', shirt='#f3ead2', tie='#f3ead2', locks='#5a3418', turn=(-10, -26, 26), nod=(-18, -10, 0),
                   skin='#e2ab78')
-    ball((0, -1.02, -.80), (.30, .12, .30), ink('#4a1410', .8), root, line=0)
+    gape(root, 0, -1.02, -.80, (.30, .12, .30), '#4a1410')
     cord(curve([(-1.0, 1, -1.6), (4.4, -2, 1.6), (9.2, -4, 8.0)], 8), lambda t: 2.7-.7*t, ink('#75732f', .8, glow=.12), None, line=wide(.45))
     hand((11.0, -5, 10.4), 2.1, (0, -54, 0), curl=(.1, .1, .15, .2), thumb=(62, .1), spread=11, cuff=WHITE)
     arm(None, [(-12, 2, -1), (-15, 0, -5), (-14, -4, -10)], '#5e5c26', r=2.4, tip=1.8, fist=1.8)

@@ -205,6 +205,8 @@ try {
     if ($copy.ExitCode -ge 8) { throw 'Copying the clean public source for package builds failed.' }
     $powershell = Get-Command powershell.exe -ErrorAction SilentlyContinue
     if (-not $powershell) { throw 'powershell.exe was not found.' }
+    # The launcher's rendered desk is not in the source tree: use the pictures made in this checkout.
+    if (-not $env:OPENGOC_LAUNCHER_ART) { $env:OPENGOC_LAUNCHER_ART = Join-Path $repo 'target/launcher-art' }
     $packageArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $buildSource 'tools/make_player_package.ps1'), '-Out', $package)
     $packageResult = Invoke-Native $powershell.Source $packageArgs $buildSource (Join-Path $logs 'player-package.log') -ShowOutput
     Require-NativeSuccess $packageResult 'Player package build' (Join-Path $logs 'player-package.log')

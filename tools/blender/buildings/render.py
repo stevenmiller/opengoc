@@ -909,8 +909,10 @@ def allowance(m, name):
 
 
 # Shared with the overhead views (overhead.py): one set of paints for every picture.
+# The three common bricks are a clear red with a dark and a light course, not a
+# brown: they also train most of the shared street inks.
 COLOURS = {
-    'clay': (0.38, 0.116, 0.062), 'rust': (0.23, 0.065, 0.036), 'buff': (0.53, 0.22, 0.114),
+    'clay': (0.40, 0.040, 0.022), 'rust': (0.21, 0.019, 0.012), 'buff': (0.56, 0.098, 0.048),
     'mortar': (0.064, 0.05, 0.039), 'sand': (0.62, 0.46, 0.31), 'cream': (0.95, 0.81, 0.57),
     'iron': (0.013, 0.016, 0.023), 'slate': (0.13, 0.15, 0.16), 'zinc': (0.29, 0.33, 0.36),
     'glass': (0.009, 0.023, 0.037), 'sky': (0.07, 0.23, 0.35), 'linen': (0.88, 0.69, 0.46),

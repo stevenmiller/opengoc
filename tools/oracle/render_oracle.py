@@ -1319,12 +1319,14 @@ class Scene:
         if self.out and ok:
             pathlib.Path('%s.%s.surf' % (self.out, name)).write_bytes(px)
 
-    def plan(self, name, x, y, w, h, sx, sy, overlay=0):
+    def plan(self, name, x, y, w, h, sx, sy, overlay=0, legend=False):
         """CityPlanView_draw 0x4EE5B0: the window is built with its own constructor 0x4EAD90 (x, y, w, h; no overlay), its
         scroll `+0x118` / `+0x11C` set (plan pixels) and drawn into the Display's back buffer, which goes to OUT.<name>.surf.
         `overlay` = the overlay flag word the window's `+0x1C8` carries (the toolbar's overlay buttons / `plan.rs`
         `Overlays`): 0x10 land value, 0x20 controlled businesses, 0x40 recent events, 0x80 security, 0x100 building
-        types, 0x200 hostility, 0x400 crime, 0x800 territory, 8 lieutenant area."""
+        types, 0x200 hostility, 0x400 crime, 0x800 territory, 8 lieutenant area. `legend`: the window last opened by
+        `window` becomes the view's legend (`+0x150` Controlled Businesses, `+0x154` Building Types: 0x4EE5B0 reads the
+        type filter 0x5445F0 and the mode 0x544620 through them), as the overlay toggle 0x4EBF00 links its own."""
         m = self.m
         back = m.surfaces[m.u32(m.u32(DISPLAY_PTR) + 0x24)]
         m.poke(back.buf, bytes(back.pitch * back.h))
@@ -1334,6 +1336,10 @@ class Scene:
             m.w32(win + 0x118, sx)
             m.w32(win + 0x11C, sy)
             m.w32(win + 0x1C8, overlay)
+            if legend and getattr(self, 'last_window', None):
+                m.w32(win + 0x150, self.last_window)
+                m.w32(win + 0x154, self.last_window)
+                m.log('  legend window %x linked at view +0x150 / +0x154' % self.last_window)
             ok = m.call(0x4EE5B0, win)
         step(m, 'plan %s: CityPlanView_draw %d %d %d %d %d %d' % (name, x, y, w, h, sx, sy), ok)
         px = m.peek(back.buf, back.pitch * back.h)
@@ -1472,6 +1478,39 @@ class Scene:
         if self.out and ok:
             pathlib.Path('%s.%s.surf' % (self.out, name)).write_bytes(px)
 
+    def window(self, name, kind, x, y, w, h, pokes=(), gang=None):
+        """A game window of type `kind` opened with `Window_open` 0x62CC00 at (x, y) w x h (the map legend: type 0xC
+        Building Types / 0x17 Controlled Businesses at (400, 0x46) 0x80 x 0x80, as the plan's overlay toggle 0x4EBF00
+        opens it), then every window of the list drawn through its slot 5 in list order (its children too), over a
+        cleared back buffer. `pokes`: (window index in the list, offset, dword) written before the draw (e.g. a list's
+        expanded flag). Writes OUT.<name>.surf."""
+        m = self.m
+        self.frames_init()
+        back = m.surfaces[m.u32(m.u32(DISPLAY_PTR) + 0x24)]
+        m.poke(back.buf, bytes(back.pitch * back.h))
+        ok = m.call(0x62CC00, 0, x, y, w, h, 0xFFFFFFFF, edx=kind)
+        idx = m.reg(UC_X86_REG_EAX)
+        step(m, 'window %s (Window_open type %#x) at %d,%d %dx%d, index %d' % (name, kind, x, y, w, h, idx), ok and idx < 0x32)
+        self.last_window = m.u32(0x80C828 + idx * 8) if ok else None
+        if gang is not None:  # the legend's `LegendWindow_set_gang` 0x543580 (0xFF: every type), as 0x4EBF00 calls it
+            win = m.u32(0x80C828 + idx * 8)
+            ok = ok and m.call(0x543580, win, gang)
+            step(m, '  LegendWindow_set_gang 0x543580(%#x)' % gang, ok)
+        wins = self.windows()
+        m.log('  windows in the list: %s' % ' '.join('%x (vt %x)' % (v, m.u32(v)) for v in wins))
+        for i, off, val in pokes:
+            if i < len(wins):
+                m.w32(wins[i] + off, val)
+        for win in wins:
+            if m.u32(win + 0x34):
+                continue
+            ok = ok and m.call(m.u32(m.u32(win) + 0x14), win)
+            step(m, '  window %x: slot 5 draw' % win, ok)
+        px = m.peek(back.buf, back.pitch * back.h)
+        m.log('  %s: %d / %d back-buffer bytes non-zero' % (name, sum(1 for b in px if b), len(px)))
+        if self.out and ok:
+            pathlib.Path('%s.%s.surf' % (self.out, name)).write_bytes(px)
+
     def organiser(self, name, left, right, nobook=False):
         """The Gang Organiser (window type 0xD) on page pair (left, right): the window is built with its own constructor
         0x5FC220 and opened with `Organiser_open` 0x5FD740 once per screen size, the pages are set with
@@ -1552,12 +1591,36 @@ def run_script(scene, lines):
             scene.popup(f[1], tuple(int(v) for v in f[2:6]), f[6])
         elif f[0] == 'building':  # `building NAME tile_x tile_y`
             scene.building(f[1], int(f[2], 0), int(f[3], 0))
-        elif f[0] == 'plan':  # `plan NAME x y w h scroll_x scroll_y [overlay_flag]`
-            scene.plan(f[1], *(int(x) for x in f[2:8]), overlay=int(f[8], 0) if len(f) > 8 else 0)
+        elif f[0] == 'plan':  # `plan NAME x y w h scroll_x scroll_y [overlay_flag] [legend]`
+            scene.plan(f[1], *(int(x) for x in f[2:8]), overlay=int(f[8], 0) if len(f) > 8 else 0, legend='legend' in f[9:])
         elif f[0] == 'rooftop':  # `rooftop NAME x y w h scroll_x scroll_y [overlay_flag]`
             scene.rooftop(f[1], *(int(x) for x in f[2:8]), overlay=int(f[8], 0) if len(f) > 8 else 0)
         elif f[0] == 'organiser':
             scene.organiser(f[1], int(f[2], 0), int(f[3], 0), nobook=len(f) > 4 and f[4] == 'nobook')
+        elif f[0] == 'window':  # `window NAME TYPE x y w h [gang=G] [INDEX:OFFSET=VALUE ...]` (Window_open, every slot 5)
+            gang = next((int(p[5:], 0) for p in f[7:] if p.startswith('gang=')), None)
+            pokes = [tuple(int(v, 0) for v in p.replace('=', ':').split(':')) for p in f[7:] if not p.startswith('gang=')]
+            scene.window(f[1], int(f[2], 0), *(int(v, 0) for v in f[3:7]), pokes=pokes, gang=gang)
+        elif f[0] == 'game-dword':  # `game-dword OFF [VALUE]`: log (and with VALUE set) the game object's dword at OFF
+            off = int(f[1], 0)
+            if len(f) > 2:
+                scene.m.w32(scene.game + off, int(f[2], 0))
+            scene.m.log('game +%#x = %#x' % (off, scene.m.u32(scene.game + off)))
+        elif f[0] == 'legend-filter':  # `legend-filter`: the type filter 0x5445F0 and mode 0x544620 of the last `window`
+            m, win = scene.m, getattr(scene, 'last_window', None)
+            if win:
+                ok = m.call(0x5445F0, win)
+                flt = m.reg(UC_X86_REG_EAX)
+                ok = ok and m.call(0x544620, win)
+                mode = m.reg(UC_X86_REG_EAX) & 0xFF
+                count = m.u32(win + 0x118)
+                step(m, 'legend %x: +0x118 = %#x, filter 0x5445F0 = %d, mode 0x544620 = %d' % (win, count, struct.unpack('<i', struct.pack('<I', flt))[0], mode), ok)
+        elif f[0] == 'local-gang':  # `local-gang`: game +0x210 = the gang of slot +0x505 (+0x1FC + 4 slot), as a load sets it
+            m, g = scene.m, scene.game
+            slot = m.peek(g + 0x505, 1)[0]
+            before = m.u32(g + 0x210)
+            m.w32(g + 0x210, m.u32(g + 0x1FC + 4 * slot))
+            m.log('local gang: slot +0x505 = %d, game +0x210 %#x -> %#x' % (slot, before, m.u32(g + 0x210)))
         elif f[0] == 'organiser-ui':  # `organiser-ui NAME left right [scroll_x scroll_y]`
             scene.organiser_ui(f[1], int(f[2], 0), int(f[3], 0), (int(f[4]), int(f[5])) if len(f) >= 6 else None)
         else:

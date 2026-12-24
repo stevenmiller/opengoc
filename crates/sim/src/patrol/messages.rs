@@ -16,9 +16,9 @@ use super::officer::{self, OfficerOptions, Street};
 use crate::tick::people::{self, Person, PeopleRun};
 use crate::world::{ObjId, World};
 
-/// `Detective_suspend_order` 0x74A360: the current order is made resumable and put at the front of the queue
+/// `Detective_suspend_order` 0x74A360 / the leader's 0x5871C0: the current order is made resumable and put at the front of the queue
 /// (`+0x54` = 0): wait (1) and gather (0x1E) lose their done bit; escort (0x20) restarts at phase 0 except from
-/// phases 0 and 2 (from phase 3 the prisoner `+0xBC` also stands for 12000 ticks: [`prisoner_stands`]);
+/// phases 0 and 2 (from phase 3 the prisoner also stands for 12000 ticks: [`prisoner_stands`]);
 /// investigate (0x21) restarts at phase 0, from phase 3 at phase 2, phases 0 and 2 stay; types 0, 3, 0xC, 0xE,
 /// 0x10, 0x15, 0x1A, 0x1D, 0x22, 0x23 restart at phase 0, 1 / 0x1E also lose the done bit; other types unchanged.
 pub fn suspend_order(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
@@ -53,7 +53,12 @@ pub fn suspend_order(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     officer::queue_push_front(p, w);
 }
 
-/// The escort's prisoner (`+0xBC`) stands for 12000 ticks (0x74A3B9.., run 35 M2, from the disassembly): a gangster
+fn prisoner_field(class: u8) -> &'static str {
+    if class == 0x14 { "+0xB8" } else { "+0xBC" }
+}
+
+/// The escort's prisoner (`+0xBC` for a detective, `+0xB8` for a leader) stands for 12000 ticks
+/// (0x74A3B9 / 0x58720B, from the disassembly): a gangster
 /// (0x1C / 0x1F) through `Gangster_squad_stop` 0x4DB3D0(0, 12000) (on pavement: he and his squad, slot `+0x80`), anyone
 /// else gets the stop goal `GoalList_push_stop` 0x565C30(0, 12000) on his order's list, without slot `+0x80` (the
 /// original reads his order `+0x54` without a test: none → counted, nothing done). Run 36 F: emulator cases of an
@@ -62,7 +67,7 @@ pub fn suspend_order(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 /// (`pord`, sus_15..17 of the same file): `GoalList_push_stop` puts one stop goal (kind 1, mode 0, 12000 ticks) on his
 /// order's list, no draw, equal.
 fn prisoner_stands(p: &Person, w: &mut World, r: &mut PeopleRun) {
-    let Some(pr) = officer::link_obj(w, p.id, "+0xBC") else { return };
+    let Some(pr) = officer::link_obj(w, p.id, prisoner_field(p.body.class)) else { return };
     let Some(mut pp) = r.load(w, pr) else { return };
     let class = w.obj(pr).data.entity().map_or(0, |e| e.kind);
     if matches!(class, 0x1C | 0x1F) {
@@ -159,7 +164,7 @@ pub fn car_arrived(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             }
         }
     }
-    if let Some(pr) = officer::link_obj(w, p.id, if p.body.class == 0x14 { "+0xB8" } else { "+0xBC" }) {
+    if let Some(pr) = officer::link_obj(w, p.id, prisoner_field(p.body.class)) {
         crate::tick::messages::send(w, r, pr, None, 6);
     }
 }
@@ -297,5 +302,19 @@ pub fn boss_message(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: &Stree
             }
         }
         _ => officer::officer_message(p, w, r, st, from, code, o),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prisoner_field;
+
+    #[test]
+    fn escort_suspension_uses_the_leaders_prisoner_slot() {
+        let links = [("+0xB8", 1), ("+0xBC", 2)];
+        let prisoner = |class| links.iter().find(|(field, _)| *field == prisoner_field(class)).map(|(_, id)| *id);
+        assert_eq!(prisoner(0x14), Some(1));
+        assert_eq!(prisoner(0x12), Some(2));
+        assert_ne!(prisoner_field(0x14), prisoner_field(0x12));
     }
 }

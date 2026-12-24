@@ -47,13 +47,13 @@ def minus():
 
 
 def spot():
-    """Find it on the roofs: a target disc, a gun and a red pointer."""
+    """Find the headquarters: its badge with the pistol, as on the map, and a red pointer."""
     wall('#7f9c3a')
     halo(8, 12, 16, '#a8bc58', 15.9, .8)
     round_plate(-3.6, 2.4, 13.6, 8, '#6a5420', 2, .6, .7)
     round_plate(-3.6, 2.4, 12.2, 7, '#f2cc2c', 1.4, .8, .3, glow=.2)
     halo(-7, 8, 10, '#fff2a0', 6.8, .9)
-    revolver((-1.4, -1, 4.0), 1.75, (0, 0, 0)).scale = (-1.75, 1.75, 1.75)
+    revolver((-1.4, -1, 4.0), 1.75, (0, -7, 0)).scale = (-1.75, 1.75, 1.75)
     arrow = at(3.6, -9, -3.6, 1, (0, 45, 0))
     plate([(0, 0), (8.4, 7.4), (8.4, 3.0), (22, 3.0), (22, -3.0), (8.4, -3.0), (8.4, -7.4)], -1, 2.6, ink('#e0281a', .36, glow=.12), arrow, .8, segments=1,
           line=wide(.9))
@@ -91,7 +91,7 @@ def _temple(sign):
     plate([(-9.6, 8.4), (9.6, 8.4), (0, 12.8)], -.5, 1, ink('#c9a880', .8), None, .2, line=0)
     if sign:
         round_plate(0, -1.6, 7.6, -4, '#f7e6bc', 1, .3, .5, glow=.2)
-        dollar((0, -1.6), 5.8, ink('#5a2416', .5), width=1.25, line=.25, y=-6)
+        dollar((0, -1.6), 6.3, ink('#5a2416', .5), width=.85, line=.1, y=-6)
     else:
         box(-2.4, 2.4, -8.6, .6, 6, '#5a3420', 1, .1, .4)
         plate([(-3.4, .4), (3.4, .4), (0, 3.2)], 5, 1.4, ink(lit, .7), None, .1, line=wide(.3))
@@ -113,7 +113,7 @@ def value():
             for a in (a0+pi/2*i/n for i in range(n+1))]
     cord(path, 1.0*o.unit**.5, amber, None, closed=True, line=wide(.35))
     round_plate(0, 0, 8.4, 9, '#fbe6c0', 1, .3, .4, glow=.2)
-    dollar((0, 0), 6.6, ink('#5a2416', .5), width=1.25, line=.25, y=2)
+    dollar((0, 0), 7.0, ink('#5a2416', .5), width=.85, line=.1, y=2)
 
 
 def police():

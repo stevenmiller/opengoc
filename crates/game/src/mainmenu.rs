@@ -1008,7 +1008,9 @@ impl Menu {
             Page::ChangeDetails => {
                 self.background("Change Details.bmp");
                 self.label(0x7C, 6, 0x188, formats::tables::ui_text::exe(0x7B458C));
-                self.label(0x7C, 0xD4, 0x188, formats::tables::ui_text::exe(0x7B45FC));
+                // The printed edit surrounds extend above the controls. Give all three captions the same gap.
+                let first_y = if self.g.pack_has("Graphics/Interface/print-ui") { 0xD2 } else { 0xD4 };
+                self.label(0x7C, first_y, 0x188, formats::tables::ui_text::exe(0x7B45FC));
                 self.label(0x7C, 0xFC, 0x188, formats::tables::ui_text::exe(0x7B4608));
                 self.label(0x7C, 0x126, 0x188, formats::tables::ui_text::exe(0x7B4614));
                 self.label(0x7C, 0x158, 0x188, formats::tables::ui_text::exe(0x7B4620));
@@ -2403,6 +2405,11 @@ impl Menu {
                 // colour as index i (the 18 duplicates of entry 1 map to 1; entry 0, the colour key 0x00FF00, is
                 // unique in every menu bitmap), run 36 G code-read
                 crate::portrait::blit_at(f, &self.rgb, &p, fc.x, fc.y);
+                if art.print_ui && self.page == Page::ChangeDetails {
+                    // Show the selected head and a close-up of its hair and features in the arrow wells.
+                    // Keep the static buttons as a fallback for packs without a portrait.
+                    p.detail_tiles(f, &self.rgb, 0x130, 0x84);
+                }
             }
         }
         for l in &self.labels {

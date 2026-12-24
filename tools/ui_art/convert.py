@@ -20,7 +20,7 @@ from . import layout, press_type
 # Text ink slots of the organiser's records (org_art.rs `ink`) and the colours we give them.
 INKS = {
     1: (22, 16, 12),      # plain glyph colour
-    8: (17, 87, 45),     # gang ink, second colour
+    8: (24, 132, 50),     # gang ink, second colour: bright enough for a bar, dark enough for a name
     12: (36, 44, 92),
     21: (24, 25, 32),     # normal text
     74: (104, 36, 26),
@@ -31,9 +31,9 @@ INKS = {
     176: (56, 52, 48),
     177: (70, 34, 70),
     178: (178, 34, 28),   # highlighted rows
-    188: (143, 26, 42),   # gang ink, first colour
-    209: (117, 60, 5),  # gang ink, fourth colour
-    227: (28, 62, 135),  # gang ink, third colour
+    188: (196, 34, 58),   # gang ink, first colour
+    209: (208, 106, 18),  # gang ink, fourth colour
+    227: (62, 116, 190),  # gang ink, third colour
     # Further slots named by text records of cards and pages that the page views do not open (a scan of the
     # record sets for text records); all get dark inks that read on the paper.
     3: (30, 28, 26), 4: (92, 24, 22), 13: (24, 48, 88), 18: (36, 68, 40), 19: (86, 62, 22), 179: (124, 30, 28),
@@ -190,9 +190,12 @@ def city_pieces(root, folder, framed_bank, scenes=None):
     fixed = {i: rgb for i, rgb in enumerate(base) if i not in free}
     fixed.update({0x4C: (44, 30, 25), 0xF5: (238, 226, 197)})
     # The plan and roof key out their centres for order targets. Their
-    # layer-one fill still uses game.pal, not the book or symbol palette.
-    # Give selectable lots a muted jade wash instead of placeholder white.
-    fixed[0xE3] = (86, 141, 126)
+    # layer fills still use game.pal, not the book or symbol palette
+    # (crates/game/src/rooftop.rs tile_colour, plan.rs). Give each layer the
+    # hue the original's shows (our own values): the picked target (layer 4)
+    # red, layer 2 orange, layer 0x1000 yellow and the selectable lots
+    # (layer 1, also the list rows' ink) a muted blue.
+    fixed.update({0xBC: (198, 38, 36), 0xB7: (222, 128, 40), 0xD6: (222, 194, 66), 0xE3: (62, 110, 158)})
     # Shared list: dark text and a reversed hover row on warm stock.
     fixed.update({0x88: (44, 38, 32), 0xA8: (217, 200, 169), 0xFB: (250, 239, 210)})
     pictures = {layout.city_name(bank, i): im for bank, frames in banks.items() for i, im in enumerate(frames)}
@@ -297,8 +300,11 @@ def dialog_pieces(graphics, framed_bank, scenes=None):
     path.write_bytes(framed_bank(frames))
 
 
-def member_board(pictures, res):
-    """Read-only member list. Keep the left writing margin, bring the edge and insets inside the rings."""
+def member_board(pictures, res, places=False):
+    """Read-only member list. Keep the left writing margin, bring the edge and insets inside the rings.
+
+    With `places`, only say where the switch and its pressed key go.
+    """
     from . import catalog
 
     def sprite(i):
@@ -311,7 +317,10 @@ def member_board(pictures, res):
     x, y = w-switch.width, h-switch.height-6
     board.alpha_composite(switch, (x, y))
     sx, sy, n = catalog.sockets(*switch.size, 26247, 2)[0]
-    board.alpha_composite(selected, (x+sx+(n-selected.width)//2, y+sy+(n-selected.height)//2))
+    pressed = x+sx+(n-selected.width)//2, y+sy+(n-selected.height)//2
+    if places:
+        return {247: (x, y), 248: pressed}
+    board.alpha_composite(selected, pressed)
     board.alpha_composite(arrow, (x+(switch.width-arrow.width)//2, y+sy-arrow.height-18))
     return board
 
@@ -498,10 +507,19 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
         w, h = layout.BOOK[res]
         (folder_out / 'Newspaper.bmp').write_bytes(bmp(w, h, final,
                                                       indexed(pictures[layout.book_name(res)], book_colours, False).translate(ordinary)))
+        # The old city still fades into the paper on the small diplomacy
+        # card. Replace just that print, retaining the kit's palette samples.
+        city_key = layout.sprite_name(res, 25, 1)
+        pictures[city_key] = insets.skyline(pictures[city_key].size)
+        stock.pop(city_key, None)
         board = member_board(pictures, res)
         size = (*board.size, 0, 0, *board.size)
         old = member_board(samples, res) if layout.sprite_name(res, 26, 248) in stock else None
-        (folder_out / 'MemberBoard.spr').write_bytes(framed_bank([(size, print_insert(board, book_colours, old).translate(ordinary))]))
+        pixels = bytes(print_insert(board, book_colours, old)).translate(ordinary)
+        if scenes:
+            # The same painted keys as on the interactive clipboard.
+            pixels = scene_print.stamp_board(scenes, res, 26, member_board(pictures, res, places=True), board.size, pixels, final)
+        (folder_out / 'MemberBoard.spr').write_bytes(framed_bank([(size, pixels)]))
         # The read-only member panel above has no page clip. Fit only the
         # interactive clipboard, keeping palette samples at their old sizes.
         for i in (247, 249, 251):

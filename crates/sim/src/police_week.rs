@@ -3308,7 +3308,7 @@ pub struct ArrestTeam {
 /// (route and queue), as [`copied_orders`]. The type-0x13 part is cloned except `+0x71` (shooting) / `+0x72`
 /// (dodge), which 0x427E60 does not copy: `Person13_ctor` 0x4252E0 sets them to 0, so every leader fights with
 /// shooting / dodge 0 (emulator, run 35 H: the pool agent made from a dissolved arrest-team leader has 0 / 0).
-fn fbi_new_leader(w: &mut World, fbi: ObjId) -> Option<ObjId> {
+pub(crate) fn fbi_new_leader(w: &mut World, fbi: ObjId) -> Option<ObjId> {
     let pool = w.obj(fbi).child_list("type13").to_vec();
     if pool.is_empty() {
         return None;

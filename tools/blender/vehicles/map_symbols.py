@@ -1,118 +1,89 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Pack the top-down motors and draw small enamel map pins. No game art inputs."""
-from math import cos, pi, sin
+"""Pack the top-down motors and the markers of map_marks.py into the map's own palette. No game art inputs."""
 import struct
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageFilter
 
-from ui_art.convert import indexed, palette
+from ..buildings.overhead_convert import ramp
+from ui_art.convert import indexed
 
-NAVY, INK, GOLD, PAPER = '#203345', '#241c19', '#c98b33', '#fff2cb'
-RED, SKY = '#c52729', '#538aaa'
-GANG = (RED, '#339045', '#2865d0', '#e99b24')  # the extra player colours use the red source
-# Distinct symbols in the game's eight-step overlay table (first and last repeated).
-RAMP = {124: (247, 236, 195), 8: (219, 222, 147), 4: (172, 198, 111),
-        7: (108, 165, 91), 247: (61, 124, 77), 3: (29, 76, 62)}
+GANG = ('red', 'green', 'blue', 'gold')
+SPOT = {'red': '#e01818', 'green': '#08c808', 'blue': '#6c9bd2', 'gold': '#fd932c'}
+# The live inks of the overlays, from the highest reading to the lowest (0x4EE5B0: a table of eight steps,
+# the first and last repeated). Dark is low: a poor or quiet block fills with slate green, a rich one with white.
+RAMP = {3: (255, 255, 255), 247: (255, 240, 136), 7: (200, 255, 16),
+        4: (120, 255, 0), 8: (0, 208, 0), 124: (44, 104, 88)}
+# Rooftop headquarters, plan headquarters, plan sites; then events and civic pictures by frame.
+EVENTS = {4: 'cash', 5: 'flames', 6: 'bomb', 7: 'grave'}
+CIVIC = {21: 'flag', 22: 'cross', 23: 'badge', 24: 'tools', 25: 'helmet', 26: 'mailbox', 27: 'mask', 28: 'scales',
+         29: 'bath', 30: 'handshake', 31: 'dossier', 32: 'easel', 33: 'bolt'}
+NAMES = [*EVENTS.values(), *CIVIC.values(), 'question', 'star-dusk', *(f'{kind}-{c}' for kind in ('hq', 'star') for c in GANG)]
 
 
-def star(x, y, r):
-    return [(x+cos(i*pi/5-pi/2)*r*(.49 if i%2 else 1),
-             y+sin(i*pi/5-pi/2)*r*(.49 if i%2 else 1)) for i in range(10)]
+def cutout(path, size):
+    """One printed picture: average each cell, keep a hard edge, then restore the bite lost to shrinking."""
+    with Image.open(path) as raw:
+        if raw.mode != 'RGBA' or raw.size != (size*8,)*2:
+            raise ValueError(f'expected a {size*8} px RGBA marker: {path}')
+        image = raw.convert('RGBa').resize((size, size), Image.Resampling.BOX).convert('RGBA')
+    mask = image.getchannel('A').point(lambda a: 255 if a >= 116 else 0)
+    # Bleed the colours outwards first so that sharpening never drags in the empty ground.
+    ground = Image.new('RGB', image.size)
+    ground.paste(image.convert('RGB'), mask=mask)
+    spread = ground.filter(ImageFilter.MaxFilter(3))
+    spread.paste(ground, mask=mask)
+    image = spread.filter(ImageFilter.UnsharpMask(radius=1, percent=45, threshold=2)).convert('RGBA')
+    image.putalpha(mask)
+    return image
 
 
-def symbol(i):
+def outlined(image, ink=(4, 4, 4)):
+    """A one pixel black contour, as on every picture that lies on a light card."""
+    mask = image.getchannel('A')
+    grown = mask
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        shifted = Image.new('L', mask.size)
+        shifted.paste(mask, (dx, dy))
+        grown = ImageChops.lighter(grown, shifted)
+    out = Image.new('RGBA', image.size, (*ink, 255))
+    out.putalpha(grown)
+    out.alpha_composite(image)
+    return out
+
+
+def complete(source):
+    return [name for name in ('mark-key.png', *(f'mark-{n}.png' for n in NAMES)) if not (source / name).is_file()]
+
+
+def pin(source, i):
+    """Frame `i` of the marker bank and its offset from the map cell."""
     if i < 4:
-        return Image.new('RGBA', (1, 1), GANG[i]), 0
+        return Image.new('RGBA', (1, 1), SPOT[GANG[i]]), 0
     if i == 8:
-        card = Image.new('RGBA', (28, 106), INK)
-        d = ImageDraw.Draw(card)
-        d.rectangle((1, 1, 26, 104), GOLD, PAPER)
-        d.rectangle((3, 3, 24, 102), NAVY)
+        with Image.open(source / 'mark-key.png') as raw:
+            image = raw.convert('RGBA').resize((106, 106), Image.Resampling.BOX).crop((39, 0, 67, 106))
+        # The bars narrow with the reading, in the live overlay inks.
         for j, rgb in enumerate(RAMP.values()):
-            d.rectangle((5, 6+16*j, 22, 20+16*j), rgb)
-        return card, 0
-    # The plan adds six pixels to the event origin itself. Its business
-    # markers, unlike the rooftop's, are positioned from a 32 px block.
-    plan = 13 <= i <= 20
-    civic = 21 <= i <= 33
-    size = 14 if civic else 20
-    card = Image.new('RGBA', (20, 20))
-    d = ImageDraw.Draw(card)
-    gang = GANG[(i-9) % 4] if 9 <= i <= 20 else GANG[(i-34) % 4] if 34 <= i <= 37 else NAVY
-    d.ellipse((0, 1, 19, 19), INK)
-    d.ellipse((1, 0, 18, 17), gang, GOLD)
-    d.arc((2, 1, 17, 16), 195, 328, PAPER)
-    if i == 4:  # receipts
-        for x, y in ((4, 8), (8, 5)):
-            d.ellipse((x, y, x+8, y+8), GOLD, INK)
-            d.ellipse((x+1, y+1, x+7, y+6), '#ffcd51', PAPER)
-    elif i == 5:
-        d.polygon([(4, 11), (6, 6), (8, 8), (10, 2), (15, 10), (13, 15), (6, 15)], '#fc5421')
-        d.polygon([(7, 14), (10, 8), (12, 14)], '#ffe161')
-    elif i == 6:
-        d.ellipse((4, 6, 13, 15), INK, PAPER)
-        d.arc((9, 4, 15, 11), 180, 310, GOLD, 2)
-        d.line((6, 10, 8, 8), SKY)
-        d.polygon(star(15, 4, 4), '#ffb734')
-    elif i == 7:
-        d.rounded_rectangle((5, 3, 14, 15), radius=4, fill=PAPER)
-        d.rectangle((5, 10, 14, 15), PAPER)
-        d.line((8, 8, 11, 8), INK)
-        d.line((7, 11, 12, 11), GOLD)
-        d.line((4, 15, 15, 15), GOLD, 2)
-    elif 9 <= i <= 16:
-        d.polygon([(3, 9), (9, 3), (16, 9)], PAPER)
-        d.rectangle((5, 9, 14, 14), PAPER)
-        d.rectangle((8, 10, 11, 14), INK)
-        d.line((13, 8, 13, 2), INK)
-        d.rectangle((14, 2, 17, 4), GOLD)
-    elif 17 <= i <= 20 or 34 <= i <= 37:
-        d.polygon(star(10, 10, 8), INK)
-        d.polygon(star(9, 9, 7), PAPER)
-    elif i == 21:
-        d.line((6, 4, 6, 15), PAPER, 2)
-        d.polygon([(7, 4), (16, 6), (7, 11)], RED, PAPER)
-    elif i == 22:
-        d.rectangle((7, 3, 12, 15), PAPER)
-        d.rectangle((4, 7, 15, 11), PAPER)
-    elif i in (23, 31):
-        d.polygon([(4, 5), (10, 3), (15, 5), (14, 12), (10, 16), (5, 12)], GOLD, PAPER)
-        d.polygon(star(10, 9, 5), NAVY if i == 23 else RED)
-    elif i == 24:
-        d.rectangle((4, 6, 15, 13), GOLD, PAPER)
-        d.rectangle((7, 4, 12, 6), None, PAPER)
-        d.line((4, 9, 15, 9), NAVY)
-    elif i == 25:
-        d.ellipse((4, 5, 15, 14), RED, PAPER)
-        d.rectangle((3, 11, 16, 13), GOLD)
-        d.line((9, 4, 9, 11), PAPER, 2)
-    elif i == 26:
-        d.rectangle((3, 5, 16, 13), PAPER)
-        d.line([(3, 5), (10, 11), (16, 5)], GOLD, 2)
-    elif i == 27:
-        d.polygon([(3, 7), (10, 3), (16, 7)], GOLD)
-        for x in (5, 9, 13):
-            d.rectangle((x, 8, x+1, 13), PAPER)
-        d.line((4, 14, 15, 14), GOLD, 2)
-    elif i == 28:
-        d.line((10, 3, 10, 15), GOLD, 2)
-        d.line((4, 6, 15, 6), PAPER)
-        for x in (6, 14):
-            d.line((x, 6, x, 10), PAPER)
-            d.pieslice((x-3, 7, x+2, 13), 0, 180, GOLD)
-    elif i == 29:
-        for y in (5, 9, 13):
-            d.line([(4, y+1), (7, y-1), (12, y+1), (15, y-1)], PAPER, 2)
-    elif i == 30:  # reserved; no current business_icon case
-        d.ellipse((6, 6, 13, 13), GOLD, PAPER)
-    elif i == 32:
-        d.polygon([(3, 5), (10, 7), (16, 5), (16, 13), (10, 15), (3, 13)], PAPER)
-        d.line((10, 7, 10, 15), GOLD)
-    elif i == 33:
-        d.polygon([(11, 2), (5, 10), (9, 10), (8, 16), (15, 7), (11, 7)], '#ffdb54')
-    else:  # 38: own business
-        d.line([(4, 9), (8, 13), (15, 5)], PAPER, 3)
-    return card.resize((size, size), Image.Resampling.LANCZOS), (32 if plan else 20)//2 - size//2
+            half = 8 - j
+            image.paste((*rgb, 255), (14-half, 7+16*j, 14+half, 20+16*j))
+        return image, 0
+    if i in EVENTS:
+        return outlined(cutout(source / f'mark-{EVENTS[i]}.png', 20)), 0
+    if i in CIVIC:
+        # On the roofs the civic pictures are square black tiles.
+        tile = Image.new('RGBA', (20, 20), (2, 2, 2, 255))
+        tile.alpha_composite(cutout(source / f'mark-{CIVIC[i]}.png', 20))
+        return tile, 0
+    if i == 38:
+        name = 'question'
+    elif i < 17:
+        name = 'hq-' + GANG[(i-9) % 4]
+    else:
+        # The two star sets differ in the blue: deeper on the plan than on the roofs.
+        colour = GANG[(i-17) % 4 if i < 34 else (i-34) % 4]
+        name = 'star-' + ('dusk' if i == 19 else colour)
+    # The plan places its gang marks from a 32 px block.
+    return cutout(source / f'mark-{name}.png', 20), 6 if 13 <= i <= 20 else 0
 
 
 def vehicle(path):
@@ -126,6 +97,23 @@ def vehicle(path):
         raise ValueError(f'empty top view: {path}')
     image.putalpha(mask)
     return image.crop(box)
+
+
+def contoured(image):
+    """Darken the rim of a small body, most of all on its shaded side, so that it stands off the road."""
+    alpha = image.getchannel('A')
+    w, h = image.size
+
+    def clear(x, y):
+        return not (0 <= x < w and 0 <= y < h) or alpha.getpixel((x, y)) == 0
+    out = image.copy()
+    for y in range(h):
+        for x in range(w):
+            if clear(x, y):
+                continue
+            f = .34 if clear(x+1, y) or clear(x, y+1) else .66 if clear(x-1, y) or clear(x, y-1) else 1
+            out.putpixel((x, y), (*(round(v*f) for v in image.getpixel((x, y))[:3]), 255))
+    return out
 
 
 def traffic_metrics(path):
@@ -145,13 +133,23 @@ def traffic_metrics(path):
 
 
 def replace(graphics, source, framed_bank, traffic_layout=None):
-    icons = [symbol(i) for i in range(39)]
+    if missing := complete(source):
+        raise ValueError(f'incomplete marker kit: render the overhead prefix mark- again ({missing[0]})')
+    icons = [pin(source, i) for i in range(39)]
     cars = [vehicle(source / f'traffic-{i:03}.png') for i in range(152)]
     # Fit only after choosing the palette so the optional layout cannot recolour the pins.
-    colours = palette([im for im, _ in icons] + cars, {0: (255, 0, 255), **RAMP})
+    colours = [(255, 0, 255)] * 256
+    free = [i for i in range(1, 256) if i not in RAMP]
+    # Give the markers their own share: 136 small motors must not mute the gang colours.
+    found = ramp([im for im, _ in icons], 170) + ramp([contoured(im) for im in cars], len(free) - 170)
+    for slot, colour in [*zip(free, found), *RAMP.items()]:
+        colours[slot] = colour
     metrics = traffic_metrics(traffic_layout) if traffic_layout else None
     if metrics:
         cars = [im.resize(row[:2], Image.Resampling.LANCZOS) for im, row in zip(cars, metrics)]
+        for im in cars:
+            im.putalpha(im.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
+    cars = [contoured(im) for im in cars]
 
     def record(im, offset=0):
         return ((*im.size, offset, offset, *im.size), indexed(im, colours, True))

@@ -79,6 +79,10 @@ def groups():
         yield 2, bg, first, 36 if bg == 29 else first + len(names)
 
 
+# The group columns of the lieutenants, lawyer and accountant end in a knob and a slot (a ball in a tray at 640).
+WELLS = {(0, 82), (0, 83), (9, 0), (9, 1), (13, 0), (13, 1)}
+
+
 def rails(res):
     """Print the same art into the background and its overlaid states.
 
@@ -94,7 +98,10 @@ def rails(res):
         left, _, side = layout.rail_key(res, bank, bg, 0)
         x = left+side//2
         rail = Image.new('RGBA', (w, h))
-        ImageDraw.Draw(rail).rounded_rectangle((max(0, x-half), 1, min(w-1, x+half), h-2), 4,
+        # The map lies under the full width of a right-page strip. Extend the paper
+        # back to the binding, without moving its pictures or their click targets.
+        start = 0 if bank in (2, 11) else max(0, x-half)
+        ImageDraw.Draw(rail).rounded_rectangle((start, 1, min(w-1, x+half), h-2), 4,
                                               kit.SECTION, kit.RULE)
         for row, name in enumerate(names):
             rail.paste(socket(side, name), layout.rail_key(res, bank, bg, row)[:2])
@@ -105,6 +112,10 @@ def rails(res):
                 cover = Image.new('RGBA', layout.SIZES[res, bank, index][:2])
                 cover.paste(key, layout.rail_key(res, bank, bg, row, index)[:2])
                 yield bank, index, cover
+        if (bank, bg) in WELLS:
+            well = kit.Pic(w, h)
+            pieces.rail_well(well, x + 1, w, h, 1000*bank + bg)
+            rail.alpha_composite(well.image(threshold=.5))
         yield bank, bg, rail
 
 
@@ -125,17 +136,20 @@ def round_keys(res):
     # The compact strip overlaps the clipboard. Leave its top and the
     # binding clear. Seat both states on the same pixel, including the
     # extra left bearing of the first compact pressed sprite.
-    ImageDraw.Draw(rail).rectangle((4 if small else 1, 39 if small else 0,
-                                    35 if small else 41, h-1), kit.SECTION)
+    # An olive pill: the idle keys on it and the disabled covers are grey-olive, a pressed key is bright.
+    rail.alpha_composite(pieces.olive_pill(w, h, (3, 39, 36, h) if small else (0, 0, 42, h)))
     for row, name in enumerate(('bust_hat', 'car', 'pistol')):
         index = row+1
         side = 26 if small else 37
         x, y = (9, 52+32*row+int(row > 0)) if small else (3, 11+41*row)
-        rail.alpha_composite(socket(side, name, circular=True, black=True), (x, y-dy))
+        rail.alpha_composite(pieces.grey_olive(socket(side, name, circular=True, black=True)), (x, y-dy))
         for slot, art in ((index, name), (index+3, None)):
             w, h, sx, _ = layout.SIZES[res, 16, slot]
-            cover = Image.new('RGBA', (w, h), kit.SECTION)
-            cover.alpha_composite(socket(side, art, art is not None, circular=True, black=True),
+            # Only replace the disc. An opaque rectangular matte would
+            # flatten the brushed rail and cut through its rounded ends.
+            cover = Image.new('RGBA', (w, h))
+            key = socket(side, art, art is not None, circular=True, black=True)
+            cover.alpha_composite(key if art is not None else pieces.grey_olive(key),
                                   (1+int(small and row == 0)-sx, 1))
             yield 16, slot, cover
     yield 16, 0, rail

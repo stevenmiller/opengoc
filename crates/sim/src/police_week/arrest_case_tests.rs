@@ -46,6 +46,38 @@ fn arrest_named_hood(w: &mut World, g: usize, n: usize) -> (ObjId, ObjId) {
     (p, e)
 }
 
+/// A dropped case expires in the same pass in which another case needs its prisoner.
+#[test]
+fn expiring_case_does_not_release_another_cases_prisoner() {
+    let Some(dir) = formats::test_game_dir() else { return };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let mut base = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+    let police = base.lists.t21.unwrap();
+    let (p, live) = arrest_named_hood(&mut base, 0, 0);
+    let expired = tax_evasion_event(&mut base, police, false, p, 1);
+    if let ObjData::CrimeEvent(d) = &mut base.obj_mut(expired).data {
+        d.bits_14a = ce::state::DROPPED;
+        d.weeks_left = 0;
+    }
+    let both = ce::flag84::WANTED | ce::flag84::ARRESTED;
+    for first in [false, true] {
+        for fix in [false, true] {
+            let mut w = base.clone();
+            let events = child_list_mut(&mut w, police, "events");
+            events.retain(|&e| e != expired);
+            if first { events.insert(0, expired); } else { events.push(expired); }
+            let rep = custody_week_with(&mut w, false, ArrestCase::All).unwrap();
+            assert_eq!(rep.solved_by_arrest, 1);
+            crate::week::crime_events_week(&mut w, police, &mut Default::default(), false, fix);
+            assert!(!w.obj(police).child_list("events").contains(&expired));
+            let flags = w.obj(p).data.hood_base().unwrap().flags & both;
+            let expected = if fix { both } else if first { ce::flag84::WANTED } else { 0 };
+            assert_eq!(flags, expected);
+            assert_eq!(state_of(&w, live) == ce::state::IN_COURT, fix || !first);
+        }
+    }
+}
+
 fn state_of(w: &World, e: ObjId) -> u8 {
     match &w.obj(e).data {
         ObjData::CrimeEvent(d) => (d.bits_14a & 0x1F) as u8,

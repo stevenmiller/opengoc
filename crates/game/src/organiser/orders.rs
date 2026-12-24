@@ -11,10 +11,11 @@ use super::targets::TileChange;
 use super::{Btn, Organiser, ROW};
 use crate::gfx::{Art, Frame};
 use crate::session::Session;
+use formats::save::objects::person::RouteHead;
 use sim::order_issue::{self as oi, Target, TargetClass};
 use sim::plans::world::Given;
 use sim::plans::CheckError;
-use sim::world::ObjId;
+use sim::world::{ObjId, World};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum OrdBtn {
@@ -495,14 +496,31 @@ impl Organiser {
         }
     }
 
+    /// Keep enough to restore a dropped plan after a squad change. The grid bytes
+    /// are shared; only reconstruct a selection if its plan actually disappears.
+    pub(super) fn plans_before_change(&self, w: &World, lt: ObjId) -> Vec<(oi::PlanLine, RouteHead)> {
+        if self.targets.is_none() {
+            return Vec::new();
+        }
+        oi::plan_lines(w, lt).into_iter().enumerate()
+            .filter_map(|(k, p)| Some((p, super::cardsel::plan_head(w, lt, k)?.clone())))
+            .collect()
+    }
+
+    /// Automatic removal (0x687E10) and Cancel (0x5BA630) restore the same nine
+    /// grids. Use the removed order, not the card that happens to be on screen.
+    pub(super) fn release_plan_tiles(&mut self, w: &World, p: &oi::PlanLine, head: &RouteHead) {
+        if let Some(t) = &mut self.targets {
+            let sel = super::cardsel::plan_view_sel(w, t, p, head);
+            std::rc::Rc::make_mut(t).change_tiles(super::reports::card_class(p.kind), &sel, TileChange::Release);
+        }
+    }
+
     /// 0x5BA550 -> 0x5BA630: return the shown plan's selection to its grid before
     /// Edit opens a replacement card. Keep the old area for that card.
     pub(super) fn cancel_given_plan(&mut self, s: &mut Session, lt: ObjId, index: usize, p: &oi::PlanLine) -> Option<formats::save::objects::BitGrid> {
         let head = super::cardsel::plan_head(&s.world, lt, index)?;
-        if let Some(t) = &mut self.targets {
-            let sel = super::cardsel::plan_view_sel(&s.world, t, p, head);
-            std::rc::Rc::make_mut(t).change_tiles(super::reports::card_class(p.kind), &sel, TileChange::Release);
-        }
+        self.release_plan_tiles(&s.world, p, head);
         let area = head.grid_28.clone();
         let g = super::player_gang(s);
         s.with_serial(|w, n| oi::cancel(w, g, lt, p.id, n));

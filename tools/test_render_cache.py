@@ -64,6 +64,23 @@ class CacheTests(unittest.TestCase):
         for change in (dict(args=('-t', '4')), dict(blobs=[b'stamps']), dict(version='Blender 5.2.1')):
             self.assertFalse(self.run_step(**change)[0], change)
 
+    def test_a_private_model_counts_only_where_it_is_read(self):
+        model = self.root/'private/gun.fbx'
+        (model.parent/'textures').mkdir(parents=True)
+        model.write_text('one')
+        (model.parent/'textures/skin.png').write_text('blue')
+        with patch.dict('os.environ', OPENGOC_M1911_FBX=str(model)):
+            self.run_step()
+            self.assertTrue(self.run_step()[0])
+            self.write('ui_art/helper.py', 'import pistol\n')
+            self.write('blender/pistol.py', 'LENGTH = 216\n')
+            self.assertFalse(self.run_step()[0])
+            for path in (model, model.parent/'textures/skin.png'):
+                path.write_text('changed')
+                self.assertFalse(self.run_step()[0])
+            self.assertTrue(self.run_step()[0])
+        self.assertFalse(self.run_step()[0])    # our own pistol, without the model
+
     def test_pillow_code_is_not_a_blender_input(self):
         self.run_step()
         self.write('ui_art/printer.py', 'from PIL import Image\n# changed\n')

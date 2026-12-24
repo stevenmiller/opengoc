@@ -7,34 +7,52 @@ from unittest.mock import patch
 
 
 class OverheadTests(unittest.TestCase):
-    def test_clay_is_an_isolated_accent(self):
+    def setUp(self):
         studio = pathlib.Path(__file__).resolve().parent / 'blender'
-        with patch.dict(sys.modules, bpy=object()), patch.object(sys, 'path', [str(studio), *sys.path]):
-            from buildings import overhead as top
+        for change in (patch.dict(sys.modules, bpy=object()), patch.object(sys, 'path', [str(studio), *sys.path])):
+            change.start()
+            self.addCleanup(change.stop)
 
-            warm = {ink for ink, (r, g, b) in top.ROOF_PAINT.items() if r > 1.2 * max(g, b)}
-            self.assertEqual(warm, {'clay'})
-            slots = []
-            for base in top.layout.REPEATS:
-                for slot in range(4):
-                    mesh = top.Top()
-                    if slot:
-                        top.alternate(mesh, base, slot - 1)
-                    else:
-                        top.roof_piece(mesh, base)
-                    # Count pitches, not clay chimney pots.
-                    if 'shade_clay' in mesh.inks:
-                        slots.append(slot)
-            # The fourth slot is only used on one checkerboard parity.
-            self.assertEqual(set(slots), {3})
-            self.assertLess(5 * len(slots), 4 * len(top.layout.REPEATS))
+    def test_every_piece_covers_its_tile_in_known_paints(self):
+        from buildings import citymap, mapkit, overhead_layout as layout
+        names = set()
+        for name, build, size, _ in citymap.jobs():
+            sheet = mapkit.Sheet()
+            build(sheet)
+            names.add(name)
+            self.assertLessEqual(set(sheet.inks), set(citymap.PAINTS), name)
+            if name in (layout.plan_name(61), layout.roof_name(88)):
+                continue    # only the raised line: the street shows through
+            # Something level lies under every printed pixel.
+            covered = set()
+            for face in sheet.faces:
+                points = [sheet.vertices[i] for i in face]
+                xs, ys, zs = zip(*points)
+                if len(points) == 4 and max(zs) - min(zs) < 1e-6 and len(set(xs)) == 2 and len(set(ys)) == 2:
+                    covered.update((x, y) for x in range(max(0, round(min(xs))), min(size, round(max(xs))))
+                                   for y in range(max(0, round(min(ys))), min(size, round(max(ys)))))
+            self.assertEqual(len(covered), size * size, name)
+        self.assertEqual(len(names), layout.ROOFS + 3 * len(layout.VARIANTS) + layout.BORDERS + layout.PLAN
+                         + 3 * len(layout.COURTS) + layout.LOWBORDERS)
 
-            with patch.object(top, 'gable_strips') as pitch:
-                for name, build, _, _ in top.jobs():
-                    if name.startswith(('plan-', 'court-')):
-                        pitch.reset_mock()
-                        build(top.Top())
-                        self.assertLessEqual(sum(c.args[1] == 'clay' for c in pitch.call_args_list), 1, name)
+    def test_markers_and_framed_pictures_match_the_packer(self):
+        from buildings import overhead_layout as layout
+        from vehicles import map_marks
+        self.assertEqual(set(map_marks.PLAN), set(layout.PICTURES.values()))
+        for name, draw, scale, x, y, size in map_marks.jobs():
+            sheet = map_marks.fitted(draw, scale, x, y)
+            self.assertLessEqual(set(sheet.inks), set(map_marks.PAINTS), name)
+            # A marker fills its cell but never drifts out of it.
+            xs, ys, _ = zip(*sheet.vertices)
+            self.assertLess(max(-min(xs), -min(ys), max(xs) - size, max(ys) - size), 3, name)
+
+    def test_overlay_cuts_stay_inside_the_tile(self):
+        from buildings import overhead_layout as layout
+        for keys, size in ((layout.ROOF_KEYS, layout.ROOF_SIZE), (layout.PLAN_KEYS, layout.PLAN_SIZE)):
+            for n, spec in keys.items():
+                for x0, y0, x1, y1, *holes in spec:
+                    self.assertTrue(0 <= x0 < x1 <= size and 0 <= y0 < y1 <= size, n)
+                    self.assertTrue(all(len(hole) == 4 for hole in holes), n)
 
 
 if __name__ == '__main__':

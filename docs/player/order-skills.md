@@ -69,7 +69,7 @@ Read the skill column for the particular check described, not a guarantee of suc
 
 ## Reading a hood card
 
-The independent pack labels the same rows Wits, Command, Trade, Gunplay, Brawling, Blades, Fire, Blasting, Pressure, Motoring and Sneaking, in that order.
+The independent pack uses the same single-word rating names as the table below.
 
 | Row | Rating | Where it can matter |
 |---|---|---|
