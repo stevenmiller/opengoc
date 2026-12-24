@@ -4,7 +4,7 @@
 
 <h1 align="center">OpenGOC</h1>
 
-<h3 align="center">An open-source re-implementation of the engine of a classic 1990s gangster strategy game, for Windows and Linux.</h3>
+<h3 align="center">An open-source re-implementation of Gangsters: Organized Crime (1998), for Windows and Linux.</h3>
 
 <p align="center">
   <a href="https://github.com/stevenmiller/opengoc/releases/latest"><img src="https://img.shields.io/github/v/release/stevenmiller/opengoc?color=green&label=latest%20release" alt="Latest release"/></a>
@@ -40,7 +40,7 @@
 
 ## 1. Introduction
 
-**OpenGOC** is a new engine, written in Rust, that runs the game from the files of the copy you own. Your install is only ever read, never changed.
+**OpenGOC** is a new engine, written in Rust, for the 1998 strategy game Gangsters: Organized Crime. It runs the game from the files of the copy you own. Your install is only ever read, never changed.
 
 - **Faithful:** the simulation is checked against the original, week by week.
 - **Fixed:** known bugs of the original are fixed by default, and each fix can be switched off.
@@ -49,7 +49,7 @@
 
 It is a work in progress and may still differ from the original. See [known differences and measured accuracy](docs/player/known-differences.md). Multiplayer is not available.
 
-OpenGOC is unofficial and is not affiliated with the rights holders of the original game.
+OpenGOC is unofficial and is not affiliated with or endorsed by the rights holders of Gangsters: Organized Crime. The game's name is used only to say what OpenGOC is compatible with.
 
 ---
 
