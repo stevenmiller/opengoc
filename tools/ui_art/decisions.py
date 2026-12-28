@@ -3,7 +3,7 @@
 from PIL import Image, ImageDraw
 
 
-def stamp(side, tick=False, muted=False):
+def stamp(side, tick=False, muted=False, colour=None):
     """Cut a single outline per mark, then average coverage before indexing.
 
     Keep the arms of the X symmetric even on an even-pixel grid. Drawing
@@ -19,7 +19,7 @@ def stamp(side, tick=False, muted=False):
         # Distance from the nearer diagonal and the ends of the arms.
         mask.putdata([255 if abs(abs(x)-abs(y)) <= .29*n and abs(x)+abs(y) <= 1.67*n else 0
                       for y in range(1-n, n, 2) for x in range(1-n, n, 2)])
-    mark = Image.new('RGBA', (side, side), '#857967' if muted else '#157144' if tick else '#bf2419')
+    mark = Image.new('RGBA', (side, side), colour or ('#857967' if muted else '#157144' if tick else '#bf2419'))
     mark.putalpha(mask.resize(mark.size, Image.Resampling.BOX))
     return mark
 

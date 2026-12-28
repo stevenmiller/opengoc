@@ -389,6 +389,13 @@ pub fn job_card_rows(w: &World, who: ObjId, o: &OrderView, level: i32) -> [Strin
     let class = card_class(o.kind);
     let mut r: [String; 5] = Default::default();
     r[0] = full_name(w, who);
+    if o.kind == sim::block_survey::ORDER && sim::block_survey::enabled(w) {
+        r[1] = "Evaluate block".into();
+        if let Some((x, y)) = o.pos {
+            r[2] = format!("Block {}, {}", x / 5 + 1, y / 5 + 1);
+        }
+        return r;
+    }
     r[1] = format!("Order: {}", class_name(class));
     let target = o.target.map(|t| full_name(w, t)).unwrap_or_default();
     match class {
@@ -398,7 +405,10 @@ pub fn job_card_rows(w: &World, who: ObjId, o: &OrderView, level: i32) -> [Strin
             r[3] = format!("Cost ${}", o.money);
         }
         7 | 0xD | 0x19 => {
-            r[2] = target;
+            r[2] = match o.pos {
+                Some((x, y)) if class == 7 && o.target.is_none() && super::targets::civic_donation(w, x, y) => building_name(w, x, y),
+                _ => target,
+            };
             r[3] = format!("With ${}", o.money);
         }
         0xE | 0x11 | 0x13 | 0x16 | 0x18 if o.target.is_some() => r[2] = target,
@@ -668,7 +678,7 @@ fn person_rows(w: &World, id: ObjId, status: &str) -> Vec<String> {
 /// no list: "A DEAD MAN"), 6 / 7 with the entry's person. Run 49 f5: the index matters only on the second card
 /// ([`last_week_list`] sets it); the first card shows a 5 / 0xB phrase only with an empty list (else it is a list
 /// card with row 5 empty), so `items.first()` (None) is exact there.
-fn phrase(w: &World, result: u32, person: Option<ObjId>, item_person: Option<ObjId>) -> String {
+pub(crate) fn phrase(w: &World, result: u32, person: Option<ObjId>, item_person: Option<ObjId>) -> String {
     let ph = |i: usize| -> String {
         w.game.report.phrases.as_ref().and_then(|p| p.get(i)).map(|b| String::from_utf8_lossy(b.split(|&c| c == 0).next().unwrap_or(&[])).into_owned()).unwrap_or_default()
     };
@@ -729,7 +739,7 @@ fn object_view(o: &ReportObject, target: Option<ObjId>) -> OrderView {
 }
 
 /// The person (0x439D80) and the order copy (0x439DE0) of kind-0 report entry `k`, as the job card text reads them.
-pub(super) fn entry_view(w: &World, k: usize) -> (Option<ObjId>, OrderView) {
+pub(crate) fn entry_view(w: &World, k: usize) -> (Option<ObjId>, OrderView) {
     let e = &w.game.report.entries[k];
     let view = match &e.data {
         EntryData::WithList { object, .. } => object_view(object, object_target(w, k)),
@@ -1449,6 +1459,9 @@ impl Organiser {
                 }
                 self.rep = RepUi { panel: Panel::Orders, ..Default::default() };
                 self.acc.card = None;
+                if sim::block_survey::enabled(&s.world) {
+                    self.audit_view(s, idx);
+                }
                 self.audit_edit(s);
             }
             9 => {
@@ -1580,6 +1593,7 @@ impl Organiser {
             RepBtn::Prisoner(3) => {
                 let g = Self::rep_gang(s);
                 if let Some(&(k, false)) = prisoner_records(&s.world, g).get(self.rep.cur) {
+                    crate::organiser::net(crate::multiplayer::commands::Org::Captive { index: k as u16, op: crate::multiplayer::commands::Captive::Release });
                     sim::captive_week::release(&mut s.world, g, k);
                 }
             }
@@ -1597,6 +1611,7 @@ impl Organiser {
                 let g = Self::rep_gang(s);
                 let Some(&(k, false)) = prisoner_records(&s.world, g).get(self.rep.cur) else { return };
                 let Some(v) = prisoners(&s.world, g)[k].0 else { return };
+                crate::organiser::net(crate::multiplayer::commands::Org::Captive { index: k as u16, op: if a == 1 { crate::multiplayer::commands::Captive::Assault } else { crate::multiplayer::commands::Captive::Kill } });
                 let out = if a == 1 {
                     let (fists, intel) = sim::captive_week::assault_values(&s.world, &lt_slots(&s.world, g));
                     sim::captive_week::assault(&mut s.world, g, k, fists, intel)
@@ -1621,11 +1636,12 @@ impl Organiser {
                     self.retry_staff(s, k, kind != 0x24);
                     return;
                 }
+                // 0x5B9C00 takes a bomb by the card class `+0x2DD0` left by the last card opened or viewed
+                // (bug GU9; `--fix-bug GU9`: by the retried order's kind, as a card's own Confirm)
+                let bomb = (!crate::fixes::global().has("GU9")).then_some(self.card_class == 0x15);
+                crate::organiser::net(crate::multiplayer::commands::Org::Retry { lt: lt.0, entry: k as u16, bomb });
                 if let Some(card) = retry_card(&mut s.world, k) {
                     let g = Self::rep_gang(s);
-                    // 0x5B9C00 takes a bomb by the card class `+0x2DD0` left by the last card opened or viewed
-                    // (bug GU9; `--fix-bug GU9`: by the retried order's kind, as a card's own Confirm)
-                    let bomb = (!crate::fixes::global().has("GU9")).then_some(self.card_class == 0x15);
                     self.card_give_bomb(s, g, lt, card, bomb, Some(k));
                 }
             }

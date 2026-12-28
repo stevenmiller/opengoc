@@ -96,6 +96,10 @@ pub fn next_order(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         obj.links.retain(|l| l.field != "route.+0x1C" && l.field != "route.step");
     }
     p.goals.clear();
+    // With no current order the original has no current target either: a target link left behind by an order the
+    // port ended elsewhere must not shadow the popped order's own target (seed 393 week 25: a queued bribe of a
+    // detective went to the police chief of an old order). As `order_steps::drop_order_pop_queue`.
+    w.obj_mut(p.id).links.retain(|l| l.field != "route.+0x1C");
     // OrderQueue_pop 0x5691A0 on +0x88
     let mut start_report = None;
     let obj = w.obj_mut(p.id);
@@ -1221,6 +1225,62 @@ pub fn tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 mod tests {
     use super::*;
 
+    /// An attorney reveals two people on a synthetic police case. Check the same resident through
+    /// both orders, including GO5 (0x4DE030), and make sure the other witness stays on the list.
+    #[test]
+    fn contacts_after_the_attorney_reveals_a_witness() {
+        use crate::tick::order_chain::{bribe_witness, flags64, intimidate_witness, set_flags64, witness_event, WITNESS};
+        use crate::world::{Class, Link};
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let police = w.lists.t21.unwrap();
+        let boss = w.gangs[0].boss;
+        let sender = w.obj(boss).child_list("t1f_a")[0];
+        let people: Vec<_> = w.lists.residents.iter().copied()
+            .filter(|&p| w.obj(p).class == Class::Civilian && witness_event(&w, p).is_none())
+            .take(2).collect();
+        assert_eq!(people.len(), 2);
+        let (target, other) = (people[0], people[1]);
+        // The event helper defaults to FBI ownership. Put this case on the police list.
+        let e = crate::police_week::business_event(&mut w, police, 0x1C, 0, 0, Some(boss));
+        let ObjData::CrimeEvent(event) = &mut w.obj_mut(e).data else { unreachable!() };
+        event.owner = 0;
+        event.evidence = 103;
+        for (i, &person) in people.iter().enumerate() {
+            set_flags64(&mut w, person, WITNESS | 1);
+            w.obj_mut(e).links.push(Link { field: "+0x1C", at: [i as u32, 0, 0], target: Ref::To(person) });
+        }
+        reveal_case_people(&mut w, e, 0);
+        let marked = WITNESS | (1 << 13) | 1;
+        assert_eq!(flags64(&w, target), marked);
+        assert_eq!(witness_event(&w, target), Some(e));
+
+        // Original intimidation looks up the sender. A payment by an unrelated gang also does nothing.
+        intimidate_witness(&mut w, sender, target, false);
+        bribe_witness(&mut w, target, 1);
+        assert_eq!(crate::court_week::linked(&w, e, "+0x1C"), people);
+        assert_eq!(evidence(&w, e), 103);
+        assert_eq!(flags64(&w, target), marked);
+
+        for pay in [true, false] {
+            let mut branch = w.clone();
+            if pay {
+                bribe_witness(&mut branch, target, 0);
+            } else {
+                intimidate_witness(&mut branch, sender, target, true);
+            }
+            assert_eq!(crate::court_week::linked(&branch, e, "+0x1C"), [other]);
+            assert_eq!(evidence(&branch, e), 83);
+            assert_eq!(flags64(&branch, target), 1);
+            assert_eq!(flags64(&branch, other), marked);
+            assert_eq!(witness_event(&branch, target), None);
+            assert_eq!(witness_event(&branch, other), Some(e));
+            bribe_witness(&mut branch, target, 0);
+            assert_eq!(evidence(&branch, e), 83);
+        }
+    }
+
     #[test]
     fn getting_out_updates_the_lawyers_street_kind() {
         use crate::tick::TickState;
@@ -1251,6 +1311,45 @@ mod tests {
         vehicle_goal(&mut p, &mut w, &mut r);
         assert_eq!(p.body.tile_kind, kind);
         assert_eq!(w.tile_people.tile_of(id), Some((door.x, door.y)));
+    }
+
+    /// `Lawyer_next_order` 0x75EEA0 with no current order: the popped order's own target becomes the current target,
+    /// even when an order the port ended elsewhere left its target link behind (private issue #1, seed 393 week 25:
+    /// the queued bribe of a detective had gone to the police chief of an old order).
+    #[test]
+    fn a_left_over_target_does_not_shadow_the_popped_orders_target() {
+        use crate::tick::TickState;
+        use crate::world::{Class, Link};
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = ObjId(w.objects.iter().position(|o| o.class == Class::T1B).expect("lawyer") as u32);
+        let mut others = (0..w.objects.len() as u32).map(ObjId).filter(|&o| o != id && !w.is_removed(o) && w.obj(o).class == Class::Civilian);
+        let (old, queued) = (others.next().expect("a first other person"), others.next().expect("a second other person"));
+        let mut state = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+        let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        let mut p = r.load(&w, id).unwrap();
+        p.order = None;
+        p.goals.clear();
+        let mut serial = 1;
+        let mut head = people::new_order(&mut serial);
+        head.f_10 = 0x29;
+        let o = w.obj_mut(id);
+        o.links.retain(|l| !l.field.starts_with("route.") && !l.field.starts_with("routes_88."));
+        if let Some(c) = people::civ_mut(&mut o.data) {
+            c.base.route = None;
+        }
+        let hb = people::hood_base_mut(&mut o.data).expect("lawyer hood base");
+        hb.routes.clear();
+        hb.routes.push(Route { head, steps: Vec::new() });
+        o.links.push(Link { field: "route.+0x1C", at: [0; 3], target: Ref::To(old) });
+        o.links.push(Link { field: "routes_88.+0x1C", at: [0; 3], target: Ref::To(queued) });
+        next_order(&mut p, &mut w, &mut r);
+        let targets: Vec<Ref> = w.obj(id).links.iter().filter(|l| l.field == "route.+0x1C").map(|l| l.target).collect();
+        assert_eq!(targets, vec![Ref::To(queued)], "only the popped order's target");
+        assert_eq!(p.order.as_ref().map(|o| o.f_10), Some(0x29), "the queued order is current");
     }
 
     #[test]

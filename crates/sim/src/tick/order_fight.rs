@@ -630,8 +630,11 @@ fn civilian(p: &mut Person, w: &mut World, r: &mut PeopleRun, t: ObjId, f: u16, 
             } else {
                 kill_act(p, w, r, t);
                 if gone(w, t) {
-                    // 0x4D71B2: slot +0x144 again (a second event for the same kill)
-                    super::crime_commit::slot_144(p, w, r, Some(t));
+                    // 0x4D71B2 repeats the crime already filed by 0x4E0220.
+                    // Weekly duplicate removal cannot undo the extra suspicion.
+                    if !r.opts.fix_gp10 {
+                        super::crime_commit::slot_144(p, w, r, Some(t));
+                    }
                     set_phase(p, 4);
                     hit_effects(p, w, r, 200, Some(t));
                 }
@@ -719,8 +722,10 @@ pub fn strong_d8(p: &Person, w: &mut World, r: &mut PeopleRun, at: Pos) -> bool 
 /// spot itself; `Gangster_squad_beaten` 0x4E1AC0 true → slot `+0xB8` (`Gangster_stand_up` 0x4E1C90, himself and
 /// his squad: [`super::stand_up::slot_b8`], run 50 a2).
 pub fn unarmed_switch(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
-    if let Some(o) = p.order.clone() {
-        let f = order_flags(&o);
+    if let Some(mut o) = p.order.clone() {
+        // 0x4E0ADA: done first, so the lieutenant's plan takes the flag over with the rest of the order
+        let f = order_flags(&o) | 1;
+        set_order_flags(&mut o, f);
         if f & 0x80 == 0 {
             if (p.body.f_84 & 0x1F) != 0xF && f & 2 != 0 {
                 crate::message_log::order_report(w, crate::message_log::KIND_ORDER_DONE, p.id, p.body.f_84, p.body.pos, o.f_10);
@@ -764,4 +769,75 @@ pub fn unarmed_switch(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         crate::gang_ai_arm::set_weapon(w, id, 0);
     }
     // (the weapon of `p` itself lives in the person copy of the caller's World object)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tick::{people, TickState};
+    use crate::world::{Link, ObjData, ObjId, Ref, World};
+    use formats::save::objects::person::Plan;
+
+    #[test]
+    fn shopkeeper_hit_registers_one_crime_and_one_suspicion_charge() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let base = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let police = base.lists.t21.unwrap();
+        let lt = ObjId(base.objects.iter().position(|o| matches!(o.data, ObjData::T1F(_))).unwrap() as u32);
+        let owner = *base.lists.actors.iter().find(|&&id| base.obj(id).data.life_state() == Some(0)).unwrap();
+        let charge = crate::crime_events::crime_suspicion(base.tables.crimes[KILL as usize].suspicion, Some(0x0F)) as u16;
+        let suspicion = |w: &World| w.obj(lt).data.hood_base().unwrap().suspicion;
+        for (fix, calls) in [(false, 2), (true, 1)] {
+            let mut w = base.clone();
+            let mut st = TickState::new(&w);
+            let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut st;
+            let d = people::TickData { map, anims, actions, sin, vehicle_anims };
+            let opts = people::PeopleOptions { fix_gp10: fix, ..Default::default() };
+            let mut r = PeopleRun { d: &d, stubs, opts, next_order_id, g_16f0: false, unsaved, markers };
+            let mut p = r.load(&w, lt).unwrap();
+            let mut order = people::new_order(r.next_order_id);
+            order.f_10 = KILL;
+            p.order = Some(order);
+            w.obj_mut(lt).links.retain(|l| l.field != "route.+0x1C");
+            w.obj_mut(lt).links.push(Link { field: "route.+0x1C", at: [0; 3], target: Ref::To(owner) });
+            set_phase(&mut p, 3);
+            kill_step(&mut p, &mut w, &mut r);
+            assert!(gone(&w, owner));
+            let events = w.obj(police).child_list("events");
+            assert_eq!(events.len() - base.obj(police).child_list("events").len(), calls);
+            assert_eq!(suspicion(&w).wrapping_sub(suspicion(&base)), charge * calls as u16);
+        }
+    }
+
+    /// `Gangster_stand_down` 0x4E0AB0 marks the order done (0x4E0ADA) before `Lieutenant_order_done` copies it over
+    /// the plan of the week. Skipped without the install.
+    #[test]
+    fn a_plan_ended_by_standing_down_is_marked_done() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped the stand-down test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let lt = ObjId(w.objects.iter().position(|o| matches!(o.data, ObjData::T1F(_))).unwrap() as u32);
+        let mut st = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut st;
+        let d = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &d, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        // his own order of the week: a plan order (bit 5), not done yet
+        let mut o = people::new_order(r.next_order_id);
+        o.f_10 = 0x14;
+        set_order_flags(&mut o, 0x20);
+        let ObjData::T1F(l) = &mut w.obj_mut(lt).data else { unreachable!() };
+        l.plans_b = vec![Plan { head: o.clone(), f_50: 0, f_54: 1, f_5c: 0, f_60: 0, f_64: 0, f_68: 3 }];
+        w.obj_mut(lt).links.retain(|x| x.field != "+0xC0");
+        w.obj_mut(lt).links.push(Link { field: "+0xC0", at: [0; 3], target: Ref::To(lt) });
+        let mut p = r.load(&w, lt).unwrap();
+        p.order = Some(o);
+        unarmed_switch(&mut p, &mut w, &mut r);
+        assert_eq!(p.order.as_ref().map(|o| o.f_10), Some(0x10), "back to base");
+        let ObjData::T1F(l) = &w.obj(lt).data else { unreachable!() };
+        assert_eq!((l.plans_b[0].f_50, order_flags(&l.plans_b[0].head) & 0x21), (1, 0x21), "ended, a plan order, done");
+    }
 }

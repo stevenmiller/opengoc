@@ -94,8 +94,10 @@ def lettering(caps):
 def marquee(p, caps=False):
     if not caps and TITLE.is_file():
         # This is a single alpha mask, not a font. Leave room for the descender above the first button.
-        with Image.open(TITLE) as mask:
-            x, y = (p.picture.width-mask.width)//2, 60
+        with Image.open(TITLE) as source:
+            # Fit the approved mark to the header above the 192-pixel button column.
+            mask = source.resize((194*3, 67*3), Image.Resampling.LANCZOS)
+            x, y = (p.picture.width-mask.width)//2 - 3, 13*3
             shadow = Image.new('L', p.picture.size)
             shadow.paste(mask, (x+10, y+12))
             p.picture.paste('#090905', (0, 0), shadow.filter(ImageFilter.GaussianBlur(9)))

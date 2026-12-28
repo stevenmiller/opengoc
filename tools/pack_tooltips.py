@@ -6,8 +6,7 @@ control names use the ordinary words any game's interface uses, anything longer 
 writes them as `Help/Tooltips.idx` + `Help/Tooltips.dat` (docs/formats/help.md); `~` in a text is a line break.
 """
 
-# The city views' button strips. The street view's strip starts at id 1, the Rooftop view's at 20, the City Plan's
-# at 39 (which has its own buttons at 43, 47 and 48).
+# The City Plan starts at 1, Rooftop at 20 and Street at 39 (no tip for its own button, 43).
 _STRIP = ["Pause", "Help", "City Plan", "Rooftop view", "Street view", "Centre on your headquarters",
           "Tagged people", "Close tagged windows", "Territory", "Areas by lieutenant", "Businesses you control",
           "Land value", "Security", "Hostility", "Kinds of business", "Where crimes happen", "Latest events",
@@ -47,7 +46,7 @@ def catalogue():
     put(50, ["Kill", "Assault", "Follow", "Go to", "Run away", "Call off the order"])
     put(63, ["Centre the view here", "Switch view", "Call off the order", "Wait / carry on", "Leave the vehicle",
              "Objectives"])
-    put(70, ["Send every hood to the pool"])
+    put(70, ["Hire all available hoods into the pool"])
     for start in (71, 93):
         put(start, ["First message", "Latest message", "Previous message", "Next message", "Show where it happened",
                     "Delete the message"])
@@ -57,7 +56,7 @@ def catalogue():
              "Show every message", "Hide fight messages", "Hide hood and police messages",
              "Hide failed order messages", "Hide waiting and urgent messages"])
     put(100, ["Lieutenants", "Accountant", "Lawyer", "Diplomacy", "Newspaper", "Graphs", "City maps", "Options",
-              "Help", "Back to the city"])
+              "Help", "Start the working week"])
     put(111, ["City maps", "Newspaper", "Businesses", "Clipboard", "Time left this week", "Lieutenant on this card",
               "Hood pool", "Fire the lieutenant", "Have the lieutenant killed", "Team and ratings",
               "Demote to hood", "Second in command", "Wage of the lieutenant", "Team member", "Name of the hood",

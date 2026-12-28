@@ -44,6 +44,7 @@ pub mod flag2c {
 /// map position except after a GX5 build; [`Map::own_xy`] answers them (the map position, or the entry of
 /// [`Map::moved_xy`]). That keeps the tile at 36 bytes with u16 positions (`Tile::SIZE` test).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Tile {
     /// `+7`: tile kind (0 street, 1 lot, 2 block centre, 3–10 buildings, 12/13 plain).
     pub kind: u8,
@@ -187,6 +188,7 @@ impl Tile {
 
 /// One block of 5 × 5 tiles: the fields the path code reads.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Block {
     /// `+0x64`: block type (0x25 = a bridge over the river, 0x22..0x29 river-side types; docs/systems/map.md).
     pub kind: u32,
@@ -196,6 +198,7 @@ pub struct Block {
 
 /// One column of the river table (game `+0x1398 + 8·column`, chunk 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Band {
     /// Bit 0: the river turns (runs diagonally) in this column; bits 1–7: its block row.
     pub value: u32,
@@ -218,6 +221,7 @@ pub const NO_RIVER: Band = Band { value: 0xFE, step: 0 };
 
 /// The map: blocks, tiles, the quarter table and the river table.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Map {
     /// Blocks per row / block rows (game `+0x2C8`, `+0x2CC`); tiles: 5 × these (`+0x2D0`, `+0x2D4`).
     pub blocks_w: i32,
@@ -238,8 +242,10 @@ pub struct Map {
     /// bytes `+0xA..+0xD` = the `b` field of the `locations.dat` records ([`Map::set_doors`]). Empty = no doors.
     pub doors: Vec<[i8; 4]>,
     /// Run 62 a: what [`Map::sync_bits38`] last copied (not map data: equal in every map, see [`BitsSync`]).
+    #[canonical(skip)]
     pub(crate) sync: BitsSync,
     /// Run 64 b: the kind byte of every tile, compact (see [`KindCache`]).
+    #[canonical(skip)]
     pub(crate) kinds: KindCache,
     /// Run 81 g: the tiles whose own position bytes `+4` / `+5` differ from their map position (bug GX5: a big
     /// building's inner tiles), by tile index `y · tiles_w + x`. Empty on almost every map; [`Map::own_xy`].

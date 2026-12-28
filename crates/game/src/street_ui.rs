@@ -384,7 +384,10 @@ impl Street {
     /// param 9 = 0 to `StreetDraw_region`, so its cut rectangle is the half in front of its centre).
     pub fn opts_for(&self, s: &Session, view: &crate::street::StreetView, main: bool) -> DrawOpts {
         let gang = sim::week::gang_data(&s.world, s.player()).gang_index;
-        let rect = self.rect.then(|| crate::street_draw::CutRect::of(view, main, self.pct));
+        // 0x7074E0 passes the window's outer size (0x738490: the client and its frame), a popup its client's (0x737E30)
+        let (fw, fh) = if main { (self.at.0 + crate::winframe::LEFT, self.at.1 + crate::winframe::LEFT) } else { (0, 0) };
+        let size = StreetView { w: view.w + fw, h: view.h + fh, ..*view };
+        let rect = self.rect.then(|| crate::street_draw::CutRect::of(&size, main, self.pct));
         DrawOpts { player_gang: gang, colours: s.world.values.g_214.to_le_bytes(), fan_colours: fan_colours(&s.world), cut: self.cut, rect }
     }
 

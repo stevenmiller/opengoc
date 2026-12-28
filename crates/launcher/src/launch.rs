@@ -178,11 +178,15 @@ pub fn user_data_dir_from(local_app_data: Option<&Path>, user_profile: Option<&P
 
 /// The current user's writable data folder (`%LOCALAPPDATA%\OpenGOC`, with per-user fallbacks).
 pub fn user_data_dir() -> PathBuf {
-    user_data_dir_from(
+    #[cfg(target_os = "macos")]
+    let root = platform::registry::application_support().join("OpenGOC");
+    #[cfg(not(target_os = "macos"))]
+    let root = user_data_dir_from(
         std::env::var_os("LOCALAPPDATA").as_deref().map(Path::new),
         std::env::var_os("USERPROFILE").as_deref().map(Path::new),
         &std::env::temp_dir(),
-    )
+    );
+    root
 }
 
 /// Builds the plan for one start.
@@ -231,7 +235,7 @@ pub fn plan_scaled(
     }
 }
 
-/// The game's switch that turns the mouse-wheel zoom off (the Advanced page's **Mouse wheel zoom** unticked; the game
+/// The game's switch that turns the mouse-wheel zoom off (the Extras page's **Mouse wheel zoom** unticked; the game
 /// reads it in `wheel_zoom::from_args`).
 pub const NO_WHEEL_ZOOM: &str = "--no-wheel-zoom";
 
@@ -499,8 +503,8 @@ mod tests {
     /// The launcher's view-size choice reaches the game as `--view-size`, and nothing is passed for native.
     #[test]
     fn the_view_size_choice_reaches_the_game() {
-        let dir = Path::new(r"C:\Games\selected.exe");
-        let base = vec!["--game-exe".to_string(), r"C:\Games\selected.exe".to_string(), "--game-dir".to_string(), r"C:\Games".to_string()];
+        let dir = Path::new("Games/selected.exe");
+        let base = vec!["--game-exe".to_string(), "Games/selected.exe".to_string(), "--game-dir".to_string(), "Games".to_string()];
         assert_eq!(game_args(dir), base);
         for (choice, expected) in [
             ("", None),
@@ -528,8 +532,8 @@ mod tests {
     /// nothing at all without one (the game's own frame has no UI scale).
     #[test]
     fn the_ui_scale_choice_reaches_the_game_only_with_a_view_size() {
-        let dir = Path::new(r"C:\Games\selected.exe");
-        let base = || vec!["--game-exe".to_string(), r"C:\Games\selected.exe".to_string(), "--game-dir".to_string(), r"C:\Games".to_string()];
+        let dir = Path::new("Games/selected.exe");
+        let base = || vec!["--game-exe".to_string(), "Games/selected.exe".to_string(), "--game-dir".to_string(), "Games".to_string()];
         // Auto (the default) adds nothing
         assert_eq!(game_args_scaled(dir, "2560x1440", ""), {
             let mut v = base();
@@ -559,9 +563,9 @@ mod tests {
     #[test]
     fn mods_plan_carries_the_profile_and_vanilla_plan_carries_nothing() {
         let dir = Path::new(r"C:\Profiles");
-        let mods = plan(Path::new(r"C:\OpenGOC\game.exe"), Path::new(r"C:\Games\selected.exe"), LaunchMode::Mods, "custom", Some(dir));
+        let mods = plan(Path::new(r"C:\OpenGOC\game.exe"), Path::new("Games/selected.exe"), LaunchMode::Mods, "custom", Some(dir));
         assert_eq!(mods.profile.as_deref(), Some("custom"));
-        assert_eq!(mods.args, vec!["--game-exe".to_string(), r"C:\Games\selected.exe".to_string(), "--game-dir".to_string(), r"C:\Games".to_string()]);
+        assert_eq!(mods.args, vec!["--game-exe".to_string(), "Games/selected.exe".to_string(), "--game-dir".to_string(), "Games".to_string()]);
         assert!(mods.env.iter().any(|(k, v)| k == "OPEN_GOC_MODS_PROFILE" && v == "custom"));
         assert!(mods.env.iter().any(|(k, v)| k == "OPEN_GOC_MODS_DIR" && v == r"C:\Profiles"));
         assert_eq!(mods.working_dir, user_data_dir());
@@ -569,7 +573,7 @@ mod tests {
 
         let vanilla = plan(
             Path::new(r"C:\OpenGOC\game.exe"),
-            Path::new(r"C:\Games\selected.exe"),
+            Path::new("Games/selected.exe"),
             LaunchMode::Vanilla,
             "custom",
             Some(dir),
@@ -581,6 +585,17 @@ mod tests {
         assert_eq!(vanilla.working_dir, user_data_dir());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn vanilla_plan_keeps_the_copied_install_separate_from_user_data() {
+        let plan = plan(Path::new("/Applications/OpenGOC.app/Contents/MacOS/OpenGOC"),
+            Path::new("/Owned Game/selected.exe"), LaunchMode::Vanilla, "vanilla", None);
+        assert_eq!(plan.args, ["--game-exe", "/Owned Game/selected.exe", "--game-dir", "/Owned Game"]);
+        assert_eq!(plan.working_dir, user_data_dir());
+        assert!(plan.env.is_empty() && plan.profile.is_none());
+    }
+
+    #[cfg(windows)]
     #[test]
     fn vanilla_launch_command_matches_the_legacy_launcher_contract() {
         let plan = plan_scaled(

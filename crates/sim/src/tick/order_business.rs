@@ -27,6 +27,23 @@ use formats::save::city::{Building, TileBody};
 const COLLECT: u8 = 7;
 const EXTORT: u8 = 0x12;
 
+static FIX_GO6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// GO6: omit businesses marked empty from Collect Protection, including mixed blocks and repeat orders.
+pub fn set_fix_go6(on: bool) {
+    FIX_GO6.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(super) fn fix_go6() -> bool {
+    FIX_GO6.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The building window's empty bit (0x527520), not the separate trading flag changed by repairs.
+pub(super) fn empty_shop(w: &World, bi: usize, k: usize) -> bool {
+    let (bi, k) = fwd(w, bi, k);
+    bld(w, bi, k).is_some_and(|b| b.bits_28 & 0x10 != 0)
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Tile virtuals
 // ---------------------------------------------------------------------------------------------------------------
@@ -121,12 +138,7 @@ pub(super) fn class_byte(w: &World, id: ObjId) -> u8 {
 
 /// `+0x84 & 0x1F` of a hood / gang object, 0xF otherwise (`Tile_controller_gang` 0x61FC30 for a hood).
 fn gang_byte(w: &World, id: Option<ObjId>) -> u8 {
-    let Some(c) = id else { return 0xF };
-    match class_byte(w, c) {
-        0x1E => w.gangs.iter().position(|g| g.boss == c).map_or(0xF, |i| i as u8),
-        0x1C..=0x1F => w.obj(c).data.hood_base().map_or(0xF, |h| (h.flags & 0x1F) as u8),
-        _ => 0xF,
-    }
+    crate::gang_ai_handlers7::controller_gang(w, id.map_or(Ref::Null, Ref::To))
 }
 
 /// Virtual `+0x58(g)` 0x61FBE0: kind 1..10 and the controller (virtual `+0xA8`, [`controller`]: a kind-6 / 7 / 8
@@ -431,7 +443,7 @@ fn tile_test(w: &mut World, r: &PeopleRun, p: &Person, ty: u8, x: i16, y: i16) -
                 return false;
             }
             let Some((bi, k)) = idx(w, x, y) else { return false };
-            if !matches!(kind(w, bi, k), 3 | 9) || !enterable(w, r, x, y) {
+            if !matches!(kind(w, bi, k), 3 | 9) || (fix_go6() && empty_shop(w, bi, k)) || !enterable(w, r, x, y) {
                 return false;
             }
             let (c, own) = links(w, bi, k);
@@ -982,15 +994,41 @@ pub fn step(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8) {
 /// Phase 3 of the collect step: every protected business (owner = the gang, controller not ours) of the inner 3 × 3
 /// tiles of the order's block that was not collected yet pays its fee and arrears to the gangster.
 fn collect_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, pos: Pos) {
-    let gang = my_gang(w, p);
-    let me = (p.body.f_84 & 0x1F) as u8;
-    let human = is_human(w, gang);
-    let (bx, by) = (pos.x / 5, pos.y / 5);
-    let bw = w.game.city.blocks_w as usize;
-    let bi = by as usize * bw + bx as usize;
+    use crate::city_rules::Collection;
+    let human = is_human(w, my_gang(w, p));
+    let (bx, by) = (i32::from(pos.x / 5), i32::from(pos.y / 5));
+    let (bw, bh) = (w.game.city.blocks_w as i32, w.game.city.blocks_h as i32);
+    let bi = (by * bw + bx) as usize;
     if bi >= w.game.city.blocks.len() {
         return;
     }
+    let skip_empty = fix_go6();
+    let (mut all_ok, paid) = collect_block(p, w, r, bi, false, skip_empty);
+    // Game Rules: a paying stop can cover its immediate neighbours. Never chain
+    // from those blocks, invent a second visit or move money past the collector.
+    let reach = w.city_rules.collection;
+    if human && paid && reach != Collection::Block {
+        for (x, y) in hit_blocks(bx, by, 1, bw, bh) {
+            if (x, y) != (bx, by) && reach.covers(x - bx, y - by) {
+                all_ok &= collect_block(p, w, r, (y * bw + x) as usize, true, skip_empty).0;
+            }
+        }
+    }
+    // the speech (CRT `rand()`): the answer "OkWeak1..4" (all paid) or "NotPaying1..3" first (voice 0), then the
+    // gangster's "HereForTheMoney1..3"
+    sounds::human_say(w, human, p.id, p.body.pos, |w, g| {
+        let reply = if all_ok { sounds::roll(w, 0x34, 4) } else { sounds::roll(w, 0x38, 3) };
+        [(sounds::roll(w, 0x10, 3), g), (reply, 0), sounds::NO]
+    });
+}
+
+/// Returns (no refusals, collected money). Extra blocks get no second
+/// attempt at a refused shop and must pass the door check without a walk.
+fn collect_block(p: &mut Person, w: &mut World, r: &mut PeopleRun, bi: usize, extra: bool, skip_empty: bool) -> (bool, bool) {
+    let gang = my_gang(w, p);
+    let me = (p.body.f_84 & 0x1F) as u8;
+    let human = is_human(w, gang);
+    let mut paid = false;
     let mut all_ok = true;
     // the inner 3 x 3 tiles of the block (the block's tile pointers from +0x18 = slot 6; emulator golden)
     for rr in 1..4usize {
@@ -1001,12 +1039,18 @@ fn collect_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, pos: Pos) {
             if !matches!(kind(w, bi, k), 3 | 9) || fwd(w, bi, k) != (bi, k) {
                 continue;
             }
+            if skip_empty && empty_shop(w, bi, k) {
+                continue;
+            }
             if !owned_by(w, bi, k, me) || controlled_by(w, r.d.map, bi, k, me) || flags(w, bi, k) & 1 != 0 {
                 continue;
             }
             let (ctrl, _) = links(w, bi, k);
             let Some(ctrl) = ctrl else { continue };
             let (tx, ty) = (w.game.city.blocks[bi].tiles[k].base.b_4 as i16, w.game.city.blocks[bi].tiles[k].base.b_5 as i16);
+            if extra && (flags(w, bi, k) & (2 | 8) != 0 || class_byte(w, ctrl) != 0x0F || !enterable(w, r, tx, ty)) {
+                continue;
+            }
             if class_byte(w, ctrl) == 0x0F && attitude(w, ctrl, me) < 0xB4 && rivals_ok(w, r.d.map, p, tx, ty) {
                 let a = take_fee(w, bi, k, gang, 1);
                 let b = take_fee(w, bi, k, gang, 2);
@@ -1024,6 +1068,7 @@ fn collect_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, pos: Pos) {
                     }
                     let f = flags(w, bi, k);
                     set_flags(w, bi, k, f | 1);
+                    paid |= a + b > 0;
                     if let Some(t) = takings_mut(&mut w.obj_mut(p.id).data) {
                         *t = t.wrapping_add((a + b) as u32);
                     }
@@ -1038,12 +1083,7 @@ fn collect_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, pos: Pos) {
             set_flags(w, bi, k, f | 8);
         }
     }
-    // the speech (CRT `rand()`): the answer "OkWeak1..4" (all paid) or "NotPaying1..3" first (voice 0), then the
-    // gangster's "HereForTheMoney1..3"
-    sounds::human_say(w, human, p.id, p.body.pos, |w, g| {
-        let reply = if all_ok { sounds::roll(w, 0x34, 4) } else { sounds::roll(w, 0x38, 3) };
-        [(sounds::roll(w, 0x10, 3), g), (reply, 0), sounds::NO]
-    });
+    (all_ok, paid)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1981,5 +2021,245 @@ mod pick_tile_tests {
         crate::plans::gset(&mut g, 3, 5);
         crate::plans::gset(&mut g, 8, 1);
         assert_eq!(grid_bounds(&g), Some(((3, 1), (8, 5))));
+    }
+}
+
+/// The Game Rule "No squealer tips" (`GTIP`, `crime_commit::no_tips`) on a real scenario: a refused protection
+/// demand, a failed bribe and the lawyer's refused bribe of a squealer make no tip with the rule on and the same tip
+/// as before with it off; the refusal mark and the unconditional crime record stay. Skipped without the install.
+#[cfg(test)]
+mod no_tips_tests {
+    use super::*;
+    use crate::tick::{crime_commit, people, TickState};
+
+    fn scene() -> Option<World> {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped the no-tips test without the installed scenario");
+            return None;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").ok()?).ok()?;
+        Some(World::from_save(save, formats::tables::Tables::load(&dir).ok()?))
+    }
+
+    fn with_run<T>(w: &mut World, f: impl FnOnce(&mut World, &mut PeopleRun) -> T) -> T {
+        let mut st = TickState::new(w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut st;
+        let d = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &d, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        f(w, &mut r)
+    }
+
+    /// The first lieutenant, his gang index, and the police object.
+    fn lieutenant(w: &World) -> (ObjId, u8, ObjId) {
+        let lt = ObjId(w.objects.iter().position(|o| matches!(o.data, ObjData::T1F(_))).unwrap() as u32);
+        let g = w.obj(lt).data.hood_base().map(|h| (h.flags & 0x1F) as u8).unwrap();
+        (lt, g, w.lists.t21.unwrap())
+    }
+
+    /// `id` squeals on gang g (stored attitude 255) and hates it (hostility 255, fear 0).
+    fn make_squealer(w: &mut World, id: ObjId, g: u8) {
+        let a = w.obj_mut(id).data.actor_mut().unwrap();
+        a.attitude[usize::from(g)] = 255;
+        a.hostility[usize::from(g)] = 255;
+        a.fear[usize::from(g)] = 0;
+    }
+
+    /// The police events, the report's tip pairs, and the squealer mark of `target`.
+    fn seen(w: &World, police: ObjId, target: ObjId, g: u8) -> (usize, usize, bool) {
+        (w.obj(police).child_list("events").len(), w.game.report.pairs.len(), crate::gang_bits::tipped(w, target, usize::from(g)))
+    }
+
+    /// A free shop (kind 3 / 9, controlled and owned by no gang) with a shopkeeper (class 0x0F) in charge.
+    fn free_shop(w: &World, map: &crate::map::Map) -> Option<(i16, i16, usize, usize, ObjId)> {
+        let bw = w.game.city.blocks_w as usize;
+        for bi in 0..w.game.city.blocks.len() {
+            for k in 0..25 {
+                if !matches!(kind(w, bi, k), 3 | 9) || w.game.city.blocks[bi].tiles[k].a != -1 {
+                    continue;
+                }
+                let (Some(ctrl), None) = links(w, bi, k) else { continue };
+                if class_byte(w, ctrl) != 0x0F || w.obj(ctrl).data.actor().is_none_or(|a| a.bits_24b != 0) {
+                    continue;
+                }
+                if (0..4).any(|g| controlled_by(w, map, bi, k, g) || owned_by(w, bi, k, g)) {
+                    continue;
+                }
+                let (x, y) = (((bi % bw) * 5 + k % 5) as i16, ((bi / bw) * 5 + k / 5) as i16);
+                if idx(w, x, y) == Some((bi, k)) {
+                    return Some((x, y, bi, k, ctrl));
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn go6_empty_shop_is_not_charged_or_marked_even_in_a_visited_block() {
+        let Some(base) = scene() else { return };
+        let (lt, g, _) = lieutenant(&base);
+        let map = crate::map::Map::from_world(&base);
+        let (_, _, bi, k, keeper) = free_shop(&base, &map).unwrap();
+        // Empty with no cash, empty with cash, and a non-trading shop without the empty bit.
+        for (empty, cash, skip, expected) in [
+            (true, 0, false, (8, 0, 10)),
+            (true, 0, true, (0, 0, 0)),
+            (true, 25, false, (1, 15, 0)),
+            (true, 25, true, (0, 25, 0)),
+            (false, 25, true, (1, 15, 0)),
+        ] {
+            let mut w = base.clone();
+            let gang = w.gangs[usize::from(g)].boss;
+            crate::patrol::officer::set_link(&mut w, lt, "+0x74", Some(gang));
+            set_owner(&mut w, bi, k, Some(gang));
+            let a = w.obj_mut(keeper).data.actor_mut().unwrap();
+            a.hostility[usize::from(g)] = 0;
+            a.fear[usize::from(g)] = 0;
+            let (TileBody::Kind3 { building, k3 } | TileBody::Kind9 { building, k3, .. }) =
+                &mut w.game.city.blocks[bi].tiles[k].body else { unreachable!() };
+            building.bits_28 = (building.bits_28 & !0x10) | if empty { 0x10 } else { 0 };
+            building.bits_38_b = 0x40;
+            k3.v_48 = cash;
+            k3.w_4e = 10;
+            k3.w_54 = 0;
+            with_run(&mut w, |w, r| {
+                let mut p = r.load(w, lt).unwrap();
+                let mut order = people::new_order(r.next_order_id);
+                order.f_10 = COLLECT;
+                set_order_flags(&mut order, 2); // no rival veto in this comparison
+                p.order = Some(order);
+                collect_block(&mut p, w, r, bi, false, skip);
+            });
+            let (TileBody::Kind3 { k3, .. } | TileBody::Kind9 { k3, .. }) =
+                &w.game.city.blocks[bi].tiles[k].body else { unreachable!() };
+            assert_eq!((flags(&w, bi, k) & 9, k3.v_48, k3.w_54), expected, "empty={empty}, cash={cash}, skip={skip}");
+        }
+    }
+
+    #[test]
+    fn a_refused_protection_demand_makes_no_tip_but_keeps_the_refusal() {
+        let Some(base) = scene() else { return };
+        let (lt, g, police) = lieutenant(&base);
+        let map = crate::map::Map::from_world(&base);
+        let (x, y, bi, k, ctrl) = free_shop(&base, &map).expect("a free shop in the scenario");
+        let before = seen(&base, police, ctrl, g);
+        assert!(!before.2);
+        for no_tips in [false, true] {
+            let mut w = base.clone();
+            w.city_rules.no_tips = no_tips;
+            make_squealer(&mut w, ctrl, g);
+            let ok = with_run(&mut w, |w, r| {
+                let mut p = r.load(w, lt).unwrap();
+                let mut o = people::new_order(r.next_order_id);
+                o.f_10 = EXTORT;
+                p.order = Some(o);
+                extort_act(&p, w, r, x, y)
+            });
+            assert!(!ok, "the squealer refuses");
+            // the refusal itself is recorded either way (flag bit 2: the clipboard's refused list)
+            assert_ne!(flags(&w, bi, k) & 4, 0);
+            let after = seen(&w, police, ctrl, g);
+            if no_tips {
+                assert_eq!(after, before, "no event, no report entry, no mark");
+            } else {
+                assert_eq!(after, (before.0 + 1, before.1 + 1, true), "the tip of 0x4DD9C0");
+            }
+        }
+    }
+
+    /// 0x4DD9C0 with 0x61FBE0: a shop run by a rival boss is run by his gang (0x4DDFC0: only the flag), also when he is
+    /// no longer the boss of any gang: `+0x84` keeps his number. The clipboard's refusal mark is for free shopkeepers.
+    /// Found in a recorded campaign (week 37, two shops of a boss whose gang was gone).
+    #[test]
+    fn a_shop_run_by_a_former_boss_still_belongs_to_his_gang() {
+        let Some(base) = scene() else { return };
+        let (lt, g, _) = lieutenant(&base);
+        let map = crate::map::Map::from_world(&base);
+        let (x, y, bi, k, keeper) = free_shop(&base, &map).expect("a free shop in the scenario");
+        let rival = (0..4).find(|&i| i != g).unwrap();
+        let boss = base.gangs[usize::from(rival)].boss;
+        for (who, former, mark) in [(keeper, false, 1), (boss, false, 0), (boss, true, 0)] {
+            let mut w = base.clone();
+            // the marks are the player's: his gang, and the lieutenant (a candidate in the scenario) in it
+            w.values.g_505 = g;
+            let mine = w.gangs[usize::from(g)].boss;
+            crate::patrol::officer::set_link(&mut w, lt, "+0x74", Some(mine));
+            make_squealer(&mut w, who, g);
+            w.tile_links.find_mut(bi, k).unwrap().f_2c = Ref::To(who);
+            if former {
+                w.gangs[usize::from(rival)].boss = w.gangs[usize::from(g)].boss;
+            }
+            assert_eq!(controlled_by(&w, &map, bi, k, rival), who == boss);
+            let ok = with_run(&mut w, |w, r| {
+                let mut p = r.load(w, lt).unwrap();
+                let mut o = people::new_order(r.next_order_id);
+                o.f_10 = EXTORT;
+                p.order = Some(o);
+                extort_act(&p, w, r, x, y)
+            });
+            assert!(!ok);
+            assert_ne!(flags(&w, bi, k) & 4, 0);
+            assert_eq!(known(&w, bi, k, g), mark, "former boss: {former}");
+        }
+    }
+
+    #[test]
+    fn a_failed_bribe_makes_no_tip_and_pays_nothing() {
+        let Some(base) = scene() else { return };
+        let (lt, g, police) = lieutenant(&base);
+        let map = crate::map::Map::from_world(&base);
+        let (.., ctrl) = free_shop(&base, &map).expect("a free shop in the scenario");
+        let before = seen(&base, police, ctrl, g);
+        let cash = |w: &World| w.gangs.iter().map(|s| match &w.obj(s.boss).data { ObjData::Gang(d) => d.cash, _ => 0 }).collect::<Vec<_>>();
+        for no_tips in [false, true] {
+            let mut w = base.clone();
+            w.city_rules.no_tips = no_tips;
+            make_squealer(&mut w, ctrl, g);
+            let paid = with_run(&mut w, |w, r| {
+                let mut p = r.load(w, lt).unwrap();
+                let mut o = people::new_order(r.next_order_id);
+                o.f_10 = 17;
+                o.f_20.0 = 1000;
+                p.order = Some(o);
+                bribe_act(&p, w, r, ctrl)
+            });
+            assert!(!paid, "the bribe fails");
+            assert_eq!(cash(&w), cash(&base));
+            let after = seen(&w, police, ctrl, g);
+            assert_eq!(after, if no_tips { before } else { (before.0 + 1, before.1 + 1, true) });
+            // the lawyer's refused bribe (0x75F940, `tip_simple`) follows the same rule
+            let mut w2 = base.clone();
+            w2.city_rules.no_tips = no_tips;
+            make_squealer(&mut w2, ctrl, g);
+            let e = with_run(&mut w2, |w, r| {
+                let p = r.load(w, lt).unwrap();
+                crime_commit::tip_simple(&p, w, r, ctrl)
+            });
+            assert_eq!(e.is_none(), no_tips);
+            assert_eq!(seen(&w2, police, ctrl, g), if no_tips { before } else { (before.0 + 1, before.1 + 1, true) });
+        }
+    }
+
+    /// The unconditional crime record (slot `+0x144`, as the assault and kill steps call it) is still made with the
+    /// rule on; only the attitude-triggered tip is skipped.
+    #[test]
+    fn the_unconditional_crime_record_stays() {
+        let Some(mut w) = scene() else { return };
+        let (lt, g, police) = lieutenant(&w);
+        let map = crate::map::Map::from_world(&w);
+        let (.., ctrl) = free_shop(&w, &map).expect("a free shop in the scenario");
+        w.city_rules.no_tips = true;
+        make_squealer(&mut w, ctrl, g);
+        let before = seen(&w, police, ctrl, g);
+        let (tip, record) = with_run(&mut w, |w, r| {
+            let mut p = r.load(w, lt).unwrap();
+            let mut o = people::new_order(r.next_order_id);
+            o.f_10 = 24;
+            p.order = Some(o);
+            (crime_commit::tip(&p, w, r, ctrl), crime_commit::slot_144(&p, w, r, Some(ctrl)))
+        });
+        assert!(tip.is_none());
+        assert!(record.is_some(), "the crime itself is still reported");
+        let after = seen(&w, police, ctrl, g);
+        assert_eq!(after, (before.0 + 1, before.1, false), "one event, no tip pair, no mark");
     }
 }

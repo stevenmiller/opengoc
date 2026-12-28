@@ -11,6 +11,7 @@
 use super::goals::{self, Goal};
 use super::people::{self, order_flags, set_order_flags, Person, PeopleRun};
 use crate::behaviour::Pos;
+use crate::block_survey as survey;
 use crate::world::{Class, Link, ObjData, ObjId, Ref, World};
 use formats::save::objects::person::{Route, RouteHead};
 
@@ -85,6 +86,14 @@ pub fn give_order(w: &mut World, acc: ObjId, head: &mut RouteHead, target: Optio
     let mut duplicate = false;
     if let Some(hb) = w.obj(acc).data.hood_base() {
         let links = &w.obj(acc).links;
+        // A visit occupies the whole week, including the journey. Never leave
+        // another job behind it to be silently discarded by the weekly reset.
+        if survey::enabled(w) && ((head.f_10 == survey::ORDER && !hb.routes.is_empty())
+            || hb.routes.iter().any(|q| q.head.f_10 == survey::ORDER)
+            || hb_current_survey(w, acc).is_some())
+        {
+            return Given { queued: false, duplicate: false };
+        }
         for (k, q) in hb.routes.iter().enumerate() {
             let qt = links.iter().find(|l| l.field == "routes_88.+0x1C" && l.at[0] == k as u32).and_then(|l| l.target.obj());
             if same_order(&q.head, qt, head, target) {
@@ -110,6 +119,9 @@ pub fn give_order(w: &mut World, acc: ObjId, head: &mut RouteHead, target: Optio
             if let Some(p) = gang_pos(w, head.f_10 == 16) {
                 head.pos_14 = p;
             }
+        }
+        survey::ORDER if survey::enabled(w) && survey::available(w, acc) && target.is_none() => {
+            head.f_08 = crate::plans::WEEK as i16;
         }
         36 => head.f_08 = w.tables.crimes.get(36).map_or(0, |c| c.order_time) as i16,
         _ => return Given { queued: false, duplicate },
@@ -154,6 +166,9 @@ pub fn next_order(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         obj.links.retain(|l| l.field != "route.+0x1C" && l.field != "route.step");
     }
     p.goals.clear();
+    // no current order, no current target: a left-over target link must not shadow the popped order's target (as
+    // `lawyer_orders::next_order` and `order_steps::drop_order_pop_queue`)
+    w.obj_mut(p.id).links.retain(|l| l.field != "route.+0x1C");
     // OrderQueue_pop 0x5691A0 on +0x88
     let mut start_report = None;
     let obj = w.obj_mut(p.id);
@@ -195,6 +210,9 @@ pub fn next_order(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 /// his queue `+0x88` deleted (`OrderList_clear` 0x569230), the current order `+0x54` deleted (its goals with it),
 /// the list `+0xFC` cleared, `+0x10C` = 0.
 pub fn clear_orders(w: &mut World, acc: ObjId) {
+    if w.surveys.status == Some(survey::Status::Pending) && survey::available(w,acc) {
+        w.surveys.status = Some(survey::Status::Cancelled);
+    }
     if let Some(mut p) = Person::load(w, acc) {
         p.order = None;
         p.goals.clear();
@@ -448,12 +466,60 @@ pub fn audit_step(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     }
 }
 
+pub(crate) fn visited(w: &World, acc: ObjId) -> Option<survey::Visit> {
+    let o = hb_current_survey(w, acc)?;
+    if phase(order_flags(o)) != 2 { return None; }
+    let (block, _) = crate::building_window::tile_index(w, o.pos_4a.x, o.pos_4a.y)?;
+    Some(survey::Visit {
+        block: block as u32,
+        skills: (o.f_12 == 1).then_some([o.f_48, o.f_49]),
+    })
+}
+
+fn hb_current_survey(w: &World, acc: ObjId) -> Option<&RouteHead> {
+    let o = &w.obj(acc).data.hood_base()?.base.base.route.as_ref()?.head;
+    (o.f_10 == survey::ORDER).then_some(o)
+}
+
+/// This order stays outside. Use the audit's normal journey, not its walk into
+/// the home or its target link. Exhausting a failed path is not arrival.
+fn survey_step(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
+    let o = p.order.as_mut().unwrap();
+    let f = order_flags(o);
+    if phase(f) == 0 {
+        let mut spot = Pos { x: o.pos_4a.x, y: o.pos_4a.y, sx: 48, sy: 48 };
+        if !crate::gang_ai_recruit::street_spot_w(w, r.d.map, &mut spot, (p.body.f_84 & 31) as u8)
+            || (spot.x / 5, spot.y / 5) != (o.pos_4a.x / 5, o.pos_4a.y / 5)
+        {
+            next_order(p, w, r);
+            return;
+        }
+        o.pos_14 = formats::save::objects::Pos { x: spot.x, y: spot.y, f_4: spot.sx as u8, f_5: spot.sy as u8 };
+        set_order_flags(o, with_phase(f, 1));
+        go(p, w, r);
+        return;
+    }
+    if (p.body.pos.x, p.body.pos.y) == (o.pos_14.x, o.pos_14.y) {
+        // Stay outside, on duty until Accountant_week retires this route.
+        set_order_flags(o, with_phase(f, 2));
+    } else {
+        next_order(p, w, r);
+    }
+}
+
 /// `Hood1A_tick` 0x4BF5D0. Life state other than 0 / 4 → `HoodBase_tick`. No order → [`next_order`]; still
 /// none, in a gang, away from his home tile (`+0x3E`, `+0x3F`) and not `+0x84` bit 7 → a return order (type 0x10)
 /// to his home tile, slot `+0x80`. With goals: a head goal other than a car goal (kind 10) → `HoodBase_tick`; the
 /// car goal → [`vehicle_goal`]. Without goals the order's step: goto (target x = −1:
 /// the order is deleted), lie low, return ([`go_step`]), audit ([`audit_step`]), anything else → [`next_order`].
 pub fn tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
+    if p.order.as_ref().is_some_and(|o| o.f_10 == survey::ORDER)
+        && (!survey::enabled(w) || !survey::available(w, p.id) || p.body.f_84 & 0x180080 != 0)
+    {
+        p.order = None;
+        p.goals.clear();
+        w.obj_mut(p.id).links.retain(|l| !l.field.starts_with("route."));
+    }
     if p.body.life != 0 && p.body.life != 4 {
         people::hoodbase_tick(p, w, r);
         return;
@@ -495,6 +561,7 @@ pub fn tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         0 | 13 => go_step(p, w, r, false),
         16 => go_step(p, w, r, true),
         36 => audit_step(p, w, r),
+        survey::ORDER => survey_step(p, w, r),
         _ => next_order(p, w, r),
     }
 }
@@ -534,6 +601,42 @@ mod tests {
         assert!(accountant_drives(&map, me, car, far_building));
         assert!(!accountant_drives(&map, me, car, nearby_building));
         assert!(!accountant_drives(&map, me, None, far_building));
+    }
+
+    /// `Accountant_next_order` 0x4C00A0 with no current order: only the popped order's target is the current target
+    /// (a left-over target link must not shadow it; the lawyer's case of private issue #1, seed 393 week 25).
+    #[test]
+    fn a_left_over_target_does_not_shadow_the_popped_orders_target() {
+        use crate::tick::TickState;
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = ObjId(w.objects.iter().position(|o| o.class == Class::T1A).expect("an object of class T1A") as u32);
+        let mut others = (0..w.objects.len() as u32).map(ObjId).filter(|&o| o != id && !w.is_removed(o) && w.obj(o).class == Class::Civilian);
+        let (old, queued) = (others.next().expect("a first other person"), others.next().expect("a second other person"));
+        let mut state = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+        let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        let mut p = r.load(&w, id).unwrap();
+        p.order = None;
+        p.goals.clear();
+        let mut serial = 1;
+        let head: RouteHead = people::new_order(&mut serial);
+        let o = w.obj_mut(id);
+        o.links.retain(|l| !l.field.starts_with("route.") && !l.field.starts_with("routes_88."));
+        if let Some(c) = people::civ_mut(&mut o.data) {
+            c.base.route = None;
+        }
+        let hb = people::hood_base_mut(&mut o.data).expect("accountant hood base");
+        hb.routes.clear();
+        hb.routes.push(Route { head, steps: Vec::new() });
+        o.links.push(Link { field: "route.+0x1C", at: [0; 3], target: Ref::To(old) });
+        o.links.push(Link { field: "routes_88.+0x1C", at: [0; 3], target: Ref::To(queued) });
+        next_order(&mut p, &mut w, &mut r);
+        let targets: Vec<Ref> = w.obj(id).links.iter().filter(|l| l.field == "route.+0x1C").map(|l| l.target).collect();
+        assert_eq!(targets, vec![Ref::To(queued)], "only the popped order's target");
+        assert!(p.order.is_some(), "the queued order is current");
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub const TAG_HOLD_CITY: u8 = 0x22;
 
 /// The options and the runs of week ends (World field `hold_city`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct HoldCity {
     /// "Hold the city" (win).
     pub win: bool,

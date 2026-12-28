@@ -137,23 +137,6 @@ fn hood_gang_index(w: &World, id: ObjId) -> u8 {
     w.obj(id).data.hood_base().map_or(0x1F, |h| (h.flags & 0x1F) as u8)
 }
 
-fn set_actor_place(w: &mut World, id: ObjId, x: i16, y: i16, f3e: u16, f3f: u16) {
-    let d = &mut w.obj_mut(id).data;
-    let a = match d {
-        ObjData::Actor(a) => a,
-        _ => match crate::actions::hb_mut(d) {
-            Some(h) => &mut h.base.base.base,
-            None => return,
-        },
-    };
-    a.f_3e = formats::save::objects::Coord(f3e);
-    a.f_3f = formats::save::objects::Coord(f3f);
-    // The original's vt +4 (`Civilian_set_pos` 0x5D1E50) also places the person on the map: only
-    // [`set_controller_on`] with the map does that; this map-less path (callers without a map) keeps the sub-tile bytes.
-    a.base.pos.x = x;
-    a.base.pos.y = y;
-}
-
 fn tile_kind_xy(w: &World, bi: usize, k: usize) -> (u8, u16, u16) {
     let t = &w.game.city.blocks[bi].tiles[k];
     (t.base.b_7, t.base.b_4, t.base.b_5)
@@ -268,11 +251,11 @@ fn owned_by(w: &World, bi: usize, k: usize, g: u8) -> bool {
     owner.is_some_and(|o| gang_index(w, o) == g)
 }
 
-fn return_controller_home(w: &mut World, map: Option<&crate::map::Map>, id: ObjId, hq: &formats::save::objects::Pos) {
+/// Both the outgoing and incoming manager get a new home and a call to Civilian_set_pos (0x5D1E50).
+fn place_manager(w: &mut World, map: Option<&crate::map::Map>, id: ObjId, to: crate::behaviour::Pos) {
     if let Some(c) = crate::tick::people::civ_mut(&mut w.obj_mut(id).data) {
-        (c.base.base.f_3e, c.base.base.f_3f) = (crate::map_size::coord_of(hq.x), crate::map_size::coord_of(hq.y));
+        (c.base.base.f_3e, c.base.base.f_3f) = (crate::map_size::coord_of(to.x), crate::map_size::coord_of(to.y));
     }
-    let to = crate::behaviour::Pos { x: hq.x, y: hq.y, sx: hq.f_4 as i8, sy: hq.f_5 as i8 };
     if let Some(map) = map {
         crate::lt_week_start::person_set_pos(w, map, id, to);
     } else {
@@ -332,7 +315,8 @@ pub fn set_controller_on(w: &mut World, map: Option<&crate::map::Map>, bi: usize
                 if let Some(gg) = gang {
                     let hq = gang_data(w, gg).map(|d| d.pos_2d0.clone());
                     if let Some(hq) = hq {
-                        return_controller_home(w, map, o, &hq);
+                        let to = crate::behaviour::Pos { x: hq.x, y: hq.y, sx: hq.f_4 as i8, sy: hq.f_5 as i8 };
+                        place_manager(w, map, o, to);
                     }
                 }
                 old_gang = gang;
@@ -365,7 +349,12 @@ pub fn set_controller_on(w: &mut World, map: Option<&crate::map::Map>, bi: usize
     let mut new_gang = None;
     match w.obj(n).class {
         Class::Actor => {
-            set_actor_place(w, n, x as i16, y as i16, crate::map_size::pos16(x), crate::map_size::pos16(y));
+            // A shopkeeper has no civilian street type. Keep the existing sub-tile position.
+            if let ObjData::Actor(a) = &mut w.obj_mut(n).data {
+                a.f_3e = crate::map_size::coord_of(x);
+                a.f_3f = crate::map_size::coord_of(y);
+                (a.base.pos.x, a.base.pos.y) = (x as i16, y as i16);
+            }
             set_owner(w, bi, k, None);
         }
         Class::T18 | Class::T20 | Class::T21 | Class::T22 => {
@@ -409,12 +398,9 @@ pub fn set_controller_on(w: &mut World, map: Option<&crate::map::Map>, bi: usize
                     ObjData::T1F(t) => t.base.b_0 |= 1,
                     _ => {}
                 }
-                set_actor_place(w, n, x as i16, y as i16, crate::map_size::pos16(x), crate::map_size::pos16(y));
-                // the place handed to vt +4 is a fresh position (0x52573A, `Pos_ctor` 0x606340: sub-tile 0x30, 0x30) with
-                // only x and y written (0x5260CB): he stands in the middle of the tile
-                if let Some(a) = crate::actions::hb_mut(&mut w.obj_mut(n).data) {
-                    (a.base.base.base.base.pos.f_4, a.base.base.base.base.pos.f_5) = (0x30, 0x30);
-                }
+                // 0x5260CB uses a fresh position at the tile centre. Moving through the same setter as
+                // a returning manager refreshes the street type and membership of the tile's list.
+                place_manager(w, map, n, crate::behaviour::Pos { x: x as i16, y: y as i16, sx: 0x30, sy: 0x30 });
             }
             new_gang = gang;
         }
@@ -462,7 +448,8 @@ mod tests {
             .map(|(i, _)| crate::world::ObjId(i as u32)).unwrap();
         w.unlink_from_map(id);
         let hq = formats::save::objects::Pos { x: 2, y: 2, f_4: 17, f_5: 19 };
-        super::return_controller_home(&mut w, None, id, &hq);
+        let to = crate::behaviour::Pos { x: hq.x, y: hq.y, sx: hq.f_4 as i8, sy: hq.f_5 as i8 };
+        super::place_manager(&mut w, None, id, to);
         assert_eq!(w.tile_people.tile_of(id), Some((2, 2)));
         assert!(!w.tile_people.is_off_map(id));
         assert_eq!(w.obj(id).data.entity().unwrap().pos, hq);
@@ -522,12 +509,18 @@ mod manager_tests {
             .flat_map(|bi| (0..25).map(move |k| (bi, k)))
             .find(|&(bi, k)| w.game.city.blocks[bi].tiles[k].base.b_7 == 2)
             .unwrap();
-        if let Some(a) = crate::actions::hb_mut(&mut w.obj_mut(lt).data) {
-            (a.base.base.base.base.pos.f_4, a.base.base.base.base.pos.f_5) = (0x11, 0x49);
-        }
+        // Start in the street. Setting just the coordinates would leave a road type on the new manager.
+        let map = w.place_map_shared();
+        let road = w.game.city.blocks.iter().flat_map(|block| &block.tiles).find(|t| t.kind == 0).unwrap();
+        let from = crate::behaviour::Pos { x: road.base.b_4 as i16, y: road.base.b_5 as i16, sx: 0x11, sy: 0x49 };
+        crate::lt_week_start::person_set_pos(&mut w, &map, lt, from);
+        assert_ne!(w.obj(lt).data.civilian().unwrap().street_kind, 0x29);
+        assert_eq!(w.tile_people.tile_of(lt), Some((from.x, from.y)));
         assert!(set_controller_on(&mut w, None, bi, k, Some(lt)));
         let p = w.obj(lt).data.entity().unwrap().pos.clone();
         let t = &w.game.city.blocks[bi].tiles[k].base;
         assert_eq!((p.x, p.y, p.f_4, p.f_5), (t.b_4 as i16, t.b_5 as i16, 0x30, 0x30));
+        assert_eq!(w.obj(lt).data.civilian().unwrap().street_kind, 0x29);
+        assert_eq!(w.tile_people.tile_of(lt), Some((p.x, p.y)));
     }
 }

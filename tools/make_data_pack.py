@@ -46,7 +46,7 @@ skill scale ends at 63) and the largest intelligence 151.
 
 HOODS: 24 predefined hoods. For hood i: gender i % 2; intelligence 96 + 6 * (i % 10); skill row j (file order)
 20 + (3 * i + 5 * j) % 30; ethnic group i % 15; first name (7 * i + 3) % 200; surname (11 * i + 5) % 200; nickname
-(13 * i + 1) % 200; head (5 * i) % 64; hair i % 4; eyes i % 8; nose i % 2; mouth (i // 2) % 8.
+(13 * i + 1) % 200; head from the matching portrait pool, features within that face bank (also for the rankings).
 
 NAMES (`world/names.json`, rule names-v1; no external word list, every word below is written for this project and
 carries no licence beyond the project's): 15 groups of male, female and surname lists, and a nickname list; every list
@@ -61,7 +61,7 @@ a list of 15 invented names in this file (NAMES15); profit group i % 15; capacit
 i % 8; land value min 20 + 8 * (i % 8), max min + 120; set-up time 2 + i % 5; contents i % 5; populace i % 4;
 inherent costs 10 + 3 * (i % 7); stock value 5 + 2 * (i % 6); size 1 + i % 3; inherent profit i % 4; building
 reference i % 8; set-up cost 1000 + 500 * i; union i % 4; capacity 4 + i % 5; goods flags (liquor, stolen,
-counterfeit, supplier, consumer) k = 0 to 4 are 1 when (i + k) % 4 == 0, else 0; the five phrases are the name
+counterfeit, supplier, consumer) follow the ledger roles below; the five phrases are the name
 after the plain English words "a" (or "an"), "the", "at the", "of the", "on the" (the game prints a phrase alone, so
 it carries the name: the job card's place row, the newspaper). Cross-check: every profit group has a column of
 INCOME_GROUPS (64), every building reference a column of the running costs table (the generator assumes at least 8
@@ -78,7 +78,7 @@ orders, minor crimes (7, 17, 18, 19, 31, 34, 37, 41), violent crimes (20, 21, 23
 60); tables CRIME_TIME, CRIME_MEN, CRIME_RECORD, CRIME_RISK and CRIME_PRIORITY in this file hold every number.
 Order time is in ticks (12000 the week, used only by the goto and the lawyer's two week-long jobs; orders that walk
 an area add it per block, building or tile, so those are small; the rest 300 to 3000, rackets 900); suspicion is 0 for plain orders and 60 to 120 for crimes (the engine gives a hood suspicion only from 60 up);
-sentence 0 for plain orders, 1 to 4 for crimes; investigation in weeks, 1 to 4; the crime string is "Order <i>" and the newspaper
+sentence 0 for plain orders, 1 to 4 for crimes; investigation in weeks, 1 to 4; the log names follow the order guide and the newspaper
 string "0" (none). TODO(verify): the scale of the risk bytes (no reader here).
 
 ECONOMICS, RUNNING_COSTS, EMPTY_LAND_COST (step 8, one block: the three are routed together): a business list of the
@@ -87,7 +87,7 @@ number), generic period trades of our own as names (TRADES, COMMERCIAL_LANDMARKS
 five knobs (ECONOMY_KNOBS): set-up cost (`econ_price` times a tier price), city capacity (`econ_capacity` buildings of an
 average trade times a tier weight, times 64), inherent profit (`econ_profit` times a tier weight), protection money
 (`econ_protection`), plus lv windows, profit groups 0 to 14, building references 0 to 7, float = half the set-up cost. The
-structural columns are neutral placeholders; the game keeps the scenario's own and takes the numbers. RUNNING_COSTS is 8
+structural columns used in play are also written into the scenario. RUNNING_COSTS is 8
 columns by 16 land bands, `cost_fraction` percent of the middling income (the inherent profit of the commercial records of
 that building reference) times (1 + band / 15). EMPTY_LAND_COST is one column, `land_multiple` times the cheapest commercial
 set-up cost times (band + 15) / 15. The knob values were found by playtest (docs/status/stage5-step8.md), not derived.
@@ -104,10 +104,9 @@ ACTIONS (rule actions-v1, step 10): 13 rows (body sets) by 51 columns (actions);
 plays animation `c` for every body set. The generated actor description (`procedural-v2`) numbers its people
 animations the same way. Columns 0 to 2 (walk, run, stand) must exist; the pack route checks the numbers fit a byte.
 
-SCENARIO, SCENARIO_MULTIPLAYER, TUTORIAL (rule menus-v1, step 11): the menu lists. SCENARIO has one entry of our own,
-"Dockside Dues" (three description lines, file `Harbour.dat`); the multiplayer and tutorial lists are empty (0 entries:
-multiplayer and tutorials are not part of the independent pack). SCENARIO_STATE writes the unpacked scenario template
-with empty city blocks, class prototypes and name bitmaps for the procedural city builder.
+SCENARIO, SCENARIO_MULTIPLAYER, TUTORIAL (rule menus-v1, step 11): our single-player starts and empty multiplayer
+and tutorial lists. SCENARIO_STATE writes one unpacked template per start, with a seed, game options, empty city
+blocks, class prototypes and name bitmaps for the procedural city builder.
 
 HEADS (`world/heads.json`, rule heads-v1, step 10): portrait tables for the generated portrait art
 (tools/blender/portraits/layout.py: 62 faces, 21 outfit sets), one file for every size and for the hatless set.
@@ -115,8 +114,9 @@ Faces 0 to 32 are men, 33 to 59 women (60 and 61 are in the art but in no list).
 layout (photo ground 17, head 0, hair 1-4, eyes 5-10, nose 11-12, mouth 13-16). Face i: outfit group 0 (men) or 1
 (women), walking-sprite style i % 8. Name group g (0 to 13): the men m with m % 14 == g and the women w with
 (w - 33) % 14 == g; group 14 repeats group 0 (so the menu's count of men, 33, is the count over the first 14 groups).
-Outfit slots 0 to 3, 8, 9 and 10 take the formal sets, 4 the uniform, 5 to 7 the casual sets. An outfit set's first
-layer lists the set's runs in the upper half of its bank and the second layer the same runs one half lower (hats).
+Outfit slots 0 to 3 and 9 take the formal sets, 4 the uniform, 5 to 7 the casual sets, 8 the clergy and 10 the hats with
+a press card (women have neither, so they dress formally there). An outfit set's first layer lists the set's runs in the
+upper half of its bank and the second layer the same runs one half lower (all the clothes are drawn there).
 
 LOCATIONS (`world/locations.json`, rule locations-v1, step 10): 551 locations (saved maps name locations by number),
 308 records in 14 categories starting at 0, 95, 95, 95, 245, 245, 245, 246, 249, 263, 267, 270, 306, 307 (the counts the
@@ -155,6 +155,7 @@ fails at generation, not at game start.
 """
 import argparse
 import pathlib
+from typing import NamedTuple
 
 ROWS = 9
 MAX_RANGES = 32
@@ -440,9 +441,18 @@ HOOD_FIELDS = ("sex id", "intellect") + tuple(f"skill row {j}" for j in range(SK
 HOOD_MAX = (1, 255) + (63,) * SKILL_ROWS + (14, 255, 255, 255, 63, 3, 7, 1, 7)
 
 
+def _preset_portrait(heads, i):
+    # The bit fields have room for more variants than our face banks.
+    pool = heads["parts"][i % NAME_GROUPS][i % 2]
+    face = pool[i % len(pool)]
+    counts = heads["faces"][face]["kinds"]
+    return [face, i % counts[4], i % counts[3], i % counts[2], (i // 2) % counts[5]]
+
+
 def hoods_table():
+    heads = heads_table()
     return [[i % 2, 96 + 6 * (i % 10)] + [20 + (3 * i + 5 * j) % 30 for j in range(SKILL_ROWS)]
-            + [i % 15, (7 * i + 3) % 200, (11 * i + 5) % 200, (13 * i + 1) % 200, (5 * i) % 64, i % 4, i % 8, i % 2, (i // 2) % 8]
+            + [i % NAME_GROUPS, (7 * i + 3) % 200, (11 * i + 5) % 200, (13 * i + 1) % 200] + _preset_portrait(heads, i)
             for i in range(HOODS_COUNT)]
 
 
@@ -543,9 +553,11 @@ def names_text(names=None):
 
 
 ILLEGAL_COUNT = 15
-ILLEGAL_NAMES = ["Back Room Game", "Night Market", "Salvage Ring", "Cellar Still", "Shadow Bank", "Courier Ring",
-                 "Cage Matches", "Tin Mint", "Dockside Racket", "Rooftop Club", "Quiet Lounge", "Lucky Draw",
-                 "Chop Shop", "Smoke House", "Hidden Auction"]
+# Keep the rackets in ambient::map_sample order: the street bank already plays a wheel,
+# dice, ticker tape, coins, a ring bell and creaking beds at the corresponding sites.
+ILLEGAL_NAMES = ["Back Room Game", "Roulette Den", "Tin Mint", "Dockside Racket", "Dice Parlour", "Courier Ring",
+                 "Ticker Scam", "Loan Racket", "Cellar Still", "Back Alley Dice Den", "Quiet Lounge", "Boxing Cellar",
+                 "Rooftop Club", "Smoke House", "Secret Lodging House"]
 PHRASE_WORDS = ("the", "at the", "of the", "on the")
 ILLEGAL_TEXT_MAX = 40
 ILLEGAL_FIELDS = ("profit_group", "capacity_group", "running_cost_group", "land_value_min", "land_value_max",
@@ -570,7 +582,16 @@ def illegal_economics_table():
         lv_min = 20 + 8 * (i % 8)
         head = [i % 15, i % PROFIT_COLS, i % 8, lv_min, lv_min + 120, 2 + i % 5, i % 5, i % 4, 10 + 3 * (i % 7),
                 5 + 2 * (i % 6), 1 + i % 3, i % 4, i % 8]
-        tail = [i % 4, 4 + i % 5] + [1 if (i + k) % 4 == 0 else 0 for k in range(5)]
+        # The weekly ledger (0x41A1D0) picks producers by id, then
+        # checks the product flag. A destination also needs consumer
+        # enabled. Use the cash businesses for fake notes,
+        # and let the HQ accept all three kinds of raid proceeds.
+        liquor = i in (8, 10, 12)
+        stolen = i in (1, 7, 9, 10, 14)
+        notes = i in (1, 2, 4, 10, 11, 14)
+        supplier = i in (2, 8)
+        consumer = not supplier and (liquor or stolen or notes)
+        tail = [i % 4, 4 + i % 5, int(liquor), int(stolen), int(notes), int(supplier), int(consumer)]
         out.append({"name": ILLEGAL_NAMES[i], "head": head, "setup": 1000 + 500 * i, "tail": tail,
                     "phrases": _phrases(ILLEGAL_NAMES[i])})
     return out
@@ -691,6 +712,20 @@ CRIME_RISK = {"N": (0, 0), "M": (20, 10), "V": (50, 25), "R": (15, 5)}
 CRIME_PRIORITY = {"R": 10, "V": 40, "N": 30, "M": 25, 1: 15, 2: 15, 5: 15, 6: 15, 9: 15, 7: 20, 15: 20, 17: 20, 18: 20, 19: 20}
 
 
+# LogMessage::text adds "order" after this name. These are the order IDs in
+# docs/player/order-skills.md, not the categories on the lieutenant's card.
+ORDER_NAMES = (
+    "Move out", "Stand watch", "Take charge", "Target attack", "Hold still", "Change dues",
+    "Buy property", "Collect dues", "Give funds", "Open shop", "Arrange meeting", "Meet spy",
+    "Scout area", "Stay hidden", "Patrol area", "Find recruits", "Return to HQ", "Offer bribe",
+    "Demand dues", "Apply pressure", "Take hostage", "Raid premises", "Spy mission", "Lay ambush",
+    "Beat up", "Plant bomb", "Kill target", "Wreck premises", "Start fire", "Follow target",
+    "Wait here", "Ship goods", "Escort captive", "Investigate case", "Collect body", "Court escort",
+    "Check books", "Hide income", "Hire police", "Go legal", "Seek office", "Pay officials",
+    "Return to crime", "Quit race",
+)
+
+
 def crime_table():
     out = []
     for i in range(CRIME_COUNT):
@@ -703,7 +738,7 @@ def crime_table():
         risk = CRIME_RISK[role]
         out.append({"time": CRIME_RACKET_TIME if role == "R" else CRIME_TIME[i], "men_min": men[0], "men_max": men[1],
                     "extra": [sus, sen, inv, risk[0], risk[1], CRIME_PRIORITY.get(i, CRIME_PRIORITY[role])],
-                    "name": f"Order {i}", "paper": "0"})
+                    "name": "Run racket" if role == "R" else ORDER_NAMES[i], "paper": "0"})
     return out
 
 
@@ -947,7 +982,9 @@ def constants_table(knobs=None):
     v[5] = min(50, 1 + k["money"] // 5000)       # starting businesses
     v[6] = (v[3] + 1) // 2                       # starting vehicles
     v[7] = k["money"]                            # money at the start
-    v[8] = 8 * k["police"]                       # police
+    # sweep_squads (0x576F50) can take sixteen teams of four before
+    # area patrols. Apply the strength knob to the remaining pool.
+    v[8] = 16 * 4 + 8 * k["police"]
     v[9] = k["police"] + 1                       # federal agents
     court = k["court"] - 50
     levels = [k["fear_level"], k["hostility_level"], (k["hostility_level"] - k["fear_level"]) // 2 + 40]
@@ -1021,8 +1058,8 @@ def constants_text(vals=None, knobs=None):
 # ---- ECONOMICS, RUNNING_COSTS, EMPTY_LAND_COST (stage 5 step 8, docs/status/stage5-step8.md) -----------------------
 # A business list of the same shape as the engine's template (the group sizes, the record numbers the code names, see
 # docs/status/stage5-step6.md section 1), with our own generic period trades as names and numbers from three knobs.
-# The structural columns (kinds, contents, goods flags, police numbers) are neutral placeholders: the game keeps the
-# scenario's own for those and takes only the numbers of the economy from the pack.
+# Business::apply_numbers leaves the structural columns alone. Keep the
+# independent scenario and text in sync; mixed games keep their own structure.
 ECONOMY_KNOBS = {  # name: (default, low, high)
     "econ_price": (100, 10, 1000),       # set-up cost unit, dollars
     "econ_capacity": (33, 1, 100),       # buildings per average trade (city capacity / 64)
@@ -1050,15 +1087,15 @@ TRADES = ("Baker|Butcher|Grocer|Greengrocer|Fishmonger|Dairy|Confectioner|Tobacc
           "Bath House|Barber Surgeon|Midwife|Herbalist|Fortune Teller|Dance Hall|Music Hall|Billiard Room|"
           "Skittle Alley|Bowling Green|Fishing Tackle|Gun Club|Riding School|Tutor|Copy Clerk|Cutler|Currier|Fruiterer|"
           "Hosier|Mercer|Pewterer|Turner|Thatcher").split("|")
-COMMERCIAL_LANDMARKS = {0x1F: "Grand Hotel", 0x43: "Market Hall", 0x44: "Exchange Hall"}
+COMMERCIAL_LANDMARKS = {0x1F: "Grand Hotel", 0x43: "Harbour Bank", 0x44: "Quayside Hotel"}
 WORKS = ("Iron Foundry|Tannery|Brewery|Distillery|Flour Mill|Saw Mill|Brick Works|Dockyard|Cannery|Cotton Mill|"
          "Woollen Mill|Dye Works|Soap Works|Candle Works|Glass Works|Pottery Works|Gas Works|Boiler Works|"
-         "Rolling Mill|Wire Works|Nail Works|Cooperage|Grain Elevator|Cement Works|Paper Mill|Railway Goods Yard|"
+         "Rolling Mill|Wire Works|Nail Works|Cooperage|Press Office|Cement Works|Paper Mill|Radio Studio|"
          "Lead Works|Copper Works|Tin Works|Chemical Works|Paint Works|Leather Works|Rubber Works").split("|")
 OTHER_NAMES = {2: ["Vacant Plot"], 3: ["Lodging Block"], 4: ["Goods Warehouse"],
-               5: ["Relief Kitchen", "Mission Hall", "Poor House"],
-               6: ["Town Hall", "Watch Depot", "Court House", "Fire House", "Post Office", "Public Library",
-                   "Infirmary", "Railway Depot", "Customs House", "Washhouse", "School House", "Pump House",
+               5: ["Relief Kitchen", "Mission Hall", "Children's Home"],
+               6: ["Town Hall", "Court House", "Fire House", "Federal Office", "Post Office", "City Infirmary",
+                   "Civic Museum", "City Police HQ", "Customs House", "Washhouse", "Railway Depot", "Schoolhouse",
                    "Market Cross", "Registry Office"],
                7: ["Row House"]}
 TIER_CAPACITY = [20, 15, 10, 10, 6, 4]   # tenths of the average trade's capacity, by tier (record % 6)
@@ -1083,6 +1120,32 @@ def economy_knobs(knobs=None):
 def _phrases(name):
     """The five phrases of a business: the name after "a" / "an", "the", "at the", "of the", "on the"."""
     return [("an " if name[0] in "AEIOU" else "a ") + name] + [f"{w} {name}" for w in PHRASE_WORDS]
+
+
+def _site_police(group, subtype):
+    # Guard, patrol and station squad ranges. Keep most officers free
+    # for calls. One regular guard at town hall and a patrol and squad
+    # at the chief's office (civic blocks 0x2A and 0x2C).
+    if group == 6 and subtype == 0:
+        return (1, 2, 0, 1, 0, 0)
+    if group == 6 and subtype == 7:
+        return (0, 1, 1, 2, 1, 1)
+    # Police_item_list (0x579AB0) only tracks selected subtypes. Ask
+    # for help near landmarks and civic offices after trouble, not always.
+    if ((group == 0 and subtype in LANDMARKS_COMMERCIAL)
+            or (group == 6 and subtype in (1, 2, 3, 5, 6, 8, 10, 12, 13))):
+        return (0, 1, 0, 1, 0, 0)
+    return (0, 0, 0, 0, 0, 0)
+
+
+def _shop_goods(rec):
+    # GoodsLedger_recalc_capacity (0x41A1D0) needs legitimate outlets.
+    # Use our commercial record ids so relabelling a trade cannot
+    # disconnect it from the ledger.
+    liquor = rec in (31, 44, 45, 46, 52)        # lodging and drinks
+    stolen = rec in (24, 25, 26, 67, 71, 89)   # valuables and resale
+    notes = rec in (2, 7, 23, 47, 68, 99)      # high cash turnover
+    return [int(liquor), int(stolen), int(notes), 0, int(liquor or stolen or notes)]
 
 
 def economics_table(knobs=None):
@@ -1122,7 +1185,12 @@ def economics_table(knobs=None):
             # profit group: the cheap tiers take the lowest income level (the HQ class), the dear tiers the high levels
             level = PROFIT_LEVEL[tier] if g in (0, 1) else 2
             lv_min = (rec * 11) % 120 if g in (0, 1) else 0
-            recs.append({"group": g, "name": name, "pg": 3 * level + rec % 3, "cc": cc, "ccmin": cc * 7 // 10,
+            goods = _shop_goods(rec)
+            # Room for one truckload of notes at a warehouse, a quarter
+            # of that in a shop. Bulky goods share ten crates per unit.
+            storage = 8 if g == 4 else 2 if any(goods) else 0
+            recs.append({"group": g, "name": name, "goods": goods, "storage": storage, "police": _site_police(g, i),
+                         "pg": 3 * level + rec % 3, "cc": cc, "ccmin": cc * 7 // 10,
                          "ccmax": cc * 13 // 10, "rcg": rec % RUNNING_COLUMNS, "lvmin": lv_min,
                          "lvmax": lv_min + 120 if g in (0, 1) else 255, "time": 1 + rec % 5,
                          "float": setup // 2, "prot": k["econ_protection"] * (5 + 5 * (rec % 3)) // 10, "size": size, "ic": profit // 5,
@@ -1172,8 +1240,7 @@ def economics_text(recs=None, knobs=None):
              "# value min and max, set-up time, float, protection; contents, populace, produce, kind, size, clothes, inherent",
              "# costs, stock value, inherent profit, building reference; set-up cost; union, police guard min and max, police",
              "# patrol min and max, fbi guard, capacity; five goods flags; police squads min and max; five phrases.",
-             "# Generated by tools/make_data_pack.py from three knobs; not original data. The structural columns are neutral",
-             "# placeholders (the game keeps the scenario's own)."]
+             "# Generated by tools/make_data_pack.py; structural fields also live in the scenario."]
     lines += [str(len(recs)), "8"]
     pos = 0
     for g, n in enumerate(ECON_GROUPS):
@@ -1184,9 +1251,9 @@ def economics_text(recs=None, knobs=None):
                       f"{r['rcg']} {r['lvmin']} {r['lvmax']} {r['time']} {r['float']} {r['prot']}",
                       f"0 0 0 0 {r['size']} 0 {r['ic']} {r['sv']} {r['ip']} {r['bref']}",
                       str(r["setup"]),
-                      "0 0 0 0 0 0 0",
-                      "0 0 0 0 0",
-                      "0 0"]
+                      " ".join(map(str, (0, *r["police"][:4], 0, r["storage"]))),
+                      " ".join(map(str, r["goods"])),
+                      " ".join(map(str, r["police"][4:]))]
             lines += _phrases(r["name"])
         pos += n
     return "\n".join(lines) + "\n"
@@ -1320,12 +1387,13 @@ def report_messages_text(lines=None):
 def default_ranking_table():
     """11 entries, names from the names-v1 rule, scores falling: [first, second, nick, score, territory, manpower,
     money, kills, gender, name group, head, hair, eyes, nose, mouth]."""
+    heads = heads_table()
     out = []
     for i in range(HST_ENTRIES):
         gender, group = i % 2, i % NAME_GROUPS
         out.append([name_entry(group, gender, i), name_entry(group, 2, i + 5),
                     f"{ADJECTIVES[i % 16]} {NOUNS[(5 * i) % 16]}", 100000 - 7500 * i, 140 - 10 * i, 60 - 4 * i,
-                    90000 - 6000 * i, 30 - 2 * i, gender, group, (5 * i) % 64, i % 4, i % 8, i % 2, (i // 2) % 8])
+                    90000 - 6000 * i, 30 - 2 * i, gender, group, *_preset_portrait(heads, i)])
     return out
 
 
@@ -1413,9 +1481,10 @@ HEADS_FACE_KINDS = [1, 1, 2, 6, 4, 4]  # variants of each: the generated face ba
 HEADS_STYLES = 8  # walking-sprite sets (the generated actor description has 8 look groups)
 HEADS_MALE_FACES = 33  # faces 0..32 are men, 33..59 women; 60 and 61 are in the bank but in no list (unused)
 HEADS_GROUPS = NAME_GROUPS  # name groups: 15
-HEADS_SLOT_KIND = ("formal", "formal", "formal", "formal", "uniform", "casual", "casual", "casual", "formal", "formal", "formal")
-HEADS_SETS = {"men": {"formal": [0, 3, 4, 7, 12], "casual": [6, 8, 9, 10, 11, 13, 14, 15, 20]},
-              "women": {"formal": [1, 16, 17, 18], "casual": [5, 19]}}
+HEADS_SLOT_KIND = ("formal", "formal", "formal", "formal", "uniform", "casual", "casual", "casual", "clergy", "formal", "press")
+# What each set of clothes shows is in tools/blender/portraits/layout.py. Set 20 is empty: its two men are painted dressed.
+HEADS_SETS = {"men": {"formal": [0, 12], "casual": [4, 6, 13, 14, 15], "clergy": [7, 8, 9, 10, 11], "press": [3]},
+              "women": {"formal": [1, 16, 17, 18], "casual": [5, 19], "clergy": [1, 16, 17, 18], "press": [1, 16, 17, 18]}}
 HEADS_UNIFORM = [2]
 
 
@@ -1561,6 +1630,31 @@ def validate_locations(d):
         raise ValueError("locations: special or colour lists are malformed")
 
 
+def pavement_shape(i):
+    """Paving facing into the block: straight edges, corners and inside returns.
+    Numbers here select the project's overhead_layout.QUADS, not a game table.
+    """
+    if i < 0x10:
+        return i % 8
+    if i < 0x14:
+        return 14 + i - 0x10
+    if 0x15 <= i <= 0x20:
+        return (2, 3, 0, 1, 7, 4, 6, 5, 4, 5, 7, 6)[i - 0x15]
+    if 0x21 <= i <= 0x24:
+        return i % 4
+    if i in (0x14, 0x28, 0x29):
+        return 18  # full-width walking surface, including open lots
+    return None
+
+
+def walking_quarters():
+    """0x606450 indexes by street kind (not the cosmetic lane look), x half then y half."""
+    from blender.buildings.overhead_layout import QUADS
+
+    return bytes(q in QUADS.get(pavement_shape(i), "").split()
+                 for i in range(94) for q in ("tl", "bl", "tr", "br"))
+
+
 def rendered_locations():
     """Keep the generated record and save IDs but dress them with our rendered modules."""
     from blender.buildings import layout
@@ -1578,6 +1672,21 @@ def rendered_locations():
                 "cells": [[pieces.get((x, y), 0) for y in range(height - 1 + x % 2)]
                           for x in range(LOC_ROWS)]}
 
+    # new_city::TileLayer: the railway station uses civic 10 between two
+    # category-11 ends. Each render includes the deck and all its supports.
+    # The holes around the piers share cells with the pavement below.
+    def station(name):
+        height = layout.height(name) // 32
+        paving = {(x, y + height - LOC_COLS): p for (x, y), p in module("pavement").items()}
+        return grid(paving | module(name), height)
+
+    platform = station("station")
+    hall = station("station_hall")
+    steps = station("station_steps")
+    station_views = {LOC_TABLE[8] + 10: [platform, platform],
+                     LOC_TABLE[11] + 12: [hall, steps],
+                     LOC_TABLE[11] + 13: [steps, hall]}
+
     # Fill missing road cells with the road half of the opposite kerb.
     road = {}
     kerbs = {side: module("kerb_" + side) for side in "nswe"}
@@ -1594,15 +1703,20 @@ def rendered_locations():
     def street(i, flip):
         # Map axes project up-right and down-right. Face paving into
         # the block; turning the camera swaps both axes.
-        if 0x21 <= i <= 0x24:
-            i %= 4
-        if i < 0x14:
-            edge = i % 8 if i < 16 else i - 12
+        shape = pavement_shape(i)
+        if shape is not None and shape != 18:
+            edge = shape if shape < 8 else shape - 10
             side = ("s", "n", "w", "e", "s", "e", "n", "w")[edge]
             if flip:
                 side = {"w": "e", "e": "w", "s": "n", "n": "s"}[side]
-            return road | module(("kerb_" if edge < 4 else "bend_") + side)
-        if i in (0x25, 0x26, 0x27, 0x36):
+            prefix = "kerb_" if edge < 4 else "bend_" if shape < 8 else "inside_"
+            return road | module(prefix + side)
+        # In the rendered bank rail_v runs up-right (tram rows) and
+        # rail_u down-right (columns). Turning the view keeps each axis.
+        if 0x25 <= i <= 0x27:
+            return module(("rail_v", "rail_u", "crossing")[i - 0x25])
+        # new_city::finish can dress an avenue lane with any of five worn looks.
+        if i == 0x36 or 0x30 <= i <= 0x34:
             return road
         if 0x44 <= i <= 0x47:
             # The four straight banks touch land at -x, +x, -y and +y.
@@ -1610,7 +1724,7 @@ def rendered_locations():
             return module("water") | module("quay_" + side)
         if 0x48 <= i <= 0x5A:
             return module("water")
-        if 0x37 <= i <= 0x3F:
+        if i == 0x29 or 0x37 <= i <= 0x43:
             return module("lawn")
         return module("pavement")
 
@@ -1618,8 +1732,14 @@ def rendered_locations():
         if i < LOC_TABLE[1]:
             loc["grids"] = [grid(street(i, flip)) for flip in (False, True)] * 2
             continue
+        if i in station_views:
+            loc["grids"] = station_views[i] * 2
+            loc["whole_building"] = True
+            continue
         if i < LOC_RECORDS:
-            if d["records"][i]["bytes"]:
+            if LOC_TABLE[10] <= i < LOC_TABLE[11]:
+                name = "lawn"
+            elif d["records"][i]["bytes"]:
                 name = ("shop", "flats", "bank")[i % 3]
             else:
                 name = "pavement"
@@ -1651,15 +1771,20 @@ def fit_rooftops(d):
 
     # Paved quarters face the inside of each block (new_city::pavement_ring).
     # The two avenue directions have different corner and tram-line looks.
-    ground = {i: i % 8 for i in range(0x14)}
-    ground.update({0x15: 2, 0x16: 3, 0x17: 0, 0x18: 1,
-                   0x19: 7, 0x1A: 4, 0x1B: 6, 0x1C: 5,
-                   0x1D: 4, 0x1E: 5, 0x1F: 7, 0x20: 6,
-                   0x25: 20, 0x26: 21, 0x27: 22, 0x36: 19})
-    ground.update({i: i % 4 for i in range(0x21, 0x25)})
+    ground = {i: shape for i in range(LOC_TABLE[1]) if (shape := pavement_shape(i)) is not None}
+    # The first left/top pieces bake in a wall shadow. A whole row of
+    # those across an open avenue apron draws a second, false kerb.
+    # The alternate pieces have the same paving without a wall.
+    ground = {i: {0: 8, 2: 10}.get(shape, shape) for i, shape in ground.items()}
+    ground.update({0x25: 20, 0x26: 21, 0x27: 22, 0x36: 19})
     # new_city::finish can replace an avenue lane's plain road with a worn road.
     ground.update({i: 24 for i in range(0x30, 0x35)})
-    ground.update({i: art.LAWNS[i - 0x37] for i in range(0x37, 0x40)})
+    # lot_fences (0x554D50 / 0x554070) starts at the north edge, then
+    # runs clockwise. The open centre and the type-10 plots are turf too.
+    plain = art.LAWNS[-1]
+    ground.update({0x29: plain, 0x37: plain})
+    ground.update(dict(zip(range(0x38, 0x44), art.LAWNS[:-1], strict=True)))
+    ground.update(dict.fromkeys(range(LOC_TABLE[10], LOC_TABLE[11]), plain))
     # Straight quays, turns, open water and the two sides of the bridge.
     ground.update(zip(range(0x44, 0x50), art.WATER))
     ground.update({i: 49 for i in range(0x50, 0x55)})
@@ -1727,10 +1852,62 @@ MENU_MAX_ENTRIES = 32
 MENU_MAX_TITLE = 40
 MENU_MAX_LINE = 60
 MENU_MAX_LINES = 8
-# The one scenario of the pack: our own title, wording and file name.
-SCENARIO_LIST = [("Dockside Dues", ["[A new crew, a busy harbour and a city that pays",
-                                    "whoever asks first. Build a gang from nothing,",
-                                    "collect what is owed and outlast the rivals.]"], "Harbour.dat")]
+
+
+class CityStart(NamedTuple):
+    title: str
+    file: str
+    lines: list[str]
+    seed: int
+    economy: int = 1
+    opponents: int = 1
+    money: int = 6000
+    hoods: int = 6
+    businesses: int = 1
+    huge: bool = False
+
+
+# Screen these again after builder or pack changes: staffing and business
+# placement both affect the draws that decide rival profiles and HQs.
+CITY_STARTS = [
+    CityStart("Dockside Dues", "Harbour.dat",
+              ["[A new crew, a busy harbour and a city that pays",
+               "whoever asks first. Build a gang from nothing,",
+               "collect what is owed and outlast the rivals.]"], 3035),
+    CityStart("Last Train to Cinder", "Cinder.dat",
+              ["[No docks in Cinder. Follow the tracks to find",
+               "customers for your two businesses. The other",
+               "crews are quiet, but money is tight.]"],
+              3128, economy=0, opponents=0, money=3400, hoods=7, businesses=2),
+    CityStart("The Gilt Mile", "Gilt.dat",
+              ["[Four businesses and a full till put you on",
+               "the right side of a boom. Your rivals have",
+               "just as much money and a taste for trouble.]"],
+              3242, economy=2, opponents=2, money=9700, hoods=9, businesses=4),
+    CityStart("Ten at the Table", "Table.dat",
+              ["[Ten mouths to feed on the takings of a single",
+               "business. Put the crew to work before payday",
+               "and find out which neighbours you can trust.]"],
+              3336, opponents=3, money=5200, hoods=10),
+    CityStart("Stillwater Bend", "Bend.dat",
+              ["[No trains here. Work the streets on your bank",
+               "of the river, then send a team across a bridge",
+               "to see who runs the other side.]"],
+              3048),
+    CityStart("Long Acre", "Acre.dat",
+              ["[Five businesses give you a foothold in a huge",
+               "city. Trade is brisk and the rivals are patient.",
+               "How far can you stretch your eight hoods?]"],
+              3435, economy=2, opponents=0, money=8600, hoods=8, businesses=5, huge=True),
+    CityStart("Ashbelt", "Ashbelt.dat",
+              ["[Big city, thin pickings. Three shops must pay",
+               "for a crew of eight. Watch the books while",
+               "aggressive rivals divide up the streets.]"],
+              3535, economy=0, opponents=2, money=4500, hoods=8, businesses=3, huge=True),
+]
+# The table reader joins physical lines. Its ~ marker keeps the three
+# lines separate on the scenario page and in Objectives.
+SCENARIO_LIST = [(s.title, [line + "~" for line in s.lines[:-1]] + s.lines[-1:], s.file) for s in CITY_STARTS]
 MULTIPLAYER_LIST = []  # multiplayer is not part of the independent pack (owner decision of stage 5)
 TUTORIAL_LIST = []     # no tutorials yet: an empty page
 
@@ -1779,7 +1956,7 @@ def tutorial_text(entries=None):
     return _menu_text("guided starts", TUTORIAL_LIST if entries is None else entries)
 
 
-def scenario_template():
+def scenario_template(recipe=CITY_STARTS[0]):
     """Uncompressed scenario chunks (formats::save), ready for the city builder.
     Empty counted lists, optional pointers, bitmaps and tallies are zero. The
     builder replaces the blank map and uses the objects as class prototypes.
@@ -1791,7 +1968,25 @@ def scenario_template():
 
     def entity(kind, size, prefix=0):
         # Facing, inverse facing, frame, sprite word and action precede kind.
-        return bytes(prefix + 6) + bytes([kind]) + bytes(size - prefix - 7)
+        data = bytearray(size)
+        data[prefix + 6] = kind
+        if 0x10 <= kind <= 0x24:
+            # Civilian_ctor (0x5D1D20), also the base of every squad leader.
+            # The last 12 bytes of an empty 72-byte civilian are the flag
+            # groups of flags64_to_saved. Without bit 19 the leader walks
+            # but never ticks his followers and repeatedly waits for them.
+            flags = prefix + 72 - 12
+            # 0x5D8160: bits 2..6 are a signed sidestep distance, not
+            # individual switches. At zero the detour ends where it starts
+            # and two visible pedestrians can keep turning on the spot.
+            sidestep = ((1 << 3) | (1 << 4)) >> 2
+            data[flags + 2] = sidestep
+            data[flags + 10] = 1
+        if 0x1A <= kind <= 0x1F:
+            # HoodBase_ctor (0x460209): no known territory. A zero here
+            # would credit sightings to gang zero until a claim is found.
+            data[prefix + 72 + 11] = 0xF
+        return bytes(data)
 
     one = words(1)
     # Group slots 3 and 4 are reversed in memory. All monetary values and
@@ -1800,7 +1995,13 @@ def scenario_template():
     # filters for one-lot types using byte 4 of the saved b_3c array.
     businesses = bytearray(74 * sum(ECON_GROUPS))
     for i, rec in enumerate(economics_table()):
-        businesses[74 * i + 7 + 4] = rec["size"]
+        start = 74 * i
+        businesses[start + 7 + 4] = rec["size"]
+        businesses[start + 18:start + 22] = bytes(rec["police"][:4])
+        businesses[start + 7 + 16] = rec["storage"]
+        # After b_3c, six integers and two arrays of four tallies.
+        businesses[start + 65:start + 70] = bytes(rec["goods"])
+        businesses[start + 70:start + 72] = bytes(rec["police"][4:])
     slots = [0, 1, 2, 4, 3, 5, 6, 7]
     economy = (words(sum(ECON_GROUPS), *(ECON_GROUPS[i] for i in slots),
                      *(sum(ECON_GROUPS[:i]) for i in slots)) + bytes(32)
@@ -1810,11 +2011,12 @@ def scenario_template():
     # Four active slots, week one, no clocks, civic sites, junctions or carts.
     width, height = 40, 32
     block = bytes(17 + 25 * 31)  # 25 class-zero tiles without paths
-    # The second word selects the city layout and rival personalities,
-    # not the in-play RNG stream. This layout starts all rivals at peace
-    # with the player and puts their HQs at least 80 tiles away.
-    harbour_seed = 1508
-    city = (words(1, harbour_seed, width, height, 0, 0) + bytes([1, 1]) + bytes(8)
+    # Chunk 2 holds the build seed, not the in-play generator state. The
+    # blank prototype always has standard dimensions. Chunk 25 supplies
+    # the game options; its spare last word selects the large builder.
+    settings = words(0, 0, 0, 0, 0, recipe.economy | (recipe.opponents << 8),
+                     recipe.money, recipe.hoods, recipe.businesses, int(recipe.huge))
+    city = (words(1, recipe.seed, width, height, 0, 0) + bytes([1, 1]) + bytes(8)
             + bytes([1] * 4) + one + bytes(12 + 16 + 32 + 37 * 6 + 41 * 33 * 4)
             + block * (width * height) + words(0))
     pairs = (NAME_LIST * NAME_LIST + 7) // 8
@@ -1823,16 +2025,41 @@ def scenario_template():
     # precedes each resident and mixed hood, not the fixed-class lists.
     residents = words(2) + b"\x10" + entity(16, 72) + b"\x18" + entity(24, 94)
     mixed = words(2) + b"\x1a" + entity(26, 171) + b"\x1b" + entity(27, 117)
-    population = (residents + one + entity(36, 105) + one + entity(1, 41)
-                  + one + entity(35, 98) + one + entity(29, 110) + mixed
+    # place_groups needs both prototypes or it skips every onlooker.
+    # Group23 (0x6EF380): leader, grid, home, counted members, counter.
+    group = entity(35, 72) + bytes(12 + 6) + one + entity(25, 72) + words(0)
+    member_refs = 5 + 4 + 4  # actor, civilian, leader id (no presence flag)
+    # Bird_ctor (0x6240C0) and its follower (0x624220) both use
+    # class 6. The city builder clones the first available follower.
+    flock = entity(6, 33) + one + entity(6, 25) + words(0)
+    population = (residents + one + entity(36, 105) + one + flock
+                  + one + group + one + entity(29, 110) + mixed
                   + words(0) + one + entity(15, 48) + one + entity(32, 85, 9))
     # Garage precedes each chief. Supply one agent and one patrol officer.
     federal = entity(34, 167, 9)
     police = entity(33, 227, 9)
     agencies = (one + federal[:-8] + one + entity(19, 83) + federal[-4:]
                 + one + police[:-104] + one + entity(17, 81) + police[-100:])
-    models = b"".join(bytes([dirs, 0, 0, 0, 6, 6]) + bytes(5) for dirs in (16, 16, 16, 16, 4, 2, 2))
-    vehicles = (models + entity(9, 159) + entity(10, 131) * 4 + one + entity(8, 132)
+    # Vehicle_set_axis (0x613680) expands each model's headings onto a
+    # 256-step circle. Without the shift even a southbound turn heads north.
+    def model(dirs, speeds, crates=0):
+        shift = (256 // dirs).bit_length() - 1
+        return bytes([dirs, 0, 0, crates, *speeds, 0, shift, 0, 0, 0])
+
+    # Our cruise times per 96-unit tile: 32 ticks on side streets, 24 on
+    # avenues. Streetcars keep a steady pace; trains keep their own speed.
+    local = 96 // 32
+    road = (local, 96 // 24)
+
+    # Raid goods (0x4D25AE) stop at byte 3. Give cars a small boot and
+    # the truck four times the load; transit models never carry a raid.
+    models = (model(16, road, 2) * 3 + model(16, road, 8)
+              + model(4, (local, local)) + model(2, (6, 6)) * 2)
+    # place_trams keeps the prototype look. Bank 7 is the tram in our
+    # vehicle art and the one street_draw orients along the tracks.
+    tram = bytearray(entity(8, 132))
+    struct.pack_into("<H", tram, 3, 7)
+    vehicles = (models + entity(9, 159) + entity(10, 131) * 4 + one + tram
                 + one + entity(12, 131) + one + entity(13, 132, 1))
     streets = streets_table()
     labels = streets["vertical"][:width + 1] + streets["horizontal"][:height + 1]
@@ -1859,12 +2086,11 @@ def scenario_template():
         0: bytes(326), 1: economy, 2: city, 3: bytes(4 * width * height),
         4: bitmap * (2 * NAME_GROUPS) + bytes(40), 5: population,
         6: bytes([0, 0, 1, 2, 3]) + bytes(4) + gang, 7: gang, 8: gang, 9: gang,
-        # Every street kind has four walkable quarters in this pack.
-        10: agencies, 11: bytes([1]) * (94 * 4), 12: bytes(883 + 33 + 4 * 8), 13: names, 14: vehicles,
+        10: agencies, 11: walking_quarters(), 12: bytes(883 + 33 + 4 * 8 + member_refs), 13: names, 14: vehicles,
         15: one + b"\x1f" + lieutenant + words(0), 16: words(0), 18: bytes(16 + 8 * 24 * 4),
         19: words(0, 0, 0), 20: words(0), 21: bytes(1),
         22: one + entity(21, 89) + one + entity(22, 89),
-        23: bytes(27), 24: words(len(version)) + version, 25: bytes(42),
+        23: bytes(27), 24: words(len(version)) + version, 25: settings + bytes(2),
     }
     return words(len(chunks)) + b"".join(bytes([i]) + words(0, len(data)) + data for i, data in chunks.items())
 
@@ -1986,6 +2212,12 @@ def write_pack(out, families=None, knobs=None):
             raise ValueError(f"unknown family {fam}; known: {', '.join(FAMILIES)}")
         path = out / target(fam)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if fam == "SCENARIO_STATE":
+            for start in CITY_STARTS:
+                template = path.parent / start.file
+                template.write_bytes(scenario_template(start))
+                written.append(template)
+            continue
         if fam == "LOCATIONS":
             tiles = out / "Graphics/Map Graphics"
             locations = rendered_locations() if (tiles / "street-variants.tsv").is_file() else locations_table()
@@ -1994,8 +2226,19 @@ def write_pack(out, families=None, knobs=None):
             text = locations_text(locations)
         else:
             text = FAMILIES[fam](knobs=knobs) if fam in KNOB_FAMILIES else FAMILIES[fam]()
+        # The printed kit bakes idle keys into strips. Register its separate
+        # faces against this book, never against the install's coordinates.
+        ui = out / "Graphics/Interface"
+        if fam == "UI_LAYOUT" and (ui / "print-ui").is_file() and (ui / "boxed-pay").is_file():
+            from ui_art import registration
+            registration.fit_book(ui, text)
         path.write_bytes(text if isinstance(text, bytes) else text.encode("ascii"))
         written.append(path)
+    if not families:
+        # The menu's Overview slides: our own words on the pack's own Tutorials backdrop (skipped without it).
+        from ui_art import lessons
+        if lessons.write(out):
+            written.append(out / lessons.LIST)
     return written
 
 

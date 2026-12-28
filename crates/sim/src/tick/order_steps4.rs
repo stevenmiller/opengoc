@@ -1308,7 +1308,7 @@ fn kidnap_armed_fight(p: &mut Person, w: &mut World, r: &mut PeopleRun, t: ObjId
 /// kidnapper's tile.
 fn add_kidnap_report(w: &mut World, p: &Person, t: ObjId) {
     use formats::save::report::{Entry, EntryData};
-    if my_gang(w, p).is_none() || w.values.g_505 != me(p) {
+    if my_gang(w, p).is_none() || !w.human_actor(me(p)) {
         return;
     }
     let id = w.obj(p.id).data.game_id().unwrap_or(0);

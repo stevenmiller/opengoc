@@ -228,13 +228,10 @@ pub fn known_by(w: &World, id: ObjId, me: usize) -> bool {
     w.obj(id).data.hood_base().is_some_and(|h| (h.flags >> 8) & 0xF & (1 << me) != 0)
 }
 
-/// The members of gang `g` in the walk order of 0x631830 / 0x632940 / 0x631FC0 / 0x74FE30 (gang `+0x13C`,
-/// `+0x15C`, the lieutenants `+0xFC` with their lists `+0x114`, `+0x1A0`, `+0x1E0`, `+0x1C0` (type 0x1C, with
-/// `+0x114`), then `+0x11C`). For [`UNATTACHED`]: the type-0x1D hoods of game list `+0x124`, then `+0x64`.
-/// The tail (`+0x11C` entries walk `+0x114`, `+0x1A0` and `+0x1C0` in the original; here the World's `t1c` list
-/// with its `hoods`) would only change the order; no difference is reached: none of the 21 484 `+0x11C` entries
-/// in 517 saves has a non-empty child list (run 49 d6 probe).
-pub fn gang_walk(w: &World, g: usize) -> Vec<ObjId> {
+/// 0x631830 / 0x632940 / 0x631FC0 count, price and reveal the same people. They stop after
+/// the second lieutenant list (+0x11C). The Gangs page also lists the business runners (+0x1BC).
+/// For [`UNATTACHED`] both visit the type-0x1D hoods of game lists +0x124 then +0x64.
+fn offer_members(w: &World, g: usize) -> Vec<ObjId> {
     if g == UNATTACHED {
         let kind = |id: ObjId| w.obj(id).data.entity().map_or(0, |e| e.kind);
         return w.lists.mixed_a.iter().chain(&w.lists.hoods).copied().filter(|&id| kind(id) == 0x1D).collect();
@@ -246,8 +243,10 @@ pub fn gang_walk(w: &World, g: usize) -> Vec<ObjId> {
         for &l in go.child_list(field) {
             let lo = w.obj(l);
             all.push(l);
-            for f in ["hoods", "hoods_a", "hoods_b"] {
-                all.extend(lo.child_list(f));
+            all.extend(lo.child_list("hoods"));
+            all.extend(lo.child_list("hoods_a"));
+            if field == "t1f_a" {
+                all.extend(lo.child_list("hoods_b")); // +0x1E0 only on the first list
             }
             for &c in lo.child_list("type1c") {
                 all.push(c);
@@ -255,7 +254,14 @@ pub fn gang_walk(w: &World, g: usize) -> Vec<ObjId> {
             }
         }
     }
-    for &c in go.child_list("t1c") {
+    all
+}
+
+/// 0x74FE30 continues at 0x75064D with the gang's own business runners and their crews.
+pub fn gang_walk(w: &World, g: usize) -> Vec<ObjId> {
+    let mut all = offer_members(w, g);
+    let Some(boss) = w.gangs.get(g).map(|x| x.boss) else { return all };
+    for &c in w.obj(boss).child_list("t1c") {
         all.push(c);
         all.extend(w.obj(c).child_list("hoods"));
     }
@@ -269,7 +275,7 @@ pub fn known_members(w: &World, g: usize, me: usize) -> Vec<ObjId> {
 
 /// 0x631830: how many members of gang `g` ([`UNATTACHED`]: unattached) gang `me` does not know.
 pub fn unknown_count(w: &World, g: usize, me: usize) -> i32 {
-    gang_walk(w, g).into_iter().filter(|&id| !known_by(w, id, me)).count() as i32
+    offer_members(w, g).into_iter().filter(|&id| !known_by(w, id, me)).count() as i32
 }
 
 /// 0x6317B0's rule for one gang: with `unknown` hoods not known, the informer of level `+0x99` knows `level`
@@ -316,7 +322,7 @@ pub fn price_base(w: &World, g: usize, me: usize, n: i32) -> i32 {
     if n == 0 {
         return 0;
     }
-    gang_walk(w, g)
+    offer_members(w, g)
         .into_iter()
         .filter(|&id| !known_by(w, id, me))
         .take(n.max(0) as usize)
@@ -352,7 +358,7 @@ pub fn price(w: &World, inf: ObjId, g: usize, me: usize, knows: i32) -> i32 {
 /// 0x4615A0). Returns how many were marked. Like the original, `n` = 0 marks every unknown member (its counter
 /// never equals 0); Accept only calls it for ticked gangs.
 pub fn reveal(w: &mut World, g: usize, me: usize, n: i32) -> i32 {
-    let ids: Vec<ObjId> = gang_walk(w, g).into_iter().filter(|&id| !known_by(w, id, me)).collect();
+    let ids: Vec<ObjId> = offer_members(w, g).into_iter().filter(|&id| !known_by(w, id, me)).collect();
     let mut k = 0;
     for id in ids {
         if me >= 4 {
@@ -410,6 +416,54 @@ pub fn buy(w: &mut World, listed: &[ObjId], knows: [i32; SLOTS], ticked: [bool; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #259. Seven unknown hoods and one unknown business runner. Counting the runner
+    /// makes eight and removes the offer at 0x6317B0. The Gangs page still needs him.
+    #[test]
+    fn informer_skips_the_gangs_business_runner() {
+        use crate::world::ChildList;
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped: needs the game's files");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let gang = w.gangs[1].boss;
+        let runner = w.objects.iter().position(|o| o.class == Class::T1C).map(|i| ObjId(i as u32)).unwrap();
+        let pool: Vec<_> = w.objects.iter().enumerate().filter(|(_, o)| o.class == Class::Hood)
+            .take(7).map(|(i, _)| ObjId(i as u32)).collect();
+        assert_eq!(pool.len(), 7);
+        // Isolate just the two lists for this check.
+        w.obj_mut(gang).children = vec![
+            ChildList { field: "hoods_a", ids: pool.clone() },
+            ChildList { field: "t1c", ids: vec![runner] },
+        ];
+        w.obj_mut(runner).children.clear();
+        for &id in pool.iter().chain([&runner]) {
+            let h = crate::actions::hb_mut(&mut w.obj_mut(id).data).unwrap();
+            h.flags &= !0x100;
+            h.intelligence = 20;
+        }
+        let n = unknown_count(&w, 1, 0);
+        assert_eq!(n, 7);
+        assert_eq!(knows_of(n, 2), 1);
+        assert_eq!(price_base(&w, 1, 0, 1), 20);
+        assert_eq!(reveal(&mut w, 1, 0, 1), 1);
+        assert!(known_by(&w, pool[0], 0));
+        assert_eq!(price_base(&w, 1, 0, 7), 6 * 20);
+        assert_eq!(reveal(&mut w, 1, 0, 0), 6);
+        assert!(!known_by(&w, runner, 0));
+        assert!(gang_walk(&w, 1).contains(&runner));
+
+        // Both walks visit +0x1E0 only for lieutenants in the first list.
+        let lt = w.obj(w.gangs[0].boss).child_list("t1f_a")[0];
+        w.obj_mut(lt).children = vec![ChildList { field: "hoods_b", ids: vec![pool[0]] }];
+        for (field, expected) in [("t1f_a", vec![lt, pool[0]]), ("t1f_b", vec![lt])] {
+            w.obj_mut(gang).children = vec![ChildList { field, ids: vec![lt] }];
+            assert_eq!(offer_members(&w, 1), expected);
+            assert_eq!(gang_walk(&w, 1), expected);
+        }
+    }
 
     /// 0x6317B0 thresholds and 0x631F40 scaling (code-read).
     #[test]

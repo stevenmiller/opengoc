@@ -141,6 +141,8 @@ fn hatless() -> Option<&'static Heads> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Style {
     Photo,
+    /// GU43: an extra view of a candidate, not a roster refill. Leave the main RNG alone.
+    Preview,
     News,
 }
 
@@ -352,7 +354,7 @@ pub fn build(w: &World, id: ObjId) -> Option<Portrait> {
 
 fn build_as(w: &World, id: ObjId, style: Style) -> Option<Portrait> {
     let h = match style {
-        Style::Photo => heads()?,
+        Style::Photo | Style::Preview => heads()?,
         Style::News => hatless()?,
     };
     let o = w.obj(id);
@@ -411,7 +413,7 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
         }
     };
     let fl = &face.sprites;
-    if style == Style::Photo {
+    if style != Style::News {
         // 0x53D690 / 0x53DB80: the face file's sprite `list[0]` before anything else (no draw)
         if let Some(sp) = fl.first().and_then(|&i| h.sprite(&face.file, i)) {
             put(sp);
@@ -430,7 +432,9 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
             picks.push(if part.is_empty() { 0 } else { rng.next() as usize % part.len() });
         }
     }
-    crate::crt::set_main(rng);
+    if style != Style::Preview {
+        crate::crt::set_main(rng);
+    }
     if let Some(c) = clothes {
         let l0 = &c.layers[0];
         for (i, &p) in picks.iter().enumerate() {
@@ -449,7 +453,7 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
         }
     }
     // The replacement second layer contains only hats, including the uniform cap.
-    if let Some(c) = clothes.filter(|_| style == Style::Photo || h.palette.is_none()) {
+    if let Some(c) = clothes.filter(|_| style != Style::News || h.palette.is_none()) {
         let l1 = &c.layers[1];
         for (i, part) in l1.sprites.iter().enumerate() {
             let p = picks.get(i).copied().unwrap_or(0);
@@ -560,6 +564,14 @@ impl Cache {
         let key = CardKey::new(small(), id, w.obj(id).game_id);
         let p = self.photo(key, || build(w, id));
         if let Some(p) = &p.picture {
+            blit(f, rgb, p, x, y);
+        }
+    }
+
+    /// Draw into a separate, view-only cache so sorting cannot suppress a later roster portrait build.
+    pub(crate) fn draw_preview(&mut self, f: &mut Frame, rgb: &[u32; 256], w: &World, id: ObjId, x: i32, y: i32) {
+        let key = CardKey::new(small(), id, w.obj(id).game_id);
+        if let Some(p) = &self.photo(key, || build_as(w, id, Style::Preview)).picture {
             blit(f, rgb, p, x, y);
         }
     }

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """City window furniture. Use the same enamel dies and pressed rims as the book."""
 import math
+from random import Random
 
 from PIL import Image, ImageDraw, ImageOps
 
@@ -64,8 +65,7 @@ def key(name, state='n', size=24):
             muted = ImageOps.colorize(picture.convert('L'), '#473f36', '#dfd2b6')
             muted.putalpha(picture.getchannel('A'))
             picture = muted
-        offset = int(state == 'p')
-        tile.alpha_composite(picture, ((size-picture.width)//2+offset, (size-picture.height)//2+offset))
+        tile.alpha_composite(picture, ((size-picture.width)//2, (size-picture.height)//2))
         if state in ('b', 'p'):
             draw.rectangle((1, 1, size-2, size-2), outline='#963e2a')
     if name in FILTERS[:4]:
@@ -88,11 +88,17 @@ def key(name, state='n', size=24):
 
 
 def rail(w, h=24):
-    """Continuous brushed sill, also repeated under the message log counter."""
-    pic = kit.Pic(w, h, kit.brushed(w, h, 548, (229,207,151), (172,146,105), (111,89,67)))
-    for y, colour in [(0, kit.INK), (1, kit.IVORY), (h-3, kit.BRASS_DARK), (h-2, kit.BRASS), (h-1, kit.INK)]:
+    """Continuous sill of worn olive brass, also repeated under the message log counter."""
+    pic = kit.Pic(w, h, kit.brushed(w, h, 548, (210, 198, 150), (186, 172, 122), (150, 136, 88)))
+    for y, colour in [(0, (150, 136, 88)), (1, (236, 230, 184)), (2, (214, 204, 154)), (3, (134, 118, 70)), (h-3, (134, 118, 70)), (h-2, (96, 84, 44)),
+                      (h-1, kit.INK)]:
         pic.paint(pic.rect(0, y, w, y+1), colour)
-    return pic.image()
+    image, grain = pic.image(), Random(1928)
+    for y in range(4, h-3):     # the pits of a much-handled casting
+        for x in range(w):
+            v = grain.choice((-14, -7, 0, 0, 7, 14))
+            image.putpixel((x, y), (*(max(0, min(255, c+v)) for c in image.getpixel((x, y))[:3]), 255))
+    return image
 
 
 def strip(keys, width, own=None):

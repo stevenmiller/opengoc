@@ -606,24 +606,26 @@ fn go_to_plan_retry(
         return;
     }
     let target = targets.get(&id).copied().unwrap_or(crate::path::NONE);
-    let view = crate::police_car::go_to_map(map, pending, *dest);
-    let mut g = crate::police_car::GoToVehicle {
-        at,
-        heading: mv.heading,
-        dirs: mv.dirs,
-        tile: view.tile(at.x.into(), at.y.into()),
-        f54: mv.flags_54,
-        f60: *flags_60,
-        f158: mv.flags_158,
-        plan: *plan,
-        stop: *dest,
-        target,
-        state_4f: *state_4f,
-        queue: mv.queue.clone(),
-    };
-    let marks = crate::police_car::go_to_plan(&view, rng, &mut g);
-    let crate::police_car::GoToVehicle { f60, f158, queue, stop, state_4f: s4f, plan: gplan, .. } = g;
-    drop(view);
+    let (marks, g) = crate::police_car::with_go_to_map(map, pending, *dest, |view| {
+        let mut g = crate::police_car::GoToVehicle {
+            at,
+            heading: mv.heading,
+            dirs: mv.dirs,
+            tile: view.tile(at.x.into(), at.y.into()),
+            f54: mv.flags_54,
+            f60: *flags_60,
+            f158: mv.flags_158,
+            plan: *plan,
+            stop: *dest,
+            target,
+            state_4f: *state_4f,
+            queue: mv.queue.clone(),
+        };
+        let marks = crate::police_car::go_to_plan(view, rng, &mut g);
+        let crate::police_car::GoToVehicle { f60, f158, queue, stop, state_4f: s4f, plan: gplan, .. } = g;
+        (marks, (f60, f158, queue, stop, s4f, gplan))
+    });
+    let (f60, f158, queue, stop, s4f, gplan) = g;
     *flags_60 = f60;
     mv.flags_158 = f158;
     if marks.is_empty() {

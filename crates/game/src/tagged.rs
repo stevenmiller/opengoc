@@ -382,8 +382,15 @@ impl Tagged {
 
     /// Size required for the original layout (0x68DD00 after 0x4F3280 / 0x6FFBE0).
     fn natural_text_width(&self, art: &Art) -> i32 {
-        self.rows.text.iter().map(|t| text_width(art, t)).max()
-            .unwrap_or_else(|| text_width(art, formats::tables::ui_text::exe(0x7BAAD4))) + 4
+        let width = self.rows.text.iter().map(|t| text_width(art, t)).max()
+            .unwrap_or_else(|| text_width(art, formats::tables::ui_text::exe(0x7BAAD4))) + 4;
+        if art.print_ui {
+            // A shorter empty-list caption must not push the two footer keys
+            // through each other. Leave six pixels each side of each face.
+            width.max(2 * (button_size().0 + 12) - bar_size().0 - 2 * LIST_BORDER)
+        } else {
+            width
+        }
     }
 
     fn resize(&mut self, art: &Art) {
@@ -741,6 +748,22 @@ mod tests {
     }
 
     #[test]
+    fn short_printed_rows_leave_room_for_both_keys() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let mut art = Art::load(&g).unwrap();
+        art.print_ui = true;
+        init(&g);
+        let mut t = Tagged::empty();
+        t.rows.text.push("X".into());
+        t.resize(&art);
+        let mut geom = t.geom((640, 480));
+        geom.w = 16;
+        t.set_geom_resized(&art, geom);
+        let [left, right] = t.button_rects();
+        assert!(left.0 >= 0 && left.2 < right.0 && right.2 <= t.w);
+    }
+
+    #[test]
     fn compact_lower_arrow_clears_the_track() {
         for row in [14, 17] {
             let h = row * 6;
@@ -876,10 +899,11 @@ mod tests {
         assert_eq!(z, 4, "bottom-right resize zone");
         let mut d = crate::windrag::Drag::begin(z, true, true, cx, cy).unwrap();
         let mut gm = t.geom((800, 600));
+        d.track_list(gm, (0, 0, 800, 600));
         d.step(&mut gm, b, (800, 600), cx + 40, cy + 4 * rh);
         t.set_geom_resized(&art, gm);
         assert_eq!(t.shown(), VISIBLE + 4);
-        assert!(t.w >= start.0 + 36 && t.h == start.1 + 4 * rh && t.text_w > start.2, "{:?} from {start:?}", (t.w, t.h, t.text_w));
+        assert!(t.w == start.0 + 40 && t.h == start.1 + 4 * rh && t.text_w > start.2, "{:?} from {start:?}", (t.w, t.h, t.text_w));
         // the list and the buttons stay inside the client
         let (lx, ly) = t.list_client();
         let (wx, wy) = t.client();

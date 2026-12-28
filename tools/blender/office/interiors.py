@@ -12,122 +12,143 @@ from office import props as t
 from office.props import B, C, G, M, P, area, kit, lathe, ring
 
 
-def drawers(parent, columns):
-    steel = M('75818a', .38, .62)
-    face = M('48515b', .42, .43)
-    width = 42 * columns
-    B(parent, 0, -6, 169, width + 15, 11, 340, t.black)
-    for x in (-width/2-4, width/2+4):
-        B(parent, x, 3, 170, 8, 7, 341, steel, .7)
-        B(parent, x, 7, 170, 2, 1, 335, t.bronze)
-    for z in (9, 330):
-        B(parent, 0, 3, z, width + 18, 14, 17, face, 1)
-        B(parent, 0, 10, z, width + 16, 2, 3, t.gold, .4)
-    for row in range(11):
-        for col in range(columns):
-            x, z = 42*(col-(columns-1)/2), 30+28*row
-            B(parent, x, 1, z, 41, 3, 27, steel, .7)
-            B(parent, x, 2.6, z, 39, .6, 25, face, .25)
-            B(parent, x, 3, z+1, 16, 1, 6, t.gold, .3)
-            B(parent, x-2, 3.6, z+1, 8, .2, 3, t.cream)
-            B(parent, x+5, 3.65, z+1, 1.5, .25, 3.1, t.black)
-            B(parent, x-17, 3.6, z, 2, 2, 13, steel)
+EYE = 2.25           # the height of the lens over the strongroom floor, in metres
+FAR = 660            # and how far it stands from the origin, in centimetres
+
+
+def deposit_boxes(x0, x1, y, top):
+    """A wall of grey steel boxes: one column of tall doors, then ten rows of six small ones."""
+    case, door, dull = M('30332f', .5, .3), M('5a5e59', .52, .28, grit=40), M('7d827b', .4, .5)
+    B(None, (x0+x1)/2, y-8, top/2, x1-x0, 14, top, case)
+    wide = .235*(x1-x0)
+
+    def box(x, z, w, h, knob):
+        B(None, x, y, z, w-1.5, 3, h-1.5, door, .5)
+        B(None, x, y+1.7, z, w-4.6, .5, h-4.6, case, .2)
+        B(None, x, y+2, z, w-5.2, .5, h-5.2, door, .2)
+        B(None, x, y+2.6, z+.08*h, knob, .9, .45*knob, dull, .2)
+    for k in range(5):
+        h = (top-6)/5
+        box(x0+wide/2, 4+h*(k+.5), wide, h, 5)
+    w, h = (x1-x0-wide)/6, (top-6)/10
+    for row in range(10):
+        for col in range(6):
+            box(x0+wide+w*(col+.5), 4+h*(row+.5), w, h, 3.4)
 
 
 def vault():
-    """Look through the open door of a strongroom: bars, a steel table and a barrow of ingots under one green lamp."""
-    kit.camera((-.42, -6.6, 1.98), (-.24, 0, 1.22), 40)
-    iron, edge = M('1d2a26', .5, .45, grit=26), M('33493a', .42, .4)
-    dark = M('12171c', .6, .3, grit=20)
-    # The steel front, one plate to each side of the opening.
-    left, right, sill, head = -118, 142, 12, 218
-    for x0, x1, z0, z1 in ((-420, left, -60, 420), (right, 420, -60, 420), (left, right, -60, sill), (left, right, head, 420)):
-        B(None, (x0+x1)/2, 210, (z0+z1)/2, x1-x0, 26, z1-z0, dark)
-    for k, m in ((0, edge), (9, iron)):
-        for x in (left+k/2, right-k/2):
-            B(None, x, 226-3*k, (sill+head)/2, 9, 18, head-sill, m, 1.5)
-        for z in (sill+k/2, head-k/2):
-            B(None, (left+right)/2, 226-3*k, z, right-left, 18, 9, m, 1.5)
-    for x in (left-22, right+22):
-        for z in range(sill, head+1, 38):
-            axis = G(None, x, 225, z)
-            axis.rotation_euler.x = pi/2
-            C(axis, 0, 0, 0, 3.4, 4, iron, 1, 20)
-    for z in (74, 186):     # the catches on the closing side
-        B(None, right+34, 229, z, 26, 16, 30, iron, 3)
+    """Through the open door of a strongroom: bars running back along the left, a steel table before them, boxes at the
+    end and a barrow of ingots in the pool of one green lamp."""
+    kit.camera((0, -FAR/100, EYE), (0, 0, EYE), 40)
+    # A level lens keeps the bars upright; the plate is shifted to look down into the room.
+    bpy.context.scene.camera.data.shift_y = -.24
+    bpy.context.scene.cycles.samples = 40
+
+    def deep(d):
+        return FAR - 100*d
+    iron, edge = M('17211c', .6, .3, grit=26), M('3c5a3c', .5, .2, grit=30)
+    dark = M('070908', .8, .1, grit=20)
+    # The steel front, one plate to each side of the opening, and the stepped frame round it.
+    left, right, sill, head = -92, 97, 18, 187
+    front = deep(4.4)
+    for x0, x1, z0, z1 in ((-420, left-8, -60, 420), (right+8, 420, -60, 420), (left-8, right+8, -60, sill-4), (left-8, right+8, head+10, 420)):
+        B(None, (x0+x1)/2, front, (z0+z1)/2, x1-x0, 20, z1-z0, dark)
+    for x, m in ((left-5, M('6f5a52', .5, .2)), (right+5, edge)):
+        B(None, x, front+2, (sill+head)/2, 10, 26, head-sill+18, m, 1.5)
+    B(None, (left+right)/2, front+2, sill-4, right-left+20, 30, 9, edge, 2)
+    B(None, (left+right)/2, front+5, head+7, right-left+24, 28, 16, iron, 1.5)
     # The door has swung towards us on its left hinges and shows its bolt work.
-    door = G(None, left-12, 226, 0, 2.52)
-    B(door, 74, 0, 129, 148, 24, 196, M('26402f', .55, .2, grit=24), 4)
-    B(door, 74, -14, 129, 126, 6, 172, M('203326', .55, .2, grit=30), 3)
-    hub = G(door, 78, -20, 128)
+    leaf = M('26382a', .62, .15, grit=24)
+    door = G(None, -103, deep(4.3), 0, 2.09)
+    B(door, 62, 0, 106, 120, 18, 200, leaf, 3)
+    B(door, 62, -10, 106, 104, 4, 178, M('1f3024', .62, .15, grit=30), 2)
+    steel, bare = M('22262a', .4, .5), M('6a5550', .5, .3)
+    hub = G(door, 72, -13, 110)
     hub.rotation_euler.x = -pi/2
-    steel = M('6c7378', .3, .7)
-    ring(hub, 0, 0, 8, 36, 2.6, steel)
-    C(hub, 0, 0, 0, 13, 14, steel, 3)
+    C(hub, 0, 0, -3, 16, 4, bare, 1)
+    ring(hub, 0, 0, 5, 22, 1.7, steel)
+    C(hub, 0, 0, 0, 9, 10, steel, 2)
     for i in range(6):
-        a = i*tau/6 + .3
-        P(hub, [(0, 0, 8), (46*cos(a), 46*sin(a), 8)], 2.2, steel)
-        C(hub, 47*cos(a), 47*sin(a), 5, 4.2, 6, steel, 2, 24)
-    for z in (62, 96, 160, 194):
-        P(door, [(116, -20, z), (158, -20, z)], 4, steel)
-    # Inside: boards, a brick back wall, the deposit boxes and a barred pen.
-    for i in range(15):
-        B(None, -140+20*i, 20, 7, 19.4, 400, 4, ('8a4a20', '6e3515', '9a5a2a')[i % 3], .4)
-    B(None, 0, -190, 190, 640, 10, 420, '3a3248')
-    for row in range(17):
-        for col in range(15):
-            B(None, -190+27*col+13*(row % 2), -184, 22+15*row, 25.4, 4, 13.2, ('54475c', '4a3f52', '5f4d5c')[(3*row+col) % 3], .6)
-    boxes = G(None, 92, -172, 12)
-    boxes.scale = (.62, .62, .62)
-    drawers(boxes, 6)
-    for x in (-196, 210):
-        B(None, x, 0, 190, 10, 400, 420, '2a2836')
-    rail = M('8b8794', .3, .8)
-    for x in range(-100, 4, 13):
-        P(None, [(x, 96, 10), (x, 96, 260)], 1.5, rail)
-    for k in range(7):          # the gate of the pen stands open into the room
-        P(None, [(2+3*k, 96-22*k, 10), (2+3*k, 96-22*k, 260)], 1.4, rail)
-    for z in (30, 128, 214):
-        P(None, [(-108, 96, z), (0, 96, z), (22, -38, z)], 1.6, rail)
-    table = G(None, -46, 10, 12)
-    top = M('6f8fa6', .3, .25)
-    B(table, 0, 0, 69, 118, 76, 6, top, 1.5)
-    B(table, 0, 0, 62, 108, 66, 10, '35424e', 1)
-    for x in (-50, 50):
-        for y in (-30, 30):
-            B(table, x, y, 30, 8, 8, 62, '35424e', 1)
-    barrow = G(None, 84, 118, 9, -.14)
-    B(barrow, 0, 0, 18, 78, 42, 5, 'a3621f', 1)
-    for x in (-28, 28):
-        axis = G(barrow, x, 24, 10)
+        a = i*tau/6 + .5
+        P(hub, [(0, 0, 6), (35*cos(a), 35*sin(a), 6)], 1.1, steel)
+    for x in (106, 88):
+        P(door, [(x, -13, 62), (x, -13, 160)], 1.6, steel)
+    # Inside: boards running away from us, brick at the end and down the left.
+    boards = [M(c, .42, 0, grit=12) for c in ('d08c60', 'b8744c', 'c68054', 'a86842')]
+    for i in range(22):
+        B(None, -176+16*i, deep(5.4), 2, 15.6, 210, 4, boards[(5*i+i//3) % 4], .4)
+    wall = deep(6.0)
+    brick = [M(c, .8, 0, grit=20) for c in ('54444f', '4a3c47', '5e4c55', '514350')]
+    B(None, 0, wall-12, 160, 500, 10, 340, '2d2530')
+    for row in range(26):
+        for col in range(17):
+            B(None, -200+25*col+12.5*(row % 2), wall-6, 8+10.6*row, 24, 4, 9.8, brick[(3*row+5*col+row*col) % 4], .5)
+    for x in (-150, 160):
+        B(None, x, deep(5.3), 160, 10, 220, 340, '332b34')
+    deposit_boxes(17, 126, wall+8, 138)
+    rail = M('857f86', .35, .7)
+    # The pen: a close row of bars going back, then its gate, ajar.
+    (x0, d0), (x1, d1) = (-112, 4.85), (-61, 5.92)
+    for k in range(15):
+        t_ = k/14
+        P(None, [(x0+(x1-x0)*t_, deep(d0+(d1-d0)*t_), 4), (x0+(x1-x0)*t_, deep(d0+(d1-d0)*t_), 260)], 1.05, rail)
+    for z in (90, 225):
+        P(None, [(x0, deep(d0), z), (x1, deep(d1), z)], 1.3, rail)
+    for k in range(4):
+        P(None, [(-51+8.5*k, deep(5.90-.03*k), 4), (-51+8.5*k, deep(5.90-.03*k), 260)], 1.0, rail)
+    P(None, [(-54, deep(5.88), 90), (-24, deep(5.79), 90)], 1.2, rail)
+    # The table stands nearest to us, turned a little out of square.
+    table = G(None, -40, deep(5.42), 4, .24)
+    top = grained_steel()
+    B(table, 0, 0, 49, 88, 74, 5, top, 1)
+    under = M('262c33', .5, .3)
+    B(table, 0, 0, 43.5, 82, 68, 8, under, .6)
+    for x in (-39, 39):
+        for y in (-32, 32):
+            B(table, x, y, 20, 6.5, 6.5, 41, under, .6)
+    barrow = G(None, 74, deep(5.12), 4, .22)
+    B(barrow, 0, 0, 17, 66, 38, 4, '8a5a2a', 1)
+    for x, y in ((-24, 20), (24, 20), (-24, -20), (24, -20)):
+        axis = G(barrow, x, y, 9)
         axis.rotation_euler.x = pi/2
-        C(axis, 0, 0, -3, 10, 6, t.black, 2, 40)
-        C(axis, 0, 0, 3, 4, 2, t.bronze, .6, 24)
-    P(barrow, [(40, -14, 20), (52, -14, 62), (52, 14, 62), (40, 14, 20)], 1.8, rail)
-    gold = M('b87a2a', .3, .75)
-    for layer, count in enumerate((4, 3, 2)):
+        C(axis, 0, 0, -2.5, 9, 5, t.black, 1.5, 40)
+        C(axis, 0, 0, 2 if y > 0 else -4, 4, 2, M('8d8d88', .4, .6), .6, 24)
+    P(barrow, [(33, -14, 18), (40, -14, 66), (40, 14, 66), (33, 14, 18)], 1.4, rail)
+    gold = M('9a7448', .45, .35)
+    for layer, count in enumerate((3, 2)):
         for i in range(count):
-            bar = B(barrow, (i-(count-1)/2)*17, 0, 25+9.4*layer, 15, 36, 8.6, gold, 2)
-            bar.scale.x = 1
-    # Outside again: the ledge below, two conduits and their junction box.
-    B(None, 0, 250, -6, 900, 50, 12, M('55636d', .4, .4), 2)
-    for x, w in ((186, 3), (232, 5), (241, 3)):
-        P(None, [(x, 236, 6), (x, 236, 420)], w*.6, M('4b565d', .3, .6))
-    B(None, 234, 240, 150, 22, 14, 46, M('46535c', .4, .5), 3)
-    B(None, 186, 238, 146, 9, 10, 18, M('7b868c', .3, .6), 1.5)
-    shade = G(None, -40, 250, 306)
-    lathe(shade, 0, 0, 0, [(74, 0), (72, 4), (30, 26), (0, 30)], M('2a3030', .3, .4))
-    C(shade, 0, 0, -4, 10, 6, M('fff6e4', light=5), 3)
-    lamp = G(None, 26, -40, 196)
-    C(lamp, 0, 0, 20, 1, 160, t.black)
-    lathe(lamp, 0, 0, 0, [(34, 0), (33, 3), (14, 17), (9, 24), (0, 24)], M('1d6a43', .25, .3))
-    lathe(lamp, 0, 0, 0, [(0, -5), (6, -4), (8, 2), (0, 5)], M('ffe2ae', light=7))
-    kit.light((.26, .40, 1.86), 60, (1, .72, .42), .12)
-    area((-.4, -.4, 2.3), (-.4, -.1, .6), 26, (.62, .70, 1), .9)
-    area((1.0, -1.2, 2.0), (.8, -.7, .3), 30, (1, .62, .30), .5)
-    # Barely enough on the outside to find the wheel and the frame.
-    area((-.6, -5.0, 3.2), (-1.9, -2.6, 1.1), 74, (.50, .78, .74), 1.8)
-    area((2.8, -4.6, 2.2), (1.6, -2.1, 1.1), 26, (.60, .68, 1), 1.4)
+            for j in (-1, 1):
+                B(barrow, (i-(count-1)/2)*19-4, 9*j, 23.5+8.5*layer, 17, 16.5, 8, gold, 2, .06*(i-j))
+    # On the end wall a blue meter box, its switch and the conduit.
+    B(None, -10, wall, 101, 22, 8, 28, M('5f86a6', .5), 1)
+    P(None, [(4, wall+2, 5), (4, wall+2, 260)], 1.1, M('5c6a7c', .4, .5))
+    B(None, 4, wall+3, 104, 6, 6, 11, M('a9b4bd', .4, .3), 1)
+    # Outside again: the ledge below, two conduits and a lamp nobody has lit.
+    B(None, 0, deep(3.9), 5, 900, 20, 5, M('47566a', .7, .1), 1)
+    for x, w in ((136, 1.6), (166, 3), (173, 1.6)):
+        P(None, [(x, front+16, 6), (x, front+16, 420)], w, M('2e363d', .4, .5))
+    B(None, 136, front+18, 118, 7, 9, 26, M('39434b', .4, .5), 1.5)
+    shade = G(None, -26, deep(3.6), 264)
+    lathe(shade, 0, 0, 0, [(58, 0), (56, 3), (24, 20), (0, 23)], M('1e2222', .4, .3))
+    C(shade, 0, 0, 3, 6, 5, M('fff6e4', light=5), 2)
+    lamp = G(None, 27, deep(5.6), 158)
+    C(lamp, 0, 0, 14, .8, 160, t.black)
+    lathe(lamp, 0, 0, 0, [(25, 0), (24, 2), (10, 10), (6, 15), (0, 15)], M('1c4a30', .35, .2))
+    # The bulb is hidden in its shade; what shows is the pool on the boards under the barrow.
+    kit.light((.27, -1.0, 1.53), 34, (1, .80, .60), .05, (.42, -1.3, 0), 1.9)
+    kit.light((.35, -1.2, 1.7), 115, (1, .80, .60), .06, (.45, -1.6, .1), 1.2)
+    # The cold half of the room: the table and the bars.
+    area((-.5, -1.1, 2.6), (-.45, -1.2, .5), 9, (.74, .76, 1), .8)
+    area((.3, -1.95, 2.0), (.4, -.6, .8), 9, (.88, .80, 1), .7)
+    # Barely enough outside to find the wheel, the sill and the ledge.
+    area((-.2, -5.0, 1.2), (-1.4, -2.6, .7), 48, (.74, .92, .60), .9)
+    area((0, -2.9, 2.0), (0, -2.2, .15), 11, (.74, .95, .66), .5)
+    area((2.6, -5, .9), (1.2, -2.6, .1), 14, (.55, .70, 1), 1)
+
+
+def grained_steel():
+    from office.settings import grained
+    return grained('8ea6b8', '46596c', 12, (1, 1, 1), .42, contrast=(.3, .7))
 
 
 def skyline():

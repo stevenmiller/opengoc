@@ -34,6 +34,7 @@ import art_catalog as catalog  # noqa: E402  palettes and tile / damage / cut-ou
 import make_art_pack as generator  # noqa: E402  stand-in pictures
 import make_placeholder_pack as placeholder  # noqa: E402
 from blender.buildings import damage_layout  # noqa: E402
+from blender.people import clothes, layout as people_layout  # noqa: E402
 from ui_art import layout as ui  # noqa: E402
 from ui_art.convert import read_bank  # noqa: E402
 from xtx import decrypt  # noqa: E402
@@ -752,12 +753,25 @@ class Sheet:
         looks_of = {'suit': men[0::2], 'officer': officers, 'coat': men[1::2] or men, 'dress': women}
 
         def original_look(model, r):
+            if rounds == people_layout.VARIANTS and len(people['looks']) >= 1632:
+                return clothes.original(model, r) * 4  # the look this round follows, empty-handed
             choices = looks_of[model]
             return min(choices[r % len(choices)] * 4, len(people['looks']) - 1)
 
         def new_picture(pose, r, m, direction, frame):
             block = poses.index(pose) if pose in poses else 0
             return ((block * rounds + r) * 4 + m) * 32 + direction * 4 + frame % 4
+
+        def bleeding(action, r, m, direction, frame, old_frame):
+            """A fallen body with its blood, as the game draws it (street_draw.rs: blood_pictures)."""
+            body = [new_picture('fall', r, m, direction, frame)]
+            if 'pool' not in poses:
+                return body
+            if action == 13:
+                return [new_picture('pool', r, m, direction, min(old_frame // 2, 3)), *body,
+                        new_picture('chest', r, m, direction, frame)]
+            kind = {24: 'graze', 25: 'chest', 26: 'head', 29: 'graze', 30: 'chest', 31: 'head'}.get(action)
+            return body + ([new_picture(kind, r, m, direction, frame)] if kind else [])
 
         def pair(look, anim, direction, frame, index):
             old = None
@@ -767,7 +781,7 @@ class Sheet:
                 if d:
                     old = layered(people['sprites'],
                                   person_layers(people, look, anim, direction % len(dirs), min(frame, len(d) - 1)), opal)
-            return shared_canvas(old, layered(new, [index], npal))
+            return shared_canvas(old, layered(new, index if isinstance(index, list) else [index], npal))
 
         def anim_of(body, action):
             if body < len(sets) and action < len(sets[body][1]) and sets[body][1][action] != -1:
@@ -782,8 +796,8 @@ class Sheet:
         gun = 9 if len(sets) > 9 else 0
         standard = [('walk', 0, 0, 0), ('stand', 0, 2, 0), ('run', 0, 1, 0), ('shoot', gun, 7, -1), ('fall', 0, 13, -2)]
         self.notes.append('People: the original builds hundreds of looks from layers and many action animations; the '
-                          'pack has a fixed set of outfits per pose. Pairs are representative: suit and coat against '
-                          'two male looks, officer against a police look, dress against a female look.')
+                          'pack has a fixed set of outfits per pose. Each outfit stands beside the '
+                          'original look it follows (tools/blender/people/clothes.py).')
         for m, model in enumerate(models):
             s = self.section('people', f'People by action: {model} (plain outfit), 8 directions',
                              f'original look {original_look(model, 0)}; one frame per action and direction')
@@ -795,7 +809,8 @@ class Sheet:
                     old_frame = 0 if which == 0 else (last if which == -2 else n // 2)
                     new_frame = {0: 0, -1: 2, -2: 3}[which]
                     a, b = pair(original_look(model, 0), anim, direction, max(0, old_frame),
-                                new_picture(pose, 0, m, direction, new_frame))
+                                bleeding(13, 0, m, direction, new_frame, old_frame) if pose == 'fall'
+                                else new_picture(pose, 0, m, direction, new_frame))
                     s.add(f'{model} {pose} dir {direction} (orig {n} frames)', a, b)
                 if pose == 'fall' and 'outline' in poses:
                     # The last frame of the original death is the chalk outline; the one before it still has the body.
@@ -874,13 +889,16 @@ class Sheet:
                     if action in (18, 19, 22, 48):
                         turned |= 1
                 a, b = pair(original_look('suit', 0), anim, direction, frame,
-                            new_picture(block, 0, 0, turned, new_frame))
+                            bleeding(action, 0, 0, turned, new_frame, frame) if block == 'fall' and body != 12
+                            else new_picture(block, 0, 0, turned, new_frame))
                 s.add(f'anim {anim} {set_name}: {name}{more} d{direction} ({len(frames)}f) > {pose}', a, b)
         self.notes.append(f'The original has {len(people["anims"])} people animations, {total_frames} animation frames '
                           f'and {len(people["sprites"])} layer sprites; the pack has {len(new)} pictures in '
                           f'{len(poses)} poses x {rounds} rounds x 4 outfits x 8 directions x 4 pictures.')
 
         for pose in poses:
+            if pose in people_layout.BLOOD:
+                continue  # drawn over and under the falls above
             base = pose.rstrip('12')
             action = {'walk': 0, 'stand': 2, 'run': 1, 'shoot': 7, 'fall': 13, 'outline': 13}.get(base, 2)
             anim = anim_of(gun if base == 'shoot' else 0, action)
@@ -888,12 +906,13 @@ class Sheet:
             body = n - 2 if 'outline' in poses else n - 1
             frame = {'fall': max(0, body), 'outline': max(0, n - 1), 'shoot': n // 2}.get(base, {'': 0, '1': 1, '2': 2}[pose[len(base):]])
             s = self.section('people', f'Every outfit variant: {pose} ({rounds * 4} outfits x 8 directions)',
-                             'first of 4 pictures (fall: last); originals are representative looks in rotation')
+                             'first of 4 pictures (fall: last), each beside the look it follows')
             for r in range(rounds):
                 for m, model in enumerate(models):
                     for direction in range(8):
                         a, b = pair(original_look(model, r), anim, direction, min(frame, max(0, n - 1)),
-                                    new_picture(pose, r, m, direction, 3 if base == 'fall' else 0))
+                                    bleeding(13, r, m, direction, 3, body) if base == 'fall'
+                                    else new_picture(pose, r, m, direction, 0))
                         s.add(f'{model}{r or ""} {pose} d{direction}', a, b)
         self.shown['Graphics/PlaceholderPeople.spr'] += len(new)
 

@@ -56,7 +56,7 @@ class LinuxScripts(unittest.TestCase):
         for name in ("opengoc-256.png", "opengoc-512.png"):
             shutil.copyfile(ROOT / "assets" / name, repo / "assets" / name)
         (repo / "LICENSES").mkdir()
-        for name in ("README.md", "THIRD_PARTY.md", "LICENSE", "NOTICE", "LICENSES/OFL-1.1-fonts.txt"):
+        for name in ("README.md", "THIRD_PARTY.md", "LICENSE", "NOTICE", "LICENSES/OFL-1.1-fonts.txt", "LICENSES/BSD-3-Clause-crypto.txt"):
             (repo / name).write_text("fixture\n", encoding="ascii")
         # build_package.sh reads the workspace version, touches the game's main.rs and checks --version.
         (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "9.9.9"\n', encoding="ascii")
@@ -132,6 +132,28 @@ exit "${GAME_STATUS:-0}"
         self.env["GAME_STATUS"] = str(status)
         return subprocess.run([SH, shell_path(script), *map(str, args)], cwd=self.root,
                               env=self.env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+
+    def test_save_folder_is_remembered_only_after_success_and_reset_leaves_files(self):
+        script = self.startup_fixture()
+        saves = self.root / "test version"
+        saves.mkdir()
+        marker = saves / "existing.01"
+        marker.write_bytes(b"unchanged")
+        pref = self.root / "config space/opengoc/save-dir"
+        args = ["--save-dir", "test version", "--game-dir", "install"]
+        self.assertEqual(self.start(script, *args, status=2).returncode, 2)
+        self.assertFalse(pref.exists())
+        result = self.start(script, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder = pref.read_text().strip()
+        self.assertTrue(folder.endswith("/test version"))
+        self.assertEqual(self.start(script, "--game-dir", "install").returncode, 0)
+        self.assertEqual((self.root / "args.txt").read_text().splitlines(),
+                         ["--game-dir", "install", "--save-dir", folder])
+        self.assertEqual(self.start(script, "--reset-save-dir", "--game-dir", "install").returncode, 0)
+        self.assertFalse(pref.exists())
+        self.assertEqual((self.root / "args.txt").read_text().splitlines(), ["--game-dir", "install"])
+        self.assertEqual(marker.read_bytes(), b"unchanged")
 
     def test_startup_explicit_selector_passes_arguments_unchanged(self):
         script = self.startup_fixture()

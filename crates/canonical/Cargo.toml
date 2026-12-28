@@ -1,0 +1,10 @@
+[package]
+name = "canonical"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+canonical_derive = { path = "../canonical_derive" }
+# RustCrypto SHA-256, MIT OR Apache-2.0
+sha2 = "0.10"

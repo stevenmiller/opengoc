@@ -222,28 +222,6 @@ fn press(f: &mut Frame, oa: &org_art::OrgArt, g: &Group, p: Pair<SprRec>, i: usi
     oa.draw(f, pr.file, u16::from(pr.sprite), vx, vy);
 }
 
-// A Kidnap pick switches to tile mode while the button is down. The
-// original keeps the picked person on release. Starting the newly enabled
-// rectangle here would toggle the same building back out of the card.
-fn roof_card_drag(before: super::cardsel::Mode, after: super::cardsel::Mode, order: Option<u8>, fix_gu5: bool) -> bool {
-    use super::cardsel::Mode;
-    if fix_gu5 || (order == Some(0x14) && before == Mode::Person) {
-        before.drags()
-    } else {
-        after.drags()
-    }
-}
-
-#[test]
-fn kidnap_roof_pick_does_not_also_begin_a_drag() {
-    use super::cardsel::Mode;
-    for fix in [false, true] {
-        assert!(!roof_card_drag(Mode::Person, Mode::Tiles, Some(0x14), fix));
-        assert!(roof_card_drag(Mode::Tiles, Mode::Tiles, Some(0x14), fix));
-        assert_eq!(roof_card_drag(Mode::Person, Mode::Tiles, Some(0x1A), fix), !fix);
-    }
-}
-
 impl Organiser {
     /// The organiser's map point (map units), set to the HQ the first time (`Organiser_set_pages` with `+0x460C` =
     /// 0); every map window drawn makes its centre the map point (what set_pages reads from the window it closes,
@@ -401,12 +379,16 @@ impl Organiser {
         }
         // the job card's map selection (cardsel.rs): layer 1 = the selectable grid `+0x2E08` (message 3 / 1), layer 4
         // = the selection `+0x2DF8`, select mode 7 colours layer 1 by the protection level
-        if let (Some(c), true, true) = (&self.ord.sel, self.card_sel_active(), matches!(self.page, Page::Lieutenants | Page::Maps)) {
+        if let Some(c) = self.map_selection() {
             layers.l1 = c.layer1_cells();
             layers.l4 = c.sel_cells();
             layers.mode7 = c.mode == super::cardsel::Mode::Protection;
             layers.taken = c.taken.clone();
             return layers;
+        }
+        if let Some((x, y)) = self.acc.card.as_ref().filter(|c| c.view.is_some()).and_then(|c| c.survey.as_ref()?.tile) {
+            let (bx, by) = (i32::from(x / 5) * 5, i32::from(y / 5) * 5);
+            layers.l4.extend((1..=3).flat_map(|i| (1..=3).map(move |j| (bx + i, by + j))));
         }
         // the front-end card's picked building (0x7564E0 → tile vt `+0x70`)
         if let (Page::Lieutenants, true, None, Some(sim::order_issue::Target::Building { x, y, .. })) = (self.page, self.ord.open, self.ord.view, self.ord.picked) {
@@ -676,9 +658,8 @@ impl Organiser {
                 }
                 // the job card's select modes 1 / 5 (0x7564E0 on the new press, cardsel.rs); the front-end card's
                 // building pick otherwise
-                let mode_before = self.card_mode();
                 if police {
-                } else if self.card_sel_active() {
+                } else if self.map_selection().is_some() {
                     if let Some(t) = self.ltmap.roof.as_ref().map(|v| v.select_tile_at(fx, fy)) {
                         self.card_roof_press(s, t.0, t.1);
                     }
@@ -688,8 +669,7 @@ impl Organiser {
                 // with Lieutenant's Area on or the card's select modes 3 / 4 / 7 (`+0x1B0`) the press anchors the drag
                 // rectangle (0x755DA0)
                 let lieutenant_area = self.map.overlay.has(Overlay::LieutenantArea) && crate::overlays::selected_lieutenant(&s.world).is_some();
-                // (`+0x1B0` as it is after the select press: a person pick's 0x5B85F0 set mode 3, GU5)
-                let card = roof_card_drag(mode_before, self.card_mode(), self.ord.order, self.card_pick_fix);
+                let card = self.card_mode().drags();
                 if let (Some(v), true, false) = (&mut self.ltmap.roof, lieutenant_area || card, police) {
                     v.area = None;
                     v.area_drag(fx, fy);
@@ -704,6 +684,9 @@ impl Organiser {
                     crate::rooftop::Press::Done(crate::rooftop::Click::Building(tx, ty)) => {
                         // the label of the double click's first press goes with it (0x754420 clears `+0x184`)
                         self.ltmap.label_at = None;
+                        // 0x752BD0 uses the main tile (0x5C4610). Two labels on parts
+                        // of the same shop must not open two different windows.
+                        let (tx, ty) = sim::gang_intel::tile_anchor_own(&s.world, tx, ty);
                         self.building_open(s, tx, ty);
                     }
                     crate::rooftop::Press::Done(_) => {}
@@ -732,6 +715,7 @@ impl Organiser {
             Drag::Area => {
                 let Some(rect) = v.area_release() else { return };
                 if let Some(lt) = crate::overlays::selected_lieutenant(&s.world) {
+                    crate::organiser::net(crate::multiplayer::commands::Org::Area { lt: lt.0, blocks: [rect.0, rect.1, rect.2, rect.3] });
                     crate::overlays::paint_area(&mut s.world, lt, rect.0, rect.1, rect.2, rect.3);
                 }
             }
@@ -744,7 +728,13 @@ impl Organiser {
                 // 0x755FF0: flag 8 first (the lieutenant's blocks), then the select mode
                 if self.map.overlay.has(Overlay::LieutenantArea) {
                     if let Some(lt) = crate::overlays::selected_lieutenant(&s.world) {
-                        crate::overlays::paint_area(&mut s.world, lt, rect.0 / 5, rect.1 / 5, rect.2 / 5, rect.3 / 5);
+                        let blocks = [rect.0 / 5, rect.1 / 5, rect.2 / 5, rect.3 / 5];
+                        // a multiplayer game: the same painting on the host (commands.rs `Area`); a reversed
+                        // rectangle paints nothing
+                        if blocks[0] <= blocks[2] && blocks[1] <= blocks[3] {
+                            crate::organiser::net(crate::multiplayer::commands::Org::Area { lt: lt.0, blocks });
+                        }
+                        crate::overlays::paint_area(&mut s.world, lt, blocks[0], blocks[1], blocks[2], blocks[3]);
                     }
                 }
                 self.card_roof_release(s, rect.0, rect.1, rect.2, rect.3);
@@ -1018,7 +1008,9 @@ impl Organiser {
         let (ax, ay) = frame(ax, ay);
         let (fx, fy) = (x.clamp(v.x, v.x + v.w - 1), y.clamp(v.y, v.y + v.h - 1));
         let (Some(a), Some(b)) = (v.drag_anchor(ax, ay), v.drag_block(fx, fy)) else { return 0 };
-        crate::overlays::paint_area(&mut s.world, lt, a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
+        let blocks = [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)];
+        crate::organiser::net(crate::multiplayer::commands::Org::Area { lt: lt.0, blocks });
+        crate::overlays::paint_area(&mut s.world, lt, blocks[0], blocks[1], blocks[2], blocks[3])
     }
 
     /// The held button on a City Plan window while no rectangle has started ([`plan::View::drag_anchor`]): the drag
@@ -1382,6 +1374,31 @@ mod tests {
             let want = if back { vec![(8, 8), (11, 8)] } else { vec![(8, 8), (9, 8), (10, 8)] };
             assert_eq!(selected, want);
         }
+
+        // A press on a building window over the map, dragged off it: the rectangle starts where the mouse reaches the
+        // map (a recorded campaign: from (490, 200) on a window to (660, 400), one block selected).
+        let mut tiles = Vec::new();
+        for (x, y) in (0..150).flat_map(|y| (0..150).map(move |x| (x, y))) {
+            if tiles.len() < 3 && !crate::building_win::BuildingWin::open(&mut s, x, y).is_none_or(|b| b.header_text(&s).is_empty() || tiles.contains(&b.tile())) {
+                let b = crate::building_win::BuildingWin::open(&mut s, x, y).unwrap();
+                tiles.push(b.tile());
+                o.building_open(&mut s, i32::from(x), i32::from(y));
+                o.draw(&mut f, &art, &s);
+            }
+        }
+        let (on, off) = ((490, 70), (660, 560));
+        assert!(o.wins_at(&art, on.0, on.1) && !o.wins_at(&art, off.0, off.1));
+        o.ord.sel.as_mut().unwrap().sel.data.iter_mut().for_each(|b| *b = 0);
+        assert!(o.wins_press(&art, &mut s, on.0, on.1));
+        for (x, y) in [on, off, off] {
+            o.held_over(&art, x, y);
+        }
+        o.wins_release(&art, &mut s, off.0, off.1);
+        o.release(&mut s, off.0, off.1);
+        let mut selected: Vec<_> = o.ord.sel.as_ref().unwrap().sel_cells().iter().map(|&(x, y)| (x / 5, y / 5)).collect();
+        selected.sort();
+        selected.dedup();
+        assert_eq!(selected, [v.drag_block(off.0, off.1).unwrap()]);
     }
 
     /// The strip the order verbs lie on covers the City Plan: a press beside a verb is not one on the map.
@@ -1835,13 +1852,13 @@ mod tests {
             }
         }
         let (x, y) = at.expect("a labelled place");
-        assert!(o.wins.building.is_none());
+        assert!(o.wins.buildings.is_empty());
         o.set_double(true);
         o.click(&mut s, x, y);
         o.release(&mut s, x, y);
-        let b = o.wins.building.as_ref().expect("the building window of the double click");
+        let b = o.wins.buildings.first().expect("the building window of the double click");
         let tile = o.ltmap.roof.as_ref().unwrap().tile_at(x, y);
-        assert_eq!((i32::from(b.x), i32::from(b.y)), tile);
+        assert_eq!((i32::from(b.x), i32::from(b.y)), sim::gang_intel::tile_anchor_own(&s.world, tile.0, tile.1));
         o.draw(&mut f, &art, &s);
         png(&f, "building");
         assert!(o.ltmap.roof.as_ref().unwrap().label.is_none(), "the double click takes the label away");
@@ -1865,12 +1882,69 @@ mod tests {
             let mut f = Frame::new(w, h);
             for _ in 0..2 {
                 o.draw(&mut f, &art, &s);
-                let p = o.wins.building.as_ref().unwrap().place();
+                let p = o.wins.buildings[0].place();
                 assert_eq!((p.x, p.y, p.w), (x, y, crate::building_win::W));
             }
             assert!(o.wins_press(&art, &mut s, x + 12, y + 10));
-            assert!(o.wins.building.is_none());
+            assert!(o.wins.buildings.is_empty());
         }
+    }
+
+    /// `Popups_add_location` 0x752BD0 over the organiser: the building windows stay open side by side, at the places
+    /// measured in the original at 800 x 600 (frames at x = 4, 236 and 464, y = 47), and take the mouse from the map
+    /// below them. A tile with a window gets no second one, a press brings a covered window to the front, and without
+    /// a free place the oldest window shows the new tile.
+    #[test]
+    fn building_windows_stay_open_side_by_side() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        crate::names::init(&g);
+        crate::portrait::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+        let (bw, bh) = (s.world.game.city.blocks_w as i32, s.world.game.city.blocks_h as i32);
+        let mut tiles: Vec<(i16, i16)> = Vec::new();
+        for (x, y) in (0..bh * 5).flat_map(|y| (0..bw * 5).map(move |x| (x, y))) {
+            if tiles.len() < 12 && sim::buildings::building_at(&s.world, x as i16, y as i16).is_some() {
+                let Some(b) = crate::building_win::BuildingWin::open(&mut s, x as i16, y as i16) else { continue };
+                if !b.header_text(&s).is_empty() && !tiles.contains(&b.tile()) {
+                    tiles.push(b.tile());
+                }
+            }
+        }
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        let at = |o: &Organiser, i: usize| (o.wins.buildings[i].place().x, o.wins.buildings[i].place().y);
+        let mut open = |o: &mut Organiser, s: &mut Session, (x, y): (i16, i16)| {
+            o.building_open(s, i32::from(x), i32::from(y));
+            o.draw(&mut f, &art, s);
+        };
+        for &t in &tiles[..3] {
+            open(&mut o, &mut s, t);
+        }
+        assert_eq!([at(&o, 0), at(&o, 1), at(&o, 2)], [(4, 47), (236, 47), (464, 47)]);
+        assert!(o.wins_at(&art, 490, 100), "the third window is over the map");
+        assert!(!o.wins_at(&art, 560, 580));
+        open(&mut o, &mut s, tiles[1]);
+        assert_eq!(o.wins.buildings.len(), 3, "a tile has one window");
+        // drag the third window over the second one: it is in front; a press on what still shows of the second swaps them
+        assert!(o.wins_press(&art, &mut s, 600, 58));
+        o.wins_held(&art, 400, 58);
+        o.wins_release(&art, &mut s, 400, 58);
+        let front = |o: &Organiser| o.wins.order.last().copied();
+        assert_eq!(front(&o), Some(crate::organiser::mapwins::Win::Building(tiles[2])));
+        assert!(o.wins_press(&art, &mut s, 240, 80));
+        o.wins_release(&art, &mut s, 240, 80);
+        assert_eq!(front(&o), Some(crate::organiser::mapwins::Win::Building(tiles[1])));
+        // on until the screen is full
+        for &t in &tiles[3..] {
+            open(&mut o, &mut s, t);
+        }
+        assert!(o.wins.buildings.len() < tiles.len(), "{} windows", o.wins.buildings.len());
+        assert_eq!(o.wins.buildings.last().unwrap().tile(), tiles[11]);
+        assert!(o.wins.buildings.iter().all(|b| b.tile() != tiles[0]), "the oldest window was reused");
     }
 
     /// Run 73 l: a single press on the shown label opens the labelled place's building window over the organiser
@@ -1901,20 +1975,60 @@ mod tests {
                     o.draw(&mut f, &art, &s);
                     let v = o.ltmap.roof.as_ref().unwrap();
                     if let Some(l) = &v.label {
-                        lab = Some((v.label_rect(l), l.tile));
+                        let main = sim::gang_intel::tile_anchor_own(&s.world, l.tile.0, l.tile.1);
+                        lab = Some((v.label_rect(l), main));
                         break 'find;
                     }
                 }
             }
             let ((lx, ly, lw, lh), tile) = lab.expect("a labelled place");
-            assert!(o.wins.building.is_none());
+            assert!(o.wins.buildings.is_empty());
             o.set_double(false);
             o.click(&mut s, lx + lw / 2, ly + lh / 2);
             o.release(&mut s, lx + lw / 2, ly + lh / 2);
-            let b = o.wins.building.as_ref().expect("the building window of the label click");
+            let b = o.wins.buildings.first().expect("the building window of the label click");
             assert_eq!((i32::from(b.x), i32::from(b.y)), tile);
             assert!(o.ltmap.roof.as_ref().unwrap().label.is_none());
         }
+    }
+
+    /// A click on the label of one part of a larger shop should open the shop itself.
+    #[test]
+    fn a_linked_roof_opens_the_main_tile() {
+        let Some(game) = formats::test_game_dir() else { return };
+        org_art::init(&game);
+        crate::portrait::init(&game);
+        crate::names::init(&game);
+        crate::rooftop::init(&game);
+        let art = Art::load(&game).unwrap();
+        let mut s = Session::new_game(&game, "Scene1.dat").unwrap();
+        let (x, y, main) = s.world.game.city.blocks.iter().flat_map(|b| &b.tiles).find_map(|t| {
+            if t.kind != 3 || t.a < 0 {
+                return None;
+            }
+            let (x, y) = (i32::from(t.base.b_4), i32::from(t.base.b_5));
+            let main = sim::gang_intel::tile_anchor_own(&s.world, x, y);
+            (x > 20 && y > 20 && x < 180 && y < 140 && main != (x, y)).then_some((x, y, main))
+        }).expect("a linked shop tile");
+
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        o.set_right(4);
+        let mut frame = Frame::new(800, 600);
+        o.draw(&mut frame, &art, &s);
+        let roof = o.ltmap.roof.as_mut().unwrap();
+        roof.centre_on(x * 96 + 48, y * 96 + 48, 3, 0);
+        let (px, py) = (roof.x + roof.w / 2, roof.y + roof.h / 2);
+        assert_eq!(roof.tile_at(px, py), (x, y));
+        o.click(&mut s, px, py);
+        o.release(&mut s, px, py);
+        o.draw(&mut frame, &art, &s);
+        let roof = o.ltmap.roof.as_ref().unwrap();
+        let (lx, ly, w, h) = roof.label_rect(roof.label.as_ref().unwrap());
+        o.click(&mut s, lx + w / 2, ly + h / 2);
+        o.release(&mut s, lx + w / 2, ly + h / 2);
+        let windows = o.wins_summary(&s);
+        assert!(windows.contains(&format!("building window: tile {},{}", main.0, main.1)), "{windows}");
     }
 
     /// Run 34 K: the spread's Lieutenant's Area (0x5E5920 → 0x754960(8)) opens the lieutenant list window (type 3)

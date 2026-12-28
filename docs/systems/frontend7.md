@@ -60,8 +60,8 @@ share one algorithm; the popup manager keeps up to 10 of each (persons `+0x08 + 
 none.
 
 1. Candidate: frame top-left (w3, h2 + 0x1A), client size person (w3 + 0x78) × (h4 + 0x4C + h2 + 0x1A), location
-   (w3 + 0xDC) × (h4 + 0xB4 + h2 + 0x1A). `Sprites.spr`: w3 = w4 = 4 (frames 3, 4), h2 = 21, h4 = 32, h7 = 4, so
-   person 124 × 155 and location 224 × 259 at (4, 47).
+   (w3 + 0xDC) × (h4 + 0xB4 + h2 + 0x1A). `Sprites.spr`: w3 = w4 = 4 (frames 3, 4), h2 = 21, h7 = 4; h4 is
+   frame 4 of `WindowIcons.spr` (the button strip). So person 124 × 263 and location 224 × 367 at (4, 47).
 2. Walk the open windows, own kind first: rectangle = virtual `+0x70` `Window_frame_rect` 0x737E70 = (x, y,
    x + client w + w3 + w4, y + client h + h7 + h2); a slot whose window is gone (0x62EE40 = 0) has left 9999.
    The first one that overlaps (all `<=`, edges touching count) moves the candidate to left = its right + 1,
@@ -69,10 +69,14 @@ none.
    passes the screen width (0x7C0028) the candidate goes back to the first left / right, 10 px below the last
    row. Walk again (at most 1000 walks).
 3. Placed when a walk finds no overlap and the bottom is within the screen height (0x7C002C); then
-   `Window_open(x, y, w, h)` (frame top-left, client size; `Window_base_ctor` 0x736DA0).
+   `Window_open(x, y, w, h)` (frame top-left, client size; `Window_base_ctor` 0x736DA0). The window then rounds x and
+   the client width down to a multiple of 4 (0x736B90).
 4. Otherwise, or with 10 popups of the kind, the oldest popup of the kind is reused: its slot moves to the end, it
-   gets the new person / tile and is brought to the front (0x62E830). With 10 popups an uninitialised stack local
-   (`local_34` / `local_3c`) is tested first and may return 0 at once (`TODO(verify)`; original bug candidate).
+   gets the new person / tile and is brought to the front (0x62E830). Oldest means opened first: a press brings a
+   window to the front, but its slot stays. With 10 popups an uninitialised stack local (`local_34` / `local_3c`) is
+   tested first and may return 0 at once. For persons it always does after a click on the street (42 of 42 clicks in
+   the original, three cities): the eleventh gets no popup. `TODO(verify)` buildings, and persons opened from Tagged
+   Characters.
 
 Rust: `popups::place(kind, open, screen, dims)`; the building window draws at the place with no other popup
 (`building_win.rs`), which is (4, 47) at every resolution. The front end has one building window and its own

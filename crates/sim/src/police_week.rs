@@ -2173,10 +2173,7 @@ fn leader_to_pool(w: &mut World, fbi: ObjId, d: ObjId, car: LeaderCar) {
         move_child(w, d, fbi, "type13");
         return;
     };
-    let mut a: Type13 = t.base.clone();
-    // not copied by 0x427F20: Person13_ctor's 0; 0x427F20 writes type 0x13
-    (a.f_71, a.f_72) = (0, 0);
-    a.base.base.base.base.kind = 0x13;
+    let a = leader_pool_copy(&t.base);
     // Order_ctor for the copied route, OrderQueue_copy for the queue: one serial each (ReportObject_ctor)
     let copied = usize::from(a.base.base.route.is_some()) + a.routes.len();
     w.order_serial = w.order_serial.wrapping_add(copied as i16);
@@ -2187,6 +2184,21 @@ fn leader_to_pool(w: &mut World, fbi: ObjId, d: ObjId, car: LeaderCar) {
     w.obj_mut(n).links = links;
     drop_message_stack(w, n);
     move_child(w, n, fbi, "type13");
+}
+
+/// The pool agent made from a dissolved leader's type-0x13 part (`Person13_ctor` 0x4252E0 + `Agent_copy_from`
+/// 0x427F20), apart from the route and queue serials: `+0x71` / `+0x72` stay the ctor's 0; the person copy 0x4A4610
+/// runs `Actor_copy` 0x5A18C0 (tipped and age bits stay the ctor's 0, [`crate::tick::people::actor_copy_bits_24`]);
+/// the civilian copy 0x5DC540 takes only bit 0 and bits 13-16 of `+0x64`, the rest is the ctor's (the same rule as
+/// the police copies, [`copied_flags64`]); 0x427F20 writes type 0x13. Sweep 430: a dissolved FBI leader who was
+/// running kept `+0x64` bit 1 in the port's pool copy; the original's copy had it clear (native save, week 14).
+fn leader_pool_copy(t: &Type13) -> Type13 {
+    let mut a = t.clone();
+    (a.f_71, a.f_72) = (0, 0);
+    crate::tick::people::actor_copy_bits_24(&mut a.base.base.base.bits_24.0);
+    copied_flags64(&mut a.base);
+    a.base.base.base.base.kind = 0x13;
+    a
 }
 
 /// What happens to a dissolved leader's car `+0xB4` in `Leader_week`.
@@ -3732,6 +3744,7 @@ pub fn custody_week(w: &mut World, fbi: bool) -> Option<CustodyWeek> {
 /// (pending or investigated) as caught for it: the event is solved, the hood is wanted and kept, and the same
 /// week's event update draws the jury and sends the event to court.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum ArrestCase {
     /// The original: an arrest alone solves nothing.
     #[default]
@@ -3757,6 +3770,12 @@ pub fn arrest_case_solves(mode: ArrestCase, human_gang: bool, event_state: u8) -
 /// investigation-period weeks (`CrimeEvent_reset_timer` 0x724750, as the detective's solve), and its detective let go
 /// (`+0xC0` = 0: his next weekly dissolves him, as after a solve). The event's own update, later in the same
 /// weekly, draws the jury and moves it to court when the accused is arrested.
+///
+/// The event's investigator `+0x2C` goes too, as after a detective's own solve: there [`dissolve`] clears it (the
+/// original's clean-up 0x724770 drops an investigator whose life state is set). Kept, it went stale once the
+/// detective was dissolved and pointed at whatever object it ended up naming (discussion 15 round 25: the same
+/// unrelated officer in every replay). Cleared, the case takes a random detective in [`assign_detectives`]
+/// (states 4–7 without one), as any solved case does; the court's squeal check (0x724AD0) uses his skill.
 fn solve_for_arrest(w: &mut World, e: ObjId) {
     let ObjData::CrimeEvent(d) = &w.obj(e).data else { return };
     let investigation = w.tables.crimes.get(usize::from(d.crime_type)).map_or(0, |c| c.investigation);
@@ -3764,6 +3783,7 @@ fn solve_for_arrest(w: &mut World, e: ObjId) {
         if link_of(w, det, "+0xC0") == Some(e) {
             clear_link(w, det, "+0xC0");
         }
+        clear_link(w, e, "+0x2C");
     }
     if let ObjData::CrimeEvent(d) = &mut w.obj_mut(e).data {
         d.bits_14a = ce::state::SOLVED;
@@ -4141,6 +4161,30 @@ mod run17_tests {
         let tables = formats::tables::Tables::load(&dir).unwrap();
         let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
         World::from_save(save, tables)
+    }
+
+    /// Sweep 430 (seed 430, week 14): a dissolved FBI leader goes back to the pool through the original's copy
+    /// routines, which keep only bit 0 and bits 13-16 of `+0x64` (the rest is the ctor's 0x80018) and leave the
+    /// tipped / age actor bits at the ctor's 0. The port's copy kept his running bit 1.
+    #[test]
+    fn leader_pool_copy_keeps_only_the_copied_flag_bits() {
+        let Some(_) = formats::test_game_dir() else { return };
+        let w = scene_world();
+        let fbi = w.lists.t22.unwrap();
+        let agent = w.obj(fbi).child_list("type13")[0];
+        let ObjData::T13(a) = &w.obj(agent).data else { unreachable!() };
+        let mut leader: Type13 = (**a).clone();
+        leader.base.bits_64 = crate::tick::people::flags64_to_saved(0x3F_FF7F);
+        leader.base.base.base.bits_24.0[8] = 0x0F;
+        leader.base.base.base.bits_24.0[9] = 0x03;
+        (leader.f_71, leader.f_72) = (40, 47);
+        let copy = leader_pool_copy(&leader);
+        assert_eq!(crate::tick::people::flags64_from_saved(&copy.base.bits_64), 0x80018 | 0x1E001);
+        assert_eq!((copy.base.base.base.bits_24.0[8], copy.base.base.base.bits_24.0[9]), (0, 0));
+        assert_eq!((copy.f_71, copy.f_72, copy.base.base.base.base.kind), (0, 0, 0x13));
+        // the rest of the leader's type-0x13 part is copied
+        assert_eq!(copy.f_70, leader.f_70);
+        assert_eq!(copy.bits_90, leader.bits_90);
     }
 
     #[test]

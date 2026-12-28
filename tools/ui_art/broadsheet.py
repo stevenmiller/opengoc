@@ -10,10 +10,12 @@ import enamel
 import illustrations
 import kit
 import press_type
+from blender.portraits import convert
 
 INK = (37, 34, 31)
 RULE = (87, 81, 74)
-STOCK = (224, 221, 210)
+HAIR = (158, 154, 145)      # between columns
+STOCK = (218, 217, 209)
 
 
 def stock(w, h, seed):
@@ -40,40 +42,82 @@ def imprint(im, text, box):
     im.paste(INK, (x, y, x+w, y+h), word.resize((w, h), Image.Resampling.LANCZOS))
 
 
+def glyph(d, rng, x, base, tall, ink, heavy):
+    """One sham letter of lower case: a bowl, an arch, a stem or a hook. Returns its advance."""
+    bold, high = 1+heavy, tall+tall*5//9
+    kind = rng.choice('oooeeeaanniittslldbhpru')
+    w = 2 if kind in 'il' else 3 if kind in 'tr' else rng.choice((5, 5, 6))
+    top = base-tall
+    if kind in 'oedbp':
+        d.ellipse((x, top, x+w, base), outline=ink, width=1+bold)
+    if kind in 'eas':
+        d.line((x+1, base-tall//2, x+w-1, base-tall//2), ink, 1)
+    if kind == 's':
+        d.arc((x, top, x+w, base-tall//2+1), 90, 360, ink, 1+bold)
+        d.arc((x, base-tall//2-1, x+w, base), 270, 180, ink, 1+bold)
+    if kind == 'a':
+        d.arc((x, top, x+w, base), 180, 360, ink, 1+bold)
+        d.line((x+w, top+2, x+w, base), ink, 1+bold)
+        d.arc((x, base-tall//2, x+w, base), 0, 360, ink, 1)
+    if kind in 'nhr':
+        d.arc((x, top, x+w, base), 180, 360, ink, 1+bold)
+    if kind in 'nhu':
+        d.line((x+w, top+2, x+w, base), ink, 1+bold)
+    if kind == 'u':
+        d.arc((x, top, x+w, base), 0, 180, ink, 1+bold)
+    if kind in 'nriutbhlpd':
+        stem = x+w if kind == 'd' else x+1
+        d.line((stem, base-high if kind in 'tbhld' else top, stem, base+(tall//3 if kind == 'p' else 0)), ink, 1+bold)
+    if kind == 't':
+        d.line((x-1, top, x+w, top), ink, 1)
+    return w+2
+
+
 def column(im, x, top, width, seed):
-    """Justified miniature columns: stems, bowls, indent, ragged last line and a heavier crosshead."""
+    """Justified miniature columns: sham words, an indent, a ragged last line and now and then a crosshead."""
     rng = Random(seed)
     scale = 3
-    step = 17 if im.height > 280 else 15
+    # About the original's six-pixel line pitch and grey, long paragraphs.
+    step = 19 if im.height > 280 else 16
     w = width * scale
     mask = Image.new('L', (w, (im.height-top)*scale))
     d = ImageDraw.Draw(mask)
     y = 0
+    paragraph = 0
     while y < mask.height:
-        lines = rng.randint(4, 10)
-        for row in range(lines):
-            head = row == 0
-            tall = step if head else rng.randrange(step//2, step-3)
-            x0 = rng.randrange(3, w//6) if head else (12 if row == 1 else 1)
-            end = w-x0 if head else rng.randrange(w//2, w-3) if row == lines-1 else w
-            while x0 < end-4:
-                word = min(end-x0, rng.randint(12, 46) if head else rng.randint(6, 33))
-                ink = rng.randrange(152, 201) if head else rng.randrange(86, 153)
-                base = y + step
-                # Short broken runs with counters and occasional high stems.
-                d.rectangle((x0, base-tall+3, x0+word-1, base-2), ink)
-                pos = x0
-                while pos < x0+word:
-                    d.line((pos, base-tall, pos, base), min(255, ink+36), 2)
-                    gap = rng.randint(3, 6)
-                    if pos+gap < x0+word:
-                        d.line((pos+gap-1, base-tall+2, pos+gap-1, base), 12)
-                    pos += gap
-                x0 += word + rng.randint(4, 9)
-            y += step + (5 if head else rng.randint(-1, 1))
-            if y >= mask.height:
+        head = paragraph % 4 == 0
+        for row in range(rng.randint(4, 11)+head):
+            title = head and row == 0
+            x0 = rng.randrange(w//10, w//5) if title else 13 if row == int(head) else 1
+            end = w-x0 if title else w
+            # Words first, so that the spaces between them can be stretched to fill the measure.
+            words, used = [], 0
+            while True:
+                n = rng.choice((1, 2, 2, 3, 3, 4, 5, 5, 6, 7, 8, 10))
+                if used+n*6+6 > end-x0:
+                    break
+                words.append(n)
+                used += n*6+6
+            last = not title and rng.random() < .14
+            if last:
+                words = words[:max(1, rng.randrange(len(words)+1))]
+            base = y+step-4
+            ink = rng.randrange(180, 214) if title else rng.randrange(150, 200)
+            pen = x0
+            spare = 0 if last or title else 1
+            for i, n in enumerate(words):
+                for _ in range(n):
+                    pen += glyph(d, rng, round(pen), base, step*10//19, ink, title)
+                    if pen > end-3:
+                        break
+                left = len(words)-1-i
+                rest = sum(words[i+1:])*6.1
+                pen += max(3, min(12, (end-pen-rest)/left)) if spare and left else 5
+            y += step
+            if last or y >= mask.height:
                 break
-        y += rng.randrange(7, 17)
+        paragraph += 1
+        y += rng.randrange(0, 5)
     mask = mask.resize((width, im.height-top), Image.Resampling.LANCZOS)
     im.paste(INK, (x, top, x+width, im.height), mask)
 
@@ -90,12 +134,8 @@ def photo(im, box, seed, portraits):
         still = illustrations.snapshot(w, h, seed, 'trio')
     else:
         still = Image.new('RGB', (w, h), (173, 171, 164))
-        for i, name in enumerate(('suit', 'tie', f'face-{seed%30}', 'hat')):
-            with Image.open(portraits / (name + '.png')) as strip:
-                n = strip.height
-                left = ((seed+i) % (strip.width//n))*n
-                part = strip.crop((left, 0, left+n, n)).resize((h, h), Image.Resampling.LANCZOS)
-            still.paste(part, ((w-h)//2, 0), part)
+        part = convert.sitter(portraits, seed, seed, convert.attire(seed, seed, hat=True), h)
+        still.paste(part, ((w-h)//2, 0), part)
     tone = np.asarray(still.convert('L'), dtype=np.float32)
     yy, xx = np.indices((h, w))
     screened = np.clip(tone + 26*(2*((xx+yy) % 2)-1), 0, 255).astype('uint8')
@@ -108,15 +148,14 @@ def book_columns(im, scale):
     # on the book and start below even the 80px live portrait.
     # Leave two deck lines clear even when the compact page uses full-size type.
     top = round(285*scale) if scale == 1 else 253
-    for index, (start, end) in enumerate(((58, 125), (642, 721))):
+    for index, (start, end) in enumerate(((49, 128), (638, 720))):
         x, width = round(start*scale), round((end-start)*scale)
         rail = stock(width, round(575*scale)-top, 15+index)
         ImageDraw.Draw(rail).line((0, 0, width, 0), RULE)
         column(rail, 1, 4, width-2, 51+index)
-        # This is also exposed on ordinary pages. Let the ink show through
-        # the paper faintly; keep full ink only on the actual news blocks.
+        # Slightly lighter through the outer stock, also exposed on Resources.
         paper = im.crop((x, top, x+width, top+rail.height))
-        im.paste(Image.blend(paper, rail.convert(im.mode), .15), (x, top))
+        im.paste(Image.blend(paper, rail.convert(im.mode), .9), (x, top))
 
 
 def piece(w, h, index, portraits=None):
@@ -137,18 +176,13 @@ def piece(w, h, index, portraits=None):
         d.line((0, h-1, w, h-1), RULE)
     elif index == 7:
         d.line((0, 0, w, 0), INK)
-        for c in range(5):
-            x, end = c*w//5, (c+1)*w//5
-            d.line((x, 3, x, h), RULE)
+        # Four long inner columns between the two edges on the cover.
+        # Keep the feature photos for the story panels, off the index.
+        for c in range(4):
+            x, end = c*w//4, (c+1)*w//4
+            d.line((x, 3, x, h), HAIR)
             column(im, x+4, 5, end-x-7, 32+c)
-        d.line((w-1, 3, w-1, h), RULE)
-        # A small feature below the fold, distinct from the game's own
-        # event portrait which can appear to the left of the headline.
-        x, y, width = 3*w//5 + 5, h//6, w//5 - 10
-        height = width
-        im.paste(STOCK, (x-3, y-5, x+width+3, y+height+17))
-        photo(im, (x, y, width, height), 7, portraits)
-        imprint(im, 'CITY DESK', (x+7, y+height+5, width-14, 8))
+        d.line((w-1, 3, w-1, h), HAIR)
     elif index in (8, 9):
         photo(im, (5, 4, w-10, h-9), index, portraits)
     elif index in (12, 13):

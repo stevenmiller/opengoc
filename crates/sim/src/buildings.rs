@@ -113,7 +113,7 @@ pub fn sell_flags(flags: u16) -> u16 {
 /// The flag word is 11 bits in the object (`+0x38` bits 3..13; the setter 0x5275B0 masks). The window actions
 /// (e.g. 0x686300) read vt `+0x88` and write vt `+0x8C`; a linked kind-3 / 9 part forwards both (0x6B7660 /
 /// 0x6B7670, VtDump of 0x781260, run 52 c) to its anchor.
-fn set_flags(w: &mut World, x: i16, y: i16, f: impl FnOnce(u16) -> u16) -> bool {
+pub fn set_flags(w: &mut World, x: i16, y: i16, f: impl FnOnce(u16) -> u16) -> bool {
     let (ax, ay) = crate::gang_intel::slot_anchor(w, i32::from(x), i32::from(y));
     match building_at_mut(w, ax as i16, ay as i16) {
         Some(b) => {

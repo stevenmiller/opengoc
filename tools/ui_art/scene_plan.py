@@ -175,10 +175,10 @@ RESOURCES = Sitting('05', {**dict.fromkeys(('arm', 'disarm', 'lend', 'reclaim'),
        for first, name in ((76, 'stocklist'), (78, 'selloff')) for state in (0, 1)},
 })
 _GUNS = ('twins', 'tommy', 'rifle', 'shotgun', 'revolver', 'bundle')
-STOCK = Sitting('05s', dict.fromkeys(('sedan', 'truck', 'coupe', *_GUNS), 'photo'), side=864, stock={
+STOCK = Sitting('05s', dict.fromkeys(('saloon', 'sedan', 'truck', 'coupe', *_GUNS), 'photo'), side=864, stock={
     **{first+i: (name, 'card', tone) for name, first in zip(_GUNS, (22, 13, 19, 16, 28, 25)) for i, tone in enumerate(('lit', 'pressed', 'dull'))},
     **{37+2*n+i: (name, 'list', tone) for n, name in enumerate(_GUNS) for i, tone in enumerate(('dull', 'lit'))},
-    **{first+2*n+i: (name, 'list', tone) for first in (49, 70) for n, name in enumerate(('sedan', 'truck', 'coupe'))
+    **{first+2*n+i: (name, 'list', tone) for first in (49, 70) for n, name in enumerate(('saloon', 'truck', 'coupe'))
        for i, tone in enumerate(('dull', 'lit'))},
     **{58+3*n+i: (name, 'card', tone) for n, name in enumerate(('sedan', 'truck', 'coupe')) for i, tone in enumerate(('lit', 'pressed', 'dull'))},
 })
@@ -258,37 +258,62 @@ OPTIONS = Sitting('06w', {
 _VIEWS = ('halt', 'query', 'lens_plan', 'lens_roof', 'lens_block', 'spot', 'round_up', 'let_go')
 _MAN = ('focus', 'switch_view', 'revoke', 'hold', 'alight')
 _ORDERS = ('fire', 'brawl', 'tail', 'stroll', 'bolt', 'nix')
-_LOG = ('sidearm', 'copcap', 'exclaim', 'tally')
+_LOG = ('sidearm', 'crooks', 'exclaim', 'tally')
 _TRADE = ('cease', 'repair', 'boarded', 'sellout')
 _OWNER = ('every', 'owned', 'racket')
-_FILTERS = ('filter_red', 'filter_green', 'filter_blue', 'filter_gold', 'police', 'fed')
+_FILTERS = ('filter_red', 'filter_green', 'filter_blue', 'filter_gold', 'lawman', 'agency')
 _STEPS = ('log_first', 'log_back', 'log_next', 'log_last')
 
 
+# Pictures that change when their key is down, and the City Plan's tools as the toolbars show them.
+_ON = {name: name+'_on' for name in ('lens_plan', 'lens_roof', 'lens_block', 'round_up', 'let_go', 'swap', 'hollow', 'bar_bounds')}
+_TOOLS = ('bar_bounds', 'person', 'bar_bank', 'bar_value', 'bar_police', 'fist', 'bar_hall', 'bar_gun', 'bar_paper', 'broom')
+
+
 def _strip(names, own=None):
-    """24 px keys side by side; the view on show is greyed."""
-    return [(name, (24*i, 0, 24*i+24, 24), 2 if i == own else 0, 'key') for i, name in enumerate(names)]
+    """24 px keys side by side; the view on show is a blank one."""
+    return [('blank' if i == own else name, (24*i, 0, 24*i+24, 24), 0, 'key') for i, name in enumerate(names)]
+
+
+def _down(names):
+    return tuple(_ON.get(name, name) for name in names)
 
 
 def _row(bank, first, names, state, size=(24, 24), form='key'):
     return {(bank, first+i): [(name, (0, 0, *size), state, form)] for i, name in enumerate(names)}
 
 
+def prompt_size(index):
+    """The pressed rim projects one pixel past each end of the plate.
+    The first four frames use the reverse order, with the letter sticking up.
+    """
+    down = (index % 2 == 1) != (index < 4)
+    return (57 if down else 55, 32 if index < 4 else 31 if index >= 14 else 30)
+
+
+def _medal(index):
+    """A picture in a disc as high as its plate. Cancel (4, 5) has the same down thumb as No (8, 9), drained of colour."""
+    w, h = prompt_size(index)
+    x = (w-h)//2
+    name = ('thumb_down', 'thumb_up', 'thumb_down', 'thumb_up', 'again', ('joined', 'parted')[index % 2])[index//2-2]
+    return [(name, (x, 0, x+h, h), index % 2, 'medal:quiet' if index < 6 else 'medal')]
+
+
 _ICONS, _SHOP, _MESSAGES, _TAGS, _PROMPTS = 'icons', 'shop', 'log', 'tags', 'prompts'
 STREET = Sitting('07', {
-    **dict.fromkeys((*(v for v in _VIEWS if v != 'spot'), 'onward', 'hollow', *_MAN, *_ORDERS, *_LOG, 'envelope', *_TRADE, 'takings', *_OWNER, *_FILTERS[:4],
-                     'iris', 'wastebasket', *_STEPS, 'thumb_up', 'thumb_down', 'kick', 'homeward', 'wage'), 'die'),
-    **dict.fromkeys(('swap', 'letter', 'letter_out', 'again', 'joined', 'parted'), 'plate'),
+    **dict.fromkeys((*(v for v in _VIEWS if v != 'spot'), *(v for v in _ON.values() if v != 'swap_on'), 'blank', 'onward', 'hollow', *(v for v in _TOOLS if v.startswith('bar_')), *_MAN, *_ORDERS, *_LOG, *(v+'_lit' for v in _LOG), 'envelope', *_TRADE, 'takings', *_OWNER, *_FILTERS,
+                     'iris', 'wastebasket', *_STEPS, 'kick', 'homeward', 'wage'), 'die'),
+    **dict.fromkeys(('swap', 'swap_on', 'turnover', 'turnover_back', 'letter', 'letter_out', 'again', 'joined', 'parted', 'thumb_up', 'thumb_down'), 'plate'),
     **dict.fromkeys(('hats', 'papers'), 'bar'), **dict.fromkeys(('barrel', 'banknote', 'amphora'), 'goods'), 'arcade': 'front',
 }, street={
-    (_ICONS, 0): _strip((*_VIEWS, 'swap', 'hollow'), 4), (_ICONS, 1): _strip((*_VIEWS, *LAYERS), 3), (_ICONS, 2): _strip((*_VIEWS, *LAYERS), 2),
+    (_ICONS, 0): _strip((*_VIEWS, 'swap', 'hollow'), 4), (_ICONS, 1): _strip((*_VIEWS, *_TOOLS), 3), (_ICONS, 2): _strip((*_VIEWS, *_TOOLS), 2),
     (_ICONS, 3): _strip(_MAN), (_ICONS, 4): [(name, (4, 4+22*i, 26, 26+22*i), 0, 'key') for i, name in enumerate(_ORDERS)],
     (_ICONS, 5): _strip(_LOG), (_ICONS, 6): _strip(_TRADE), (_ICONS, 7): _strip(_OWNER), (_ICONS, 81): _strip((*_LOG, *_FILTERS)),
-    **_row(_ICONS, 9, (*_VIEWS, 'swap', 'hollow', 'onward', *LAYERS, *_MAN), 1), **_row(_ICONS, 35, _MAN[2:], 2),
-    **_row(_ICONS, 38, _ORDERS, 1, (22, 22)), **_row(_ICONS, 49, _LOG, 3), **_row(_ICONS, 53, ('envelope',), 0),
-    **_row(_ICONS, 54, ('envelope', 'log_back', 'log_next'), 1), **_row(_ICONS, 57, (*_LOG, 'envelope'), 4), **_row(_ICONS, 62, _STEPS[1:3], 2),
-    **_row(_ICONS, 64, ('takings', *_TRADE[1:]), 1), **_row(_ICONS, 68, _TRADE, 2), **_row(_ICONS, 72, _OWNER, 1), **_row(_ICONS, 75, _OWNER, 2),
-    **_row(_ICONS, 79, ('swap',), 0, (32, 32)), **_row(_ICONS, 80, ('swap',), 0, (32, 32), 'mirror'), **_row(_ICONS, 82, _FILTERS, 4),
+    **_row(_ICONS, 9, _down((*_VIEWS, 'swap', 'hollow', 'onward', *_TOOLS, *_MAN)), 1), **_row(_ICONS, 35, ('blank',)*3, 0),
+    **_row(_ICONS, 38, _ORDERS, 1, (22, 22)), **_row(_ICONS, 49, tuple(v+'_lit' for v in _LOG), 3), **_row(_ICONS, 53, ('envelope',), 0),
+    **_row(_ICONS, 54, ('envelope', 'log_back', 'log_next'), 1), **_row(_ICONS, 57, (*_LOG, 'envelope'), 4), **_row(_ICONS, 62, ('blank',)*2, 0),
+    **_row(_ICONS, 64, ('takings', *_TRADE[1:]), 1), **_row(_ICONS, 68, ('blank',)*4, 0), **_row(_ICONS, 72, _OWNER, 1), **_row(_ICONS, 75, ('blank',)*3, 0),
+    **_row(_ICONS, 79, ('turnover', 'turnover_back'), 0, (32, 32)), **_row(_ICONS, 82, _FILTERS, 4),
     (_MESSAGES, 0): _strip(('iris', 'wastebasket')), (_MESSAGES, 1): _strip(_STEPS),
     **_row(_MESSAGES, 2, ('iris', 'wastebasket', *_STEPS), 1), **_row(_MESSAGES, 8, ('iris', 'wastebasket', *_STEPS), 2),
     **{(_SHOP, 3*i+state): [(name, (0, 0, 26, 25), state, 'key')] for i, name in enumerate(('kick', 'homeward', 'wage')) for state in range(3)},
@@ -297,8 +322,14 @@ STREET = Sitting('07', {
     **{(_TAGS, 2*i+rest): [(name, (0, 0, 40, 20), 1-rest, 'key')] for i, name in enumerate(('hats', 'papers')) for rest in (0, 1)},
     **{(_TAGS, 4+2*i+rest): [(names[rest], (0, 0, 40, 20), 1-rest, 'coin')] for i, names in enumerate(
         (*(('thumb_down',)*2, ('thumb_up',)*2)*2, ('again',)*2, ('joined', 'parted'))) for rest in (0, 1)},
-    **{(_PROMPTS, i): [(name, (0, 0, 32, 32), state, 'key')] for i, name, state in (
-        (0, 'letter_out', 1), (1, 'letter', 0), (2, 'letter_out', 1), (3, 'letter', 0), (12, 'again', 0), (13, 'again', 1), (14, 'joined', 0), (15, 'parted', 1))},
+    **{(_PROMPTS, i): [(name, (0, 0, *prompt_size(i)), state, 'coin')] for i, name, state in (
+        (0, 'letter_out', 1), (1, 'letter', 0), (2, 'letter_out', 1), (3, 'letter', 0))},
+    **{(_PROMPTS, i): _medal(i) for i in range(4, 16)},
+}, keys={
+    # The job card's own thumbs. Its true tick and cross (59, 60, 62, 63) stay as they are.
+    **{(res, 7, i): (name, state, 'medal', 'medal') for res in ('800', '640') for name, state, frames in (
+        ('thumb_down', 0, (0, 55)), ('thumb_down', 1, (5, 54)), ('thumb_down', 2, (10,)),
+        ('thumb_up', 0, (4,)), ('thumb_up', 1, (9,)), ('thumb_up', 2, (14,))) for i in frames},
 })
 
 # The front end, in its own palette: the leader's page and the flags beside his portrait. The two

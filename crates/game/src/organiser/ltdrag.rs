@@ -114,6 +114,27 @@ pub(super) enum RecruitAs {
     Pool,
 }
 
+#[cfg(test)]
+impl Organiser {
+    /// The middle of the last frame's first person picture a drag of `item` starts from (1 a pool card, 2 the
+    /// lieutenant card's portrait, 3 a squad hood's, 6 a recruit candidate's) in frame pixels, and the person
+    /// (the multiplayer smoke test's drags).
+    pub(crate) fn drag_source(&self, item: u8) -> Option<((i32, i32), ObjId)> {
+        let at = |x: i32, y: i32| if self.small { ((x * 4).div_euclid(5), (y * 4).div_euclid(5)) } else { (x, y) };
+        self.lt_drag_src.iter().find(|d| d.4 == item).map(|d| (at(d.0 + d.2 / 2, d.1 + d.3 / 2), d.5))
+    }
+
+    /// A person is being dragged (the item and the person).
+    pub(crate) fn dragging(&self) -> Option<(u8, ObjId)> {
+        self.lt_drag
+    }
+
+    /// The lieutenant whose card the Lieutenants page shows.
+    pub(crate) fn shown_lieutenant(&self, s: &Session) -> Option<ObjId> {
+        self.card_lt(s)
+    }
+}
+
 impl Organiser {
     /// The held mouse: a drag starts from the person picture under the mouse once it is away from the press point.
     pub(super) fn lt_held(&mut self, x: i32, y: i32) {
@@ -723,6 +744,51 @@ mod tests {
         press(&mut o, &mut f, &art, &mut s, mid(&cb));
         assert!(o.buttons.iter().any(|b| b.4 == Btn::Act(Act::Hire(Hire::Pool))));
         assert!(!o.buttons.iter().any(|b| matches!(b.4, Btn::Act(Act::Hire(Hire::Lieutenant | Hire::Team(_)) | Act::HireAll))));
+    }
+
+    #[test]
+    fn gu43_recruit_skill_order() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let art = crate::gfx::Art::load(&g).unwrap();
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let mut s = Session::new_game(&g, &tables.scenarios[1].file).unwrap();
+        assert_eq!(candidates(&mut s, 6, false).len(), 6);
+        let original = super::super::rec_lists(&s)[2].clone();
+        let mut o = Organiser::new();
+        o.page = Page::Recruit;
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        assert!(!o.buttons.iter().any(|b| matches!(b.4, Btn::RecSort(_))));
+        o.rec_sort_enabled = true;
+        o.draw(&mut f, &art, &s);
+        let button = |o: &Organiser, btn| mid(o.buttons.iter().find(|b| b.4 == btn).unwrap());
+        let down = button(&o, Btn::RecScroll(4));
+        press(&mut o, &mut f, &art, &mut s, down);
+        let first = button(&o, Btn::Person(original[original.len() - 4]));
+        let sort = button(&o, Btn::RecSort(2));
+        let mut expected = original.clone();
+        expected.sort_by_key(|&id| std::cmp::Reverse(sim::hoods::abilities(&s.world, id).unwrap().1.skills.unwrap()[3]));
+        press(&mut o, &mut f, &art, &mut s, sort);
+        assert_eq!((o.rec_sort, o.rec_scroll), (Some(2), 0));
+        assert_eq!(o.hit(first.0, first.1), Some(Btn::Person(expected[0])));
+        press(&mut o, &mut f, &art, &mut s, first);
+        assert_eq!(o.sel, Some(expected[0]));
+        press(&mut o, &mut f, &art, &mut s, sort);
+        assert_eq!((o.rec_sort, o.sel), (None, None));
+        assert_eq!(o.hit(first.0, first.1), Some(Btn::Person(original[0])));
+        assert_eq!(super::super::rec_lists(&s)[2], original);
+        // Sorting is a view. Its extra portrait builds must not reseed the main thread.
+        let before = crate::crt::main_of(&s.world);
+        press(&mut o, &mut f, &art, &mut s, sort);
+        assert_eq!(crate::crt::main_of(&s.world).holdrand, before.holdrand);
+        press(&mut o, &mut f, &art, &mut s, first);
+        let pool = button(&o, Btn::Act(Act::Hire(Hire::Pool)));
+        press(&mut o, &mut f, &art, &mut s, pool);
+        assert!(!super::super::rec_lists(&s)[2].contains(&expected[0]));
+        assert_eq!(o.hit(first.0, first.1), Some(Btn::Person(expected[1])));
     }
 
     /// After a hire on the last page the same screen point can name a different person.

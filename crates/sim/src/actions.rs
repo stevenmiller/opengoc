@@ -440,7 +440,12 @@ pub fn add_member(w: &mut World, g: ObjId, id: ObjId) {
 /// 0x4C0CB7..C9, 0x760419 all call thunk 0x405CEA; run 48 d's "lawyer only" read the decompile export, which shows
 /// only the lawyer's call): ported as [`hood_left_while_arrested`].
 fn release_person(w: &mut World, g: ObjId, id: ObjId) {
-    let gi = gang_index(w, g);
+    // Hood_release (0x6F931D..0x6F932D) takes the hostility column from the hood before clearing his mark.
+    // After a split this can differ from his gang link (GX17; seed 458, week 14).
+    let gi = match &w.obj(id).data {
+        ObjData::Hood(h) => (h.base.flags & 0x1F) as u8,
+        _ => gang_index(w, g),
+    };
     if matches!(w.obj(id).class, Class::T1A | Class::T1B) {
         let cars: Vec<ObjId> = w.obj(id).child_list("vehicle").to_vec();
         for c in cars {
@@ -686,8 +691,13 @@ pub(crate) fn copied_links(w: &World, id: ObjId, fields: &[&str]) -> Vec<crate::
 /// (0x5DC5C0 / 0x5DC740 / 0x5DC7C0 / 0x5DC840) takes only bit 0 and bits 13-16 from the source, the rest is the
 /// constructor's (`Civilian_ctor` 0x5D1D20: bits 3, 4 and 19; no hood-class constructor or copy step writes the word),
 /// as `police_week::copied_flags64` (run 36 D: bits 1 and 17 of re-made lieutenants / gangsters after the week
-/// processing, tests/run35_week_fields.rs).
+/// processing, tests/run35_week_fields.rs). The actor bits `+0x24` too: `Actor_copy` 0x5A18C0, which all of them end
+/// in, leaves out whom he tipped off about and his age ([`crate::tick::people::actor_copy_bits_24`]; a gangster made a
+/// hood again at a week end, native save).
 pub(crate) fn copy_flags64(w: &mut World, new: ObjId) {
+    if let Some(a) = w.obj_mut(new).data.actor_mut() {
+        crate::tick::people::actor_copy_bits_24(&mut a.bits_24.0);
+    }
     if let Some(c) = w.obj_mut(new).data.civilian_mut() {
         let v = crate::tick::people::flags64_from_saved(&c.bits_64);
         c.bits_64 = crate::tick::people::flags64_to_saved(0x80018 | (v & 0x1E001));
@@ -790,6 +800,11 @@ fn retire_with(w: &mut World, id: ObjId, later: bool) {
         t.slots_none = false;
         t.f_27c = 0;
         w.obj_mut(id).links.retain(|l| !l.field.starts_with("slots."));
+    }
+    // the gangster's part 0x4E05D0 (the lieutenant's 0x49C150 calls it too) ends with `+0x154` = 0 (0x4E060F): a retired
+    // one names no car. Kept, the save named a car that the week cleanup deletes.
+    if matches!(w.obj(id).class, Class::T1C | Class::T1F) {
+        clear_links(w, id, &["+0x154"]);
     }
     detach(w, id);
     w.list_remove(GameList::Actors, id);
@@ -1601,6 +1616,33 @@ mod tests {
         assert!(!w.tile_people.at(x, y).contains(&lt));
     }
 
+    /// `Actor_copy` 0x5A18C0 leaves out bits 20-23 (whom he tipped off about) and 30-31 (age) of `+0x24`: the new
+    /// object starts without them, the retired one keeps them. Found in a recorded campaign (week 27): a gangster who
+    /// had tipped off about gang 1 became a hood when his gang got a new boss.
+    #[test]
+    fn a_change_of_rank_forgets_whom_he_tipped_off_about() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = w.list(GameList::Hoods).iter().chain(w.list(GameList::MixedA)).copied()
+            .find(|&id| w.obj(id).class == Class::Hood).expect("a hood");
+        let bits = |w: &World, id: ObjId| w.obj(id).data.actor().unwrap().bits_24.0.clone();
+        let mark = |w: &mut World, id: ObjId| {
+            let b = &mut w.obj_mut(id).data.actor_mut().unwrap().bits_24.0;
+            (b[8], b[9]) = (b[8] | 2, b[9] | 1);
+        };
+        mark(&mut w, id);
+        let lt = make_lieutenant(&mut w, id).unwrap();
+        assert_eq!((bits(&w, id)[8] & 0xF, bits(&w, id)[9] & 3), (2, 1), "the old object keeps them");
+        assert_eq!((bits(&w, lt)[8] & 0xF, bits(&w, lt)[9] & 3), (0, 0));
+        mark(&mut w, lt);
+        let before = bits(&w, lt);
+        let hood = convert_to_hood(&mut w, lt).unwrap();
+        let after = bits(&w, hood);
+        assert_eq!((after[8] & 0xF, after[9] & 3), (0, 0));
+        assert_eq!(after[..8], before[..8], "the other fields are copied");
+    }
+
     #[test]
     fn plea_can_resolve_to_its_own_event_even_after_a_reload() {
         use formats::save::objects::person::CrimeEvent;
@@ -1764,6 +1806,26 @@ mod tests {
         }
     }
 
+    /// 0x4E05D0 ends with `+0x154` = 0 (0x4E060F), for a gangster and a lieutenant. Skipped without the install.
+    #[test]
+    fn a_retired_gangster_names_no_car() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped the retired gangster test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        for class in [Class::T1C, Class::T1F] {
+            let Some(k) = w.objects.iter().position(|o| o.class == class) else { panic!("{class:?} in Scene 1") };
+            let id = ObjId(k as u32);
+            // any object will do as the car: only the link counts
+            let car = w.gangs[0].boss;
+            crate::patrol::officer::set_link(&mut w, id, "+0x154", Some(car));
+            retire(&mut w, id);
+            assert!(w.obj(id).link("+0x154").is_none(), "{class:?}");
+        }
+    }
+
     #[test]
     fn retire_frees_the_order_queue() {
         use crate::world::Ref;
@@ -1793,6 +1855,27 @@ mod tests {
         assert!(w.list(GameList::Objects).contains(&id), "he is in the +0x24 list");
         assert!(w.obj(id).links.iter().all(|l| !l.field.starts_with("routes")), "the queue links are gone");
         let _ = Ref::Null;
+    }
+
+    #[test]
+    fn released_breakaway_hood_blames_the_marked_gang_but_remembers_his_employer() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load();
+        let (g, id) = w.gangs.iter().find_map(|slot| {
+            w.obj(slot.boss).child_list("hoods_a").first().map(|&h| (slot.boss, h))
+        }).expect("a gang with a free hood");
+        let employer = usize::from(gang_index(&w, g));
+        let marked = (employer + 1) % w.gangs.len();
+        let h = hb_mut(&mut w.obj_mut(id).data).unwrap();
+        h.flags = (h.flags & !0x1F) | marked as u32;
+        h.base.base.base.hostility[marked] = 0;
+        h.base.base.base.hostility[employer] = 0;
+        release(&mut w, g, id);
+        let actor = w.obj(id).data.actor().unwrap();
+        assert_eq!(actor.hostility[marked], 0x40);
+        assert_eq!(actor.hostility[employer], 0);
+        assert_eq!(w.obj(id).link("+0x78").and_then(crate::world::Ref::obj), Some(g));
     }
 
     #[test]

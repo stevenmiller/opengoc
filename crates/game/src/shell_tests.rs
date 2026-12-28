@@ -3,6 +3,15 @@
 //! `cargo test -p game --release --features mods shell_tests -- --ignored --test-threads=1`
 use super::*;
 
+#[test]
+fn shared_games_ignore_both_debug_switches() {
+    let args = ["--debug-info".to_string(), "--people".to_string()];
+    assert_eq!(debug_flags(&[], false), (false, false));
+    assert_eq!(debug_flags(&args[..1], false), (true, false));
+    assert_eq!(debug_flags(&args[1..], false), (false, true));
+    assert_eq!(debug_flags(&args, true), (false, false));
+}
+
 /// Key D's dots pin the men inside every gang's headquarters: a normal game must not have them.
 #[test]
 fn people_dots_need_a_start_option() {
@@ -34,6 +43,9 @@ pub(super) fn ui(g: &GameDir, art: &Art, s: &Session, k: i32) -> Ui {
             sy: 0,
         },
         debug_info: false,
+        rival: None,
+        rival_ask: None,
+        history: Default::default(),
         sel: None,
         people: false,
         people_aid: false,
@@ -59,6 +71,7 @@ pub(super) fn ui(g: &GameDir, art: &Art, s: &Session, k: i32) -> Ui {
         hud_portrait: None,
         quit: None,
         merger: None,
+        book: black_book::State::default(),
         week_proc: None,
         layer_switch: None,
         leave: None,

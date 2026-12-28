@@ -29,6 +29,7 @@ pub const TAG_WIDE_BITS: u8 = 0x21;
 
 /// The facts of gangs 4..7 (bit / field `g - 4`); see the module documentation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct WideBits {
     /// Building `+0x28`: bit `g - 4` = gang g knows the building. Key [`tile_key`].
     pub tile_known: BTreeMap<u32, u8>,

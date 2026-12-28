@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Goal-tree handler **Donate** (37, `GangGoal_donate` 0x4B35F0) and its place search 0x4B3360 (run 38 C).
 //!
-//! Donate is a child of Elections (50), PoliceChief (38) and Court Cases; it was not reached by any shipped save
-//! (no gang runs for mayor there) until the AI fuzz `elect` / `erun` edits (crates/sim/tests/run35_aifuzz.rs).
+//! Original callers: Elections (50) and PoliceChief (38), not Court Cases. See docs/systems/gang_ai.md
+//! for the two constructor sites and why a refused bribe does not itself trigger a donation.
 //!
 //! **Place search** 0x4B3360 (`this` = the node; the gang = node `+0x10`): one `Pos` local made once (`Pos_ctor`
 //! 0x606340: x = y = −1, sub-tile 0x30 / 0x30) and reused. Blocks row by row (`by` 0..h, `bx` 0..w); in each the
@@ -58,7 +58,9 @@ pub fn donate_place(w: &mut World, gi: usize) -> Option<(u16, u16)> {
                         },
                         None => t.kind as u8,
                     };
-                    if kind != CHARITY_KIND {
+                    // Optional extra destinations only; keep the same door, territory and budget checks.
+                    if kind != CHARITY_KIND && !matches!(&t.body, formats::save::city::TileBody::Kind8 { b_44, .. }
+                        if w.city_rules.accepts_civic_donation(kind, *b_44)) {
                         continue;
                     }
                     pos.x = (bx * 5 + c as i32) as i16;

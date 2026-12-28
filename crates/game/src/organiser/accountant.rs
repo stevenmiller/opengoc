@@ -78,6 +78,9 @@ pub(super) enum AccBtn {
     /// whose target pick opens the clipboard in mode 2 with the filter 4 (People / Buildings off): "Your
     /// Lieutenants" / the businesses tab.
     AuditOrder,
+    Evaluate,
+    Manager,
+    Report(Option<usize>),
     /// The Audit job card (audit_card.rs): its background / disabled parts (take the click), Cancel (zone 0xBB),
     /// an option bit (Priority / Wait), Confirm (0xBF), the target row (the pick again).
     Card,
@@ -142,6 +145,7 @@ pub(super) struct AccUi {
     pub tip_texts: Vec<String>,
     /// The Audit job card (order placement with class 0x18, audit_card.rs).
     pub card: Option<super::audit_card::AuditCard>,
+    pub report: Option<usize>,
     /// The Police on Payroll officer card `+0x38DF` (its person `+0x374C`, 0x51F1A0).
     pub officer: Option<ObjId>,
     /// `+0x3728`: the accountant card's badge frame (record `+0x3E`, 0x629C20 in 0x4747C0): the rank 0x602FE0 of
@@ -475,23 +479,21 @@ impl Organiser {
         let has = accountant(s).is_some();
         let out = accountant(s).is_some_and(|a| acc_out(&s.world, a));
         let live = self.rep.clone();
+        self.acc.report = None;
         let card = if back.is_some() { self.acc.card.take() } else { None };
         // 0x601020: Orders 2 for an arrested accountant, or (no card shown) without lieutenants and buildings
         let orders_off = match accountant(s) {
             None => true,
             Some(_) if out => true,
-            Some(_) if card.is_some() => false,
+            Some(_) if card.is_some() || sim::block_survey::enabled(&s.world) => false,
             Some(_) => {
                 let lts = !s.world.obj(super::player_gang(s)).child_list("t1f_a").is_empty();
                 !lts && sim::plans::gcount(&self.targets_for(s).grids[0x17]) == 0
             }
         };
         self.rep = RepUi::default();
-        // 0x601020 opens Finances (`+0x38DC` = 1) on every entry, with or without an accountant (docs/systems/ui.md
-        // "Accountant page": "0x601020: Reports on, Orders 2, Finances open"), so right page 7 shows the sheet with
-        // the Finances tab pressed; measured against the original's own organiser, docs/ui-parity.md fourth round.
-        self.acc.fin = true;
-        if has { self.rep.tab = Some(0) }
+        // 0x601045 branches to the Finances opener (0x6010FE) only without an accountant.
+        self.acc.fin = !has;
         if let Some(right) = back {
             // the leave (0x5207F0) closed the tab's effects; 0x601020 touches only the buttons and Finances
             self.acc.right = if !has && crate::fixes::global().has("GU22") { RIGHT_FIN } else { right };
@@ -500,11 +502,8 @@ impl Organiser {
             self.acc.tax = false;
             self.acc.audit = false;
             self.acc.pay = false;
-            // `Organiser_set_pages` 0x414BA0 forces right page 7 for a call with left page 7 (docs/systems/ui.md
-            // "Accountant page": "(0x414BA0 forces right 7)"; measured on the original's own organiser: entering left
-            // page 7 from page 0xB leaves `+0x118` = 7 whether the call passed 7 or 2, docs/ui-parity.md fourth
-            // round). The map page is the Close Page button's state, not the entry's.
-            self.acc.right = RIGHT_FIN;
+            // The tab requests (7, 2) (0x5E6609 / 0x5E9148). Only a vacant post forces 7 (0x414C1D).
+            self.acc.right = if has { RIGHT_MAP } else { RIGHT_FIN };
             self.acc.sheet = None;
             self.acc.marks.clear();
             self.acc.card = None;
@@ -647,6 +646,9 @@ impl Organiser {
                 }
             }
             AccBtn::AuditOrder => self.audit_open(s),
+            AccBtn::Evaluate => self.survey_open(s),
+            AccBtn::Manager => self.survey_manager(s),
+            AccBtn::Report(i) => self.acc.report = i,
             // run 80 g, zone 0x6A (0x5E84B0): 0x418290 opens (offer = his wage paid), 0x4172C0 commits (0x680250)
             AccBtn::Pay => {
                 if self.acc.pay {
@@ -1076,7 +1078,7 @@ impl Organiser {
                 }
             }
         }
-        let layer1 = self.ord.sel.as_ref().filter(|_| self.ord.view.is_none()).map(|c| c.layer1.clone());
+        let layer1 = self.map_selection().map(|c| c.layer1.clone());
         let (mut size, mut sx, mut sy) = (0, 0, 0);
         for y in 0..th {
             for x in 0..tw {
@@ -1190,19 +1192,11 @@ mod tests {
         let mut o = Organiser::new();
         o.page = Page::Accountant;
         let mut f = Frame::new(800, 600);
-        // the entry: 0x414BA0 forces right page 7 and 0x601020 opens Finances (observed on the original's organiser:
-        // entering left page 7 from page 0xB leaves `+0x118` = 7 and the frame is the money table)
-        draw(&mut o, &art, &s, &mut f, "sheet");
-        assert_eq!((o.acc.right, o.acc.fin, o.rep.tab), (RIGHT_FIN, true, Some(0)));
-        assert!(find(&o, Btn::Acc(AccBtn::MapClick)).is_none());
-        let tab = |o: &Organiser, t: u8| find(o, Btn::Clip(ClipBtn::AccTab(t)));
-        // Finances again: closed, back to the map
-        let (x, y) = tab(&o, 0).unwrap();
-        o.click(&mut s, x, y);
-        assert_eq!((o.acc.right, o.acc.fin, o.rep.tab), (RIGHT_MAP, false, None));
         draw(&mut o, &art, &s, &mut f, "map");
+        assert_eq!((o.acc.right, o.acc.fin, o.rep.tab), (RIGHT_MAP, false, None));
         assert!(find(&o, Btn::Acc(AccBtn::MapClick)).is_some());
-        // Finances: the sheet again, with the values of the gang record
+        let tab = |o: &Organiser, t: u8| find(o, Btn::Clip(ClipBtn::AccTab(t)));
+        // Finances: the sheet with the values of the gang record
         let (x, y) = tab(&o, 0).unwrap();
         o.click(&mut s, x, y);
         assert_eq!((o.acc.right, o.acc.fin, o.rep.tab), (RIGHT_FIN, true, Some(0)));

@@ -21,6 +21,9 @@ use formats::GameDir;
 use sim::new_city::build::{build_with_clock, NewGameSettings};
 use sim::tick::TickState;
 
+#[path = "independent_city.rs"]
+pub(crate) mod independent_city;
+
 impl Session {
     pub fn new_city(g: &GameDir, setup: &Setup, leader: &Leader, seed: u32) -> Result<Session, String> {
         Session::new_city_with(g, setup, leader, seed, &[])
@@ -117,9 +120,10 @@ impl Session {
             ..NewGameSettings::single_player(0, 0)
         }
         .with_launch(setup.to_g25a8());
+        // The random hood mix applies during city generation too, including in-place restarts.
+        base_world.city_rules = replacing.map_or(setup.rules, |old| old.world.city_rules);
         let nc = build_with_clock(base_world, seed, &settings, clock).map_err(|e| format!("new city: {e:?}"))?;
         let mut world = nc.world;
-        world.city_rules = setup.rules;
         crate::session::apply_pack_economy(&mut world)?;
         // `Game_new_city` step 3: `Cart_load` 0x464A80 on `Data\Cart.txt` (the template's records are cleared by the
         // map, `new_city::template::set_city`); without the file the city keeps none, as before
@@ -184,7 +188,7 @@ impl Session {
         // the organiser's Restart (0x7047D0) seeds from again
         world.game.city.g_86d4 = seed;
         let launch = crate::session_launch::LaunchBlock { file: None, text: None, g25a8: setup.to_g25a8(), leader: leader.clone() };
-        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, raw: base_raw, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch, wont_pay: None })
+        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, raw: base_raw, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch, local: None, wont_pay: None })
     }
 }
 
@@ -281,7 +285,7 @@ mod tests {
         static NEXT: AtomicU32 = AtomicU32::new(41);
         fn clock() -> u32 { NEXT.fetch_add(1, Ordering::SeqCst) }
         let g = GameDir::locate(&[]).expect("game installation");
-        let launch = || Launch::NewCity { setup: Setup::default(), leader: Leader::default() };
+        let launch = || Launch::NewCity { setup: Setup::default(), leader: Leader::default(), seed: None, huge: false };
         let live = start(&g, launch(), None, Some(clock)).unwrap().unwrap();
         assert_eq!(live.world.game.city.g_86d4, 41);
         assert_eq!(sim::week::gang_data(&live.world, 0).f_824, 42);

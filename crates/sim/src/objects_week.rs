@@ -297,7 +297,7 @@ pub fn weekly_virtual(w: &mut World, o: ObjId, map: &Map, grids: &crate::world::
         // tiles of +0x70 owned by an Actor 0x0F: the owner's hostility += (the person's − the owner's) / 10
         // ([`owner_hostility_drift`]; run 34 E: the two reads are on different objects, not "always 0").
         // Hoods 0x1D (0x6F9950), 0x1A (0x4BEF30), 0x1B (0x75C870): HoodBase 0x460300 → (no gang) the civilian weekly.
-        // `Accountant_week` 0x4BEF30 does nothing more without a gang (`+0x74` test); `Lawyer_week` 0x75C870 has no
+        // `Accountant_week` 0x4BEF30 then only empties his order lists (`+0x74` test); `Lawyer_week` 0x75C870 has no
         // gang test: it frees its `+0xF0` list (the saved `items`, vtable 0x7826E8 as the loader 0x75CB60), zeroes
         // `+0xF0..+0xFC` and `+0x120`, then reports / clears his orders (none in the pool) (run 49 d2). His car `+0xEC`
         // would get vt `+0x3C`(gang `+0x2D0`), a read at 0x2D0 without a gang: not done. Not reached: none of the
@@ -334,6 +334,9 @@ pub fn weekly_virtual(w: &mut World, o: ObjId, map: &Map, grids: &crate::world::
             }
             if hood {
                 hood_week_after(w, o);
+            }
+            if t == 0x1A {
+                crate::gang_week_update::accountant_week_end(w, o);
             }
             if t == 0x1B {
                 let ob = w.obj_mut(o);
@@ -477,6 +480,7 @@ pub fn hood_week_no_gang(w: &mut World, o: ObjId, map: &Map, territory: &dyn Ter
     // the move of 0x5D1EC0 is virtual +4 (`Entity_set_pos` 0x7125C0): off the old tile, at the head of the new one
     week_relink(w, o, life0);
     hood_week_after(w, o);
+    crate::gang_week_update::accountant_week_end(w, o);
     moved
 }
 
@@ -500,6 +504,10 @@ fn hood_week_before(w: &mut World, o: ObjId) {
         hb.routes.clear();
         hb.base.base.route = None;
     }
+    // the deleted orders take their targets and steps with them (as `takings::clear_orders`): a kept current-order
+    // target was later read as the target of a newly started order (private issue #1, seed 393: a lawyer's target
+    // kept from this weekly at the week-21 close replaced the target of his queued bribe of a detective in week 25)
+    obj.links.retain(|l| !l.field.starts_with("route.") && !l.field.starts_with("routes_88."));
 }
 
 /// After the civilian weekly: `+0x9D` += 1 unless 0xFF; suspicion `+0x7C` −= `+0x7C / 10` (C division, not below
@@ -737,6 +745,84 @@ pub fn tram_reset(v: &mut formats::save::objects::vehicle::Vehicle, top: u8) {
     v.f_128 = u32::MAX;
     v.bits_140 = 0;
     v.f_144 = 0x0C;
+}
+
+#[cfg(test)]
+mod accountant_tests {
+    use super::*;
+    use crate::world::{Link, Ref};
+    use formats::save::objects::person::Route;
+
+    /// 0x4BEF43 skips only the gang's part: the lists `+0x88` / `+0xFC` and `+0x10C` are emptied for an accountant
+    /// without a gang too, in the game lists' weekly and as a gang's hiring candidate. Skipped without the install.
+    #[test]
+    fn an_accountant_without_a_gang_keeps_no_orders() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped the accountant test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).with_assets(crate::world::GameAssets::default());
+        let a = *w.list(GameList::MixedA).iter().find(|&&o| kind(&w, o) == 0x1A).expect("an accountant for hire");
+        assert!(w.obj(a).link("+0x74").and_then(Ref::obj).is_none(), "he has no gang");
+        for candidate in [false, true] {
+            let order = Route { head: crate::tick::people::new_order(&mut w.order_serial), steps: vec![] };
+            let boss = w.gangs[0].boss;
+            let ob = w.obj_mut(a);
+            let ObjData::T1A(p) = &mut ob.data else { unreachable!() };
+            p.base.routes = vec![order.clone()];
+            p.routes = vec![order.clone(), order];
+            p.f_10c = 9;
+            for field in ["routes_88.+0x1C", "routes_fc.+0x1C"] {
+                ob.links.push(Link { field, at: [0; 3], target: Ref::To(boss) });
+            }
+            if candidate {
+                let kit = w.person_kit().unwrap();
+                hood_week_no_gang(&mut w, a, &kit.map, &kit.territory);
+            } else {
+                lists_weekly(&mut w, &[GameList::MixedA]).unwrap();
+            }
+            let ob = w.obj(a);
+            let ObjData::T1A(p) = &ob.data else { unreachable!() };
+            assert_eq!((p.base.routes.len(), p.routes.len(), p.f_10c), (0, 0, 0), "candidate {candidate}");
+            assert!(ob.links.iter().all(|l| !l.field.starts_with("routes_")), "candidate {candidate}");
+        }
+    }
+
+    /// `HoodBase_week` 0x460300 deletes a gangless hood's current order and its queue: their targets go too, so a
+    /// later order cannot start with the old target (private issue #1, seed 393 week 25). Skipped without the install.
+    #[test]
+    fn a_hood_without_a_gang_keeps_no_order_targets() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped the order target test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).with_assets(crate::world::GameAssets::default());
+        let l = *w.list(GameList::MixedA).iter().find(|&&o| kind(&w, o) == 0x1B).expect("a lawyer for hire");
+        assert!(w.obj(l).link("+0x74").and_then(Ref::obj).is_none(), "he has no gang");
+        for candidate in [false, true] {
+            let order = Route { head: crate::tick::people::new_order(&mut w.order_serial), steps: vec![] };
+            let boss = w.gangs[0].boss;
+            let ob = w.obj_mut(l);
+            if let Some(c) = ob.data.civilian_mut() {
+                c.base.route = Some(order.clone());
+            }
+            hood_base_mut(&mut ob.data).unwrap().routes = vec![order];
+            for field in ["route.+0x1C", "routes_88.+0x1C"] {
+                ob.links.push(Link { field, at: [0; 3], target: Ref::To(boss) });
+            }
+            if candidate {
+                let kit = w.person_kit().unwrap();
+                hood_week_no_gang(&mut w, l, &kit.map, &kit.territory);
+            } else {
+                lists_weekly(&mut w, &[GameList::MixedA]).unwrap();
+            }
+            let ob = w.obj(l);
+            assert!(ob.data.civilian().is_some_and(|c| c.base.route.is_none()), "candidate {candidate}");
+            assert!(ob.links.iter().all(|x| !x.field.starts_with("route.") && !x.field.starts_with("routes_88.")), "candidate {candidate}");
+        }
+    }
 }
 
 #[cfg(test)]

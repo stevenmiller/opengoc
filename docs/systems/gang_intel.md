@@ -41,6 +41,9 @@ record stays empty for ever. Only computer gangs run it (the human turn does not
    - controlled by g (vt `+0x58(g)` `Tile_controlled_by_gang` 0x61FBE0: controller `+0x2C` of type 0x1C..0x1F with
      `+0x84 & 0x1F` == g): block bit set; kind 2 → list `+0x14`; kind 3 / 9 with vt `+0x11C` == 0 (not a linked
      part) → list `+0x34`;
+     The controller is virtual `+0xA8`: a kind-6 / 7 / 8 part asks its anchor (0x52D030 / 0x55ED70 / 0x6FDAD0), while
+     its owner (`+0xB0` 0x526560) and known bits (`+0x90` 0x5256A0) are its own. So a gang that knows only a side part
+     of an apartment house still counts its block for the gang controlling the anchor.
    - else owned by g (vt `+0x60(g)` `Tile_owned_by_gang` 0x61FCA0: owner `+0x30` non-null with byte `+0xF8` == g):
      block bit set; kind 3 / 9 with vt `+0x11C` == 0 → list `+0x74`.
 

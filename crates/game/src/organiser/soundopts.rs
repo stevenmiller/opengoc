@@ -147,6 +147,11 @@ pub fn cd_sync(m: &MusicSettings, sel: u32) -> u32 {
 }
 
 impl Organiser {
+    /// GU48: the screen size picked on the page since the last call (the window loop changes the frame).
+    pub fn take_screen(&mut self) -> Option<(i32, i32)> {
+        self.opts.screen.take()
+    }
+
     /// The sound requests of the panels since the last call (main.rs: the sound device; playscript: printed).
     pub fn take_sound(&mut self) -> Vec<SoundCmd> {
         std::mem::take(&mut self.opts.snd.cmds)

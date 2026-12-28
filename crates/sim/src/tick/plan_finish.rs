@@ -150,16 +150,10 @@ pub fn bribe_attitudes(w: &mut World, g: u8, pos: (i16, i16)) {
         if w.is_removed(o) {
             continue;
         }
-        let d = &mut w.obj_mut(o).data;
-        scale(d, 0x5A);
-        if let ObjData::T23(t) = d {
-            for m in &mut t.members {
-                let a = &mut m.base.base.base;
-                if gang_column(a, g) {
-                    let b = &mut a.hostility[usize::from(g)];
-                    *b = (u32::from(*b) * 0x5A / 100) as u8;
-                }
-            }
+        scale(&mut w.obj_mut(o).data, 0x5A);
+        // World::from_save takes the reporter's team out of the save record and gives each member an object.
+        for m in w.obj(o).child_list("members").to_vec() {
+            scale(&mut w.obj_mut(m).data, 0x5A);
         }
     }
     let (bw, bh) = (w.game.city.blocks_w as i32, w.game.city.blocks_h as i32);

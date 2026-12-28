@@ -86,13 +86,6 @@ def decorate(pictures, portraits, buildings, stock=None):
         return
 
     @lru_cache(None)
-    def layer(name, frame):
-        with Image.open(Path(portraits) / (name+'.png')) as im:
-            n = im.height
-            start = frame % (im.width//n) * n
-            return im.crop((start, 0, start+n, n)).convert('RGBA').resize((96, 96), Image.Resampling.LANCZOS)
-
-    @lru_cache(None)
     def street(name):
         with Image.open(Path(buildings) / (name+'.png')) as im:
             tile = im.convert('RGBA')
@@ -100,19 +93,16 @@ def decorate(pictures, portraits, buildings, stock=None):
             return ImageOps.contain(tile, (128, 128), Image.Resampling.LANCZOS)
 
     def portrait(subject, seat):
-        from blender.portraits import layout as studio
+        from blender.portraits import convert, layout as studio
         model = seat % studio.FACES
-        female = studio.female(model)
         tones = ((231, 216, 183), (112, 66, 47), (144, 169, 195), (190, 161, 115))
         base = Image.new('RGBA', (96, 96), tones[seat % len(tones)])
-        base.alpha_composite(layer(f'face-{model}', seat%6))
         if subject == 'uniform':
-            base.alpha_composite(layer('uniform', seat))
+            # The tunic is cut for a man's shoulders.
+            model, garments = seat % 33, ('patrol',)
         else:
-            base.alpha_composite(layer('dress' if female else 'suit', seat))
-            base.alpha_composite(layer('scarf' if female else 'tie', seat))
-            if subject in ('hat', 'crowd'):
-                base.alpha_composite(layer('bonnet' if female else 'hat', seat))
+            garments = convert.attire(model, seat, hat=subject in ('hat', 'crowd'))
+        base.alpha_composite(convert.sitter(portraits, model, seat, garments, 96))
         return base
 
     @lru_cache(None)

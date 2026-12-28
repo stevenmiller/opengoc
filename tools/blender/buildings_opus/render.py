@@ -33,7 +33,7 @@ def annex(k, floors=1):
     k.floor(walls.office, 2)
     for i in range(floors):
         k.floor(walls.loft, 4+i)
-    k.floor(roofs.flat, 4+floors, looks.plan('flat-b', k.column))
+    k.floor(roofs.low, 4+floors, looks.plan('low', k.column))
 
 
 def hall(k):
@@ -41,13 +41,21 @@ def hall(k):
     roofs.hall_roof(k)
 
 
+def cap(name):
+    kind, _, turned = name.partition('-')
+    build = getattr(roofs, kind)
+    if turned:
+        return lambda k: build(k, looks.plan(name, k.column), True)
+    return lambda k: build(k, looks.plan(name, k.column))
+
+
 BUILDERS = {
     **{name: getattr(walls, name) for name in ('shop', 'walkup', 'storey', 'attic', 'flats', 'balcony', 'loft', 'cafe',
-                                              'depot', 'mill', 'bank', 'office')},
+                                              'depot', 'mill', 'bank', 'office', 'plain', 'grille', 'parlour',
+                                              'arcade', 'portal', 'twin', 'colonnade')},
     'rowhouse': row(walls.flats, walls.house), 'terrace': row(walls.cafe, walls.house),
     'works': row(walls.depot, walls.mill), 'hall': hall,
-    **{name: lambda k, name=name: (roofs.hip if name[:3] == 'hip' else roofs.flat)(k, looks.plan(name, k.column))
-       for name in looks.CAPS},
+    **{name: cap(name) for name in looks.CAPS},
     'lantern': walls.workshop,
     'annex': annex, 'mezzanine': lambda k: annex(k, 2),
     'penthouse': roofs.sawtooth,

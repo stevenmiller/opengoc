@@ -2,7 +2,16 @@
 //! DWORD and string values under an application-owned `HKEY_CURRENT_USER\<key>` (the game's settings,
 //! docs/systems/audio.md "Settings"). OpenGOC reads and writes only its own per-user key; no other application's
 //! registry values are accessed unless the user explicitly opts into a one-time import.
-//! Off Windows, values are stored under `$XDG_CONFIG_HOME/opengoc` (or `~/.config/opengoc`).
+//! Linux uses the XDG config directory; macOS shares Application Support with the launcher and saves.
+
+#[cfg(target_os = "macos")]
+pub fn application_support() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|home| home.join("Library/Application Support"))
+        .unwrap_or_else(std::env::temp_dir)
+}
 
 #[cfg(windows)]
 mod imp {
@@ -105,6 +114,12 @@ mod imp {
 mod imp {
     use std::path::{Path, PathBuf};
 
+    #[cfg(target_os = "macos")]
+    fn config_root() -> Option<PathBuf> {
+        Some(super::application_support().join("OpenGOC"))
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn config_root() -> Option<PathBuf> {
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))

@@ -16,6 +16,7 @@ use formats::save::names_used::PairBitmap;
 
 /// The tables built from the data files (identical for every game of an install).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct GameAssets {
     /// `locations.dat` `table`: first look record of each category (game `+0x7B8 +0x78/+0x7C`).
     pub category_start: Vec<u32>,

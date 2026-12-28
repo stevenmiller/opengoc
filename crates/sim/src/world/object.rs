@@ -9,6 +9,7 @@ use formats::save::objects::Entity;
 /// Index of an object in [`super::World::objects`]. Stable for the life of the `World` (objects are never
 /// moved; a removed object would keep its slot).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(canonical::Encode)]
 pub struct ObjId(pub u32);
 
 impl ObjId {
@@ -20,6 +21,7 @@ impl ObjId {
 /// The class of an object. `type_id` = byte `+0x0A` of the game object (the type byte of the save lists);
 /// classes without one are containers the game creates directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(canonical::Encode)]
 pub enum Class {
     /// Types 1–3: plain map objects (chunk 15).
     Plain,
@@ -124,6 +126,7 @@ impl Class {
 /// (members, vehicles, garages, hoods …) are **moved out** into [`Object::children`]: their list fields
 /// here are left empty (`Vec`) / `None` (`Option`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum ObjData {
     Plain(Box<Entity>),
     T07(Box<Type07>),
@@ -297,6 +300,7 @@ impl ObjData {
 
 /// Which lookup the game uses to turn a stored id into a pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(canonical::Encode)]
 pub enum Lookup {
     /// `0x664E30`: any object by id (search order: [`super::World::id_search_order`]). Also both ids of a report
     /// entry of kind 19 (`ReportEntry_load_refs` 0x437150, run 49 b3).
@@ -322,6 +326,7 @@ pub enum Lookup {
 
 /// A stored reference after loading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(canonical::Encode)]
 pub enum Ref {
     /// No reference stored (`present` flag 0): the game's NULL pointer.
     Null,
@@ -344,6 +349,7 @@ impl Ref {
 /// docs/formats/save_objects.md; `at` indexes the sub-record (route, step, list element …) where needed,
 /// unused positions are 0. Field names and `at` per class: docs/systems/world.md.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Link {
     pub field: &'static str,
     pub at: [u32; 3],
@@ -352,6 +358,7 @@ pub struct Link {
 
 /// Nested objects owned by an object, in load order (= the order of the game's list).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct ChildList {
     /// Name of the field in the `formats` struct they came from (e.g. `members`, `garage.cars`, `type12.2`).
     pub field: &'static str,
@@ -360,6 +367,7 @@ pub struct ChildList {
 
 /// One world object.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Object {
     pub class: Class,
     /// [`ObjData::game_id`], cached.

@@ -25,6 +25,7 @@ use crate::world::World;
 /// One step of a marker script (`Damage.dat` part, 0x14 bytes in game `+0x7E8`: count `+0`, overlay banks `+4`,
 /// x offsets `+8`, y offsets `+0xC`, flag `+0x10`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct ScriptStep {
     pub banks: Vec<u32>,
     pub dx: Vec<u16>,
@@ -35,6 +36,7 @@ pub struct ScriptStep {
 /// The marker scripts (`Damage.dat` sets, game `+0x7E8`, 0xC bytes each: step count `i16 +0`, steps `+4`) and the
 /// frame counts of the overlay banks (game `+0x7F0`, 8 bytes per bank: count byte `+0`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct MarkerData {
     pub scripts: Vec<Vec<ScriptStep>>,
     pub bank_frames: Vec<u8>,
@@ -67,6 +69,7 @@ impl MarkerData {
 
 /// A map marker (0x24 bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct MapMarker {
     /// `+0` / `+4`: the script of each side (−1 = none).
     pub script: [i32; 2],
@@ -85,6 +88,7 @@ pub struct MapMarker {
 
 /// An effect entity (0x30 bytes, type byte 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Effect {
     /// `+4` / `+6`: the tile; `+8` / `+9`: the sub-tile (side 0: 0x34 / 0x2C, side 1: 0x2C / 0x34).
     pub x: i16,
@@ -115,6 +119,7 @@ pub struct Effect {
 
 /// The markers, the effects and the serial counter, kept on the World ([`World::map_markers`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct Markers {
     /// Game list `+0xA4`.
     pub markers: Vec<MapMarker>,

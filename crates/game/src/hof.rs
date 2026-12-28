@@ -135,8 +135,23 @@ pub fn enable_recording(g: &GameDir) {
     });
 }
 
+// A trial week can reach an ending. Never touch the score file from that copy.
+thread_local! {
+    static PREVIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn without_recording<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) { PREVIEW.set(self.0); }
+    }
+    let _restore = Restore(PREVIEW.replace(true));
+    f()
+}
+
 /// The score source when recording is on.
 fn recording() -> Option<GameDir> {
+    if PREVIEW.get() { return None; }
     #[cfg(not(test))]
     return RECORD.get().cloned();
     #[cfg(test)]
@@ -145,7 +160,7 @@ fn recording() -> Option<GameDir> {
 
 /// The table the game writes.
 pub fn own_path() -> PathBuf {
-    crate::session::user_data_path("Saved Games/Hall Of Fame.dat")
+    crate::session::save_dir().join("Hall Of Fame.dat")
 }
 
 impl Table {
@@ -165,7 +180,10 @@ impl Table {
         std::fs::read(own_path())
             .ok()
             .and_then(|d| Table::parse(&d))
-            .or_else(|| g.optional_resource(INSTALLED_TABLE).and_then(|d| Table::parse(&d)))
+            .or_else(|| {
+                if crate::session::custom_saves() { return None; }
+                g.optional_resource(INSTALLED_TABLE).and_then(|d| Table::parse(&d))
+            })
             .unwrap_or_else(|| Table::defaults(g))
     }
 
@@ -209,6 +227,18 @@ impl Table {
 
     pub fn save(&self) -> Result<(), String> {
         let p = own_path();
+        if crate::session::custom_saves() {
+            // A link or hard link in a selected folder must not redirect writes into the install.
+            let temp = p.with_extension("dat.opengoc-part");
+            let mut file = std::fs::File::create_new(&temp).map_err(|e| format!("{}: {e}", temp.display()))?;
+            let result = std::io::Write::write_all(&mut file, &self.bytes());
+            drop(file);
+            if let Err(e) = result.and_then(|_| std::fs::rename(&temp, &p)) {
+                let _ = std::fs::remove_file(temp);
+                return Err(format!("{}: {e}", p.display()));
+            }
+            return Ok(());
+        }
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
@@ -338,7 +368,12 @@ pub fn week_end(w: &mut World, ending: u8) -> Option<usize> {
     let g = recording()?;
     // The install copy only stands in for the first game, when the game's own file does not exist yet; the original
     // opens one path and a failed open writes the defaults instead of an entry.
-    let installed = || g.optional_resource(INSTALLED_TABLE).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound));
+    let installed = || {
+        if crate::session::custom_saves() {
+            return Ok(Table::defaults(&g).bytes());
+        }
+        g.optional_resource(INSTALLED_TABLE).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    };
     let table = table_for_update(std::fs::read(own_path()), installed).ok()?;
     let mut missing = table.is_none();
     let mut t = table.unwrap_or_else(|| Table::defaults(&g));
@@ -382,6 +417,18 @@ mod tests {
         wr(&mut raw, 0, score);
         wr(&mut raw, 0x60, gang);
         HofEntry { score, gang_id: gang, data: Entry { raw } }
+    }
+
+    #[test]
+    fn trial_weeks_cannot_record_a_score() {
+        enable_recording(&GameDir::new(std::path::PathBuf::new()));
+        assert!(recording().is_some());
+        without_recording(|| {
+            assert!(recording().is_none());
+            without_recording(|| assert!(recording().is_none()));
+            assert!(recording().is_none());
+        });
+        assert!(recording().is_some());
     }
 
     #[test]

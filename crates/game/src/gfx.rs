@@ -1130,6 +1130,62 @@ pub fn flow_sp(font: &[spr::Sprite], spacing: i32, text: &str, width: i32) -> Ve
     out
 }
 
+/// The lines of a text drawn as several `pieces`, one call of `Text_flow` 0x6A3380 each: every call goes on where the pen
+/// stopped, and the end of a piece is a break point like a space, only that no character is dropped there. So what is
+/// drawn stays on its line, and the first word of the next piece goes down alone when it does not fit.
+pub fn flow_pieces(font: &[spr::Sprite], pieces: &[&str], width: i32) -> Vec<String> {
+    let (mut out, mut line, mut pen) = (Vec::new(), String::new(), 0);
+    for p in pieces {
+        let cs: Vec<char> = p.chars().collect();
+        let n = cs.len();
+        let seg = |a: usize, b: usize| cs[a..b].iter().collect::<String>();
+        let wide = |a: usize, b: usize| Frame::ctext_width_sp(font, CTEXT_SPACING, &seg(a, b));
+        // as in [`flow_sp`]: the start of this piece's part of the line, the scan position after the last break point
+        // that fitted
+        let (mut start, mut i, mut fit) = (0usize, 0usize, None::<usize>);
+        while i <= n {
+            let c = cs.get(i).copied().unwrap_or('\0');
+            if !matches!(c, ' ' | '\t' | '\u{1}' | '\u{2}' | '\0' | '\n') {
+                i += 1;
+                continue;
+            }
+            let (end, next) = if c == '\u{2}' { ((i + 2).min(n), i + 2) } else { (i, i + 1) };
+            let w = pen + wide(start, end);
+            if if c == '\n' { w < width } else { w <= width } {
+                i = next;
+                if c == '\n' {
+                    out.push(std::mem::take(&mut line) + &seg(start, end));
+                    (start, pen, fit) = (i, 0, None);
+                } else {
+                    fit = Some(i);
+                }
+                continue;
+            }
+            if let Some(b) = fit.filter(|&b| b > start) {
+                line += &seg(start, b - 1);
+                (start, i) = (b, b);
+            } else if pen > 0 {
+                i = start;
+            } else {
+                // a word wider than the line ends a line of its own (see [`flow`])
+                i = next;
+                if c == '\0' {
+                    break;
+                }
+                line += &seg(start, end);
+                start = i.min(n);
+            }
+            out.push(std::mem::take(&mut line));
+            (pen, fit) = (0, None);
+        }
+        let start = start.min(n);
+        line += &seg(start, n);
+        pen += wide(start, n);
+    }
+    out.push(line);
+    out
+}
+
 /// [`flow`] without the extras, in the current font of `art` (every caller draws with a colour, so no line is
 /// justified, as in the original).
 pub fn flow_lines(art: &Art, text: &str, width: i32) -> Vec<String> {
@@ -1272,6 +1328,27 @@ mod tests {
         let Ok(art) = Art::load(&gd) else { return };
         let mut fr = Frame::new(80, 20);
         assert_eq!(fr.text_justified(&art, 0, 0, "C C", 3), Frame::text_width(&art, "C C") + 3);
+    }
+
+    /// A text of several pieces, one `Text_flow` 0x6A3380 each: a line can end between two pieces.
+    #[test]
+    fn flow_pieces_breaks_between_pieces() {
+        let g = spr::Sprite { w: 5, h: 1, x: 0, y: 0, frame_w: 5, frame_h: 1, pixels: vec![1; 5] };
+        let font = vec![g; 256];
+        let f = |p: &[&str], w: i32| flow_pieces(&font, p, w);
+        // "aa bb" = 28 fits 40 and stays; the next piece's first word does not fit behind it and goes down alone
+        assert_eq!(f(&["aa bb", "ccc dd\n"], 40), ["aa bb", "ccc dd", ""]);
+        // as one text the break would be before "bbccc"
+        assert_eq!(flow(&font, "aa bbccc dd\n", 40).into_iter().map(|l| l.0).collect::<Vec<_>>(), ["aa", "bbccc", "dd", ""]);
+        // a word that fits goes on behind the last piece without a gap
+        assert_eq!(f(&["aa ", "b", " cc", "d\n"], 60), ["aa b ccd", ""]);
+        // a piece breaks inside itself at its own spaces, and at a newline
+        assert_eq!(f(&["aa", " bb cc dd"], 40), ["aa bb", "cc dd"]);
+        assert_eq!(f(&["aa\n\n", "bb"], 40), ["aa", "", "bb"]);
+        // one piece: the lines of `flow`
+        for t in ["aaa bbb ccc ddd", "aa bbb\n", "aa b\ncc", "a bbbbbbbbbb c", "", "abcdeabcdfgh"] {
+            assert_eq!(f(&[t], 34), flow(&font, t, 34).into_iter().map(|l| l.0).collect::<Vec<_>>(), "{t:?}");
+        }
     }
 
     /// The UI layer's blit: only the pixels the UI drew land on the world, each fills a `k` x `k` block, and the

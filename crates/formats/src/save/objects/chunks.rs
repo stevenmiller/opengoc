@@ -34,6 +34,7 @@ impl Rd for Resident {
 /// Chained map object, type 6 (0x24 bytes, vtable `0x780988`), load `0x623EB0`: entity, two `u32`, then an
 /// optional next object of the same class (`+0x18`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Marker {
     pub base: Entity,
     pub f_1c: u32,
@@ -51,6 +52,7 @@ impl Rd for Marker {
 record! {
     /// 0x34-byte map object (ctor `0x6240C0`), vtable `0x7809C8`, load `0x624980` (scenarios `0x447300`): entity and
     /// three optional chains of [`Marker`]s.
+    #[derive(canonical::Encode)]
     pub struct Junction {
         base: Entity,
         f_1c: u32,
@@ -65,6 +67,7 @@ record! {
 
 record! {
     /// 0x30-byte object (ctor `0x7219F0`), load `0x7227D0` (not virtual).
+    #[derive(canonical::Encode)]
     pub struct Type7219 {
         base: Entity,
         f_1a: u16,
@@ -121,6 +124,7 @@ record! {
     /// Type 0x07 (ctor `0x43E100`, vtable `0x77E3F8`), load `0x43E200` (from its disassembly; not present in the
     /// shipped files). The scenario load `0x44FE20` reads the same: the legacy entity reader
     /// (`TileSub_read_legacy` 0x44CB70, same bytes as `Entity_load` 0x7126D0) and the byte `+0x18`.
+    #[derive(canonical::Encode)]
     pub struct Type07 {
         base: Entity,
         f_18: u8,
@@ -200,6 +204,7 @@ impl Rd for Object {
 
 /// `u8 len; char[len]` (no terminator).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Str8(pub Vec<u8>);
 impl Rd for Str8 {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -211,6 +216,7 @@ impl Rd for Str8 {
 record! {
     /// Record of the list after the objects of chunk 15 (0x1C bytes): six strings (pointers `+4` … `+0x18`),
     /// then a `u32` at `+0`; added to the list at game `+0x25F0` (`0x45C380`).
+    #[derive(canonical::Encode)]
     pub struct TextRecord {
         texts: super::Fixed<Str8, 6>,
         f_0: u32,

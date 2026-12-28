@@ -244,14 +244,37 @@ pub fn facing8(b: &mut Body) {
     b.dir2 = b.dir.wrapping_add(4) & 7;
 }
 
-/// `Officer_set_shoot_phase` 0x5192D0 (FBI 0x427810), `weapon` = `+0x73`. Only when the head goal is a shoot goal
+/// The (body set `+0x58`, action `+0x11`) of a shoot phase, `None` for an unknown one: the phase tables 0x519450
+/// (police: the body set is kept; APPROACH with a gun out is action 0x32) and 0x4279A4 (FBI: DRAW, AIM, FIRE and
+/// HOLSTER take the weapon as body set, START 7 / 0 by `+0x64` bit 0x40000, APPROACH keeps it and is always action 1).
+fn shoot_stance(force: Force, new: u8, body: u8, flags: u32, weapon: u8) -> Option<(u8, u8)> {
+    let action = match new {
+        phase::START => 1,
+        phase::DRAW => 6,
+        phase::AIM => 8,
+        phase::FIRE => 7,
+        phase::APPROACH if force == Force::Police && body != 0 && body != 7 => 0x32,
+        phase::APPROACH => 1,
+        phase::HOLSTER => 10,
+        _ => return None,
+    };
+    let body = match (force, new) {
+        (Force::Police, _) | (_, phase::APPROACH) => body,
+        (Force::Fbi, phase::START) => if flags & 0x40000 != 0 { 7 } else { 0 },
+        (Force::Fbi, _) => weapon,
+    };
+    Some((body, action))
+}
+
+/// `Officer_set_shoot_phase` 0x5192D0 (police) / 0x427810 (FBI), `weapon` = `+0x73`. Only when the head goal is a shoot goal
 /// (`g`; `None` skips to the end): frame 0, the shot counter `+0x74` = 0 (not modelled: written, never read by
 /// the engine), DRAW becomes AIM when the body set `+0x58` already is the weapon; leaving DRAW for AIM turns the
 /// facing to 16 directions, leaving AIM for HOLSTER or FIRE for APPROACH / HOLSTER back to 8; then the action by
 /// phase (START 1, DRAW 6, AIM 8, FIRE 7, APPROACH 1 for body 0 / 7 else 0x32 — with the goal's `+0xD` = 10 —,
 /// HOLSTER 10) and its animation. Always at the end: a facing beyond the animation's direction count folds to 8
-/// directions; a frame beyond either facing's frame count becomes 0. **Verified** (patrolcase.py "phase").
-pub fn set_shoot_phase(b: &mut Body, g: Option<&mut Goal>, mut new: u8, weapon: u8, ctx: &dyn GoalCtx) {
+/// directions; a frame beyond either facing's frame count becomes 0. **Verified** (patrolcase.py "phase", police).
+/// The two forces differ only in the body set and action of a phase ([`shoot_stance`]).
+pub fn set_shoot_phase(b: &mut Body, g: Option<&mut Goal>, mut new: u8, weapon: u8, force: Force, ctx: &dyn GoalCtx) {
     if let Some(g) = g {
         b.frame = 0;
         if new == phase::DRAW && b.body == weapon {
@@ -264,17 +287,11 @@ pub fn set_shoot_phase(b: &mut Body, g: Option<&mut Goal>, mut new: u8, weapon: 
             _ => {}
         }
         g.b[0xC] = new;
-        match new {
-            0 => b.action = 1,
-            1 => b.action = 6,
-            2 => b.action = 8,
-            3 => b.action = 7,
-            4 => {
-                b.action = if b.body == 0 || b.body == 7 { 1 } else { 0x32 };
-                g.b[0xD] = 10;
-            }
-            5 => b.action = 10,
-            _ => {}
+        if let Some((body, action)) = shoot_stance(force, new, b.body, b.flags, weapon) {
+            (b.body, b.action) = (body, action);
+        }
+        if new == phase::APPROACH {
+            g.b[0xD] = 10;
         }
         b.anim = ctx.anim_index(b.body, b.action);
     }
@@ -352,6 +369,21 @@ mod tests {
         assert_eq!(fall_facing(5, 0x13), (5, 1));
         assert_eq!(fall_facing(5, 0x18), (4, 0));
         assert_eq!(fall_facing(0, 0x0), (1, 5));
+    }
+
+    /// 0x5192D0 against 0x427810. A paired replay (week 18): an F.B.I. agent with weapon 9 went from FIRE to APPROACH
+    /// with action 1 in the original.
+    #[test]
+    fn shoot_stances_of_police_and_fbi() {
+        let police = |new, body| shoot_stance(Force::Police, new, body, 0, 9).unwrap();
+        let fbi = |new, body, flags| shoot_stance(Force::Fbi, new, body, flags, 9).unwrap();
+        assert_eq!((police(phase::APPROACH, 9), police(phase::APPROACH, 0)), ((9, 0x32), (0, 1)));
+        assert_eq!((fbi(phase::APPROACH, 9, 0), fbi(phase::APPROACH, 0, 0)), ((9, 1), (0, 1)));
+        assert_eq!((fbi(phase::START, 9, 0), fbi(phase::START, 9, 0x40000)), ((0, 1), (7, 1)));
+        for (new, action) in [(phase::DRAW, 6), (phase::AIM, 8), (phase::FIRE, 7), (phase::HOLSTER, 10)] {
+            assert_eq!((police(new, 0), fbi(new, 0, 0)), ((0, action), (9, action)));
+        }
+        assert_eq!(shoot_stance(Force::Fbi, 6, 9, 0, 9), None);
     }
 
     #[test]

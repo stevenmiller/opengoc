@@ -8,6 +8,7 @@ use crate::Result;
 
 /// One crime / order type (0x20-byte record at game `+0x16F8 + i * 0x20`, reader `0x4A5290`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct CrimeType {
     /// `+0x00` order times (12000 = all week).
     pub order_time: i32,
@@ -132,6 +133,7 @@ impl CrimeType {
 /// Row = legal business (commercial then industrial, as in `economics.txt`), column = illegal business type
 /// (as in `illegal economics.txt`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct BusinessSuspicion {
     pub rows: Vec<[u8; 15]>,
 }

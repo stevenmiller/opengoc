@@ -5,6 +5,7 @@ Front elevation: z is height above the bottom of the photograph, +y is
 away from the lens. Shoot whole heads, not floating eyes: the sculpt casts
 shadows into its own sockets. Each take uses the same sitter and camera.
 """
+import shutil
 import sys
 from functools import lru_cache
 from math import cos, exp, pi, sin, sqrt, tau
@@ -12,13 +13,16 @@ from pathlib import Path
 
 if __package__:
     # The mixed studio also imports the vehicle rig, which has its own layout.
-    from . import layout, studio, wardrobe
+    from . import bust, cast, layout, studio, tailor, wardrobe
     from .classic import GOLD, HAIR, INK, shade, sitting
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from classic import GOLD, HAIR, INK, shade, sitting
+    import bust
+    import cast
     import layout
     import studio
+    import tailor
     import wardrobe
 
 
@@ -28,13 +32,17 @@ def paint(colour):
     material = bpy.data.materials.new(colour)
     material.use_nodes = True
     shader = material.node_tree.nodes.get('Principled BSDF')
-    # Give the combed waves a satin highlight without polishing brows,
-    # moustaches or garments made with the same swatch.
-    hair = colour.startswith('hair:')
-    rgb = tuple((x / 255) ** 2.2 for x in bytes.fromhex(colour.removeprefix('hair:')))
+    # Hair is brushed, not polished: a broad glint would print as a grey stripe across a dark head.
+    hair, eye = colour.startswith('hair:'), colour.startswith('eye:')
+    rgb = tuple((x / 255) ** 2.2 for x in bytes.fromhex(colour.split(':')[-1]))
     shader.inputs['Base Color'].default_value = (*rgb, 1)
-    shader.inputs['Roughness'].default_value = .43 if hair else .58
-    shader.inputs['Specular IOR Level'].default_value = .42 if hair else .19
+    shader.inputs['Roughness'].default_value = .62 if hair else .58
+    shader.inputs['Specular IOR Level'].default_value = .2 if hair else .19
+    if eye:
+        # The white of an eye sits in the shade of the brow. A little of its own
+        # light keeps it from printing as part of the socket at 64 pixels.
+        shader.inputs['Emission Color'].default_value = (*rgb, 1)
+        shader.inputs['Emission Strength'].default_value = .2
     return material
 
 
@@ -314,26 +322,62 @@ def jail_bars():
     return m
 
 
+def light(scene):
+    """The sitters' own lamps: a hard key high on the lens's right, as the game's portraits have it,
+    a weak fill and a rim. The far side of the nose, cheek and hat brim stays in shade."""
+    import bpy
+    from mathutils import Vector
+    scene.cycles.samples = 24
+    lamps = [o for o in scene.objects if o.type == 'LIGHT']
+    for lamp, (direction, power, softness, colour) in zip(lamps, [
+            ((7.5, -6.5, 5.5), 3.3, .3, (1, .965, .92)), ((-5, -9, 1.5), .7, .8, (.93, .96, 1)),
+            ((0, -6, -3), .3, .8, (1, .9, .84)), ((-3, 2, 4), 1.3, .4, (1, .97, .92))]):
+        lamp.rotation_euler = Vector(direction).to_track_quat('Z', 'Y').to_euler()
+        lamp.data.energy, lamp.data.angle, lamp.data.color = power, softness, colour
+
+
+def shoot(scene, models, path):
+    """One strip. A wide coat ends at its own frame instead of showing at the edge of the next one."""
+    for m in models:
+        m.vertices[:] = [(min(39.95, max(-39.95, x)), y, z) for x, y, z in m.vertices]
+    studio.shoot(scene, models, path)
+
+
 def main():
     output, *only = sys.argv[sys.argv.index('--') + 1:]
     root = Path(output)
     root.mkdir(parents=True, exist_ok=True)
     scene = studio.init()
-    for number in range(layout.FACES):
-        name = f'face-{number}'
-        if not only or name in only:
-            models = [Model() for _ in range(6)]
-            for i, m in enumerate(models):
-                sitting(m, number, i, moustache=i in layout.MOUSTACHES.get(number, ()))
-            studio.shoot(scene, models, root / f'{name}.png')
-    for name, build in wardrobe.SHEETS.items():
-        if not only or name in only:
-            models = [Model() for _ in range(2 if name == 'uniform' else 8)]
-            for i, m in enumerate(models):
-                build(m, i)
-            studio.shoot(scene, models, root / f'{name}.png')
+    # The bars keep the studio's own lamps: they hang over cards lit by the page.
     if not only or 'jail' in only:
         studio.shoot(scene, [jail_bars()], root / 'jail.png')
+    light(scene)
+    for number in range(layout.FACES):
+        name, first = f'face-{number}', cast.lead(number)
+        if only and name not in only:
+            continue
+        shared = root / f'face-{first}.png'
+        if number != first and (not only or shared.name[:-4] in only):
+            shutil.copyfile(shared, root / f'{name}.png')  # the same person under another ID
+            continue
+        models = [Model() for _ in range(6)]
+        for take, m in enumerate(models):
+            bust.sitting(m, cast.SITTERS[number], take, layout.female(number))
+            tailor.dress(m, cast.DRESSED.get(number, ()))
+        shoot(scene, models, root / f'{name}.png')
+    for name in cast.EXTRAS:
+        if not only or name in only:
+            number = int(name.split('-')[1])
+            models = [Model() for _ in range(6)]
+            for take, m in enumerate(models):
+                bust.sitting(m, cast.sitter(number, 64), take, layout.female(number))
+            shoot(scene, models, root / f'{name}.png')
+    for name, garments in layout.WEAR.items():
+        if not only or name in only:
+            models = [Model() for _ in garments]
+            for m, garment in zip(models, garments):
+                tailor.make(m, garment)
+            shoot(scene, models, root / f'{name}.png')
 
 
 if __name__ == '__main__':

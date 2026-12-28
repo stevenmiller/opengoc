@@ -27,7 +27,15 @@ pub fn write_atomic(out: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     tmp_name.push(name);
     tmp_name.push(".opengoc-part");
     let tmp = dir.join(tmp_name);
-    if let Err(e) = std::fs::write(&tmp, bytes) {
+    // Never truncate a pre-existing part file (or follow a link) in a folder the player chose.
+    let result = if crate::session::custom_saves() {
+        use std::io::Write;
+        let mut file = std::fs::File::create_new(&tmp).map_err(|e| format!("{}: {e}", out.display()))?;
+        file.write_all(bytes)
+    } else {
+        std::fs::write(&tmp, bytes)
+    };
+    if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("{}: {e}", out.display()));
     }
@@ -152,7 +160,11 @@ fn file_bytes_of(world: &mut sim::world::World, raw: Vec<formats::chunks::Chunk>
         (a, b) => a.or(b),
     };
     // under original behaviour a save without the witness record loads as Classic, so a Standard game writes it
-    world.city_rules.append_with(&mut fan, crate::fixes::original_mode());
+    let switches = crate::fixes::rule_switches();
+    world.city_rules.append_rules(&mut fan, crate::fixes::original_mode(), switches.legacy_g1 || switches.legacy_ga16);
+    if world.city_rules.evaluate_block {
+        world.surveys.append(&mut fan);
+    }
     // a Fan large city: the Fan V2 layout with its format record (run 82 b, docs/fan_large_city_step4.md); every
     // original-size city as before. Run 82 k (gate P9): each stage freed once the next one is built
     formats::save::write::save_file_owned(save, fan.as_deref()).map_err(|e| format!("write: {e}"))
@@ -250,10 +262,20 @@ mod tests {
         use formats::save::objects::person::CrimeEvent;
         use sim::world::{Class, Link, ObjData, Ref};
         let Ok(g) = formats::GameDir::locate(&[]) else { return };
-        for (d, e, wit, expected) in [(0, 0, 0, 40), (1, 1, 1, 60), (2, 2, 2, 80), (0, 0, 1, 40)] {
+        for (d, e, wit, top, business, expected) in [
+            (0, 0, 0, 0, 0, 40), (1, 1, 1, 2, 1, 60), (2, 2, 2, 0, 0, 80),
+            (0, 0, 1, 0, 0, 40), (0, 0, 0, 1, 2, 40),
+        ] {
             let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
             let w = &mut s.world;
-            let rules = sim::city_rules::CityRules::from_all_codes(d, e, wit);
+            let mut rules = sim::city_rules::CityRules::from_all_codes(d, e, wit).with_hood_mix(top, business).with_collection(e);
+            rules.g1 = top != 0;
+            rules.ga16 = e != 0;
+            rules.civic_donations = e == 1;
+            rules.rival_donations = top != 0;
+            rules.rival_bribes = e == 2;
+            rules.rival_cars = wit == 1;
+            rules.no_tips = top == 0 && e == 2;
             w.city_rules = rules;
             let police = w.lists.t21.unwrap();
             let suspect = w.gangs[0].boss;
@@ -270,7 +292,7 @@ mod tests {
             sim::police_week::assign_detectives(w).unwrap();
             assert_eq!(w.obj(police).child_list("type12.2").len(), expected);
             let bytes = super::file_bytes(&mut s).unwrap();
-            if (d, wit) == (0, 0) {
+            if rules == sim::city_rules::CityRules::STANDARD {
                 assert!(formats::chunks::load_packed_fan(&bytes).unwrap().1.is_none());
             }
             let dir = tmp_dir("city_rules");

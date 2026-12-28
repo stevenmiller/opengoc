@@ -205,8 +205,9 @@ try {
     if ($copy.ExitCode -ge 8) { throw 'Copying the clean public source for package builds failed.' }
     $powershell = Get-Command powershell.exe -ErrorAction SilentlyContinue
     if (-not $powershell) { throw 'powershell.exe was not found.' }
-    # The launcher's rendered desk is not in the source tree: use the pictures made in this checkout.
+    # The launcher's rendered desk and the Little Black Book's drawings are not in the source tree: use the ones made in this checkout.
     if (-not $env:OPENGOC_LAUNCHER_ART) { $env:OPENGOC_LAUNCHER_ART = Join-Path $repo 'target/launcher-art' }
+    if (-not $env:OPENGOC_BLACK_BOOK_ART) { $env:OPENGOC_BLACK_BOOK_ART = Join-Path $repo 'target/black-book-art' }
     $packageArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $buildSource 'tools/make_player_package.ps1'), '-Out', $package)
     $packageResult = Invoke-Native $powershell.Source $packageArgs $buildSource (Join-Path $logs 'player-package.log') -ShowOutput
     Require-NativeSuccess $packageResult 'Player package build' (Join-Path $logs 'player-package.log')
@@ -214,7 +215,7 @@ try {
     if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'The player package archive was not created.' }
     $packageExtract = Join-Path $run 'package-extracted'
     Expand-Archive -LiteralPath $zip -DestinationPath $packageExtract
-    $expectedFiles = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt')
+    $expectedFiles = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt', 'LICENSES/BSD-3-Clause-crypto.txt')
     $actualFiles = @(Get-ChildItem -LiteralPath $packageExtract -File -Recurse | ForEach-Object { $_.FullName.Substring($packageExtract.Length + 1).Replace('\', '/') } | Sort-Object)
     if (($expectedFiles | Sort-Object) -join "`n" -ne ($actualFiles -join "`n")) {
         throw 'The extracted player ZIP does not match the expected allowlisted layout.'

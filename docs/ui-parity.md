@@ -809,7 +809,13 @@ needs its own state. The addresses and the recipe, so the next round starts from
 
 ### 2026-11-25 render-oracle, fourth round: the page's *entry state*, and the Options page exact
 
-**The third round compared page pairs the game never shows.** The port enters a page the way its own entry code does
+**Correction for the staff pages (issue #32 follow-up).** The right-page results below do not generalise to
+a staffed office. The navigation tabs request the City Plan (0x5E6609 / 0x5E6629, also 0x5E8864 / 0x5E9148
+between specialists). 0x414C1D / 0x414C46 override that request only for a missing accountant / lawyer.
+0x601045 branches to the Finances opener only without an accountant. The earlier comparison did not establish
+the state of the two staff pointers; its pixel counts describe that snapshot, not normal staffed navigation.
+
+**Fourth-round interpretation (superseded for staff pages above).** The port enters a page the way its own entry code does
 (`Organiser_set_pages` 0x414BA0's tail), and the original's tail *rewrites the right page*: entering left page 8 from
 page 0xB leaves `+0x118` = 8 whether the call passes 8 or 2 (`0x6011B0`), entering left page 7 leaves `+0x118` = 7
 (`0x601020`, and the frame is the money table), while left page 3 keeps the argument (2 or 4). The suite passed a copy of

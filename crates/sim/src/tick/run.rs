@@ -23,6 +23,7 @@ pub const WEEK_LENGTH: u32 = 720_000;
 
 /// Options of the tick (original bugs reproduced by default).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TickOptions {
     pub people: PeopleOptions,
     /// Fix of BUGS.md GC1: check each neighboring impact tile once.
@@ -34,6 +35,7 @@ pub struct TickOptions {
 /// Frame counts of the vehicle sprite table (game `+0x940`, `VehicleAndStreetFurnitureSprites*.dat`): sprite type
 /// → animation → direction → frames.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct VehicleAnims {
     pub counts: Vec<Vec<Vec<u8>>>,
     /// The parts (sprite table type `+0xC` -> part -> direction): door offset (dx, dy) and frame count (the 8-byte
@@ -76,20 +78,28 @@ impl VehicleAnims {
 /// Runtime state of the tick that the world does not hold: the clock (`Game_tick`'s counters are not saved),
 /// the static tables, the train's working copy, the order-id counter and the stub counters.
 #[derive(Debug, Clone)]
+#[derive(canonical::Encode)]
 pub struct TickState {
     pub clock: Clock,
     pub map: Map,
+    #[canonical(Data)]
     pub anims: PeopleAnims,
+    #[canonical(Data)]
     pub vehicle_anims: VehicleAnims,
     /// `VehicleScript.vs` (game `+0x2590`) and the tangent table 0x8FCD70 for the vehicle drive (`tick::vehicle_run`).
+    #[canonical(Data)]
     pub maneuvers: std::sync::Arc<super::vehicle_move::Maneuvers>,
+    #[canonical(Data)]
     pub tan: [i32; 33],
+    #[canonical(Data)]
     pub actions: formats::tables::combat::Actions,
+    #[canonical(Data)]
     pub sin: Vec<i32>,
     /// Global 0x79D59C (next order id): copied from / back to `World::order_serial` around each tick.
     pub next_order_id: i16,
     pub opts: TickOptions,
     /// Stub counters since the state was made.
+    #[canonical(skip)]
     pub stubs: Stubs,
     /// Ticks run (past the gate).
     pub ticks: u64,

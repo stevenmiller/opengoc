@@ -120,6 +120,24 @@ const MEASURED_EXTRAS: [Cutout; 5] = [
     (-389, 223, 224, 232), // money clip
 ];
 
+// The 1024x768 desk leaves only 112 pixels beside the book and 84 above and below it.
+// Large objects run off the screen or under the cover there, as on the original's desk.
+// (sheet: 0 papers, 1 extras, 2 objects; frame; centre from the book's top left corner)
+const NARROW: [(usize, usize, i32, i32); 12] = [
+    (0, 1, 440, -196), // the folded daily, above the cover
+    (0, 5, 870, -128), // telephone dial
+    (1, 0, -92, 335),  // letters and glasses
+    (1, 3, -58, 38),   // tumbler
+    (0, 2, 150, -50),  // card and matches
+    (2, 0, 914, 196),  // coffee
+    (0, 3, 858, 382),  // coins
+    (2, 4, 930, 585),  // ashtray
+    (2, 1, -32, 510),  // pen
+    (1, 4, -66, 632),  // money clip
+    (2, 2, 205, 596),  // watch, its chain under the book
+    (2, 3, 545, 704),  // notes
+];
+
 fn sheet_bytes(frames: &[Cutout]) -> usize {
     frames.iter().map(|&(_, _, w, h)| (w * h * 4) as usize).sum()
 }
@@ -170,7 +188,47 @@ impl Desk {
         Some(Self { fitted, props: None, clutter: None, extras: None, pixels: d.pixels, rgb })
     }
 
+    /// Dress the 1024x768 desk. The lamp is on the page: the objects are a fifth darker
+    /// than on the wide desks, and darker again within 24 pixels of the cover.
+    fn draw_narrow(&self, f: &mut Frame, ox: i32, oy: i32) {
+        let sheets: [(Option<&[u8]>, &[Cutout]); 3] = [
+            (self.clutter.as_deref(), &MEASURED_PAPERS),
+            (self.extras.as_deref(), &MEASURED_EXTRAS),
+            (self.props.as_deref(), &OBJECTS),
+        ];
+        let (x0, y0, x1, y1) = f.clip;
+        for (sheet, frame, cx, cy) in NARROW {
+            let (data, frames) = sheets[sheet];
+            let Some(data) = data.filter(|d| d.len() == sheet_bytes(frames)) else { continue };
+            let (_, _, w, h) = frames[frame];
+            let tile = &data[sheet_bytes(&frames[..frame])..];
+            let (left, top) = (ox + cx - w / 2, oy + cy - h / 2);
+            for y in top.max(y0)..(top + h).min(y1) {
+                for x in left.max(x0)..(left + w).min(x1) {
+                    // Distance outside the cover; none of it may reach the book.
+                    let gap = (ox - x).max(x - ox - 799).max(oy - y).max(y - oy - 599);
+                    let src = (((y - top) * w + x - left) * 4) as usize;
+                    let a = u32::from(tile[src + 3]);
+                    if gap <= 0 || a == 0 {
+                        continue;
+                    }
+                    let light = 104 + 104 * gap.min(24) as u32 / 24;
+                    let pixel = &mut f.px[(y * f.w + x) as usize];
+                    let blend = |c: usize, shift: u32| {
+                        let bg = (*pixel >> shift) & 255;
+                        ((u32::from(tile[src + c]) * light >> 8) * a + bg * (255 - a) + 127) / 255
+                    };
+                    *pixel = (blend(0, 16) << 16) | (blend(1, 8) << 8) | blend(2, 0);
+                    f.cover((y * f.w + x) as usize);
+                }
+            }
+        }
+    }
+
     fn draw_measured(&self, f: &mut Frame, ox: i32, oy: i32) {
+        if (f.w, f.h) == (1024, 768) {
+            return self.draw_narrow(f, ox, oy);
+        }
         // Below an 8 cm margin there is too little room even for the glass.
         if ox < 160 || oy < 0 {
             return;
@@ -389,8 +447,6 @@ impl Desk {
 pub struct OrgArt {
     /// Opt-in layout of the generated two-row pay slip; never set by install art.
     pub boxed_pay: bool,
-    /// Optional, narrower read-only list for the Gangs page. The interactive clipboard stays full size.
-    pub member_board: Option<spr::Sprite>,
     /// Optional market arch cut to the printed bills, positioned from the roll.
     pub dealer_bar: Option<spr::Sprite>,
     /// The optional kit supplies an outline under missing and half-filled rating stars.
@@ -597,8 +653,17 @@ pub fn game_dir() -> Option<&'static GameDir> {
 
 /// Shared backing bytes for organiser records. An independent book is
 /// never treated as a program and never falls back to one.
+///
+/// Before [`init`] named a folder, the install this process reads its texts from (`formats::tables::exe::install_dir`):
+/// the organiser's record tables are kept for the whole process from their first use, so an organiser drawn before
+/// `init` (a test window, a thread that skipped it) must not leave them empty for every later organiser. The game
+/// calls `init` before its first frame, so this changes nothing there.
 pub fn exe() -> Option<&'static [u8]> {
-    let g = game_dir()?;
+    static BEFORE_INIT: OnceLock<Option<GameDir>> = OnceLock::new();
+    let g = match game_dir() {
+        Some(g) => g,
+        None => BEFORE_INIT.get_or_init(formats::tables::exe::install_dir).as_ref()?,
+    };
     if g.is_independent() {
         return BOOK.get_or_init(|| read_book(g)).as_deref().ok();
     }
@@ -720,13 +785,12 @@ impl OrgArt {
         let optional = |name: &str| g.pack_has(&format!("{dir}{name}"))
             .then(|| read(name).ok()).flatten()
             .and_then(|d| spr::parse(&d).ok()).and_then(|v| v.into_iter().next());
-        let member_board = optional("MemberBoard.spr");
         let dealer_bar = optional("DealerBar.spr");
         let star_outline = optional("StarOutline.spr");
         let jail_shadow = optional("JailShadow.spr").filter(|mask| {
             files[0].get(28).is_some_and(|bars| (bars.w, bars.h) == (mask.w, mask.h))
         });
-        Ok(OrgArt { rgb, book: b.pixels, bw, bh, desk, files, rec640, map_rec, boxed_pay, member_board, dealer_bar, star_outline, jail_shadow })
+        Ok(OrgArt { rgb, book: b.pixels, bw, bh, desk, files, rec640, map_rec, boxed_pay, dealer_bar, star_outline, jail_shadow })
     }
 
     /// Returns true if the picture already contains the book. The legacy composite
@@ -871,7 +935,6 @@ pub mod ink {
     #[cfg(test)]
     pub const DETAIL: u8 = 101;
     /// 0x6C7390: first two rows of each of its 6 blocks (the third row is `TEXT`) - red 0xCF231B.
-    #[cfg(test)]
     pub const HIGHLIGHT: u8 = 178;
     /// `+0x13C4 +0x4DA` (0x5FF5E0) - olive 0x4B4B13.
     #[cfg(test)]
@@ -1048,7 +1111,7 @@ mod tests {
             let (ox, oy) = ((w-800)/2, (h-600)/2);
             f.set_clip(1, 1, w-1, h-1);
             desk.draw_props(&mut f, ox, oy);
-            assert_eq!(f.px.iter().any(|&p| p != 0), w != 1024);
+            assert!(f.px.iter().any(|&p| p != 0));
             for (y, row) in f.px.chunks_exact(w as usize).enumerate() {
                 assert_eq!((row[0], row[w as usize-1]), (0, 0));
                 if (oy..oy+600).contains(&(y as i32)) {
@@ -1056,6 +1119,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn narrow_desk_is_dressed_at_1024_only_and_leaves_the_book_alone() {
+        let mut desk = Desk {
+            fitted: true, pixels: vec![], rgb: [0; 256],
+            props: Some(vec![255; sheet_bytes(&OBJECTS)]),
+            clutter: Some(vec![255; sheet_bytes(&MEASURED_PAPERS)]),
+            extras: Some(vec![255; sheet_bytes(&MEASURED_EXTRAS)]),
+        };
+        let drawn = |desk: &Desk, w: i32, h: i32, clip: Option<(i32, i32, i32, i32)>| {
+            let mut f = Frame::new(w, h);
+            if let Some((x0, y0, x1, y1)) = clip {
+                f.set_clip(x0, y0, x1, y1);
+            }
+            desk.draw_props(&mut f, (w - 800) / 2, (h - 600) / 2);
+            f.px
+        };
+        // The small pages and any other narrow desk keep their bare surface.
+        for (w, h) in [(640, 480), (800, 600), (1023, 768), (1024, 767), (1100, 768)] {
+            assert!(drawn(&desk, w, h, None).iter().all(|&p| p == 0), "{w}x{h}");
+        }
+        let full = drawn(&desk, 1024, 768, None);
+        let at = |x: usize, y: usize| full[y * 1024 + x];
+        for y in 84..684 {
+            assert!((112..912).all(|x| at(x, y) == 0), "row {y}");
+        }
+        // Something on all four sides, in the book's shadow beside the cover.
+        for (near, far) in [((111, 420), (80, 420)), ((912, 280), (950, 280)), ((552, 83), (552, 40)), ((657, 684), (657, 730))] {
+            assert!(at(near.0, near.1) != 0 && at(near.0, near.1) < at(far.0, far.1), "{near:?}");
+        }
+        // A repaint of part of the desk gives the same pixels and no others.
+        let part = drawn(&desk, 1024, 768, Some((40, 60, 300, 700)));
+        for (i, (&a, &b)) in part.iter().zip(&full).enumerate() {
+            let inside = (40..300).contains(&(i % 1024)) && (60..700).contains(&(i / 1024));
+            assert_eq!(a, if inside { b } else { 0 });
+        }
+        // A pack without one of the sheets, or with a sheet of another size, still draws the rest.
+        desk.extras = None;
+        desk.props.as_mut().unwrap().truncate(4);
+        assert!(drawn(&desk, 1024, 768, None).iter().any(|&p| p != 0));
     }
 
     #[test]

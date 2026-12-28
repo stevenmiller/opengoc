@@ -118,15 +118,29 @@ def handclasp():
     wall('#1c3f8c')
     halo(0, 0, 18, '#4f94d8', 15.9, 1.)
     left, right = ink('#e2ab78', .6, glow=.22), ink('#c98a5c', .6, glow=.2)
-    fuse([cord([(-20, 0, 1.0), (-8, 0, 0)], 6.0, left, line=0), ball((-3.4, -.6, .2), (6.4, 4.4, 5.6), left, line=0)], .35, left, None, line=wide(.6), soften=8)
-    fuse([cord([(20, -2, -1.4), (8.4, -2, -.6)], 6.0, right, line=0), ball((4.0, -3.4, -.4), (6.4, 4.2, 5.4), right, line=0)], .35, right, None, line=wide(.6),
-         soften=8)
+    # Two angled sleeves frame the clasp. The light hand crosses the
+    # palm, the far fingers curl up under it, and the thumb hooks over.
+    for side, cloth in ((-1, '#1c3048'), (1, '#603527')):
+        shape([(side*x, z) for x, z in ((6, 4), (13, 9), (19, -1), (11, -6))],
+              0, '#fff4df', 5, .5, .55)
+        shape([(side*x, z) for x, z in ((8, 7), (20, 15), (21, -2), (14, -7))],
+              -2, cloth, 6, .65, .6)
+        blob((side*14, -6, -2), .9, '#ffd388', line=.3)
+    shape([(7, 4.8), (1, 6), (-8, -1), (-4, -6), (2, -8), (10.5, -2)],
+          -2, right, 4, .8, .55)
+    shape([(-10.5, -2), (-7, 4.8), (-2, 6.1), (6, 1), (4, -4), (-3, -7)],
+          -5, left, 4, .85, .55)
     for i in range(4):
-        z = 3.4-i*2.7
-        stroke([(4.4, -7.0, z), (-.4, -8.4, z-.2), (-5.4, -7.0, z-.6)], lambda t: 1.62-.25*t, right, line=.45, soft=6)
-    stroke([(-7.4, -4.4, 4.4), (-1.6, -7.8, 6.2), (4.2, -7.4, 4.6)], lambda t: 2.1-.4*t, left, line=.5, soft=6)
-    for x, tone in ((-15.4, '#fbf6ea'), (15.4, '#fbf6ea')):
-        cord([(x-1.6, -1, .8 if x < 0 else -1.2), (x+1.6, -1, .6 if x < 0 else -1.0)], 6.8, ink(tone, .8, glow=.2), None, line=wide(.4))
+        x, z = 3.7-i*1.45, 1.5-i*2
+        stroke([(x-2, -5.9, z+1.3), (x, -6.2, z), (x+3.5, -6.4, z-2.7)],
+               1.36, left, line=.45)
+        blob((x+3.5, -6.4, z-2.7), 1.36, left, line=.4)
+        x, z = -7+i*2.1, -4.3-i*1.35
+        stroke([(x, -7, z), (x+1.7, -7.5, z+2.1)], 1.27, right, line=.45)
+        blob((x+1.7, -7.5, z+2.1), 1.27, right, line=.4)
+    stroke([(7, -4, 3.3), (2, -7.4, 5.3), (-2.9, -8, 1.7)],
+           lambda t: 2.05-.45*t, right, line=.55, soft=6)
+    blob((-2.9, -8, 1.7), 1.6, right, line=.45)
 
 
 def _feathers(root, points, white, r=1.5):

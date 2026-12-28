@@ -16,6 +16,7 @@ pub const HOODS_FILE_ROW_SLOT: [usize; 10] = [9, 3, 7, 1, 8, 0, 5, 6, 2, 4];
 
 /// One predefined hood (0x16-byte record; count at game `+0x25E0`, array pointer at `+0x25E4`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct Hood {
     /// `+0x15`
     pub gender: u8,
@@ -140,6 +141,7 @@ impl Hood {
 
 /// One random hood type (0x5C-byte record, loader `0x4F27D0`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct HoodType {
     /// `+0x00` weighting.
     pub weight: i32,
@@ -157,30 +159,25 @@ pub struct HoodType {
 /// `Character Generation.txt` (object game `+0x86EC`): `+0x00` sum of weights, `+0x04` count, `+0x08` array.
 /// Each skill row is read as `min range` (interleaved).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct CharacterGeneration {
     /// Computed by the loader (sum of all weights).
     pub total_weight: i32,
     pub types: Vec<HoodType>,
-}
-
-static FIX_G1: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn set_fix_g1(enabled: bool) {
-    FIX_G1.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    /// Fully labelled, display-order legacy source. Overrides and packs never qualify.
+    pub g1_available: bool,
 }
 
 impl CharacterGeneration {
     pub(super) fn for_game(data: &[u8], legacy_source: bool) -> Result<Self> {
         let mut table = Self::parse(data)?;
-        if legacy_source && FIX_G1.load(std::sync::atomic::Ordering::Relaxed) {
-            table.align_legacy_rows(data);
-        }
+        table.g1_available = legacy_source && table.has_legacy_rows(data);
         Ok(table)
     }
 
     // Only the fully labelled display-order layout is known to need this.
     // Validate the whole file before changing even one type.
-    fn align_legacy_rows(&mut self, data: &[u8]) {
+    fn has_legacy_rows(&self, data: &[u8]) -> bool {
         let text = String::from_utf8_lossy(data);
         let mut rows = text.lines().filter_map(|line| {
             let (values, label) = line.split_once('#')?;
@@ -191,17 +188,23 @@ impl CharacterGeneration {
         });
         for _ in &self.types {
             if !rows.next().is_some_and(|s| s.eq_ignore_ascii_case("intelligence")) {
-                return;
+                return false;
             }
             for slot in HOODS_FILE_ROW_SLOT {
                 if !rows.next().is_some_and(|s| s.eq_ignore_ascii_case(SKILL_SLOTS[slot])) {
-                    return;
+                    return false;
                 }
             }
         }
-        if rows.next().is_some() {
+        rows.next().is_none()
+    }
+
+    /// Apply G1 once to a private copy, never to the install table shared between sessions.
+    pub fn align_legacy_rows(&mut self) {
+        if !self.g1_available {
             return;
         }
+        self.g1_available = false;
         for t in &mut self.types {
             let (mins, ranges) = (t.skill_min, t.skill_range);
             for (i, slot) in HOODS_FILE_ROW_SLOT.into_iter().enumerate() {
@@ -209,6 +212,11 @@ impl CharacterGeneration {
                 t.skill_range[slot] = ranges[i];
             }
         }
+    }
+
+    /// Only the known 18-type layout has the type ids used by Game Rules.
+    pub fn supports_mix(&self) -> bool {
+        self.g1_available && self.types.len() == 18
     }
 
     pub fn parse(data: &[u8]) -> Result<CharacterGeneration> {
@@ -226,7 +234,7 @@ impl CharacterGeneration {
             total_weight = total_weight.wrapping_add(t.weight);
             types.push(t);
         }
-        Ok(CharacterGeneration { total_weight, types })
+        Ok(CharacterGeneration { total_weight, types, g1_available: false })
     }
 
     /// Types a pack-supplied `CHARACTER_GENERATION` has: 17 to 64. The new-city start picks types 5, 6, 7, 9, 10 and
@@ -273,7 +281,7 @@ impl CharacterGeneration {
         if !r.only_blanks_left() {
             return invalid("character generation has data after its last cell".into());
         }
-        Ok(CharacterGeneration { total_weight, types })
+        Ok(CharacterGeneration { total_weight, types, g1_available: false })
     }
 }
 
@@ -411,18 +419,19 @@ fn g1_aligns_only_complete_legacy_tables() {
         text
     };
     let legacy = make(HOODS_FILE_ROW_SLOT);
-    let mut table = CharacterGeneration::parse(legacy.as_bytes()).unwrap();
+    assert!(!CharacterGeneration::for_game(legacy.as_bytes(), false).unwrap().g1_available);
+    let mut table = CharacterGeneration::for_game(legacy.as_bytes(), true).unwrap();
     assert_eq!(table.types[0].skill_min[0], 0);
-    table.align_legacy_rows(legacy.as_bytes());
+    table.align_legacy_rows();
     assert_eq!(table.types[0].intelligence_min, 3);
     for (i, slot) in HOODS_FILE_ROW_SLOT.into_iter().enumerate() {
         assert_eq!(table.types[0].skill_min[slot], i as i32);
         assert_eq!(table.types[0].skill_range[slot], i as i32 + 1);
     }
     for text in [make(std::array::from_fn(|i| i)), legacy.replace("Stealth", "unknown")] {
-        let mut table = CharacterGeneration::parse(text.as_bytes()).unwrap();
+        let mut table = CharacterGeneration::for_game(text.as_bytes(), true).unwrap();
         let before = table.clone();
-        table.align_legacy_rows(text.as_bytes());
+        table.align_legacy_rows();
         assert_eq!(table, before);
     }
 }

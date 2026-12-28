@@ -38,5 +38,11 @@ draw count.
 
 Not modelled (`TODO(verify)`): the tile-slot calls 0x614040 / 0x6145C0 inside 0x618360 (counted stub
 "Vehicle_park 0x615730: tile slots …"; 0x6145C0 may draw random numbers); `+0x124` is taken as the tile at `+4`.
+A park left for later (`+0x158` bit 0) is also answered when the week's end puts the car back at its place:
+`Vehicle_place_at` 0x614E10 calls vt `+4` `Vehicle_set_pos` 0x615E80, whose end (0x615FAE..0x616077) runs `+0x60` bit 6
+(`Vehicle_go_to_plan` 0x617090) and then the park, with the way-point queue the cut-short drive left. Only after that does
+the tail of 0x614E10 clear the request bits (`vehicle_week::requests_on_set_pos`). Measured with caller chains of every
+draw in a recorded campaign, week 22 end: 0x614D52 <- 0x61884E, below the park's two `Vehicle_set_destination` calls
+(0x615813, 0x61583C) <- 0x615FDC <- 0x614F50.
 In the people tick the map is read-only: `park_car` runs the park on a copy and queues the marks in
 `World::tile_marks` (applied at the end of the tick).

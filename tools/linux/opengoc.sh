@@ -26,6 +26,7 @@ else
 fi
 conf_file=$conf_dir/game-dir
 conf_exe=$conf_dir/game-exe
+conf_save=$conf_dir/save-dir
 
 say() { printf '%s\n' "$*"; }
 warn() { printf '%s: %s\n' "$prog" "$*" >&2; }
@@ -44,6 +45,9 @@ usage() {
     say "  ./$prog --game-exe \"/path/to/game/game.exe\""
     say "                             use this game executable and remember it (for a"
     say "                             folder holding several executables)"
+    say "  ./$prog --save-dir DIR     choose an existing save folder and remember it"
+    say "  ./$prog --browse-save-dir  choose a folder with Zenity"
+    say "  ./$prog --reset-save-dir   use the default save folder again"
     say "  ./$prog --windowed         further arguments go to ./opengoc as they are"
     say ""
     say "The remembered folder is stored in ${conf_file}, a remembered"
@@ -66,23 +70,63 @@ absolute() {
     esac
 }
 
+# The save preference is independent of the install selector. Never fall back to
+# another folder when a drive has gone away. Only the preference file is reset.
+save= save_changed=
+case ${1:-} in
+--browse-save-dir)
+    command -v zenity >/dev/null 2>&1 || die "install Zenity or use --save-dir DIR"
+    save=$(zenity --file-selection --directory --title="Choose a save folder") || exit 0
+    save_changed=1
+    shift ;;
+--reset-save-dir)
+    rm -f "$conf_save" || die "could not reset the save folder"
+    shift ;;
+--save-dir)
+    [ -n "${2:-}" ] || die "--save-dir needs a folder"
+    save=$(absolute "$2")
+    save_changed=1
+    shift 2 ;;
+esac
+
+start_game() {
+    if [ -z "$save_changed" ] && [ -r "$conf_save" ]; then
+        IFS= read -r save <"$conf_save" || die "cannot read $conf_save"
+    fi
+    if [ -n "$save" ]; then
+        [ -d "$save" ] || die "save folder unavailable: $save; use --reset-save-dir to reset"
+        if [ -z "$save_passed" ]; then set -- "$@" --save-dir "$save"; fi
+    fi
+    "$game" "$@" || return $?
+    if [ -n "$save_changed" ]; then
+        mkdir -p "$conf_dir" && printf '%s\n' "$save" >"$conf_save" || warn "could not write $conf_save"
+    fi
+    return 0
+}
+
 # A command line that already selects the game goes through untouched. One that
 # names the executable is remembered after a clean exit.
-sel_exe= sel_dir= selected= prev=
+sel_exe= sel_dir= selected= prev= save_passed=
 for a in "$@"; do
     case $prev in
     --game-exe) sel_exe=$a ;;
     --game-dir) sel_dir=$a ;;
+    --save-dir)
+        [ -z "$save_changed" ] && [ -n "$a" ] || die "give one save folder"
+        save=$(absolute "$a")
+        save_passed=1
+        save_changed=1 ;;
     esac
     case $a in
     --game-dir | --game-exe) selected=1 ;;
     esac
     prev=$a
 done
+[ "$prev" != --save-dir ] || die "--save-dir needs a folder"
 if [ -n "$selected" ]; then
-    [ -n "$sel_exe" ] || exec "$game" "$@"
-    "$game" "$@"
+    start_game "$@"
     status=$?
+    [ -n "$sel_exe" ] || exit "$status"
     if [ "$status" -eq 0 ]; then
         sel_exe=$(absolute "$sel_exe")
         if [ -n "$sel_dir" ]; then sel_dir=$(absolute "$sel_dir"); fi
@@ -172,14 +216,14 @@ if [ -n "$exe" ]; then
     if [ -n "$exe_dir" ]; then set -- --game-dir "$exe_dir" "$@"; fi
     set -- --game-exe "$exe" "$@"
     say "Starting $game with the game executable $exe."
-    "$game" "$@"
+    start_game "$@"
     exit $?
 fi
 
 set -- --game-dir "$dir" "$@"
 
 say "Starting $game with the game folder $dir."
-"$game" "$@"
+start_game "$@"
 status=$?
 
 # A folder chosen now replaces a remembered executable.

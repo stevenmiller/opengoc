@@ -95,7 +95,7 @@ class ReviewTests(unittest.TestCase):
                     review.render(root/name, 'blender', 1, True, True, used)
                 return set(runs)
 
-            blender = {'portrait', 'people', 'people-chalk', 'vehicle', 'street-sundries', 'building', 'overhead', 'damage', 'cursor', 'desk-props',
+            blender = {'portrait', 'people', 'people-chalk', 'people-blood', 'vehicle', 'street-sundries', 'building', 'overhead', 'damage', 'cursor', 'desk-props',
                        'opus-tabs', 'opus-buildings'}
             plain = {'enamel', 'ui', 'pointers'}
             self.assertEqual(build('first', cache), blender | plain)

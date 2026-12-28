@@ -17,6 +17,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'vehicles'))
 import render as motor
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import convict
 import pointers
 
 
@@ -308,115 +309,190 @@ def street():
     clear_windows()
 
 
-def cot():
-    # Enamel frame, brass knobs and sprung ticking.
-    steel = material('30413f', .38, .51)
-    for y in (-.91,1.43):
-        for x in (-1.84,-.68):
-            post((x,y,.57), .042, 1.14, steel)
-            motor.prop_sphere((x,y,1.17),(.058,)*3,motor.brass)
-            box((x,.26,.33),(.065,2.34,.13),steel,.01)
-        for z in (.36, .94, 1.08):
-            post((-1.26,y,z), .033, 1.16, steel, 'x')
-        for i in range(9):
-            post((-1.74+.12*i,y,.68),.017,.56,steel)
-    box((-1.26,.26,.46),(1.14,2.25,.27),material('aa9380',grit=72),.09)
-    for z in (.4,.54):
-        pipe('d1be94',.009,(-1.78,-.87,z),(-.73,-.87,z),(-.69,-.83,z),(-.69,1.32,z))
-    wool = material('6b776d',grit=38)
-    box((-1.26,-.06,.60),(1.17,1.65,.13),wool,.06)
-    box((-1.26,.68,.66),(1.14,.32,.11),material('cbbd9d',grit=48),.05)
-    # A slumped edge with two woven stripes, pinned down by the top sheet.
-    for j in range(32):
-        verts = []
-        for k in range(2):
-            y = -.86+(j+k)*.049
-            fold = .02*sin(y*29)+.035*sin(y*13)
-            verts.extend([(-.68+fold,y,.19+.04*sin(y*6)),(-.66+fold,y,.42),
-                          (-.65+fold*.55,y,.58),(-.71+fold*.3,y,.67),(-1.77,y,.67)])
-        mesh = bpy.data.meshes.new('Woven stripe')
-        mesh.from_pydata(verts, [], [(i,i+1,i+6,i+5) for i in range(4)])
-        mesh.materials.append(ink('c8b99f') if j in (4,7,8) else wool)
-        obj = bpy.data.objects.new('Blanket',mesh)
-        bpy.context.collection.objects.link(obj)
-    box((-1.26,1.08,.72),(.93,.48,.31),material('e0d3b7',grit=40),.15,-.05,.25)
+def bedstead(side):
+    """Two bunks of painted tube against a side wall. The near end leaves the picture; the far end is bent over."""
+    tube = material('46564c', .42, .25)
+    ticking, grey = convict.cloth('2f3426', worn=.7), convict.cloth('8f8a80', worn=.65)
+    inner = .46*side if side < 0 else .52
+    outer, near, far = inner + 1.26*side, -1.40, .50
+
+    def bend(y, z, corner=.13):
+        """The rounded end of a bedstead, from the inner post up and over to the wall."""
+        arc = [(inner + side*corner*(1-cos(a)), y, z - corner*(1-sin(a))) for a in (pi/2*k/8 for k in range(9))]
+        pipe(tube, .019, *arc, (outer, y, z))
+
+    for y, top in ((near, 2.6), (far, 1.71)):
+        pipe(tube, .023, (inner, y, 0), (inner, y, top))
+        pipe(tube, .023, (outer, y, 0), (outer, y, top))
+        for z in (.31, 1.43):
+            post((inner, y, z), .031, .10, tube)
+    bend(far, 1.84)
+    bend(far, .74)
+    bend(near, .665)
+    for y in (near, far):
+        for z in (.45, 1.42):
+            pipe(tube, .019, (inner, y, z), (outer, y, z))
+    pipe(tube, .021, (inner, near, 1.605), (outer, near, 1.605))
+    for z in (.31, 1.43):
+        # Angle iron along the bed, with the springs hooked into it.
+        box((inner, (near+far)/2, z), (.012, far-near, .062), tube, .004)
+        box((inner+side*.02, (near+far)/2, z-.028), (.045, far-near, .008), tube)
+        for k in range(17):
+            y = near + .07 + k*.11
+            sag = .10 + .012*sin(k*2.1)
+            pipe(material('a5713f', .4, .5), .0045, *((inner + (outer-inner)*t, y, z - 4*sag*t*(1-t)) for t in (j/10 for j in range(11))))
+        # The mattress sags with them.
+        rows = []
+        for j in range(41):
+            y = near + .03 + (far-near-.06)*j/40
+            row = []
+            for i in range(61):
+                a = pi*(i/60)*2 - pi/2
+                u, v = max(-1, min(1, 1.35*sin(a))), max(-1, min(1, 1.5*cos(a)))
+                across = .5 - .485*u
+                dip = -.09*(1-(2*across-1)**2) if z > 1 else -.02
+                lump = .012*convict.fold(5*across, 4*y, z+v)
+                row.append((inner + (outer-inner)*across, y, z + .095 + dip + (.075+lump)*v))
+            rows.append(row)
+        convict.sheet(rows, ticking, True)
+    # A plain end to the top mattress, seen square on.
+    box((inner+side*.63, near+.05, 1.525), (1.20, .03, .14), ticking, .02)
+
+    # Below: a rumpled sheet, thrown back from a brown blanket.
+    def spread(y0, y1, lift, mat, seed, over=.02):
+        rows = []
+        for j in range(61):
+            y = y0 + (y1-y0)*j/60
+            row = []
+            for i in range(71):
+                t = i/70
+                x = inner + side*(1.24*max(0, t-.10)/.9)
+                drop = max(0, .10-t)/.10
+                z = .31 + .172 + lift - .13*drop - over*(1-(1-drop)**2)
+                z += (1-.6*drop)*(.022*convict.fold(4*x, 3.2*y, seed) + .013*convict.fold(9*x+2*y, 6*y, seed+3) + .006*convict.fold(20*x+9*y, 11*y, seed))
+                row.append((x - side*(.012*drop + .010*drop*convict.fold(seed, 9*y, 1)), y, z))
+            rows.append(row)
+        convict.sheet(rows, mat)
+    spread(near+.06, far-.03, .012, grey if side > 0 else convict.cloth('b9b0a0', worn=.7), 2.5*side)
+    if side < 0:
+        spread(near+.02, -.55, .052, convict.cloth('6b4630', worn=.6), 8)
+    # Above: a blanket spills over the inner rail, piled higher towards the pillow.
+    rows = []
+    for j in range(81):
+        t = j/80
+        y = near + .05 + (far-near-.09)*t
+        top = 1.61 + .20*t**1.3
+        hem = 1.475 + .030*convict.fold(4*y, side, 2)
+        row = []
+        for i in range(41):
+            u = i/40
+            if u < .45:
+                x, z = .34*(1-u/.45), top + .03*convict.fold(6*y, 9*u, side)
+            else:
+                w = (u-.45)/.55
+                x, z = -.030*sin(pi*w)**.7 - .012, top + (hem-top)*w**1.15
+            wave = .009*sin(13*y+3*u+side)*max(0, u-.3) + .026*convict.fold(3.6*y, 2*u, 4+side)
+            row.append((inner + side*(x - wave - .012), y, z))
+        rows.append(row)
+    convict.sheet(rows, convict.cloth('b3a586', worn=.72))
+
+
+def scratches():
+    """Days counted on the plaster, and the cracks around them."""
+    dark = material('17130f', .1)
+    rng = Random(8)
+    for x, z, marks, crossed in ((-1.50, .885, 4, True), (-1.20, .985, 3, False), (-1.53, .695, 4, True), (-1.25, .675, 4, True)):
+        for k in range(marks):
+            u = x + .043*k
+            pipe(dark, .0045, (u+rng.uniform(-.004, .02), 1.246, z+.055), (u+rng.uniform(-.02, .004), 1.246, z-.055))
+        if crossed:
+            pipe(dark, .0045, (x-.05, 1.244, z-.012), (x+.20, 1.244, z+.018))
+    for x, z, turn, n in ((.40, 2.02, -1.15, 16), (.95, .75, -.75, 9), (-.62, 1.30, -1.8, 7)):
+        line = [(x, 1.247, z)]
+        for _ in range(n):
+            turn += rng.uniform(-.5, .5)
+            turn = max(-2.2, min(-.6, turn))
+            x, z = x + .055*cos(turn), z + .055*sin(turn)
+            line.append((x, 1.247, z))
+        pipe(dark, .0028, *line)
 
 
 def prison():
+    """A convict between two double bunks, met by one warm lamp from the door."""
     rng = Random(45)
-    camera((.73,-3.58,1.38),(-.03,.55,1.59),30)
-    iron = material('31373e',.3,.65,grit=13)
-    stone = material('80827f',grit=7)
-    wood = material('80502d',grit=9)
-    box((0,.31,-.13),(4.2,5,.24),material('555453',.32,.05,grit=12))
-    for i in range(6):
-        for j in range(7):
-            box((-1.75+.7*i,-1.93+.7*j,-.044),(.696,.696,.09),material(rng.choice(['615e5b','666664','716959']),.35,grit=10),.005)
-    for x in (-2.09,2.09):
-        box((x,0,2.1),(.21,5.6,4.2),stone)
-        box((x,0,.55),(.24,5.6,1.1),material('52645f',grit=10))
-        box((x,0,1.11),(.28,5.6,.045),iron)
-    box((0,0,3.97),(4.2,5.6,.22),stone)
-    # Leave the window physically open. The blue shaft passes through its bars onto the floor.
-    bricks = [material(c,grit=10) for c in ('857969','847e77','625e57','79776d','9b978e')]
-    for row in range(20):
-        for col in range(-1,11):
-            x = -.2*(row%2)-1.8+col*.4
-            if 8 <= row <= 15 and -.61 <= x <= .61:
-                continue
-            box((x,2.51,.1+.2*row),(.40,.34,.20),rng.choice(bricks),.007)
-    for x in (-.65,.65):
-        box((x,2.46,2.4),(.29,.49,1.6),stone,.01)
-    for z in (1.6,3.19):
-        box((0,2.42,z),(1.63,.58,.16),stone,.018)
-    for x in (-.48,-.24,0,.24,.48):
-        post((x,2.33,2.38),.03,1.58,iron)
-    for z in (2.2,2.68):
-        box((0,2.32,z),(1.16,.054,.08),iron)
-    box((0,6,2.4),(6,.2,7),material('96caff',light=2.7))
-    light((.54,4.68,4.14),2250,BLUE,.11,(-1.1,-.7,.1),1.24)
-    light((0,2.07,2.32),145,BLUE,.6)
-    cot()
-    # A wall desk, stool, tin mug and letters in the warmer pool of light.
-    for j in range(5):
-        box((1.20,.51+j*.23,.88),(.93,.227,.076),wood,.014)
-    for y in (.56,1.34):
-        for x in (.82,1.58):
-            box((x,y,.44),(.075,.075,.88),wood,.009)
-        box((1.20,y,.79),(.8,.066,.15),wood,.01)
-    for i in range(5):
-        box((1.08,.78,.92+i*.005),(.27,.34,.005),'e7d4b2',turn=.31+i*.09)
-    post((1.27,1.19,1.004),.084,.17,motor.ivory)
-    post((1.27,1.19,1.09),.079,.012,motor.dark)
-    pipe(motor.ivory,.013,(1.33,1.19,1.06),(1.39,1.19,1.06),(1.39,1.19,.97),(1.34,1.19,.96))
-    post((1.14,-.06,.5),.31,.09,wood)
-    for i in range(4):
-        post((1.14+.21*cos(pi*.5*i),-.06+.21*sin(pi*.5*i),.23),.038,.46,wood)
-    # Bent conduit and lamp shade.
-    for x in (-1.84,-1.69):
-        post((x,2.17,1.98),.056,3.96,iron)
-        for z in (.23,1.37,2.98):
-            post((x,2.17,z),.073,.084,motor.brass)
-    pipe(iron,.025,(1.98,.98,2.26),(1.14,.98,2.26),(1.14,.98,2.07))
-    bpy.ops.mesh.primitive_cone_add(vertices=48,radius1=.28,radius2=.08,depth=.22,location=(1.14,.98,2.04))
-    bpy.context.object.data.materials.append(motor.cast_iron)
-    motor.prop_sphere((1.14,.98,1.91),(.09,.09,.12),motor.lamp)
-    light((1.14,.98,1.77),105,WARM,.14)
-    light((.26,-1.61,2.71),115,BLUE,1.17)
-    # Gate close to the camera with a heavy mortise lock.
-    for x in (-.79,-.52,-.25,.02,1.14,1.41,1.68):
-        post((x,-1.47,1.8),.042,3.61,iron)
-    for x in (-.32,1.55):
-        for z in (.48,2.27):
-            box((x,-1.47,z),(.89,.11,.108),iron,.01)
-    box((.02,-1.53,1.13),(.31,.12,.44),iron,.027)
-    box((.02,-1.609,1.13),(.22,.048,.29),motor.brass,.012)
-    post((.02,-1.64,1.16),.032,.025,motor.dark,'y')
-    box((.02,-1.64,1.10),(.034,.025,.085),motor.dark)
-    for x in (-.06,.10):
-        for z in (1.02,1.24):
-            post((x,-1.64,z),.012,.024,motor.chrome,'y')
-    light((-.63,-2.38,2.47),78,WARM,.83)
+    camera((0, -3.4, .885), (0, 0, .885), 39.8)
+    # Look level and shift the plate instead of tilting it: every bedpost stays upright.
+    bpy.context.scene.camera.data.shift_y = .056
+    bpy.context.scene.world.color = (.010, .012, .016)
+    bpy.context.scene.cycles.samples = 48
+    bpy.context.scene.view_settings.exposure = -.42
+    iron = material('2b3034', .35, .6, grit=13)
+    # Concrete floor, whitewashed boards of brick behind, bare red brick down the sides.
+    box((0, -.6, -.06), (4.2, 4.6, .12), material('574d45', .9, grit=9))
+    lime = [material(c, grit=22) for c in ('85817b', '827e78', '88847e', '807c76')]
+    for row in range(68):
+        z = .02 + .04*row
+        x = -1.95 - .12*(row % 2)
+        while x < 1.95:
+            left, right = x, x + .24
+            if z > 1.84:     # cut the courses to the window
+                if left < -.35 < right:
+                    right = -.35
+                elif left < .35 < right:
+                    left = .35
+            if z < 1.84 or right <= -.35 or left >= .35:
+                box(((left+right)/2, 1.30, z), (right-left-.0008, .10, .0388), lime[int(convict.fold(2*x, 0, 2*z)*4+rng.random()*2) % 4], .002)
+            x += .24
+    for x in (-1.155, 1.155):
+        box((x, 1.38, 1.6), (1.61, .06, 3.2), material('77706a'))
+    box((0, 1.38, .92), (.72, .06, 1.84), material('77706a'))
+    box((0, 1.235, .05), (3.9, .03, .11), material('4a3c33', .2), .006)
+    red = [material(c, grit=12) for c in ('5b2e20', '66372a', '4f281d', '613224')]
+    for side in (-1, 1):
+        box((side*1.95, -.5, 1.5), (.10, 4.4, 3.2), '2e2019')
+        for row in range(34):
+            for col in range(14):
+                box((side*1.88, -1.75+.235*col+.117*(row % 2), .045+.083*row), (.06, .226, .074), rng.choice(red), .004)
+    # A drain pipe in the right corner.
+    post((1.32, 1.17, 1.5), .045, 3, material('5e3d26', .2, .1))
+    # The window: a deep, dark opening with five bars and only roofs beyond it.
+    box((0, 1.21, 1.79), (.77, .13, .125), material('857a70', grit=14), .008)
+    for x in (-.38, .38):
+        box((x, 1.42, 2.4), (.06, .34, 1.2), material('46403b'))
+    for k in range(5):
+        post((-.24+.12*k, 1.32, 2.4), .0135, 1.3, material('8a8078', .4, .5))
+    box((0, 2.4, 2.6), (3, .02, 2.2), material('0f2024', light=.10))
+    for x, w, h in ((-.36, .30, 2.36), (-.05, .24, 2.22), (.22, .22, 2.42), (.46, .2, 2.28)):
+        box((x, 2.2, h/2), (w, .05, h), '050607')
+    scratches()
+    # A torn picture postcard, pinned up askew: a long road and a car on it.
+    card = (1.10, 1.245, 1.205)
+    for dx, dz, w, h, colour in ((0, 0, .27, .20, '8d8271'), (.004, .004, .235, .165, '1f1b1a'), (-.03, .035, .15, .055, '4c4641'), (.03, -.03, .13, .034, '6d6458'),
+                                 (.035, -.004, .06, .026, '6d6458')):
+        box((card[0]+dx, card[1]-.004*(1+len(colour) % 3), card[2]+dz), (w, .003, h), colour)
+    # A strip of blue enamel against the wall and the ball at the end of its chain.
+    box((-.055, .62, .17), (.10, .035, .34), material('7f9aa6', .5, .1), .008, .2, -.10)
+    motor.prop_sphere((.375, -.02, .132), (.132,)*3, material('2c2c30', .45, .4, grit=16))
+    for k in range(9):
+        t = k/8
+        bpy.ops.mesh.primitive_torus_add(major_radius=.013, minor_radius=.0035, major_segments=20, minor_segments=8,
+                                         location=(.205+.11*t, -.03-.09*sin(pi*t), .045-.03*sin(pi*t)), rotation=(pi/2*(k % 2), .5, .4))
+        bpy.context.object.data.materials.append(iron)
+    for side in (-1, 1):
+        bedstead(side)
+    parent('Set')
+    convict.stand()
+    # One lamp over the door does the work; its edge falls across the wall and the bunks.
+    light((-.12, -3.3, 1.9), 350, (1, .90, .74), .09, (0, .3, .90), .70)
+    # Light thrown back from the floor under his chin, and the cold of the corridor on the tubes.
+    light((-.10, -1.5, .80), 3, (1, .78, .48), .05, (0, 0, 1.60), .20)
+    light((-1.0, -2.9, 2.5), 14, (.70, .86, .80), .5, (-.7, -.6, .9), 1.5)
+    light((-.30, -1.9, 1.30), 16, (1, .84, .66), .12, (-1.0, .1, .42), .75)
+    light((1.2, -2.9, 2.6), 9, (.72, .80, .95), .5, (.8, -.4, 1), 1.5)
+    # A little brown dusk under each upper bunk: springs, bare brick and the counted days.
+    for side in (-1, 1):
+        light((side*.95, -.75, .62), 2.6, (1, .70, .46), .35)
+        light((side*.85, .85, 1.25), 1.6, (1, .74, .52), .3)
 
 
 def main():

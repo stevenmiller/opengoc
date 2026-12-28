@@ -865,6 +865,12 @@ fn tree_turn_inner(w: &mut World, gi: usize, fixes: AiPlanFixes) -> TreeTurn {
     let planned_55c = w.rule_size().tile_grid();
     let mut h = WorldHandlers { w, gi, ran: vec![], unported: vec![], orders: vec![], planned_55c, h3, h8: Default::default(), h6: vec![], fixes, running: vec![] };
     out.result = expand(&mut t, &mut root, &mut h);
+    if h.w.city_rules.rival_donations {
+        h.try_extra_donation(&mut t, &mut root);
+    }
+    if h.w.city_rules.rival_bribes {
+        h.try_extra_bribe(&mut t, &mut root);
+    }
     out.h3 = std::mem::take(&mut h.h3);
     out.h6 = std::mem::take(&mut h.h6);
     out.ran = h.ran;
@@ -936,7 +942,68 @@ pub struct AiOrder {
     pub serial: [i16; 2],
 }
 
+/// GRBRIBE: weeks between a gang's extra bribe slots (staggered by gang index).
+pub const BRIBE_INTERVAL: u32 = 8;
+/// GRBRIBE: the least cash a gang keeps for anything else before it bribes.
+pub const BRIBE_MIN_CASH: i32 = 25_000;
+
+/// GRBRIBE's money caps: at least [`BRIBE_MIN_CASH`] in cash, the price at most a tenth of the cash and a quarter
+/// of this week's allowance (so the bribe never takes the last of either; Bribe 0x4B3970 only needs price <
+/// allowance).
+pub fn bribe_affordable(cash: i32, allowance: i32, price: i32) -> bool {
+    let (cash, allowance, price) = (i64::from(cash), i64::from(allowance), i64::from(price));
+    price > 0 && cash >= i64::from(BRIBE_MIN_CASH) && price * 10 <= cash && price * 4 <= allowance
+}
+
 impl WorldHandlers<'_> {
+    /// OpenGOC rule: one slot every 26 weeks, spread across gangs. The saved week supplies
+    /// the cooldown. Normal goals get first use of the budget and never need a second Donate.
+    fn try_extra_donation(&mut self, tree: &mut GoalTree, root: &mut GoalNode) {
+        use crate::gang_ai_handlers2::DONATE;
+        const INTERVAL: u32 = 26;
+        const MIN_FUNDS: i32 = 50_000;
+        if self.w.week() % INTERVAL != (self.gi as u32 * 7) % INTERVAL
+            || !crate::week::gang_is_ai(self.w, self.gi)
+            || self.ran.contains(&DONATE)
+            || subtree_has(root, DONATE)
+        {
+            return;
+        }
+        let gang = crate::week::gang_data(self.w, self.gi);
+        if (gang.cash as i32) >= MIN_FUNDS && (gang.allowance as i32) >= MIN_FUNDS && self.w.rng.below(2) == 0 {
+            make_child(tree, root, DONATE, &|_| {}, self);
+        }
+    }
+
+    /// OpenGOC rule GRBRIBE: in the original only Officials' hostility test (0x4B10F0), court cases (0x4B2E90,
+    /// 0x4B2150), elections (0x6AFA90) and the Assets racket upkeep (0x4B4500) start a Bribe (36); money is checked
+    /// only after that (0x4B3970), so spare cash never starts one. With the rule, an AI gang gets a slot every
+    /// [`BRIBE_INTERVAL`] weeks to bribe the police chief through the same goal, when the chief holds something
+    /// against it (hostility above fear, the value Officials reads) and the price is small next to its money.
+    fn try_extra_bribe(&mut self, tree: &mut GoalTree, root: &mut GoalNode) {
+        use crate::{gang_ai_handlers2::BRIBE, gang_ai_officials::POLICE_CHIEF};
+        if self.w.week() % BRIBE_INTERVAL != (self.gi as u32 * 3) % BRIBE_INTERVAL
+            || !crate::week::gang_is_ai(self.w, self.gi)
+            || self.ran.contains(&BRIBE)
+            || subtree_has(root, POLICE_CHIEF)
+        {
+            return;
+        }
+        let chief = crate::gang_ai_handlers2::police_chief_tag(self.w);
+        if chief == 0 || self.w.is_removed(ObjId(chief)) {
+            return;
+        }
+        let grudge = crate::gang_ai_officials::officials_input(self.w, self.gi).police.and_then(|v| v.get(self.gi).copied());
+        if !grudge.is_some_and(|v| v > 0) {
+            return;
+        }
+        let price = crate::tick::lawyer_orders::bribe_price(self.w, ObjId(chief), self.gi as u8);
+        let gang = crate::week::gang_data(self.w, self.gi);
+        if bribe_affordable(gang.cash as i32, gang.allowance as i32, price) {
+            make_child(tree, root, BRIBE, &|n| n.data[..4].copy_from_slice(&chief.to_le_bytes()), self);
+        }
+    }
+
     /// Bribe 0x4B3970 (`crate::gang_ai_handlers3::bribe`) on the World: allowance `+0x518`; an offered bribe is
     /// recorded in `h3.lawyer_bribes` and given to the lawyer as a job (`order_issue::lawyer_give` on his job list
     /// `+0xF0`, checked with `lawyer_check` 0x760880 and taken back on a negative result; run 35 K2). Every price is ported (run 25: `bribe_input` is always `Some`).
@@ -1712,6 +1779,7 @@ pub fn ai_plan(w: &mut World, gi: usize) -> AiPlan {
 
 /// Options to fix original bugs in [`ai_plan`] (all off = the original).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct AiPlanFixes {
     /// GO3: the area-shrink retry shrinks the lieutenant's plan instead of the job's order head.
     pub go3: bool,
@@ -2362,5 +2430,96 @@ mod business_card_tests {
         super::set_business_card(&mut card, &business);
         assert_eq!((card.f_48, card.f_49), (3, 5));
         assert_eq!(card.pos_4a, crate::path::NONE);
+    }
+}
+
+#[cfg(test)]
+mod rival_bribe_tests {
+    use super::*;
+
+    #[test]
+    fn bribe_caps_keep_cash_and_allowance_for_other_goals() {
+        assert!(bribe_affordable(BRIBE_MIN_CASH, 4_000, 1_000));
+        assert!(!bribe_affordable(BRIBE_MIN_CASH - 1, 1_000_000, 100));
+        assert!(!bribe_affordable(99_999, 1_000_000, 10_000), "more than a tenth of the cash");
+        assert!(!bribe_affordable(1_000_000, 39_999, 10_000), "more than a quarter of the allowance");
+        assert!(!bribe_affordable(1_000_000, 1_000_000, 0));
+        assert!(!bribe_affordable(i32::MAX, i32::MAX, i32::MAX));
+    }
+
+    /// An inert root isolates the new source. Off, poor, human or with no grudge: no Bribe and no change at all;
+    /// on and funded: one Bribe of the police chief in each 8-week slot of the gang.
+    #[test]
+    fn rival_bribes_need_the_rule_spare_money_and_a_grudge() {
+        use crate::gang_ai_handlers2::{police_chief_tag, BRIBE};
+        use crate::week::{gang_data, gang_data_mut};
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped: rival bribe test needs the scenario");
+            return;
+        };
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, tables).after_game_load();
+        let gi = 1;
+        let mut tree = goal_tree(&w, gi);
+        tree.set_root(0);
+        store_goal_tree(&mut w, gi, &tree);
+        let chief = police_chief_tag(&w);
+        assert_ne!(chief, 0);
+        for (enabled, ai, grudge, rich, eligible) in [
+            (false, true, true, true, false),
+            (true, false, true, true, false),
+            (true, true, false, true, false),
+            (true, true, true, false, false),
+            (true, true, true, true, true),
+        ] {
+            w.city_rules.rival_bribes = enabled;
+            w.values.per_player[gi] = ai as u8;
+            {
+                let a = w.obj_mut(ObjId(chief)).data.actor_mut().unwrap();
+                a.hostility[gi] = if grudge { 200 } else { 10 };
+                a.fear[gi] = 20;
+            }
+            let price = crate::tick::lawyer_orders::bribe_price(&w, ObjId(chief), gi as u8);
+            assert!(price > 0);
+            let (cash, allowance) = if rich { ((price * 10).max(BRIBE_MIN_CASH), price * 4) } else { (price * 10 - 1, price * 4) };
+            w.rng = crate::rng::GameRng::new(12345);
+            let before = w.rng;
+            let mut tried = Vec::new();
+            for week in 0..64 {
+                w.game.city.g_2594 = week;
+                let serial = w.order_serial;
+                let g = gang_data_mut(&mut w, gi);
+                g.cash = cash as u32;
+                g.allowance = allowance as u32;
+                let turn = tree_turn(&mut w, gi);
+                if !turn.ran.contains(&BRIBE) {
+                    assert_eq!(turn.ran, [0]);
+                    assert_eq!(gang_data(&w, gi).allowance, allowance as u32);
+                    assert_eq!(w.order_serial, serial);
+                    continue;
+                }
+                assert!(eligible);
+                assert_eq!(week % BRIBE_INTERVAL, 3);
+                if turn.h3.lawyer_bribes.is_empty() {
+                    // no lawyer yet: Bribe asks for one first (0x4B3970), as the original's own bribes do
+                    assert!(turn.ran.contains(&crate::gang_ai_handlers3::RECRUIT_LAWYER));
+                } else {
+                    assert_eq!(turn.h3.lawyer_bribes, [chief]);
+                    assert_eq!(gang_data(&w, gi).allowance, (allowance - price) as u32);
+                }
+                tried.push(week);
+                // the next turn starts from the inert root again
+                let mut tree = goal_tree(&w, gi);
+                tree.set_root(0);
+                store_goal_tree(&mut w, gi, &tree);
+            }
+            if eligible {
+                assert_eq!(tried, [3, 11, 19, 27, 35, 43, 51, 59]);
+            } else {
+                assert!(tried.is_empty());
+                assert_eq!(w.rng, before);
+            }
+        }
     }
 }

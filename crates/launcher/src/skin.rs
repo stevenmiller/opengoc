@@ -35,6 +35,7 @@ const FIELD_OFF: u32 = 0xDDD5C2;
 const EDGE: u32 = 0x8A7D60;
 const RULE: u32 = 0xA5966F;
 const SELECTED: u32 = 0xE5D8B2;
+const CHANGED: u32 = 0xF6DECF;
 const COLUMN: u32 = 0xDDD0AD;
 const PALE: u32 = 0x7F786A;
 const GOLD: u32 = 0xD3AE62;
@@ -187,9 +188,13 @@ const CB_GETDROPPEDSTATE: u32 = 0x0157;
 const BM_GETCHECK: u32 = 0x00F0;
 const LVM_SETBKCOLOR: u32 = 0x1001;
 const LVM_SETIMAGELIST: u32 = 0x1003;
+const LVM_GETHEADER: u32 = 0x101F;
 const LVM_SETTEXTCOLOR: u32 = 0x1024;
 const LVM_SETTEXTBKCOLOR: u32 = 0x1026;
 const LVM_GETITEMSTATE: u32 = 0x102C;
+const LVM_GETTOOLTIPS: u32 = 0x104E;
+const TTM_SETTIPBKCOLOR: u32 = 0x0413;
+const TTM_SETTIPTEXTCOLOR: u32 = 0x0414;
 const LVIS_SELECTED: isize = 2;
 const LVSIL_STATE: usize = 2;
 const HDM_GETITEMW: u32 = 0x120B;
@@ -657,8 +662,9 @@ pub unsafe fn button(window: Handle, lp: isize, play: bool) -> isize {
     let text = control_text(control);
     let enabled = IsWindowEnabled(control) != 0;
     let focus = focus_shows(control);
-    let kind = GetWindowLongW(control, GWL_STYLE) & 0xF;
-    if matches!(kind, 2 | 3 | 5 | 6) {
+    let style = GetWindowLongW(control, GWL_STYLE);
+    let tab = style & 0x1000 != 0; // BS_PUSHLIKE: a checkable page button
+    if !tab && matches!(style & 0xF, 2 | 3 | 5 | 6) {
         let side = (17.0 * u).round();
         let top = ((h - side) / 2.0).floor();
         let check = SendMessageW(control, BM_GETCHECK, 0, 0) as usize;
@@ -671,10 +677,12 @@ pub unsafe fn button(window: Handle, lp: isize, play: bool) -> isize {
             s.canvas().stroke([left as f32 - 4.0 * u, 0.5, end.min(w - 0.5), h - 0.5], 2.0 * u, u.max(1.0), HEADING);
         }
     } else {
-        let down = enabled && cd.state & CDIS_SELECTED != 0;
+        let selected = tab && SendMessageW(control, BM_GETCHECK, 0, 0) != 0;
+        let down = enabled && (selected || cd.state & CDIS_SELECTED != 0);
         let hot = enabled && cd.state & CDIS_HOT != 0;
         let edge = [1.0 * u, 0.0, w - 1.0 * u, h - 2.0 * u];
         let (top, bottom, rim, ink) = match (play, enabled) {
+            (_, true) if selected => (0xF5E8CD, 0xE5D2AC, HEADING, HEADING),
             (true, true) if down => (0x6A1512, 0x7D1B17, GOLD, CREAM),
             (true, true) if hot => (0xB5342C, 0x7A1915, GOLD, CREAM),
             (true, true) => (0xA02C25, 0x6A1512, GOLD, CREAM),
@@ -832,12 +840,15 @@ unsafe fn column(cd: &CustomDraw) -> isize {
     }
 }
 
-unsafe extern "system" fn list_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize, _id: usize, _data: usize) -> isize {
+// The list's tooltip also sends NM_CUSTOMDRAW. Painting it as a column covers its text with the header background.
+fn is_header_draw(notice: &Header, header: Handle) -> bool {
+    notice.code == NM_CUSTOMDRAW && !header.is_null() && notice.from == header
+}
+
+unsafe extern "system" fn list_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize, _id: usize, header: usize) -> isize {
     if msg == WM_NOTIFY && !PLAIN.with(Cell::get) {
-        if let Some(cd) = (lp as *const CustomDraw).as_ref() {
-            if cd.header.code == NM_CUSTOMDRAW {
-                return column(cd);
-            }
+        if (lp as *const Header).as_ref().is_some_and(|h| is_header_draw(h, header as Handle)) {
+            return column(&*(lp as *const CustomDraw));
         }
     }
     DefSubclassProc(hwnd, msg, wp, lp)
@@ -852,7 +863,22 @@ pub unsafe fn style_list(control: Handle, dpi: u32) {
         PLAIN.with(|p| p.set(true));
         return;
     }
-    SetWindowSubclass(control, list_proc, 1, 0);
+    let header = SendMessageW(control, LVM_GETHEADER, 0, 0);
+    SetWindowSubclass(control, list_proc, 1, header as usize);
+    let tip = SendMessageW(control, LVM_GETTOOLTIPS, 0, 0) as Handle;
+    if !tip.is_null() {
+        // The themed tooltip ignores custom colours. Keep native text and placement, but use the sheet's palette.
+        type SetWindowTheme = unsafe extern "system" fn(Handle, *const u16, *const u16) -> i32;
+        static SET_THEME: std::sync::OnceLock<Option<SetWindowTheme>> = std::sync::OnceLock::new();
+        if let Some(set) = SET_THEME.get_or_init(|| {
+            let p = address("uxtheme.dll", c"SetWindowTheme");
+            (!p.is_null()).then(|| std::mem::transmute::<Handle, SetWindowTheme>(p))
+        }) {
+            set(tip, [0].as_ptr(), [0].as_ptr());
+        }
+        SendMessageW(tip, TTM_SETTIPBKCOLOR, gdi(COLUMN) as usize, 0);
+        SendMessageW(tip, TTM_SETTIPTEXTCOLOR, gdi(INK) as usize, 0);
+    }
     for (msg, colour) in [(LVM_SETBKCOLOR, FIELD), (LVM_SETTEXTBKCOLOR, FIELD), (LVM_SETTEXTCOLOR, INK)] {
         SendMessageW(control, msg, 0, gdi(colour) as isize);
     }
@@ -880,24 +906,32 @@ pub unsafe fn style_list(control: Handle, dpi: u32) {
     }
 }
 
-/// A list row's colours (the list's NM_CUSTOMDRAW): the selection in tan, and `heading` rows in their own font.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RowStyle {
+    Normal,
+    Heading,
+    Changed,
+}
+
+/// A list row's colours (NM_CUSTOMDRAW). The tan selection takes precedence over the changed-row tint.
 ///
 /// # Safety
-/// `lp` is the notification's own parameter; `heading` answers for a row number.
-pub unsafe fn list_row(lp: isize, heading: impl Fn(usize) -> Option<Handle>) -> isize {
+/// `lp` is the notification's own parameter; `heading_font` is a live font when the list has headings.
+pub unsafe fn list_row(lp: isize, styles: &[RowStyle], heading_font: Handle) -> isize {
     let Some(ld) = (lp as *mut ListDraw).as_mut() else { return DO_DEFAULT };
     match ld.draw.stage {
         PREPAINT => NOTIFY_ITEMS,
         ITEM_PREPAINT => {
             let plain = PLAIN.with(Cell::get);
+            let style = styles.get(ld.draw.item).copied().unwrap_or(RowStyle::Normal);
             if !plain {
                 let on = SendMessageW(ld.draw.header.from, LVM_GETITEMSTATE, ld.draw.item, LVIS_SELECTED) & LVIS_SELECTED != 0;
                 ld.draw.state &= !CDIS_SELECTED;
-                ld.back = gdi(if on { SELECTED } else { FIELD });
+                ld.back = gdi(if on { SELECTED } else if style == RowStyle::Changed { CHANGED } else { FIELD });
                 ld.text = gdi(INK);
             }
-            if let Some(font) = heading(ld.draw.item) {
-                SelectObject(ld.draw.hdc, font);
+            if style == RowStyle::Heading {
+                SelectObject(ld.draw.hdc, heading_font);
                 if !plain {
                     ld.text = gdi(ALERT);
                 }
@@ -926,6 +960,16 @@ pub unsafe fn style_caption(window: Handle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_header_paint_leaves_the_tooltip_to_windows() {
+        let (mut column, mut tip) = (0u8, 0u8);
+        let header = (&raw mut column).cast();
+        let mut notice = Header { from: (&raw mut tip).cast(), id: 0, code: NM_CUSTOMDRAW };
+        assert!(!is_header_draw(&notice, header));
+        notice.from = header;
+        assert!(is_header_draw(&notice, header));
+    }
 
     #[test]
     fn the_title_and_any_embedded_picture_decode() {

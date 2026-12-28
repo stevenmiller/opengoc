@@ -18,6 +18,7 @@ use formats::save::objects::vehicle::{self as sv, Car};
 
 /// One tile-flag change (`+0x2C`): `set` bits are ORed in after the `clear` bits are removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TileMark {
     pub x: i16,
     pub y: i16,
@@ -471,6 +472,33 @@ pub fn go_to_map<'m>(map: &'m Map, pending: &[TileMark], old_stop: Pos) -> std::
     std::borrow::Cow::Owned(m)
 }
 
+/// `f` on the map [`go_to_map`] gives, made in place: the marks are written into `map`, `f` reads it, then every
+/// touched flag word gets its old value back (last mark first, so a tile marked twice ends as it began). The same
+/// map contents as [`go_to_map`] without copying every tile (the copy was most of a late week's tick time when
+/// many cars wait on no drive tile). `f` only reads the map, so nothing else can see the marks.
+pub fn with_go_to_map<R>(map: &mut Map, pending: &[TileMark], old_stop: Pos, f: impl FnOnce(&Map) -> R) -> R {
+    let old = [TileMark { x: old_stop.x, y: old_stop.y, clear: 0x60, set: 0 }];
+    let mut undo: Vec<(i32, i32, u32)> = Vec::new();
+    for k in pending.iter().chain(&old) {
+        let (x, y) = (i32::from(k.x), i32::from(k.y));
+        if let Some(mut t) = map.tile_mut(x, y) {
+            let was = t.flags2c;
+            let now = (was & !k.clear) | k.set;
+            if now != was {
+                undo.push((x, y, was));
+                t.flags2c = now;
+            }
+        }
+    }
+    let r = f(map);
+    for &(x, y, was) in undo.iter().rev() {
+        if let Some(mut t) = map.tile_mut(x, y) {
+            t.flags2c = was;
+        }
+    }
+    r
+}
+
 /// [`go_to`] on a car / truck / tram of the world (`Vehicle_go_to` 0x617010; `dest` may be overwritten, see there).
 /// The tile marks are queued in [`World::tile_marks`]; the way-points keep their unsaved `+0xC` words by position.
 /// `+0x15C` is kept in [`World::vehicle_targets`] (not saved); `Vehicle_move` re-runs 0x617090 with it while `+0x60`
@@ -594,6 +622,38 @@ mod new_car_tests {
             let at = v.waypoints.first().map(|x| (x.head.pos.x, x.head.pos.y));
             assert!(at.is_some());
             assert_ne!(at, Some((v.pos.x, v.pos.y)), "the destination stop of a car sent to {target:?} is not its own tile");
+        }
+    }
+}
+
+#[cfg(test)]
+mod go_to_map_tests {
+    use super::*;
+
+    /// The in-place view (`with_go_to_map`) shows the same map as the copied one (`go_to_map`), including a tile
+    /// marked twice and a mark off the map, and leaves the map as it was.
+    #[test]
+    fn in_place_marks_match_the_copy_and_are_undone() {
+        let mut map = Map::from_spec("size 2 2");
+        for (i, t) in map.tiles.iter_mut().enumerate() {
+            t.flags2c = (i as u32).wrapping_mul(0x9E37_79B9) & 0xFFFF;
+        }
+        map.tile_mut(3, 4).unwrap().flags2c |= 0x60;
+        let before = map.clone();
+        let pending = [
+            TileMark { x: 1, y: 1, clear: 0, set: 0x40 },
+            TileMark { x: 3, y: 4, clear: 0, set: 0x80 },
+            TileMark { x: 1, y: 1, clear: 0x40, set: 0x20 },
+            TileMark { x: -1, y: 0, clear: 0, set: 0x40 },
+            TileMark { x: 2, y: 2, clear: 0xFFFF, set: 0 },
+        ];
+        for old_stop in [Pos { x: 3, y: 4, sx: 0, sy: 0 }, Pos { x: 99, y: 99, sx: 0, sy: 0 }] {
+            for pend in [&pending[..], &[]] {
+                let copied = go_to_map(&before, pend, old_stop).into_owned();
+                let seen = with_go_to_map(&mut map, pend, old_stop, |m| m.clone());
+                assert_eq!(seen, copied);
+                assert_eq!(map, before);
+            }
         }
     }
 }

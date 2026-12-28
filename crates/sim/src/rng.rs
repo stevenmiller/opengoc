@@ -85,6 +85,7 @@ fn trace_draw(seed: u32, next_seed: u32) {
 
 /// The game's own generator (`rand` 0x712500): the Microsoft C runtime LCG on a seed of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct GameRng {
     /// Current state (global 0x9008E4).
     pub seed: u32,
@@ -171,6 +172,7 @@ impl GameRng {
 
 /// The C runtime `rand()` (0x76B160): same formula, per-thread state starting at 1, never seeded or saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct CrtRng {
     pub holdrand: u32,
 }

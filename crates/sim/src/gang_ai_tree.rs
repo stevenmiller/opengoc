@@ -270,6 +270,58 @@ mod tests {
     }
 
     #[test]
+    fn donate_fallback_requires_a_failed_chief_bribe_goal() {
+        for result in [0, 1, 2] {
+            let mut t = tree();
+            let mut chief = t.new_node(38);
+            let mut h = Fixed(vec![(36, result)], vec![], false);
+            crate::gang_ai_handlers2::police_chief(&mut t, &mut chief, 1, &mut h);
+            assert_eq!(h.1, if result == 0 { vec![36, 37] } else { vec![36] });
+        }
+    }
+
+    #[test]
+    fn donate_in_elections_requires_trailing_and_no_existing_donate() {
+        use crate::gang_ai_handlers9::{elections, CandidateObj, ElectionView, ElectionsGang, ElectionsWorld};
+        #[derive(Default)]
+        struct Race {
+            leading: bool,
+            ran: Vec<u8>,
+        }
+        impl Handlers for Race {
+            fn run(&mut self, _: &mut GoalTree, n: &mut GoalNode) -> u8 {
+                self.ran.push(n.kind);
+                1
+            }
+        }
+        impl ElectionsWorld for Race {
+            fn election_load(&mut self) -> (ElectionsGang, ElectionView) {
+                let mut v = ElectionView::default();
+                v.e.week = 2;
+                v.e.count = 3;
+                v.e.gangs[0] = Some(0);
+                v.civilians[0] = Some(CandidateObj::default());
+                (ElectionsGang { running: true, ..Default::default() }, v)
+            }
+            fn election_store(&mut self, _: &ElectionsGang, _: &ElectionView) {}
+            fn election_shares(&mut self, v: &mut ElectionView) {
+                v.e.votes = if self.leading { [30, 10, 60, 0, 0, 0] } else { [60, 10, 30, 0, 0, 0] };
+            }
+        }
+        let mut t = tree();
+        let mut race = t.new_node(50);
+        let mut h = Race { leading: true, ..Default::default() };
+        elections(&mut t, &mut race, &mut h);
+        assert!(h.ran.is_empty());
+        h.leading = false;
+        elections(&mut t, &mut race, &mut h);
+        assert_eq!(h.ran, [36, 37]);
+        h.ran.clear();
+        elections(&mut t, &mut race, &mut h);
+        assert_eq!(h.ran, [36]);
+    }
+
+    #[test]
     fn restored_goal_counters_wrap_as_dwords() {
         let mut t = tree();
         t.next_id = u32::MAX;

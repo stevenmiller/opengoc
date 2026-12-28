@@ -14,7 +14,14 @@ JOINERY = ((15, 43, 23), (40, 41, 40))
 # A clear red brick ramp, light to dark. The trained inks alone come out a
 # brown-red, so the redder brick would print browner than it is painted.
 BRICK = ((206, 60, 42), (176, 34, 24), (144, 24, 18), (112, 19, 15), (82, 16, 13))
-FIXED = BRICK + JOINERY
+# Sawn timber in the sun and in the shade, and a cool ramp for broken stone and
+# shop glass, with two blues for roof lights. The trained inks hold none of them:
+# joists came out red, slate brown.
+TIMBER = ((222, 160, 84), (184, 120, 50), (138, 84, 32), (90, 52, 18))
+TAN = ((150, 98, 66), (106, 68, 48))
+COOL = ((138, 150, 170), (104, 114, 132), (76, 84, 100), (50, 56, 70), (28, 32, 44))
+BLUE = ((92, 146, 206), (30, 66, 122))
+FIXED = BRICK + TIMBER + TAN + COOL + BLUE + JOINERY
 
 
 def mask(shape):
@@ -78,6 +85,8 @@ SILHOUETTE = {*range(2609, 2617), 2618, 2619, 2620, 2623,
               # The church stands inside its fenced lot: all of its cells are
               # outlines, and the lawn and fence pieces show round them.
               *(piece for module in ('nave', 'steeple') for piece, _, _ in layout.MODULES[module]),
+              # The torn walls of an open floor: the street shows between the stones.
+              *(piece for module in layout.CUTS for piece, _, _ in layout.MODULES[module]),
               # The courtyard opens onto the walls already behind the gate.
               *(piece for piece, _, _ in layout.MODULES['gate']),
               # Railings and the ends of the glazed platform shelter.

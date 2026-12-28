@@ -150,7 +150,7 @@ def core(k, height, low=0):
 
 REPAIRS = {'brick_red': 'brick_oxblood', 'brick_cherry': 'brick_red', 'brick_oxblood': 'brick_brown',
            'brick_orange': 'brick_red', 'brick_buff': 'brick_orange', 'brick_brown': 'brick_oxblood',
-           'brick_cream': 'brick_buff'}
+           'brick_cream': 'brick_buff', 'brick_tan': 'brick_brown'}
 
 
 def wear(k, height, low):
@@ -205,17 +205,20 @@ def course(k, height=64):
     band(k, height-3.2, 3.2, 2.2)
 
 
-def plinth(k, height=0, gaps=()):
-    """Granite base from the pavement up to the first course, left open at the front doors."""
+def plinth(k, height=0, gaps=(), quiet=False):
+    """Granite base from the pavement up to the first course, left open at the front doors.
+    A quiet one carries the brick down to the pavement, grimy at the foot, under a thin worn course."""
+    base = REPAIRS.get(k.look.wall, 'granite') if quiet else 'granite'
+    cap, edge, out = ('brownstone_lit', 1.1, 1.6) if quiet else ('limestone', 2, 2)
     k.m.block('gloom', 14, 14, -16, 78, 78, 12)
     paving(k)
     ends = [0, *(x for a, wide in sorted(gaps) for x in (a, a+wide)), SIDE]
     for w, runs in ((k.f, zip(ends[::2], ends[1::2])), (k.s, ((0, SIDE),))):
         for a, b in runs:
-            w.box('granite', a, -16, b-a, 16+height-2, 1.3, -4)
-            w.box('limestone', a, height-2, b-a, 2, 2)
-    corner(k, 'granite', -16, 14+height, 1.3)
-    corner(k, 'limestone', height-2, 2, 2)
+            w.box(base, a, -16, b-a, 16+height-edge, 1.3, -4)
+            w.box(cap, a, height-edge, b-a, edge, out)
+    corner(k, base, -16, 16-edge+height, 1.3)
+    corner(k, cap, height-edge, edge, out)
 
 
 def paving(k):
@@ -394,21 +397,289 @@ def shop(k):
     corner(k, L.trim, 61, 3, 2.2)
 
 
+# ---- shop fronts without awnings -----------------------------------------------------------
+
+def show(k, w, x, z, wide, h, cols, rows, ink, depth=4, key=0, goods_too=True):
+    """Smoky plate glass in a thin frame: dim shapes low down and one muted diagonal reflection."""
+    d = -depth+.1
+    rng = k.rng('show', w.side, x, z, key)
+    w.quad('shopglass', ((x, d, z), (x+wide, d, z), (x+wide, d, z+h), (x, d, z+h)))
+    if goods_too:
+        a = x+1.5
+        while a < x+wide-5:
+            size = rng.uniform(3, 6)
+            tall = h*rng.uniform(.10, .30)
+            w.quad(rng.choice(('oak_dark', 'goods_blue', 'brownstone_lit', 'linen', 'oak')),
+                   ((a, d+.05, z), (a+size, d+.05, z), (a+size*.9, d+.05, z+tall), (a+size*.1, d+.05, z+tall)))
+            a += size+rng.uniform(.8, 3)
+    b = x+wide*rng.uniform(.1, .34)
+    g = wide*.24
+    w.quad('sheen', ((b, d+.1, z+h*.34), (b+g, d+.1, z+h*.34), (b+g*1.9, d+.1, z+h), (b+g*.9, d+.1, z+h)))
+    for i in range(cols+1):
+        w.box(ink, x+(wide-1.2)*i/cols, z, 1.2 if i in (0, cols) else .8, h, -depth+1.2, -depth)
+    for i in range(rows+1):
+        w.box(ink, x, z+(h-1.2)*i/rows, wide, 1.2 if i in (0, rows) else .8, -depth+1.2, -depth)
+
+
+def surround(w, ink, x, z, wide, h, edge=2.2, d=1.4, foot=True):
+    for a in (x-edge, x+wide):
+        w.box(ink, a, z, edge, h, d)
+    w.box(ink, x-edge, z+h, wide+2*edge, edge, d+.2)
+    if foot:
+        w.box(ink, x-edge-1, z-2.6, wide+2*edge+2, 2.6, d+1.4)
+
+
+def doorway(k, w, x, wide, h, ink, depth=5, leaves=1, z=-14, lights=False):
+    """A broad door on one shallow sill."""
+    w.hole(x, z, wide, h, 0, depth, 'timber_dark')
+    door(k, w, x+1, z+1, wide-2, h-2, ink, -depth, lights=lights, leaves=leaves)
+    if not lights:
+        for a in (x+wide*.16, x+wide*.56):
+            for y, t in ((z+h*.10, h*.24), (z+h*.45, h*.42)):
+                w.box('timber_dark', a, y, wide*.27, t, -depth+1.1, -depth+.4)
+    w.box('limestone', x-1, z-2, wide+2, 3, 2.8, -depth)
+
+
+def fronted(k, pipe_low=-12):
+    """The dressing every plain front shares: a slim foot, a pale band above and the rain pipe."""
+    foot = REPAIRS.get(k.look.wall, 'granite')
+    for w in k.walls:
+        ends = [0]
+        for x, z, wide, *_ in sorted(w.holes):
+            if z < -4:
+                ends += [x, x+wide]
+        ends.append(SIDE)
+        for a, b in zip(ends[::2], ends[1::2]):
+            w.box(foot, a, -16, b-a, 8, 1)
+    corner(k, foot, -16, 8, 1)
+    k.m.block('gloom', 14, 14, -16, 70, 70, 16)
+    paving(k)
+    pipe(k, pipe_low)
+    band(k, 57, 1.4, 1)
+    band(k, 60, 4, 2.6)
+    # The wall goes down to the pavement here, not only to the shop floor.
+    wear(k, 60, 0)
+    for w in k.walls:
+        w.close(k.look.wall, 0, -16, SIDE, 64)
+    core(k, 64)
+
+
+def plain(k):
+    """A plain brick front: one tall light, a panelled door and a square of four small lights by the corner."""
+    L, f, s = k.look, k.f, k.s
+    stone = 'pilaster' if L.wall.startswith('brick') else L.trim
+    ink = 'zinc' if k.column % 3 else 'limestone'
+    wood = 'timber' if k.column % 2 else 'oak'
+    for w, tall, way, quad in ((f, 6, 37, 66), (s, 63, 38, 7)):
+        if w is f:
+            w.hole(tall, 4, 17, 42, 0, 3.6, stone)
+            show(k, w, tall, 4, 17, 42, 2, 2, ink, 3.6)
+            w.quad('linen', ((tall+1, -3.3, 27), (tall+7, -3.3, 27), (tall+5, -3.3, 45), (tall+1, -3.3, 45)))
+            surround(w, stone, tall, 4, 17, 42)
+        else:
+            # The pipe stands at the far end, so the side light is a narrower one.
+            w.hole(56, 6, 12, 38, 0, 3.6, stone)
+            show(k, w, 56, 6, 12, 38, 2, 2, ink, 3.6)
+            surround(w, stone, 56, 6, 12, 38, 2.4)
+        doorway(k, w, way-3, 16, 50, wood if w is f else 'oak')
+        surround(w, stone, way-3, -14, 16, 50, 2.2, 1.4, False)
+        for a in (0, 11.5):
+            for z in (6, 24):
+                w.hole(quad+a, z, 9, 15, 0, 2.4, 'zinc')
+                show(k, w, quad+a, z, 9, 15, 1, 1, 'zinc', 2.4, goods_too=False)
+    fronted(k)
+
+
+def grille(k):
+    """A wide display light behind small iron panes, with a glazed door beside it."""
+    L, f, s = k.look, k.f, k.s
+    stone = 'pilaster'
+    iron = 'iron' if k.column % 2 else 'bronze'
+    left = (k.column//2) % 2
+    x, way = (30, 7) if left else (7, 72)
+    for w, x, wide, way in ((f, x, 58, way), (s, 27, 38, 6)):
+        w.hole(x, 4, wide, 38, 0, 5, stone)
+        show(k, w, x, 4, wide, 38, 7 if wide > 50 else 5, 4, iron, 5)
+        surround(w, stone, x, 4, wide, 38, 2.2, 1.6)
+        w.hole(way, -14, 15, 54, 0, 5, stone)
+        door(k, w, way+1, -13, 13, 45, 'linen' if L.wall.startswith('brick') and k.column % 3 == 0 else L.shop if L.shop != 'black' else 'oak', -5)
+        w.quad('shopglass', ((way+1, -4.9, 33), (way+14, -4.9, 33), (way+14, -4.9, 40), (way+1, -4.9, 40)))
+        w.box('limestone', way-1, -16, 17, 3, 2.8, -5)
+        surround(w, stone, way, -14, 15, 54, 2.6, 1.2, False)
+    fronted(k)
+
+
+def parlour(k):
+    """Three broad segment-headed lights in coloured frames over deep white sills."""
+    L, f, s = k.look, k.f, k.s
+    ink = L.shop if L.shop not in ('cream', 'black') else 'oxblood'
+    for w, xs, wide in ((f, (5, 36, 67), 24), (s, (6, 38), 24)):
+        for i, x in enumerate(xs):
+            if w is f and i == 1 + k.column % 2:
+                doorway(k, w, x+3, 18, 52, ink if ink != 'oxblood' else 'oak', 5, 2, lights=True)
+                surround(w, ink, x+3, -14, 18, 52, 2.4, 1.6, False)
+                continue
+            w.hole(x, 4, wide, 32, 6, 4.5, ink)
+            show(k, w, x, 4, wide, 38, 3, 3, ink, 4.5)
+            w.ring((ink, ink), x, 36, wide, 6, 2.8, 1.5, 9)
+            for a in (x-2.8, x+wide):
+                w.box(ink, a, 1, 2.8, 35, 1.5)
+            w.box('whitewash', x-3.6, 1, wide+7.2, 3, 3.2)
+            # A painted panel under the sill, picked out by one pale line.
+            w.box(ink, x-1.5, -13, wide+3, 14, 1.2)
+            w.box('oak_dark', x+.5, -11, wide-1, 9.5, 1.5)
+            w.box('whitewash', x+.5, -5.4, wide-1, 1.3, 1.9)
+    fronted(k)
+
+
+def arcade(k):
+    """Pale stone piers carry round arches; big dark lights and a door lie deep in their shade."""
+    L, f, s = k.look, k.f, k.s
+    # The street floor is stone whatever stands on it.
+    k.look = L = L._replace(wall='ashlar_grey' if k.column % 4 else 'ashlar_lime')
+    stone = 'pilaster' if k.column % 4 else 'limestone'
+    small = (k.column//3) % 2
+    for w in k.walls:
+        if w is f:
+            bays = ((5, 20), (31, 60)) if not small else ((5, 25), (36, 24), (66, 25))
+        else:
+            bays = ((6, 20), (32, 34)) if not small else ((6, 26), (38, 26))
+        for i, (x, wide) in enumerate(bays):
+            rise = min(wide/2, 12)
+            foot = i == 0
+            low = -14 if foot else 2
+            w.hole(x, low, wide, 48-rise-low, rise, 8, 'brownstone_lit')
+            if foot:
+                door(k, w, x+2, -13, wide-4, 42, 'oak' if k.column % 2 else L.door, -8, leaves=2 if wide > 22 else 1)
+                w.quad('shopglass', ((x, -8, 30), (x+wide, -8, 30), (x+wide, -8, 48), (x, -8, 48)))
+                for a in (.33, .66):
+                    w.box('iron', x+wide*a, 30, .8, 18, -7.2, -8)
+                w.box('iron', x, 29.5, wide, 1.6, -7, -8)
+                w.box('limestone', x-1, -16, wide+2, 3, 2.6, -8)
+            else:
+                show(k, w, x, 2, wide, 46, 3 if wide > 40 else 2, 1, 'iron', 8)
+                w.box('iron', x, 34, wide, 1.4, -6.8, -8)
+                w.box(stone, x-1.4, -1, wide+2.8, 3, 2.6)
+            w.ring((stone, stone), x, 48-rise, wide, rise, 3.6, .9, 11)
+            for a in (x-3.6, x+wide):
+                w.box(stone, a, -16, 3.6, 64-rise, 1.6)
+                w.box(stone, a-.6, 45-rise, 4.8, 2.6, 2.6)
+                w.box(stone, a-.6, -16, 4.8, 5, 2.4)
+    corner_pier(k, stone, -16, 56)
+    fronted(k)
+
+
+def corner_pier(k, ink, z0, z1, reach=3.4):
+    for w, a in ((k.f, SIDE-reach), (k.s, 0)):
+        w.box(ink, a, z0, reach, z1-z0, 1.8)
+    k.m.block(ink, SIDE, -1.8, z0, 1.8, 1.8, z1-z0)
+
+
+def portal_arch(k, w, x, wide, wood):
+    rise = 14
+    w.hole(x, -16, wide, 50, rise, 6, 'brownstone_lit')
+    w.quad(wood, ((x, -6, -16), (x+wide, -6, -16), (x+wide, -6, 48), (x, -6, 48)))
+    n = int(wide//3.2)
+    for i in range(n+1):
+        w.box('timber_dark', x+i*(wide-.6)/n, -16, .6, 64, -5.6, -6)
+    w.box('timber_dark', x+wide/2-.6, -16, 1.2, 64, -5.2, -6)
+    for z in (-10, 8, 26):
+        w.box('iron', x+1, z, wide-2, 1.3, -5, -6)
+    w.box('brass', x+wide/2+1.4, 2, 1.4, 4, -4.4, -6)
+
+
+def portal(k):
+    """A great round-headed door between half columns, one on each street."""
+    f, s = k.f, k.s
+    wood = 'timber' if k.column % 2 else 'oak'
+    k.look = k.look._replace(wall='ashlar_lime' if k.column % 3 else 'ashlar_grey')
+    stone = 'limestone' if k.column % 3 else 'pilaster'
+    for w, x, wide in ((f, 32, 32), (s, 22, 30)):
+        portal_arch(k, w, x, wide, wood)
+        w.ring((stone, 'pilaster'), x, 34, wide, 14, 4, 1.6, 13)
+        for a in (x-9, x+wide+9):
+            w.box(stone, a-4, -16, 8, 6, 3)
+            w.column(stone, a, -10, 60, 2.7, 1.4)
+        w.box(stone, x-15, 50, wide+30, 3, 3)
+        for a in (x-20, x+wide+14):
+            if 2 < a < 84 and not (w.side and a > 60):
+                w.hole(a, 12, 8, 24, 4, 3, stone)
+                show(k, w, a, 12, 8, 28, 1, 3, 'iron', 3, goods_too=False)
+                w.box(stone, a-1.4, 9.8, 10.8, 2.2, 1.8)
+        lamp(k, w, x-3.4, 32)
+        lamp(k, w, x+wide+2.4, 32)
+    fronted(k)
+
+
 def flats(k):
     """Tenement entrance: a recessed stoop between two parlour windows."""
     f = k.f
-    plinth(k, 2, ((39, 18),))
-    for a in (8, 67):
-        opening(k, f, a, 14, 21, 36, cols=2, key='g')
-        cellar(k, f, a+3)
-    portal(k, 39, 18)
-    side_ground(k)
+    plinth(k, 2, ((39, 18),), quiet=True)
+    for a in (7, 66):
+        parlour_window(k, f, a, 10, 23, 40, key='g')
+    stoop(k, 38, 20)
+    side_plain(k)
     pipe(k, -14)
     course(k)
     shell(k, 64)
 
 
-def portal(k, x, wide, canopy=False):
+def parlour_window(k, w, x, z, wide, h, key, drop=None):
+    """A broad opening in a plain timber frame: one deep sash, a half blind or drawn curtains."""
+    L = k.look
+    ink = L.sash if L.sash in ('timber', 'oak', 'bottle', 'bronze') else 'timber'
+    w.hole(x, z, wide, h, 0, 4.5, ink)
+    rng = k.rng('pw', w.side, x, z, key)
+    a, b, d = x+2.2, wide-4.4, -4.4
+    w.quad('glass', ((x, d, z), (x+wide, d, z), (x+wide, d, z+h), (x, d, z+h)))
+    roll = rng.random() if drop is None else drop
+    if roll < .6:
+        fall = h*rng.choice((.38, .48, .55))
+        w.quad(rng.choice(('linen', 'linen', 'blind')), ((a, d+.2, z+h-fall), (a+b, d+.2, z+h-fall), (a+b, d+.2, z+h), (a, d+.2, z+h)))
+        w.box('timber', a, z+h-fall-.8, b, 1, d+.7, d)
+    else:
+        for p, sign in ((a, 1), (a+b, -1)):
+            w.quad('linen', ((p, d+.2, z), (p+sign*b*.16, d+.2, z), (p+sign*b*.14, d+.2, z+h*.35),
+                             (p+sign*b*.46, d+.2, z+h), (p, d+.2, z+h)))
+    if rng.random() < .5:
+        # Something pale on the table inside.
+        w.quad('lamp', ((a+b*.4, d+.1, z+2), (a+b*.75, d+.1, z+2), (a+b*.75, d+.1, z+h*.22), (a+b*.4, d+.1, z+h*.22)))
+    for p in (x, x+wide-2.2):
+        w.box(ink, p, z, 2.2, h, .7, d)
+    w.box(ink, x, z+h-2.4, wide, 2.4, .9, d)
+    w.box(ink, x, z+h*.47, wide, 1.5, d+1.6, d)
+    w.box(ink, x-1, z-2.2, wide+2, 2.6, 1.9, d)
+
+
+def side_plain(k):
+    """An unbroken party wall. One address in four has a single small window to the stair."""
+    if k.column % 4 == 1:
+        opening(k, k.s, 40, 20, 9, 20, plain=True, key='sp')
+
+
+def stoop(k, x, wide):
+    """A doorway set back in the wall: the upper steps lie inside it, the hood is a plain lintel."""
+    L, f = k.look, k.f
+    ink = 'timber' if L.sash == 'timber' or L.wall.startswith('board') else L.door
+    f.hole(x, 0, wide, 48, 0, 10, L.wall)
+    door(k, f, x+2, 1, wide-4, 34, ink, -10)
+    f.quad('lamp', ((x+2, -10, 36.5), (x+wide-2, -10, 36.5), (x+wide-2, -10, 46), (x+2, -10, 46)))
+    f.box('timber_dark', x+wide/2-.5, 36, 1, 11, -9.2, -10)
+    for a in (x, x+wide-2):
+        f.box('timber', a, 0, 2, 48, -7.5, -10)
+    f.box('timber', x, 35, wide, 1.8, -7.5, -10)
+    f.box('timber', x, 46, wide, 2, .8, -10)
+    f.box(L.trim, x-2, 48, wide+4, 3, 1.4)
+    for i in range(5):
+        f.box('limestone', x, -16, wide, 3.4*(i+1), 3-2.7*i, -13)
+    for a in (x, x+wide):
+        f.quad('brownstone_lit', ((a, 1.3, -16), (a, -13, -16), (a, -13, 2), (a, 1.3, 2)))
+    for a in (x-2, x+wide+.9):
+        f.box('iron', a, -15, 1, 12, 2.9, 1.9)
+        f.box('zinc', a-.2, -3.4, 1.4, 1, 3.1, 0)
+
+
+def pedimented(k, x, wide, canopy=False):
     L, f = k.look, k.f
     f.hole(x, 0, wide, 46, 0, 9, L.trim)
     door(k, f, x+1, 0, wide-2, 35, L.door, -9, leaves=2 if wide > 16 else 1)
@@ -439,36 +710,44 @@ def portal(k, x, wide, canopy=False):
 
 
 def walkup(k):
-    """Rooms over a yard: a plain street door, paired sashes and a gated passage to the back."""
-    L, f = k.look, k.f
-    plinth(k, 2, ((8, 14), (66, 20)))
-    f.hole(8, 0, 14, 44, 0, 7, L.trim)
-    door(k, f, 9, 0, 12, 34, L.door, -7)
-    f.quad('lamp', ((8, -7, 35), (22, -7, 35), (22, -7, 44), (8, -7, 44)))
-    f.box(L.sash, 8, 34.4, 14, 1.4, -5.8, -7)
-    f.box(L.sash, 14.6, 35, .8, 9, -6, -7)
-    f.box(L.trim, 4.5, 44, 21, 3.6, 1.6)
-    f.box(L.trim, 3.5, 47.6, 23, 1.8, 5)
-    for a in (5, 23):
-        f.shape(L.trim, [(a, 38), (a+2.2, 38), (a+2.2, 47.6), (a, 47.6)], 3.4)
-    steps(k, 8, 14)
-    lamp(k, f, 27, 32)
-    for a in (33, 49):
-        opening(k, f, a, 14, 13, 35, key='wu')
-        cellar(k, f, a+1, 11)
-    # The passage: an arched tunnel with a boarded dado and an iron gate folded half open.
-    rise = 8
-    f.hole(66, -16, 20, 52, rise, 9, L.wall)
-    f.quad('gloom', ((66, -9, -16), (86, -9, -16), (86, -9, 46), (66, -9, 46)))
-    f.quad('lamp', ((72, -8.9, 4), (80, -8.9, 4), (80, -8.9, 26), (72, -8.9, 26)))
-    f.quad('paving', ((66, 1, -15.6), (86, 1, -15.6), (86, -9, -15.6), (66, -9, -15.6)))
-    f.ring((L.trim, L.accent), 66, 36, 20, rise, 3.4, .9, 9)
-    f.box(L.trim, 74.4, 43, 3.2, 6, 2)
-    for i in range(4):
-        f.box('iron', 67+i*2.7, -14, 1, 38+i*1.5, -1, -2)
-    for z in (-10, 16):
-        f.box('iron', 66, z, 10.5, 1.2, -.8, -2)
-    side_ground(k)
+    """Rooms over a yard: a broad panelled door, two pairs of small barred lights and a recess for the bins."""
+    L, f, s = k.look, k.f, k.s
+    plinth(k, 0, ((29, 21), (67, 27)), quiet=True)
+    for z in (6, 31):
+        f.hole(7, z, 14, 13, 0, 2.6, L.wall)
+        f.quad('shopglass', ((7, -2.5, z), (21, -2.5, z), (21, -2.5, z+13), (7, -2.5, z+13)))
+        f.box('linen' if (k.column+z) % 3 else 'blind', 7, z+8, 14, 5, -2.2, -2.5)
+        for i in range(4):
+            f.box('lead', 7.6+i*3.9, z-1, 1, 15, .9, 0)
+        for y in (z+2.5, z+9.5):
+            f.box('lead', 6, y, 16, 1, 1.2, 0)
+        f.box('brownstone_lit', 5.6, z-2.4, 16.8, 2, 1.6)
+    # The door stands on one shallow sill, with a plain timber frame.
+    f.hole(29, -13, 21, 52, 0, 4, 'timber_dark')
+    door(k, f, 31, -12, 17, 47, 'timber' if L.door in ('oak', 'timber') or k.column % 2 else L.door, -4, lights=False, leaves=2)
+    for a in (29, 48):
+        f.box('timber', a, -13, 2, 52, .6, -4)
+    f.box('timber', 29, 36, 21, 3, .8, -4)
+    for z in (6, 20):
+        for a in (32.6, 41.2):
+            f.box('timber_dark', a, z, 5.2, 10, -2.9, -3.4)
+    f.box('limestone', 27, -16, 25, 3, 3, -4)
+    # An open recess: a shadowed back wall, two bins, a crate and a hose bib.
+    f.hole(67, -16, 27, 66, 0, 13, REPAIRS.get(L.wall, 'granite'))
+    back = REPAIRS.get(L.wall, 'granite')
+    f.quad(back, ((67, -13, -16), (94, -13, -16), (94, -13, 50), (67, -13, 50)))
+    f.quad('gloom', ((67, -12.9, 24), (94, -12.9, 24), (94, -12.9, 50), (67, -12.9, 50)))
+    f.quad('paving', ((67, 1, -15.7), (94, 1, -15.7), (94, -13, -15.7), (67, -13, -15.7)))
+    for a, d, r, h in ((74, -5, 4.2, 14), (83, -7, 4.4, 17)):
+        k.m.tube('zinc', a, -d, r*.9, r, -15.7, -15.7+h, 12)
+        k.m.tube('lead', a, -d, r+.7, r+.7, -15.7+h, -15.7+h+1.2, 12)
+        k.m.tube('zinc', a, -d, r*.8, .6, -15.7+h+1.2, -15.7+h+2.8, 12)
+    f.box('timber', 87, -15.7, 6, 8, -1, -7)
+    f.box('timber_dark', 87.8, -8, 4.4, .4, -1.8, -6.2)
+    f.box('iron', 68.4, -15, 1.6, 26, -1, -2.6)
+    f.box('brass', 68, 2, 2.6, 1.2, -.4, -2.6)
+    f.box(L.trim if L.trim != 'cream' else 'limestone', 65.5, 50, 30, 3, 1.3)
+    side_plain(k)
     pipe(k, -14)
     course(k)
     shell(k, 64)
@@ -494,7 +773,7 @@ def cafe(k):
     plinth(k, 2, ((39, 18),))
     for a in (5, 67):
         bay(k, a, 24)
-    portal(k, 39, 18, canopy=True)
+    pedimented(k, 39, 18, canopy=True)
     side_ground(k)
     pipe(k, -14)
     course(k)
@@ -725,6 +1004,70 @@ def storey(k):
         quoins(k, L.accent, 0, 58, left=False, reach=pier-3.2)
     pipe(k)
     course(k)
+    shell(k, 64)
+
+
+def twin(k):
+    """Two deep openings in plain brick; the return is bare but for a slit of light and the soil pipe."""
+    lap(k)
+    f, s = k.f, k.s
+    for a in ((11, 57), (13, 58), (10, 55))[k.column % 3]:
+        parlour_window(k, f, a, 13, 27, 34, key='tw')
+        f.box('brownstone_lit', a-2, 10.2, 31, 2, 2)
+    s.hole(46, 24, 7, 22, 0, 3, 'timber')
+    s.quad('shopglass', ((46, -2.9, 24), (53, -2.9, 24), (53, -2.9, 46), (46, -2.9, 46)))
+    s.box('timber', 46, 34, 7, 1.2, -1.8, -2.9)
+    s.box('brownstone_lit', 45, 22, 9, 2, 1.6)
+    # Branch from the closet behind the slit into the main stack.
+    s.box('pipe', 57, 12.5, 16, 2.2, 2.4, .5)
+    s.box('iron', 56, 11.8, 2, 3.6, 2.9)
+    pipe(k)
+    band(k, 60.8, 3.2, 1.6)
+    shell(k, 64)
+
+
+def colonnade(k):
+    """Broad pale piers with a tall arched light and a bronze apron in every bay."""
+    lap(k)
+    L = k.look
+    stone = 'pilaster' if L.wall.startswith('brick') else 'limestone'
+    warm = k.rng('bays')
+    for w in k.walls:
+        for i in range(4):
+            x = 4+24*i
+            w.hole(x, 5, 16, 46, 6, 6, 'brownstone_lit')
+            rng = k.rng('col', w.side, i)
+            w.quad('gloom', ((x, -6, 5), (x+16, -6, 5), (x+16, -6, 57), (x, -6, 57)))
+            w.quad(rng.choice(('terracotta', 'oak', 'timber_dark', 'terracotta')),
+                   ((x, -5.9, 20), (x+16, -5.9, 20), (x+16, -5.9, 57), (x, -5.9, 57)))
+            # Slatted blinds let down to different heights in front of a lamplit room.
+            fall = rng.choice((10, 16, 22, 28))
+            z = 55
+            while z > 55-fall:
+                w.box('blind' if k.column % 2 else 'linen', x+1, z, 14, .8, -5.2, -5.9)
+                z -= 2.2
+            if rng.random() < .4:
+                w.quad('lamp', ((x+5, -5.8, 22), (x+11, -5.8, 22), (x+10, -5.8, 28), (x+6, -5.8, 28)))
+            for a in (x, x+7.5, x+15):
+                w.box('bronze', a, 5, 1, 50, -4.6, -5.9)
+            for y in (20, 40):
+                w.box('bronze', x, y, 16, 1.2, -4.4, -5.9)
+            # A cast apron under the light, bright where the sill throws the sun back.
+            w.quad('olive', ((x, -2.2, 5), (x+16, -2.2, 5), (x+16, -4.4, 20), (x, -4.4, 20)))
+            w.box('brass', x+.5, 5, 15, 2.6, -1.2, -2.4)
+            w.box('olive', x, 18.5, 16, 1.8, -2.6, -5.9)
+            w.box(stone, x-1, 3, 18, 2.4, 1.6)
+        for i in range(5):
+            a = max(0, 24*i-4)
+            wide = 4 if i in (0, 4) else 8
+            if i == 4:
+                a = 92
+            w.box(stone, a, 0, wide, 60, 2)
+            w.box(stone, a-.4 if a else 0, 50, min(wide+.8, SIDE-a), 2.4, 2.8)
+            w.box(stone, a, 0, wide, 3.4, 2.7)
+    k.m.block(stone, SIDE, -2, 0, 2, 2, 60)
+    pipe(k)
+    band(k, 60.4, 3.6, 2.8, stone)
     shell(k, 64)
 
 

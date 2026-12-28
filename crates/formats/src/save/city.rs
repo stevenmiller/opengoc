@@ -20,6 +20,7 @@ pub const RECS_23F0: usize = 37;
 /// bits 5–15 of `+0x30`; `+0` kind, `+1` / `+2` the tile, `+4` the kind's lane bits (`Junction_set_kind` 0x47C7C0;
 /// `sim::new_city::world_map::junction_object`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Slot {
     /// `+0`: the junction kind.
     pub kind: u8,
@@ -36,6 +37,7 @@ pub struct Slot {
 /// CART attack type (`G+0x6F70`: `u32 n` then n × 0x14 bytes at `+4`; reader `0x4645E0`). Same data as
 /// `Data\CART.txt` (docs/formats/tables.md), saved in binary.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct CartAttack {
     /// Result lists `+0x04` (non-hit from behind), `+0x08` (non-hit from front), `+0x0C` (hit from behind),
     /// `+0x10` (hit from front); the four counts come first (`+0..+3`), then the lists in this order. Each
@@ -49,6 +51,7 @@ pub struct CartAttack {
 /// list (`Entity_load` 0x7126D0, `Entity_set_pos` 0x7125C0) that is in no game list: street furniture, e.g. the
 /// rubble piles of a bombed building (type 3, look `+0x0C` 0x1F; `sim::damage_looks`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TileSub {
     /// `+0x0E`, `+0x10`, `+0x0F` in read order.
     pub b_e: u8,
@@ -67,6 +70,7 @@ pub struct TileSub {
 
 /// The part every tile has (`0x61F530`; legacy `0x44C270`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TileBase {
     /// `+7`, `+4`, `+5`, `+6` in read order. `+4` / `+5` (the tile's own position) are bytes in the Legacy layouts,
     /// u16 in memory (run 81 g, Fan large city step 3: a large city's positions pass 255).
@@ -94,6 +98,7 @@ pub struct TileBase {
 /// Extra fields of the building tile classes (base class ctor `0x523FD0`, reader `0x5241B0`; legacy
 /// `0x445480`): 12 bytes, mostly packed into bit fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Building {
     /// → `+0x28` bits 0–3, 4, 5–7.
     pub bits_28: u8,
@@ -117,6 +122,7 @@ pub struct Building {
 
 /// Fields of tile kind 2 / 4 (class `0x6EC160`, reader `0x6EC3C0`; legacy `0x449FD0`) after [`Building`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Kind2 {
     pub b_54: u8,
     pub b_44: u8,
@@ -138,6 +144,7 @@ pub struct Kind2 {
 /// Fields of tile kinds 3 / 5 / 9 (class `0x626520`, reader `0x6267B0`; legacy `0x44AE90`) after
 /// [`Building`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Kind3 {
     pub b_44: u8,
     pub w_4e: u16,
@@ -161,6 +168,7 @@ pub struct Kind3 {
 /// supported: not reachable with shipped data, every such list is empty in all 28 shipped files (also the
 /// week-25 saves; run 47 V4 scan) and the port never adds to them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TileListItem {
     pub kind: u8,
 }
@@ -168,6 +176,7 @@ pub struct TileListItem {
 /// What follows the [`TileBase`], by tile kind (class chosen by the block reader from `kind` and the two
 /// header values `a`, `b`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum TileBody {
     /// Kind 0 with `b == 0` (0x30-byte class `0x710F10`, reader `0x7110A0`): `u8 +0x29; u8 +0x28;` three
     /// bytes packed into `+0x2C`. Most tiles of the map.
@@ -206,6 +215,7 @@ pub enum TileBody {
 
 /// One map tile as stored: `u8 kind; i32 a; i32 b` then the class data.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Tile {
     pub kind: u8,
     /// Stored as i32, kept as 16 bits by `Block_read` 0x54EE90: for a linked building part (kinds 3 / 9, class
@@ -221,6 +231,7 @@ pub struct Tile {
 
 /// One city block (0x80-byte object, ctor `0x545890`); the loader sets `+0x70` = x, `+0x71` = y.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Block {
     /// `+0x68`, `+0x69`, `+0x6E`, `+0x6F` in read order.
     pub b_68: u8,
@@ -245,6 +256,7 @@ pub struct Block {
 
 /// Chunk 2.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct City {
     /// `srand` seed: the writer stores `rand_peek()` (docs/systems/rng.md).
     pub seed: u32,
@@ -300,12 +312,17 @@ pub struct City {
 /// moved, so it equals a full re-read by construction: a block's contents can change only through a marked access
 /// (there is no `DerefMut`). Every instance (a new one, a clone, a parsed one) gets its own `id`, so a map synced
 /// against one instance never trusts its versions for another.
+#[derive(canonical::Encode)]
+#[canonical(finish = Blocks::decoded)]
 pub struct Blocks {
     v: Vec<Block>,
     /// version of each block (moved by each mutable access)
+    #[canonical(skip)]
     ver: Vec<u64>,
     /// the last version handed out
+    #[canonical(skip)]
     clock: u64,
+    #[canonical(skip)]
     id: u64,
 }
 
@@ -315,6 +332,11 @@ impl Blocks {
     pub fn new(v: Vec<Block>) -> Blocks {
         let ver = vec![0; v.len()];
         Blocks { v, ver, clock: 0, id: BLOCKS_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+    }
+
+    /// A multiplayer checkpoint read back: a new instance, as [`Blocks::new`] makes.
+    fn decoded(&mut self) {
+        *self = Blocks::new(std::mem::take(&mut self.v));
     }
 
     /// This instance's id (never 0, unique in the process).

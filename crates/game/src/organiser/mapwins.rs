@@ -20,7 +20,8 @@
 //!   0x700AA0: 0x209 on the client and title (zones 9 / 0x192). Leaving the spread for another left page closes it
 //!   (0x414BA0: `param_2` != 2 with flag 8, message 0x20 / −1); the flag stays.
 //! - **The building window** (type 10, building_win.rs): the Rooftop window's press on its place label, or the
-//!   second press of a double click on the labelled place (0x754420 → `Popups_add_location` 0x752BD0).
+//!   second press of a double click on the labelled place (0x754420 → `Popups_add_location` 0x752BD0). Up to ten stay
+//!   open side by side (popups.rs), over every page of the visit; they take the mouse from the map below them.
 //!
 //! The type-3 window's ctor 0x700590 sets `+0x2C` = 1 (draggable), `+0x30` = 0 (not resizable), `+0x44` = 2 (the
 //! frame style). `Window_open` 0x62CC00 puts a new window at the head of the z list (0x414BA0 sends the organiser
@@ -60,7 +61,8 @@ pub struct LtList {
 pub(super) enum Win {
     Legend,
     LtList,
-    Building,
+    /// The building window of this tile ([`BuildingWin::tile`]; a tile has one window at most).
+    Building((i16, i16)),
 }
 
 /// The windows of the organiser's map windows.
@@ -68,16 +70,22 @@ pub(super) enum Win {
 pub(super) struct MapWins {
     pub legend: Option<Legend>,
     pub lt_list: Option<LtList>,
-    pub building: Option<BuildingWin>,
+    /// The building windows, oldest first (the popup manager's slots `+0x80`).
+    pub buildings: Vec<BuildingWin>,
     /// A legend / the list to open at the next draw (they are laid out with the font).
     pub legend_want: Option<legend::Variant>,
     pub lt_list_want: bool,
     /// The open windows back to front (the opening order: `Window_open` puts a new window at the head of the z list).
     pub order: Vec<Win>,
-    /// A title-bar drag (or the building window's resize) in progress.
+    /// Last presented crop in frame pixels (None for the whole screen).
+    view: Option<(i32, i32, i32, i32)>,
+    /// A title-bar drag or resize in progress.
     pub drag: Option<(Win, crate::windrag::Drag)>,
     /// The screen of the last draw (the drag limits).
     pub screen: (i32, i32),
+    dims: Option<crate::popups::Dims>,
+    /// The held mouse is over one of the windows ([`Organiser::held_over`]): the City Plan below has not got it.
+    pub covered: bool,
 }
 
 impl MapWins {
@@ -85,13 +93,28 @@ impl MapWins {
         match w {
             Win::Legend => self.legend.is_some(),
             Win::LtList => self.lt_list.is_some(),
-            Win::Building => self.building.is_some(),
+            Win::Building(t) => self.building(t).is_some(),
         }
+    }
+
+    fn building(&self, tile: (i16, i16)) -> Option<&BuildingWin> {
+        self.buildings.iter().find(|b| b.tile() == tile)
+    }
+
+    fn building_mut(&mut self, tile: (i16, i16)) -> Option<&mut BuildingWin> {
+        self.buildings.iter_mut().find(|b| b.tile() == tile)
+    }
+
+    /// The front building window under frame (mx, my), as the press finds it.
+    fn building_at(&self, mx: i32, my: i32) -> Option<&BuildingWin> {
+        let front = self.order.iter().rev().filter_map(|&w| if let Win::Building(t) = w { self.building(t) } else { None });
+        front.chain(&self.buildings).find(|b| b.zone(mx, my).is_some())
     }
 
     /// The z list: closed windows leave it, newly opened ones join it in front.
     fn sync_order(&mut self) {
-        let open: Vec<Win> = [Win::Legend, Win::LtList, Win::Building].into_iter().filter(|&w| self.open(w)).collect();
+        let buildings = self.buildings.iter().map(|b| Win::Building(b.tile()));
+        let open: Vec<Win> = [Win::Legend, Win::LtList].into_iter().chain(buildings).filter(|&w| self.open(w)).collect();
         self.order.retain(|w| open.contains(w));
         for w in open {
             if !self.order.contains(&w) {
@@ -108,7 +131,7 @@ impl MapWins {
         match w {
             Win::Legend => self.legend.as_ref().map(|l| l.geom),
             Win::LtList => self.lt_list.as_ref().map(|l| l.geom),
-            Win::Building => self.building.as_ref().and_then(|b| b.geom),
+            Win::Building(t) => self.building(t).and_then(|b| b.geom),
         }
     }
 
@@ -124,8 +147,8 @@ impl MapWins {
                     l.geom = g;
                 }
             }
-            Win::Building => {
-                if let Some(b) = &mut self.building {
+            Win::Building(t) => {
+                if let Some(b) = self.building_mut(t) {
                     b.geom = Some(g);
                     b.resized |= resize;
                 }
@@ -139,9 +162,16 @@ impl MapWins {
             // GU40 (an OpenGOC option, off by default): the legend's edges resize it
             Win::Legend => (self.legend.as_ref().and_then(|l| l.zone(art, mx, my)), Legend::resizable()),
             Win::LtList => (self.lt_list.as_ref().and_then(|l| l.zone(art, mx, my)), false),
-            Win::Building => (self.building.as_ref().and_then(|b| b.zone(mx, my)), true),
+            Win::Building(t) => (self.building(t).and_then(|b| b.zone(mx, my)), true),
         };
-        let Some(d) = zone.and_then(|z| crate::windrag::Drag::begin(z, true, resizable, mx, my)) else { return false };
+        let Some(mut d) = zone.and_then(|z| crate::windrag::Drag::begin(z, true, resizable, mx, my)) else { return false };
+        if w == Win::Legend && d.resizing() {
+            let Some(start) = self.geom(art, w) else { return false };
+            let bounds = self.view.map_or((0, 0, self.screen.0, self.screen.1), |(x, y, w, h)| {
+                crate::uiscale::runtime().edges_inner((x, y, x + w, y + h))
+            });
+            d.track_list(start, bounds);
+        }
         self.drag = Some((w, d));
         true
     }
@@ -154,7 +184,7 @@ impl MapWins {
             return;
         };
         let _ = d.step(&mut g, Borders::of(art), self.screen, mx, my);
-        self.set_geom(art, w, g, matches!(d.kind, crate::windrag::Kind::Resize(_)));
+        self.set_geom(art, w, g, d.resizing());
         self.drag = if end { None } else { Some((w, d)) };
     }
 }
@@ -290,13 +320,42 @@ impl Organiser {
         self.wins.lt_list_want = true;
     }
 
-    /// `Popups_add_location` 0x752BD0 for map tile (tx, ty): the building window (one at a time here).
+    /// `Popups_add_location` 0x752BD0 for map tile (tx, ty): its building window beside the open ones. A tile that has
+    /// one gets none; with ten windows, or no free place on the screen, the oldest one shows the tile, where it is, in
+    /// front (popups.rs).
     pub(super) fn building_open(&mut self, s: &mut Session, tx: i32, ty: i32) {
+        use crate::popups::{place, Dims, Kind, Place};
+        let Some(mut b) = BuildingWin::open(s, tx as i16, ty as i16) else { return };
+        if self.wins.building(b.tile()).is_some() {
+            return;
+        }
         // the organiser's windows are in layer 1 (the staff buttons are usable there)
-        self.wins.building = BuildingWin::open(s, tx as i16, ty as i16).map(|mut b| {
-            b.layer = 1;
-            b
-        });
+        // (over a rival's plans as over the city, without them, and the rest does nothing: rival_view.rs)
+        b.layer = u8::from(!self.watch);
+        b.look_only = self.watch;
+        let (ox, oy) = self.wins_origin(self.wins.screen);
+        b.opened_over = self.wins.buildings.iter().map(BuildingWin::place).map(|p| Place { x: p.x - ox, y: p.y - oy, ..p }).collect();
+        let over: Vec<Option<Place>> = b.opened_over.iter().copied().map(Some).collect();
+        let (w, h) = self.wins.screen;
+        let full = over.len() >= 10 || (w > 0 && place(Kind::Location, &over, (w - ox, h - oy), self.wins.dims.unwrap_or(Dims::FALLBACK)).is_none());
+        if full && !over.is_empty() {
+            let old = self.wins.buildings.remove(0);
+            (b.geom, b.resized) = (old.geom, old.resized);
+        }
+        self.wins.buildings.push(b);
+    }
+
+    /// GU48 can change the frame while building windows are still open over the options page.
+    pub(crate) fn close_buildings_for_resize(&mut self) {
+        self.wins.buildings.clear();
+        self.wins.drag = None;
+        self.wins.sync_order();
+    }
+
+    /// Where the windows' places start. The 1024 desk covers the whole frame. On wider desktops only the centred book
+    /// is drawn: they start there, not in the empty margin.
+    fn wins_origin(&self, screen: (i32, i32)) -> (i32, i32) {
+        if matches!(screen, (0, 0) | (1024, 768)) { (0, 0) } else { (self.ox, self.oy) }
     }
 
     /// After a frame: the legend follows the flags (open with Controlled Businesses / Building Types while a map
@@ -340,6 +399,7 @@ impl Organiser {
             crate::overlays::set_mode(l.mode());
         }
         self.wins.screen = screen;
+        self.wins.dims = Some(crate::popups::Dims::from_sprites(&art.sprites, &art.icons));
         self.wins.sync_order();
         // back to front in the opening order
         for w in self.wins.order.clone() {
@@ -354,11 +414,9 @@ impl Organiser {
                         l.draw(f, art, &s.world);
                     }
                 }
-                Win::Building => {
-                    if let (Some(b), None) = (&mut self.wins.building, &s.week_box) {
-                        // The 1024 desk covers the whole frame. On wider desktops only the centred
-                        // book is drawn; start the window there, not in the empty margin.
-                        let origin = if screen == (1024, 768) { (0, 0) } else { (self.ox, self.oy) };
+                Win::Building(t) => {
+                    let origin = self.wins_origin(screen);
+                    if let (Some(b), None) = (self.wins.building_mut(t), &s.week_box) {
                         b.draw_at(f, art, s, origin);
                     }
                 }
@@ -368,20 +426,27 @@ impl Organiser {
         f.small = small;
     }
 
-    /// A left press at frame (mx, my) on the windows (front to back, the opening order): true when one took it. A
-    /// press on a title bar (the building window's edges) starts the window's drag.
+    /// A left press at frame (mx, my) on the windows (front to back): true when one took it. A press on a title bar (the
+    /// building window's edges) starts the window's drag; a pressed building window comes to the front (`Window_update`
+    /// 0x7368C0), as in the city.
     pub fn wins_press(&mut self, art: &Art, s: &mut Session, mx: i32, my: i32) -> bool {
         self.wins.sync_order();
         for w in self.wins.order.clone().into_iter().rev() {
+            if let Win::Building(t) = w {
+                if self.wins.building(t).is_some_and(|b| b.zone(mx, my).is_some()) {
+                    self.wins.order.retain(|&o| o != w);
+                    self.wins.order.push(w);
+                }
+            }
             if self.wins.drag_begin(art, w, mx, my) {
                 return true;
             }
             match w {
-                Win::Building => {
-                    if let Some(b) = &mut self.wins.building {
+                Win::Building(t) => {
+                    if let Some(b) = self.wins.building_mut(t) {
                         if b.click(s, mx, my) {
                             if b.closed {
-                                self.wins.building = None;
+                                self.wins.buildings.retain(|b| b.tile() != t);
                             }
                             return true;
                         }
@@ -434,15 +499,19 @@ impl Organiser {
             l.list.held_at(art, my);
         }
         // holding Increase / Decrease Pay repeats (0x6B3DE0)
-        if let Some(b) = &mut self.wins.building {
+        // (the front window's: the press brought it up)
+        let front = self.wins.order.iter().rev().find_map(|&w| if let Win::Building(t) = w { Some(t) } else { None });
+        if let Some(b) = front.and_then(|t| self.wins.building_mut(t)) {
             b.held(mx, my, crate::street_balloons::now_ms());
         }
     }
 
     /// The left button's release (a window drag ends where the mouse is).
-    pub fn wins_release(&mut self, s: &mut Session, mx: i32, my: i32) {
-        if let Some((_, d)) = self.wins.drag.take() {
-            let _ = d;
+    pub fn wins_release(&mut self, art: &Art, s: &mut Session, mx: i32, my: i32) {
+        if self.legend_drag_zone().is_some() {
+            self.wins.drag_step(art, mx, my, true);
+        } else {
+            self.wins.drag = None;
         }
         if let Some(l) = &mut self.wins.legend {
             l.release();
@@ -451,13 +520,27 @@ impl Organiser {
             l.list.release();
         }
         // Return to Base / Yes / No act on the release (run 78 e, 0x6B3DE0)
-        if let Some(b) = &mut self.wins.building {
+        for b in &mut self.wins.buildings {
             b.release_at(s, mx, my);
             // Sack Hood's Yes: 0x686870 runs 0x50F510 first (run 78 g, clipboard.rs `remove_person`)
             if let Some(id) = b.sacked.take() {
                 self.clip.remove_person(&s.world, s.player(), id);
             }
         }
+    }
+
+    /// GU40: keep the same display crop and mouse mapping throughout a resize. Otherwise
+    /// drawing outside the book can change the zoom under a stationary pointer.
+    pub fn stable_view(&mut self, view: Option<(i32, i32, i32, i32)>) -> Option<(i32, i32, i32, i32)> {
+        if self.legend_drag_zone().is_none() {
+            self.wins.view = view;
+        }
+        self.wins.view
+    }
+
+    pub fn legend_drag_zone(&self) -> Option<u32> {
+        let (Win::Legend, drag) = self.wins.drag? else { return None };
+        drag.resizing().then(|| drag.zone())
     }
 
     /// GU40: show the resize pointer on an exposed legend edge, not through another window.
@@ -470,7 +553,7 @@ impl Organiser {
         }
         for win in self.wins.order.iter().rev() {
             match win {
-                Win::Building if self.wins.building.as_ref().is_some_and(|b| b.zone(mx, my).is_some()) => return None,
+                Win::Building(t) if self.wins.building(*t).is_some_and(|b| b.zone(mx, my).is_some()) => return None,
                 Win::LtList if self.wins.lt_list.as_ref().is_some_and(|l| l.zone(art, mx, my).is_some()) => return None,
                 Win::Legend => return self.wins.legend.as_ref()?.zone(art, mx, my).filter(|z| (1..=8).contains(z)),
                 _ => {}
@@ -506,8 +589,8 @@ impl Organiser {
                         return Some(None);
                     }
                 }
-                Win::Building => {
-                    if let Some(b) = self.wins.building.as_ref().filter(|b| s.week_box.is_none() && b.zone(mx, my).is_some()) {
+                Win::Building(t) => {
+                    if let Some(b) = self.wins.building(*t).filter(|b| s.week_box.is_none() && b.zone(mx, my).is_some()) {
                         return Some(b.tooltip(mx, my));
                     }
                 }
@@ -542,7 +625,7 @@ impl Organiser {
 
     /// The help id of a window at frame (mx, my) (their slot 30), None off them.
     pub(super) fn wins_help(&self, art: &Art, s: &Session, mx: i32, my: i32) -> Option<i32> {
-        if let Some(id) = self.wins.building.as_ref().filter(|_| s.week_box.is_none()).and_then(|b| b.help(mx, my)) {
+        if let Some(id) = self.wins.building_at(mx, my).filter(|_| s.week_box.is_none()).and_then(|b| b.help(mx, my)) {
             return Some(id);
         }
         if let Some(z) = self.wins.lt_list.as_ref().and_then(|l| l.zone(art, mx, my)) {
@@ -576,9 +659,18 @@ impl Organiser {
         self.wins_help(art, s, mx, my).is_some() || self.wins_at(art, mx, my) || self.map_help(mx, my).is_some() || self.mouse_hit(mx, my).is_some()
     }
 
+    /// The left button held over the organiser at frame (mx, my). A map window's update takes the held mouse only
+    /// while it is the window under it (`+0xC`, 0x4ECB71): over a building window nothing starts or moves on the City
+    /// Plan, and a drag that comes off it starts where it reaches the map.
+    pub fn held_over(&mut self, art: &Art, mx: i32, my: i32) {
+        self.wins.covered = self.wins_at(art, mx, my);
+        self.held(mx, my);
+        self.wins.covered = false;
+    }
+
     /// A window is under frame (mx, my).
     pub fn wins_at(&self, art: &Art, mx: i32, my: i32) -> bool {
-        self.wins.building.as_ref().is_some_and(|b| b.zone(mx, my).is_some())
+        self.wins.building_at(mx, my).is_some()
             || self.wins.lt_list.as_ref().is_some_and(|l| l.zone(art, mx, my).is_some())
             || self.wins.legend.as_ref().is_some_and(|l| l.zone(art, mx, my).is_some())
     }
@@ -600,9 +692,28 @@ impl Organiser {
                 l.selected().and_then(|id| crate::names::person(&s.world, id))
             ));
         }
-        if let Some(b) = &self.wins.building {
+        for b in &self.wins.buildings {
             out.push(format!("building window: tile {},{}", b.x, b.y));
         }
         out.join("; ")
+    }
+}
+
+#[test]
+fn gu40_legend_keeps_the_display_mapping_until_release() {
+    use crate::windrag::Drag;
+    let mut o = Organiser::new();
+    let crop = Some((240, 60, 800, 600));
+    let start = Geom::new(400, 70, 200, 120, (1280, 720));
+    // Both directions: a window reaching the book edge must not zoom out; a
+    // previously protruding window shrinking back into the book must not zoom in.
+    for (shown, next) in [(crop, None), (None, crop)] {
+        assert_eq!(o.stable_view(shown), shown);
+        let mut d = Drag::begin(4, true, true, 607, 214).unwrap();
+        d.track_list(start, (240, 60, 1040, 660));
+        o.wins.drag = Some((Win::Legend, d));
+        assert_eq!(o.stable_view(next), shown);
+        o.wins.drag = None;
+        assert_eq!(o.stable_view(next), next);
     }
 }

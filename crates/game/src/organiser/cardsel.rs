@@ -31,8 +31,8 @@
 //!   price (vt `+0xE0`, "Cost $%i").
 //! - **0x5B85F0** (a person given: by the table or a clipboard row): the selection becomes the person's tile and
 //!   building (when its kind is 1..10, an illegal business only when known), row "%s %s" (0x5B8920; Bribe: "With
-//!   $%i" of the person's vt `+0x64`, Donate: "$%i" of `Place_donation` 0x55EC80), and the map windows switch to
-//!   select mode 3 (4 / 7 with `+0x3184`).
+//!   $%i" of the person's vt `+0x64`, Donate: "$%i" of `Place_donation` 0x55EC80). Only Recruit and Intimidate
+//!   send the map mode again. Person-only cards keep mode 5 (docs/BUGS.md GU5).
 //! - **Confirm** (0x5B8DC0 builds the order head): a location card's place is `Tile_anchor` of the first selected
 //!   tile (Go to: the mean cell 0x411FF0), a territory card's area is the selection's blocks (Collect / Adjust
 //!   protection, Patrol, Explore, Ambush) or the selected tiles (Extort; Recruit and Intimidate without a person),
@@ -179,23 +179,19 @@ pub(super) struct CardSel {
 }
 
 impl CardSel {
-    /// `Org_jobcard_open` 0x5B1D70 for class `class` with the card's lieutenant `lt` (`+0x2E28`). `None` for the
-    /// classes this module does not run (Set up business, the lawyer's / accountant's own cards).
+    /// 0x5B1D70: the card's map selection. Audit and Bribe Officials use the same
+    /// person mode as the lieutenant's orders (0x5B2F59 / 0x5B3054).
     pub fn open(w: &World, t: &TargetLists, class: u8, lt: Option<ObjId>, plan: Option<&sim::order_issue::PlanLine>) -> Option<CardSel> {
         if class == 2 {
             return Some(CardSel::open_biz(w, t));
         }
         let recruit = plan.map_or(0x1D, |p| p.recruit_type);
-        let list = targets::class_list(class, recruit);
-        if list.is_none() || class == 0x19 || class == 0x18 {
-            return None;
-        }
-        let n = list?;
+        let n = targets::class_list(class, recruit)?;
         let layer1 = t.grids[n].clone();
         let table = targets::target_table(w, &t.lists[n], &layer1);
         let mut c = CardSel {
             class,
-            list,
+            list: Some(n),
             grid_from: Some(GridFrom::List(n)),
             layer1,
             sel: targets::tile_grid(w),
@@ -242,11 +238,11 @@ impl CardSel {
                 c.changed_quiet(w);
             }
             // 0x5B6FB0 asks for a person, mode 5
-            7 | 0xD | 0x11 | 0x13 | 0x16 => {
+            7 | 0xD | 0x11 | 0x13 | 0x16 | 0x18 | 0x19 => {
                 c.person_needed = true;
                 c.person_mode = true;
                 c.mode = Mode::Person;
-                c.rows[1] = Some(formats::tables::ui_text::exe(0x7A4078).into());
+                c.rows[1] = Some(c.person_prompt(w).into());
             }
             // 0x5B6DA0 with `+0x3184` set: mode 4
             10 | 0x17 => {
@@ -336,7 +332,13 @@ impl CardSel {
         if !(1..=10).contains(&kind(w, x, y)) {
             return;
         }
+        let civic = (self.class == 7 && targets::civic_donation(w, x, y)).then(|| anchor(w, x, y));
         for (tx, ty) in building_vt70(w, x, y) {
+            // The usual kind-8 footprint covers the whole block. A custom map
+            // may also have a different municipal building on that block.
+            if civic.is_some_and(|at| anchor(w, tx, ty) != at) {
+                continue;
+            }
             if on {
                 gset(&mut self.sel, tx, ty);
             } else {
@@ -501,7 +503,29 @@ impl CardSel {
         self.changed_with_quote(s, None);
     }
 
+    fn person_prompt(&self, w: &World) -> &'static str {
+        if self.class == 7 && w.city_rules.civic_donations {
+            "Charity, school or hospital"
+        } else {
+            formats::tables::ui_text::exe(0x7A4078)
+        }
+    }
+
     fn changed_with_quote(&mut self, s: &mut Session, quote: Option<i32>) {
+        if self.class == 7 && s.world.city_rules.civic_donations {
+            if let Some((x, y)) = first_bit(&self.sel).filter(|&(x, y)| targets::civic_donation(&s.world, x, y)) {
+                // Use a place-only order, like the computer's Donate (0x4B35F0).
+                self.person = None;
+                self.person_needed = false;
+                self.needs = false;
+                self.cost = true;
+                self.price = quote.unwrap_or_else(|| place_donation(&s.world, x, y));
+                self.rows[1] = Some(sim::news::tile_name(&s.world, x, y));
+                self.rows[2] = Some(format!("${}", self.price));
+                self.update_confirm();
+                return;
+            }
+        }
         if self.person_mode && anchors(&s.world, &self.sel) < 2 && self.class != 0xB {
             match first_bit(&self.sel) {
                 None => {
@@ -626,11 +650,11 @@ impl CardSel {
     }
 
     /// 0x5B85F0: the card's person (from the target table or a clipboard row; only on a person card).
-    pub fn set_person(&mut self, s: &mut Session, p: Option<ObjId>) {
+    pub fn set_person(&mut self, s: &Session, p: Option<ObjId>) {
         self.set_person_with_quote(s, p, None);
     }
 
-    fn set_person_with_quote(&mut self, s: &mut Session, p: Option<ObjId>, quote: Option<i32>) {
+    fn set_person_with_quote(&mut self, s: &Session, p: Option<ObjId>, quote: Option<i32>) {
         if !self.person_mode {
             return;
         }
@@ -638,7 +662,7 @@ impl CardSel {
         let p = p.filter(|&p| !s.world.is_removed(p));
         let Some(p) = p else {
             self.person = None;
-            self.rows[1] = Some(formats::tables::ui_text::exe(0x7A4078).into());
+            self.rows[1] = Some(self.person_prompt(&s.world).into());
             self.person_needed = true;
             if self.class == 0xE {
                 self.needs = true;
@@ -698,14 +722,10 @@ impl CardSel {
             self.needs = false;
             self.recruit_rows();
         }
-        // the map windows: layer 4 with select mode 3 (4 / 7 with `+0x3184`)
-        self.mode = if !self.blocks {
-            Mode::Tiles
-        } else if self.class == 5 {
-            Mode::Protection
-        } else {
-            Mode::Blocks
-        };
+        // 0x5B85F0: only the two area-or-person cards resend the tile mode. The others skip to 0x5B88B6.
+        if matches!(self.class, 0xB | 0xE) {
+            self.mode = Mode::Tiles;
+        }
         self.update_confirm();
     }
 
@@ -785,6 +805,8 @@ impl CardSel {
                         c.pos = pos(x, y);
                     }
                     c.target = Some(p);
+                } else if let Some((x, y)) = anchor_of_first().filter(|&(x, y)| targets::civic_donation(w, x, y)) {
+                    c.pos = pos(x, y);
                 }
                 c.money = self.price;
             }
@@ -870,12 +892,12 @@ fn charity(w: &World, x: i32, y: i32) -> u32 {
 
 /// `Tile_anchor` 0x5C4610 of (x, y) (kinds 3 / 9: a linked part's anchor's own `+4` / `+5`; 6 / 7 / 8: the door
 /// searches; others the tile itself).
-fn anchor(w: &World, x: i32, y: i32) -> (i32, i32) {
+pub(super) fn anchor(w: &World, x: i32, y: i32) -> (i32, i32) {
     let Some(t) = tile_ref(w, x, y) else { return (x, y) };
     match t.kind {
         3 | 9 if t.a != -1 && (0..5).contains(&t.a) && (0..5).contains(&t.b) => sim::gang_intel::linked_anchor_bytes(w, x, y).unwrap_or((x, y)),
         6 | 7 | 8 => {
-            let map = w.place_map();
+            let map = w.place_map_shared();
             let sub = map.tile(x, y).map_or(0, |m| m.sub44);
             if t.kind == 8 {
                 sim::path::kind8_anchor(&map, x, y, sub)
@@ -946,7 +968,7 @@ fn place_donation(w: &World, x: i32, y: i32) -> i32 {
     if x < 0 || y < 0 {
         return 0;
     }
-    c.blocks.get(((y / 5) * bw + x / 5) as usize).map_or(0, |b| i32::from(b.b_68 >> 4) * 1250 + 2500)
+    c.blocks.get(((y / 5) * bw + x / 5) as usize).map_or(0, |b| sim::gang_ai_goals::donation_amount(b.b_68))
 }
 
 /// 0x5B7AD0's street text: "Go to " + `Loc_describe` 0x70A8A0 of the tile in title case (0x596490), a leading
@@ -967,6 +989,14 @@ impl super::Organiser {
     /// The target lists of this organiser visit (`Organiser_ctor` → 0x5AB500; built at the first use).
     pub(super) fn targets_for(&mut self, s: &Session) -> std::rc::Rc<TargetLists> {
         self.targets.get_or_insert_with(|| std::rc::Rc::new(TargetLists::build_for(&s.world, s.player(), s.opts.bribe_detective))).clone()
+    }
+
+    /// Audit / Bribe Officials send the same mode-5 command as a lieutenant's
+    /// person card, including clearing Lieutenant's Area (0x4F0BA3, 0x759DA0).
+    pub(super) fn staff_selection(&mut self, s: &Session, class: u8) -> Option<std::rc::Rc<CardSel>> {
+        let selection = CardSel::open(&s.world, &self.targets_for(s), class, None, None)?;
+        self.map.overlay.clear(crate::plan::Overlay::LieutenantArea);
+        Some(std::rc::Rc::new(selection))
     }
 
     /// Accepting informer information refreshes the recruitment list, not the other visit grids (0x751820).
@@ -1048,17 +1078,62 @@ impl super::Organiser {
         self.ord.open && self.ord.view.is_none() && self.ord.sel.is_some()
     }
 
+    /// A spread keeps the card of the page that opened it (0x414BA0).
+    fn map_card_page(&self) -> super::Page {
+        if self.page == super::Page::Maps { self.prev_left } else { self.page }
+    }
+
+    pub(super) fn map_selection(&self) -> Option<&CardSel> {
+        use super::Page;
+        match self.map_card_page() {
+            Page::Accountant => self.acc.card.as_ref()?.selection.as_deref(),
+            Page::Lawyer => self.law.card.as_ref()?.selection.as_deref(),
+            _ if self.card_sel_active() => self.ord.sel.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The live selection's select mode (`Mode::None` without one).
     pub(super) fn card_mode(&self) -> Mode {
-        match &self.ord.sel {
-            Some(c) if self.card_sel_active() => c.mode,
-            _ => Mode::None,
+        self.map_selection().map_or(Mode::None, |c| c.mode)
+    }
+
+    /// Messages 0xC / 0xE both go through 0x5B7AD0. Specialist cards use the same
+    /// per-tile table as lieutenant cards, not the first person on the clipboard.
+    fn map_pick(&mut self, s: &mut Session, pick: impl FnOnce(&mut CardSel, &World) -> bool) -> bool {
+        use super::Page;
+        let apply = |sel: &mut CardSel| {
+            if !pick(sel, &s.world) {
+                return false;
+            }
+            sel.changed(s);
+            true
+        };
+        match self.map_card_page() {
+            Page::Accountant => {
+                let Some(card) = &mut self.acc.card else { return false };
+                let Some(sel) = card.selection.as_mut().map(std::rc::Rc::make_mut) else { return false };
+                if !apply(sel) { return false }
+                card.target = sel.person;
+                card.msg.clear();
+            }
+            Page::Lawyer => {
+                let Some(card) = &mut self.law.card else { return false };
+                let Some(sel) = card.selection.as_mut().map(std::rc::Rc::make_mut) else { return false };
+                if !apply(sel) { return false }
+                card.target = sel.person;
+                card.price = sel.price;
+                card.msg.clear();
+            }
+            _ => return self.card_sel_active() && self.ord.sel.as_mut().is_some_and(apply),
         }
+        true
     }
 
     /// A press on the Rooftop window's tile (x, y) (0x754E30 → 0x7564E0 in modes 1 / 5, then message 0xC →
     /// 0x5B7AD0). Returns whether the card took it.
     pub(super) fn card_roof_press(&mut self, s: &mut Session, x: i32, y: i32) -> bool {
+        if self.survey_pick(s, x, y) { return true; }
         // select mode 6 (Set up business): 0x756A60 with the hover rectangle, message 0x12 -> 0x5B82F0
         if let Mode::Business(_) = self.card_mode() {
             let Some(mut c) = self.ord.sel.take() else { return false };
@@ -1069,33 +1144,18 @@ impl super::Organiser {
             self.ord.sel = Some(c);
             return hit;
         }
-        if !self.card_mode().picks() {
-            return false;
-        }
-        let Some(mut c) = self.ord.sel.take() else { return false };
-        let hit = c.roof_press(&s.world, x, y);
-        if hit {
-            c.changed(s);
-        }
-        self.ord.sel = Some(c);
-        hit
+        self.map_pick(s, |c, w| c.roof_press(w, x, y))
     }
 
     /// The release of the Rooftop window's drag rectangle in modes 3 / 4 / 7 (0x755FF0, message 0xE → 0x5B7AD0).
     pub(super) fn card_roof_release(&mut self, s: &mut Session, x0: i32, y0: i32, x1: i32, y1: i32) {
-        if !self.card_mode().drags() {
-            return;
-        }
-        let Some(mut c) = self.ord.sel.take() else { return };
-        if c.roof_release(&s.world, x0, y0, x1, y1) {
-            c.changed(s);
-        }
-        self.ord.sel = Some(c);
+        self.map_pick(s, |c, w| c.roof_release(w, x0, y0, x1, y1));
     }
 
     /// A press on a City Plan window's block (bx, by) in modes 1 / 5 (0x4EC770 → 0x4ED9B0): message 0xC →
     /// 0x5B7AD0, or 0x16 (the Rooftop View centred on the block; the caller switches the page, ltmap.rs).
     pub(super) fn card_plan_press(&mut self, s: &mut Session, bx: i32, by: i32) -> PlanPress {
+        if self.survey_pick(s, bx * 5, by * 5) { return PlanPress::Changed; }
         // select mode 6: 0x4ED9B0's mode-6 part (0x4EDEE0 / 0x4EE080), message 0x12 -> 0x5B82F0
         if let Mode::Business(_) = self.card_mode() {
             let Some(mut c) = self.ord.sel.take() else { return PlanPress::None };
@@ -1106,28 +1166,17 @@ impl super::Organiser {
             self.ord.sel = Some(c);
             return r;
         }
-        if !self.card_mode().picks() {
-            return PlanPress::None;
-        }
-        let Some(mut c) = self.ord.sel.take() else { return PlanPress::None };
-        let r = c.plan_press(&s.world, bx, by);
-        if r == PlanPress::Changed {
-            c.changed(s);
-        }
-        self.ord.sel = Some(c);
-        r
+        let mut result = PlanPress::None;
+        self.map_pick(s, |c, w| {
+            result = c.plan_press(w, bx, by);
+            result == PlanPress::Changed
+        });
+        result
     }
 
     /// The release of a City Plan window's drag rectangle (blocks) in modes 3 / 4 / 7 (0x4ED4F0, message 0xE).
     pub(super) fn card_plan_release(&mut self, s: &mut Session, b0: (i32, i32), b1: (i32, i32)) {
-        if !self.card_mode().drags() {
-            return;
-        }
-        let Some(mut c) = self.ord.sel.take() else { return };
-        if c.plan_release(&s.world, b0.0, b0.1, b1.0, b1.1) {
-            c.changed(s);
-        }
-        self.ord.sel = Some(c);
+        self.map_pick(s, |c, w| c.plan_release(w, b0.0, b0.1, b1.0, b1.1));
     }
 
     /// 0x5B85F0 from a clipboard row: the person card's person. Returns whether the card took it.
@@ -1250,7 +1299,8 @@ pub(super) fn plan_view_sel(w: &World, t: &TargetLists, p: &sim::order_issue::Pl
         CardSel::mark_footprint(&mut sel, size, i32::from(p.x), i32::from(p.y));
     } else if p.area_cells > 0 {
         let list = match p.kind {
-            5 | 7 => Some(1),
+            5 => Some(0x16), // identical to list 1 in the original; GO6 filters only list 1
+            7 => Some(1),
             0xC => Some(0),
             0xE => Some(6),
             0x17 => None,
@@ -1259,7 +1309,7 @@ pub(super) fn plan_view_sel(w: &World, t: &TargetLists, p: &sim::order_issue::Pl
         };
         // These copies survive Confirm. Intersecting with the offer grid instead
         // would erase precisely the blocks the plan just took.
-        let layer = list.and_then(|n| t.block_masks.get(n).or_else(|| t.grids.get(n)));
+        let layer = list.and_then(|n| t.plan_layer(n));
         if let Some(g) = shrunk_grid(w, &head.grid_28, layer) {
             sel = g;
         }
@@ -1498,8 +1548,8 @@ mod tests {
             let mut booked = Default::default();
             sim::takings::lt_week::lieutenant_week(&mut w, me, lt, false, false, &mut booked);
             let after = sim::week::gang_data(&w, me);
-            assert_eq!(after.illegal_income, before.illegal_income + amount);
-            assert_eq!(after.cash, before.cash + if leaves { 0 } else { amount });
+            assert_eq!(after.illegal_income, before.illegal_income.wrapping_add(amount));
+            assert_eq!(after.cash, before.cash.wrapping_add(if leaves { 0 } else { amount }));
             assert_eq!(w.obj(lt).data.life_state() == Some(0), !leaves);
         }
     }
@@ -1717,7 +1767,7 @@ mod tests {
             c.changed(&mut s);
             if let Some(p) = c.person {
                 assert!(c.confirm && t.lists[0x14].contains(&p));
-                assert_eq!(c.mode, Mode::Tiles, "0x5B85F0 switches the map windows to select mode 3");
+                assert_eq!(c.mode, Mode::Person, "the map windows go on picking by a press");
                 assert_eq!(c.order_card(&s.world, 0x1A, 1, 0, 0).target, Some(p));
             }
         }

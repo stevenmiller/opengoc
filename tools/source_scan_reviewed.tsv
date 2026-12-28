@@ -318,9 +318,8 @@ crates/editor/tests/merge_lots.rs	569a79fa684e	name of an install (or Windows) f
 crates/editor/tests/new_hq_lt.rs	c224256759d4	default bytes of a new person object (`Person_ctor`, decoded from the exe code: 0 / 6 / 1 at fixed slots); equals table bytes by chance
 crates/editor/tests/scenario.rs	2dd4a83d012a	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
 crates/editor_core/src/lib.rs	0c545fd8cece	name of the install's `Graphics\Map Graphics` folder; a path, not drawn text
-crates/editor_core/tests/avenue_lots.rs	2dd4a83d012a	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
-crates/editor_core/tests/round_trip.rs	2dd4a83d012a	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
-crates/editor_core/tests/round_trip.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/support/mod.rs	2dd4a83d012a	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/support/mod.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
 crates/platform/src/audio.rs	961c892ded09	name of a Windows system library the port links (an engine name)
 crates/platform/src/win32.rs	961c892ded09	name of a Windows system library the port links (an engine name)
 tools/actioncases.py	529ab139041f	fabricated skill vector of the case builder; equals table bytes by chance
@@ -379,9 +378,8 @@ tools/weekchain.py	953c08a73a68	name of the install folder the script runs the a
 tools/weekchain.py	20049bc069b0	log marker the emulator case runner greps for (its own token)
 docs/decisions/render-oracle.md	3f95199620f9	own prose fragment of a work-log line; a substring of a help text by chance
 crates/editor/src/source.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
-crates/editor_core/tests/avenue_lots.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
-crates/editor_core/tests/round_trip.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
-crates/editor_core/tests/round_trip.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/support/mod.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
+crates/editor_core/tests/support/mod.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
 crates/formats/src/chunks.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
 crates/formats/src/chunks.rs	569a79fa684e	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
 crates/formats/src/save/mod.rs	529e33460b80	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
@@ -444,7 +442,6 @@ tools/source_text_scan.py	529e33460b80	name of an install (or Windows) folder ou
 tools/ui_measure.py	0189424a5a60	command-line page token of the port's measuring script (own naming)
 tools/ui_measure.py	8c1679c0e341	command-line page token of the port's measuring script (own naming)
 crates/editor/src/source.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
-crates/editor_core/tests/avenue_lots.rs	654171647baa	name of an install (or Windows) folder our file lookup reads; a path, not drawn text
 crates/formats/src/people.rs	65f7c0f86ce7	label of our own for a sprite bank family (the name the reader is given, for error messages); not the original's
 crates/formats/src/people.rs	86e951ea866d	label of our own for a sprite bank family (the name the reader is given, for error messages); not the original's
 crates/formats/src/tables/hoods.rs	660aa34ed904	skill row name of the install's hoods file (its `# ...` row header), used to relate slots to rows; an identifier, not drawn text
@@ -685,3 +682,5 @@ tools/pack_words.py	660aa34ed904	generic interface label
 tools/pack_words.py	4346928f2328	generic interface label
 tools/pack_words.py	c736ccb9bf66	generic interface label
 crates/sim/src/vehicle_retire.rs	3ca8f5487b17	Name of the World child list field "vehicles" in the listed-car test. No tooltip content.
+crates/platform/src/clipboard.rs	961c892ded09	Windows system library name in a #[link] attribute; not game text
+crates/sim/src/takings/lt_week.rs	49a611abe314	panic message of a test .expect(); a common word, not game text

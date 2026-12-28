@@ -8,7 +8,8 @@
 //!   Confirm 2 until a target is chosen, the Manpower count 1 (0x5B6900 for mode 2), row 1 `"%s" %s` of the
 //!   accountant (`+0x371C`, vt +0x74 / +0x12C), row 2 the class name (0x5AA9B0(0x18) "Audit"), row 3 "Select
 //!   person" (0x5B6FB0, `+0x3161` = 1, `+0x3168` = 1) and the clipboard in mode 2 with the filter 4 (0x50B600 /
-//!   0x508220: the lieutenants / businesses tabs, People / Buildings off). A row's person (0x5B85F0:
+//!   0x508220: the lieutenants / businesses tabs, People / Buildings off). The map shows our buildings, but
+//!   only their 0x1C controllers enter the target table (0x5AF4A3..0x5AF507, 0x5B2F59). A map or row pick (0x5B85F0:
 //!   `+0x3168` set) goes to `+0x3164`, row 3 = "%s %s" (vt +0x70 / +0x74, 0x5B8920) and Confirm is enabled.
 //!   Confirm (0x5B9C00 mode 2): the head of 0x5B8DC0 case 0x18 (type 36, target `+0x1C`, the option bits) goes
 //!   to `Accountant_give_order` 0x4C0390 ([`sim::order_issue::issue_audit`]); an equal order already queued →
@@ -47,9 +48,12 @@ pub fn again_text() -> &'static str {
 }
 
 /// The accountant's job card (class 0x18).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(super) struct AuditCard {
     pub acc: ObjId,
+    pub survey: Option<super::survey::Pick>,
+    /// Placement only. Drawing a card snapshot should not copy the map grids.
+    pub selection: Option<std::rc::Rc<super::cardsel::CardSel>>,
     /// `+0x3164`: the picked person.
     pub target: Option<ObjId>,
     /// Priority (`+0x2DB5`) / Wait (`+0x2DB8`) as order flag bits.
@@ -99,8 +103,12 @@ impl Organiser {
         let Some(acc) = accountant(s) else { return };
         // 0x5B1D70 case 0x18: the card class `+0x2DD0` (run 35 N2, for 0x5B9C00's bomb test)
         self.card_class = 0x18;
-        self.acc.card = Some(AuditCard { acc, target: None, flags: 0, asked: false, msg: String::new(), view: None });
+        let selection = self.staff_selection(s, 0x18);
+        self.acc.card = Some(AuditCard { acc, survey: None, selection, target: None, flags: 0, asked: false, msg: String::new(), view: None });
+        // 0x5BAF80 prepares the lists but does not open a closed clipboard.
+        let was_open = self.clip.open;
         self.audit_pick_open(s);
+        self.clip.keep_closed(was_open);
     }
 
     /// The Audit order as the player gives it: the card, a row of its clipboard, Confirm (and Yes on the "already
@@ -112,7 +120,7 @@ impl Organiser {
         self.audit_open(s);
         let people = self.clip.stress_people(2);
         let p = *people.get(pick % people.len().max(1))?;
-        self.acc_row_pick(p);
+        self.acc_row_pick(s, p);
         self.audit_btn(s, AccBtn::CardConfirm);
         if self.acc.card.as_ref().is_some_and(|c| c.asked) {
             self.audit_btn(s, AccBtn::BoxYes);
@@ -125,21 +133,20 @@ impl Organiser {
     /// The card's person pick: the clipboard in mode 2, People / Buildings off (0x50B600 filter 4, 0x508220 /
     /// 0x50AA60 / 0x50F3C0(−1)).
     fn audit_pick_open(&mut self, s: &Session) {
-        let was_open = self.clip.open;
         self.clip_hold();
         self.clip.open(s, None, 2);
+        // Filter 4 replaces even the filter left by closing Police on Payroll.
+        self.clip.payroll_stale = false;
+        self.clip.kinds_off = true;
         if self.clip.open {
-            self.clip.kinds_off = true;
             self.acc.marks.clear();
         }
-        // run 80 g (emulator): a closed clipboard stays closed until the clipboard button (mode 2 then)
-        self.clip.keep_closed(was_open);
         // Nothing to pick: the original only closes the clipboard (0x50ED00(0)), no text (run 38 F).
     }
 
     /// A clipboard row's person on the accountant page: the officer card with Police on Payroll open (0x5B85F0 →
     /// 0x51F1A0), else the Audit card's target (0x5B85F0 with `+0x3168`). Returns whether the row was taken.
-    pub(super) fn acc_row_pick(&mut self, p: ObjId) -> bool {
+    pub(super) fn acc_row_pick(&mut self, s: &Session, p: ObjId) -> bool {
         // the lawyer page's Employed Police (tab 5) routes it to 0x51F1A0 as well (0x5B85F0)
         if self.page == super::Page::Lawyer && self.rep.tab == Some(5) {
             self.acc.officer = Some(p);
@@ -153,7 +160,10 @@ impl Organiser {
             return true;
         }
         if let Some(c) = &mut self.acc.card {
-            c.target = Some(p);
+            if c.survey.is_some() { return false; }
+            let Some(sel) = c.selection.as_mut().map(std::rc::Rc::make_mut) else { return false };
+            sel.set_person(s, Some(p));
+            c.target = sel.person;
             c.asked = false;
             c.msg.clear();
             return true;
@@ -186,6 +196,7 @@ impl Organiser {
                 }
             }
             AccBtn::CardPick => self.audit_pick_open(s),
+            AccBtn::CardConfirm if self.acc.card.as_ref().is_some_and(|c| c.survey.is_some()) => self.survey_confirm(s),
             AccBtn::CardConfirm => self.audit_confirm(s),
             // 0x5B1600 zones 0xC1 / 0xC2: `+0x2E3C` ∓ 1, then 0x5B3440(−1, 0)
             AccBtn::CardView(d) => {
@@ -205,6 +216,7 @@ impl Organiser {
         let done = if c.asked {
             true
         } else {
+            crate::organiser::net(crate::multiplayer::commands::Org::Audit { acc: c.acc.0, target: t.0, flags: c.flags });
             let r = s.with_serial(|w, n| oi::issue_audit(w, c.acc, t, c.flags, n));
             if !r.queued {
                 // 0x5BBEE0(`DAT_007C5E2C` = 0, sex): the give result 0 has no speech sample, so the original says
@@ -252,7 +264,7 @@ impl Organiser {
             if oi::accountant_queue(&s.world, acc).len() <= i {
                 return;
             }
-            self.acc.card = Some(AuditCard { acc, target: None, flags: 0, asked: false, msg: String::new(), view: None });
+            self.acc.card = Some(AuditCard { acc, survey: None, selection: None, target: None, flags: 0, asked: false, msg: String::new(), view: None });
         }
         let Some(c) = self.acc.card.as_mut() else { return };
         let q = oi::accountant_queue(&s.world, c.acc);
@@ -261,7 +273,10 @@ impl Organiser {
             return;
         }
         let head = s.world.obj(c.acc).data.hood_base().and_then(|h| h.routes.first()).map(|r| r.head.clone());
+        c.survey = head.as_ref().filter(|h| h.f_10 == sim::block_survey::ORDER && sim::block_survey::enabled(&s.world))
+            .map(|h| super::survey::Pick { tile: Some((h.pos_4a.x,h.pos_4a.y)), ..Default::default() });
         let f = head.as_ref().map_or(0, sim::tick::people::order_flags);
+        c.selection = None;
         c.view = Some(i);
         c.target = q[0].1;
         c.flags = f & (flag::PRIORITY | flag::WAIT);
@@ -274,14 +289,20 @@ impl Organiser {
     /// Also This Week's Edit Order on an accountant card (0x4AEC50, reports.rs), with no card open yet.
     pub(super) fn audit_edit(&mut self, s: &mut Session) {
         let Some(acc) = self.acc.card.as_ref().map(|c| c.acc).or_else(|| accountant(s)) else { return };
+        crate::organiser::net(crate::multiplayer::commands::Org::ClearAudits { acc: acc.0 });
         sim::tick::accountant_orders::clear_orders(&mut s.world, acc);
         self.acc.badge = 0;
-        self.audit_open(s);
+        if self.acc.card.as_ref().is_some_and(|c| c.survey.is_some()) {
+            self.survey_open(s);
+        } else {
+            self.audit_open(s);
+        }
     }
 
     /// 0x686B90 (single player): the officer's bribe cancelled, the card closed, the payroll list made again.
     fn officer_fire(&mut self, s: &mut Session) {
         let (Some(o), Some(l)) = (self.acc.officer, lawyer(s)) else { return };
+        crate::organiser::net(crate::multiplayer::commands::Org::CancelBribe { lawyer: l.0, person: o.0 });
         sim::resources::cancel_bribe_of(&mut s.world, l, o);
         self.acc.officer = None;
         self.clip.open_payroll(s);
@@ -330,29 +351,33 @@ impl Organiser {
             btn(self, f, r.prev, if i == 0 { 2 } else { 0 }, AccBtn::CardView(-1));
         } else {
             btn(self, f, r.cancel, 0, AccBtn::CardCancel);
-            btn(self, f, r.priority, u8::from(c.flags & flag::PRIORITY != 0), AccBtn::CardOption(flag::PRIORITY));
-            btn(self, f, r.repeat, 2, AccBtn::Card);
-            btn(self, f, r.wait, u8::from(c.flags & flag::WAIT != 0), AccBtn::CardOption(flag::WAIT));
-            btn(self, f, r.confirm, if c.target.is_some() { 0 } else { 2 }, AccBtn::CardConfirm);
+            if c.survey.is_none() {
+                btn(self, f, r.priority, u8::from(c.flags & flag::PRIORITY != 0), AccBtn::CardOption(flag::PRIORITY));
+                btn(self, f, r.repeat, 2, AccBtn::Card);
+                btn(self, f, r.wait, u8::from(c.flags & flag::WAIT != 0), AccBtn::CardOption(flag::WAIT));
+            }
+            let ready = c.target.is_some() || c.survey.as_ref().is_some_and(|p| p.tile.is_some());
+            btn(self, f, r.confirm, if ready { 0 } else { 2 }, AccBtn::CardConfirm);
         }
         // `+0x2E30` = 1: one man, the click does nothing (0x590940 tests the Manpower record only in placement)
         let mb = org_rec::draw_spr(f, oa, r.manpower, 0, ox, oy);
         if c.view.is_none() || port_zones {
             self.buttons.push((mb.0, mb.1, mb.2, mb.3, Btn::Acc(AccBtn::Card)));
         }
-        let rows = [
+        let mut rows = [
             crate::names::parts(w, c.acc).map(|(_, n, l)| format!("\"{n}\" {l}")).unwrap_or_default(),
             super::reports::class_name(oi::AUDIT_CLASS).to_string(),
             c.target.and_then(|t| crate::names::person(w, t)).unwrap_or_else(|| formats::tables::ui_text::exe(0x7A4078).into()),
             String::new(),
         ];
         let prev = art.ink.get();
-        if self.skill_tips { crate::order_skills::Topic::Order(36).label(f, r.rows[1], ox, oy); }
+        self.survey_rows(&c, &mut rows);
+        if self.skill_tips && c.survey.is_none() { crate::order_skills::Topic::Order(36).label(f, r.rows[1], ox, oy); }
         for (i, (rec, t)) in r.rows.iter().zip(rows).enumerate() {
             art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
             let (x, y) = rec.at(f, ox, oy);
             f.text(art, x, y, &t);
-            if i == 2 && c.view.is_none() && port_zones {
+            if i == 2 && c.view.is_none() && port_zones && c.survey.is_none() {
                 let (rw, rh) = if f.small { (rec.r640.w, rec.r640.h) } else { (rec.r800.w, rec.r800.h) };
                 self.buttons.push((x, y, rw, rh, Btn::Acc(AccBtn::CardPick)));
             }
@@ -524,7 +549,7 @@ mod tests {
         // the same again: the box, queued already; the second Confirm (its Yes) closes without another order
         o.draw(&mut f, &art, &s);
         press(&mut o, &mut s, Btn::Acc(AccBtn::AuditOrder));
-        o.acc_row_pick(t);
+        o.acc_row_pick(&s, t);
         o.draw(&mut f, &art, &s);
         press(&mut o, &mut s, Btn::Acc(AccBtn::CardConfirm));
         assert!(o.acc.card.as_ref().is_some_and(|c| c.asked));

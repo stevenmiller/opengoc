@@ -30,6 +30,7 @@ use std::collections::HashMap;
 
 /// Options of the weekly turn. `Default` = the original behaviour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct WeekOptions {
     /// Global `0x7C0084` set (self-running mode): the clock speed is not reset to 1. Not reachable (run 47 V): the
     /// exe has 11 reads of it and no write or data reference (Ghidra refs), and its file value is 0, so it stays
@@ -85,6 +86,7 @@ pub struct WeekOptions {
     pub goods_ledgers: bool,
     /// Live `GetTickCount` for a gang built during the turn (`Gang_ctor` +0x824; `sim::succession`). `None` keeps the
     /// deterministic 1000 the original-side harness stubs it to.
+    #[canonical(skip)]
     pub clock: Option<fn() -> u32>,
 }
 
@@ -177,6 +179,8 @@ pub struct WeekReport {
     pub counts: WeekCounts,
     /// Ending code (game `+0x16D0`) set this week, if any.
     pub ending: Option<u8>,
+    /// Shared sessions: (gang, result) in gang order, before deferred succession.
+    pub human_endings: Vec<(u8, u8)>,
 }
 
 impl WeekReport {
@@ -665,7 +669,7 @@ fn illegal_tile(w: &mut World, c: &mut WeekCounts, bi: usize, k: usize, land: u8
 
 /// `Illegal_business_week` 0x6EC580 (kind 2) / `LegalBusiness_week` 0x626DC0 (kind 3) on one tile with the block's
 /// land value, outside the week (the build order 0x4CD2E0 calls them on the new business). Other kinds: nothing.
-pub(crate) fn business_week_tile(w: &mut World, bi: usize, k: usize) {
+pub fn business_week_tile(w: &mut World, bi: usize, k: usize) {
     let land = w.game.city.blocks[bi].b_68;
     let (c, o) = w
         .tile_links
@@ -1435,7 +1439,7 @@ pub fn power_share_of(w: &World, i: usize) -> i32 {
     i32::from_le_bytes([b[4 * i], b[4 * i + 1], b[4 * i + 2], b[4 * i + 3]])
 }
 
-fn ai_gang(g: &Gang, i: usize, gangs: usize) -> AiGang {
+pub fn ai_gang(g: &Gang, i: usize, gangs: usize) -> AiGang {
     AiGang {
         index: i,
         gangs,
@@ -1568,12 +1572,11 @@ fn last_history_row(w: &World, g: usize) -> game_end::HistoryRow {
 /// local player's gang `+0x505`: `Game_load` 0x450F80 sets `+0x210` = slot `+0x1FC + 4 * (+0x505)` (switch on
 /// `+0x505`, run 48 d); only the GX9 breakaway's alive byte can corrupt it (run 50 c3: `crate::player_pointer`,
 /// the player's gang then read a few bytes below the real object, emulator case succ3).
-fn game_end_check(w: &mut World, fix_g4: bool) -> game_end::Ending {
-    let me = usize::from(w.values.g_505).min(3);
+fn game_end_check(w: &mut World, me: usize, fix_g4: bool) -> game_end::Ending {
     let set = w.game.settings.g_25a8;
     // Bug GX9 (run 50 c3): the breakaway's "slot 4" alive byte over the low byte of `+0x210`: the player's gang is
     // then read a few bytes below the real object (`crate::player_pointer`; out flags `+0x24` fall outside it: 0)
-    let shift = crate::player_pointer::shift(w);
+    let shift = (!w.shared).then(|| crate::player_pointer::shift(w)).flatten();
     let player_override = shift.map(|s| {
         use crate::player_pointer::{read_u32, read_u8};
         let d = gang_data(w, me);
@@ -2085,6 +2088,11 @@ fn week_end(run: &mut Run, opts: &WeekOptions, at_ending: &mut dyn FnMut(&mut Wo
     // 7.–9.
     run.step(0x482450, "MessageLog_week_clear ×4", None, |w, _| {
         w.message_log.week_clear(w.values.g_505);
+        if w.shared {
+            for g in 0..w.gang_bytes() {
+                w.message_log.logs[g].muted = !w.human_actor(g as u8);
+            }
+        }
         Status::Done
     });
     run.ui(0x62CC00, "Window_open 'Week %i has ended.' (+ 0x62EBD0, 0x4A6010)");
@@ -2494,8 +2502,17 @@ fn week_end(run: &mut Run, opts: &WeekOptions, at_ending: &mut dyn FnMut(&mut Wo
         run.rep.ending = Some(1);
     } else {
         let mut code = 0;
+        let mut results = Vec::new();
         run.step(0x666F40, "GameEnd_check", None, |w, _| {
-            code = game_end_check(w, opts.fix_g4).code;
+            if w.shared {
+                for g in 0..w.gang_bytes() {
+                    if w.human_actor(g as u8) {
+                        results.push((g as u8, game_end_check(w, g, opts.fix_g4).code));
+                    }
+                }
+                return Status::Done;
+            }
+            code = game_end_check(w, usize::from(w.values.g_505).min(3), opts.fix_g4).code;
             // Fan "Hold the city" / "A rival holds the city" (run 82 z, `crate::hold_city`; both off by default and
             // never on in the Legacy edition): only when the original's checks end nothing
             if code == 0 {
@@ -2503,6 +2520,7 @@ fn week_end(run: &mut Run, opts: &WeekOptions, at_ending: &mut dyn FnMut(&mut Wo
             }
             Status::Done
         });
+        run.rep.human_endings = results;
         if code != 0 {
             run.rep.ending = Some(code);
         }
@@ -2653,8 +2671,8 @@ fn week_processing_setup(run: &mut Run) {
     // and gets its short name again from its leader's first name and surname. A scenario file can still hold the name
     // of an earlier leader.
     run.step(0x46AB20, "week-processing: 0x46AB20(players): the rival gangs' short names", None, |w, _| {
-        let own = usize::from(w.values.g_505);
-        for i in (0..w.gangs.len()).filter(|&i| i != own) {
+        for i in 0..w.gangs.len() {
+            if w.human_actor(i as u8) { continue; }
             let boss = w.gangs[i].boss;
             if let ObjData::Gang(d) = &mut w.obj_mut(boss).data {
                 crate::succession::gang_set_name(d);
@@ -2817,6 +2835,42 @@ fn ai_turn_step(run: &mut Run, opts: &WeekOptions, i: usize) -> bool {
         });
     }
     true
+}
+
+#[cfg(test)]
+mod election_ending_tests {
+    use super::{game_end_check, gang_data, gang_data_mut, World};
+    use crate::election_week::{load, store, week_world, Elected, WeekEnd};
+
+    /// Check the handoff from the last ballot (0x4BD310) to GameEnd_check (0x666F40).
+    /// The territory and candidacy are synthetic. Let the election count its own votes.
+    #[test]
+    fn winning_the_ballot_ends_a_free_game_for_the_right_player() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        w.game.settings.g_25a8[0] = 0;
+        crate::election_shares::start_world(&mut w).unwrap();
+        let mut race = load(&w);
+        let boss = w.gangs[0].boss;
+        race.week = 4;
+        race.hold = false;
+        race.gangs[0] = Some(boss);
+        race.count += 1;
+        store(&mut w, &race);
+        let candidate = gang_data_mut(&mut w, 0);
+        candidate.running_for_mayor = 1;
+        candidate.grid_b.data.fill(0xff);
+
+        assert_eq!(week_world(&mut w), (WeekEnd::Nothing, None));
+        assert_eq!(gang_data(&w, 0).f_4cc, 0);
+        assert_eq!(game_end_check(&mut w, 0, false).code, 0);
+        assert_eq!(week_world(&mut w), (WeekEnd::Winner(boss), Some(Elected::Gang(0))));
+        let shares = load(&w).shares;
+        assert!(shares[2] > shares[0].max(shares[1]));
+        assert_eq!(game_end_check(&mut w, 0, false).code, 3);
+        assert_eq!(game_end_check(&mut w, 1, false).code, 12);
+    }
 }
 
 #[cfg(test)]

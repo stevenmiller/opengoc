@@ -299,7 +299,7 @@ pub(crate) fn finish(c: &crate::cur::Cur, chunk: u8) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    /// All shipped state files (4 saves, 10 + 10 scenarios, 4 tutorials) parse with every typed chunk parser.
+    /// Every installed state file parses with every typed chunk parser.
     #[test]
     fn every_state_file_parses() {
         let Some(g) = crate::test_game_dir() else { return };
@@ -316,8 +316,6 @@ mod tests {
                 n += 1;
             }
         }
-        if n != 28 {
-            eprintln!("skipped: the install has {n} state files, the test is measured on 28");
-        }
+        eprintln!("parsed {n} state files");
     }
 }

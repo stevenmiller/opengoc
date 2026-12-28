@@ -2,7 +2,7 @@
 
 If you want more cash from a raid, send someone good at Business. If you want a shop to start paying protection, send a strong intimidator. Bringing more men helps in a fight but does not add their skills to every check.
 
-In the organiser, hover an order button or the order name on a job card. Hover a hood's skill label or stars for examples. For more detail, turn on Help (the question mark) and click the order. These extra hints are on by default. Use `--keep-bug GU31` or `--original-bugs` to turn them off.
+In the organiser, hover an order button or the order name on a job card. Hover a hood's skill label or stars for examples. For more detail, turn on Help (the question mark) and click the order. These hints are on by default under **Advanced > Extras** (`GU31`). Use `--keep-bug GU31` or `--original-bugs` to turn them off.
 
 ## Before you send the team
 
@@ -29,7 +29,7 @@ Read the skill column for the particular check described, not a guarantee of suc
 | 5 | Change protection rates | No direct check | The selected blocks, rate and business determine fees at eligible sites. No visit is needed. |
 | 6 | Buy premises | No direct check | Check the price, access and rival control. The purchase is settled in the order results, not at the door. |
 | 7 | Collect protection | No direct check | Visit protected shops that have not paid yet. Fees, arrears and money available determine the take. This is not a fresh intimidation test. |
-| 8 | Donate | No direct check | Choose the amount. Access, rivals, entry and time on site matter before the donation is reported. |
+| 8 | Donate | No direct check | Check the quoted price. Your team must get past rivals and enter. Game Rules can add schools and hospitals. |
 | 9 | Set up a business | Business + Organisation later | The site must still be empty and accessible. Allow setup time. The manager's skills matter for income later. The type list shows 10 names at a time; use the arrow or the mouse wheel to see the rest (the count under the arrow shows how many there are). |
 | 10 | Arrange a meeting | Unverified | No separate squad action found. |
 | 11 | Meet a spy | Unverified | No separate squad action found. |
@@ -85,4 +85,4 @@ The independent pack uses the same single-word rating names as the table below.
 | 9 | Driving | No order speed check confirmed |
 | 10 | Stealth | Exploring, entry fights, defence and witnesses |
 
-See the [technical notes](../systems/order-skills.md) for the checks and open questions.
+See the technical notes for the checks and open questions.

@@ -422,6 +422,23 @@ impl Canvas {
         }
     }
 
+    /// A 32 x 32 `locations.tyl` piece; the hit rectangle leaves out an empty upper / lower half.
+    fn blit_piece(&mut self, pix: &[u8], x: i32, y: i32, src: Src, empty: [bool; 2]) {
+        let n = self.rects.len();
+        self.blit(pix, 32, 32, x, y, src);
+        if let Some(r) = self.rects.get_mut(n) {
+            if empty[0] {
+                r.2 = r.2.max(y + 16);
+            }
+            if empty[1] {
+                r.4 = r.4.min(y + 16);
+            }
+            if r.2 >= r.4 {
+                self.rects.pop();
+            }
+        }
+    }
+
     /// A `sw`×`sh` block of indices at (x, y); 0 is transparent. Run 81 a: kept and drawn at the drawing's end
     /// ([`Canvas::flush`], in the same order).
     fn blit(&mut self, pix: &[u8], sw: i32, sh: i32, x: i32, y: i32, src: Src) {
@@ -955,7 +972,9 @@ fn kind8_subtype(w: &World, x: i32, y: i32) -> u8 {
 fn draw_piece(c: &mut Canvas, art: &StreetArt, p: usize, x: i32, y: i32) {
     if let Some(t) = art.pieces.get(p) {
         if matches!(t.kind, 1 | 4) {
-            c.blit(&t.pixels, 32, 32, x, y, Src::Piece(p as u32));
+            // 0x5CC3F0: a half that stores no pixels never becomes the owner of its screen cell
+            let empty = |n: u16| t.kind == 1 && n == 0;
+            c.blit_piece(&t.pixels, x, y, Src::Piece(p as u32), [empty(t.value), empty(t.extra)]);
         }
     }
 }
@@ -1021,9 +1040,15 @@ pub fn tile_cut(w: &World, t: &crate::street::TileLook, x: i32, y: i32, opts: &D
 fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32, y: i32, col: i32, row: i32, g: &Geo, opts: &DrawOpts) {
     let Some(t) = sm.tiles.get(w, x, y) else { return };
     let n = t.pieces.len();
-    let (keep, pieces, cutting) = match tile_cut(w, &t, x, y, opts) {
-        Some((k, p)) => (k, p, true),
-        None => (n, t.pieces.to_vec(), false),
+    // One-piece pack buildings (the elevated station) still have generated
+    // floors in the save. Keep the complete base in both camera cuts without
+    // changing the city's random draws or the pieces used by Rooftop View.
+    let (keep, pieces, cutting) = if n > 1 && art.loc.locations.get(usize::from(t.pieces[0])).is_some_and(|l| l.whole_building) {
+        (1, vec![t.pieces[0]], true)
+    } else if let Some((k, p)) = tile_cut(w, &t, x, y, opts) {
+        (k, p, true)
+    } else {
+        (n, t.pieces.to_vec(), false)
     };
     let words = art.loc.words;
     // front to back, as the original draws them; the flag marks the ground floor's own location (level 0)
@@ -1338,6 +1363,19 @@ fn fall_picture(frame: usize) -> usize {
     }
 }
 
+/// The blood the original lays over and under a person, as (pool size, (wound, picture of the fall)). Its falls (ten
+/// frames) come in fours: clean (0x17, 0x1C), a small wound (0x18, 0x1D), a large one (0x19, 0x1E) and one to the head
+/// (0x1A, 0x1F). The death action always has the large one, whichever fall came before, and a pool under the body that
+/// grows a size every two frames; its last frame is the chalk line, without blood. No other action has any.
+fn blood_pictures(action: u8, frame: usize) -> (Option<usize>, Option<(usize, usize)>) {
+    match action {
+        0xD => (Some((frame / 2).min(3)), Some((1, 3))),
+        0x18..=0x1A => (None, Some((usize::from(action - 0x18), fall_picture(frame)))),
+        0x1D..=0x1F => (None, Some((usize::from(action - 0x1D), fall_picture(frame)))),
+        _ => (None, None),
+    }
+}
+
 /// The outline block holds the same picture four times per direction, in the person's own outfit round.
 fn outline_picture(round: usize, rounds: usize) -> usize {
     (9 * rounds + round % rounds.max(1)) * crate::street::PEOPLE_POSE_SIZE
@@ -1418,11 +1456,14 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
     for &s in marks {
         c.marks.push((c.cur - 1, s, ax, ay));
     }
+    // they are no part of what a click hits: only the body's pictures get a box in the original
+    let hit = c.rects.len();
     for &i in marks.iter().rev() {
         if let Some(s) = art.veh.sprites.get(usize::from(i)) {
             put(c, s, Src::Veh(i.into()), ax, ay);
         }
     }
+    c.rects.truncate(hit);
     if d.class == 4 {
         // the map markers' effects on a street tile (`objects_by_tile`, `tile_items`)
         draw_effect(c, art, sm, d, it.col, it.row, g);
@@ -1462,6 +1503,7 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
             dir
         };
         if let Some(frames) = a.dirs.get(dir) {
+            let mut blood = (None, None);
             let fr = if usize::from(d.frame) < frames.len() { usize::from(d.frame) } else { 0 };
             let (look, offset, fr) = if art.posed_people {
                 let Thing::Obj(id) = d.thing else { return };
@@ -1475,7 +1517,13 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
                 let fr = if (0x17..=0x1F).contains(&d.f11) { usize::from(d.frame) } else { fr };
                 let picked = pack_pose(d.class, female, d.f11, shooting, flat, fr, round, art.people_variants, art.running_people);
                 let acted = if art.acted_people { act_picture(d.f11, body_set(w, d), flat, fr, frames.len()) } else { None };
-                if art.outlined_people && chalk_line(d.f11, d.life()) {
+                let chalk = art.outlined_people && chalk_line(d.f11, d.life());
+                if let (Some(block), false, false) = (art.blood_block, chalk, burning(w, d)) {
+                    let at = |n: usize, picture: usize| (((block + n) * art.people_variants + round) * crate::street::PEOPLE_POSE_SIZE, picture);
+                    let (pool, wound) = blood_pictures(d.f11, usize::from(d.frame));
+                    blood = (pool.map(|size| at(3, size)), wound.map(|(kind, picture)| at(kind, picture)));
+                }
+                if chalk {
                     (picked.0, outline_picture(round, art.people_variants), 0)
                 } else if let Some((block, picture)) = acted {
                     (picked.0, (block * art.people_variants + round) * crate::street::PEOPLE_POSE_SIZE, picture)
@@ -1493,7 +1541,9 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
             } else {
                 (offset, fr)
             };
-            if let Some(f) = frames.get(fr) {
+            // The pool lies under the body, the wound over it.
+            for (offset, fr) in blood.0.into_iter().chain([(offset, fr)]).chain(blood.1) {
+                let Some(f) = frames.get(fr) else { continue };
                 for &(n, layer) in &f.layers {
                     if let Some(i) = p.sprite_index(look, layer, n, art.people.sprites.len() - offset) {
                         let i = i + offset;
@@ -1749,6 +1799,23 @@ mod marker_tests {
         }
         // the ten frames (twelve in a pack's own animations) go down once and stay down
         assert_eq!((0..12).map(fall_picture).collect::<Vec<_>>(), [0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3]);
+    }
+
+    #[test]
+    fn blood_follows_the_kind_of_fall_and_the_pool_grows_under_the_dead() {
+        // clean falls, and everything that is no fall
+        for action in (0..=0x32u8).filter(|a| !matches!(a, 0xD | 0x18..=0x1A | 0x1D..=0x1F)) {
+            assert_eq!(blood_pictures(action, 5), (None, None), "action {action:#x}");
+        }
+        for (n, action) in [0x18, 0x19, 0x1A, 0x1D, 0x1E, 0x1F].into_iter().enumerate() {
+            for frame in 0..12 {
+                assert_eq!(blood_pictures(action, frame), (None, Some((n % 3, fall_picture(frame)))));
+            }
+        }
+        // eight frames, two for each size; longer animations keep the last
+        let sizes: Vec<_> = (0..12).map(|frame| blood_pictures(0xD, frame)).collect();
+        assert_eq!(sizes.iter().map(|b| b.0.unwrap()).collect::<Vec<_>>(), [0, 0, 1, 1, 2, 2, 3, 3, 3, 3, 3, 3]);
+        assert!(sizes.iter().all(|b| b.1 == Some((1, 3))));
     }
 
     /// A pack with several variant rounds keeps one person in one round, and every pose block holds all rounds.
@@ -2362,6 +2429,35 @@ mod marker_tests {
         assert_ne!(with.px, without.px, "the birds change the picture");
     }
 
+    /// The marks round a hood are drawn but hit nothing: a click finds the same with and without them.
+    #[test]
+    fn marks_round_a_person_hit_nothing() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let (Ok(art), Ok(mut s)) = (StreetArt::load(&g), crate::session::Session::new_game(&g, "Scene2.dat")) else { return };
+        for _ in 0..2000 {
+            s.tick();
+        }
+        let (w, sm) = (&s.world, StreetMap::new(&s.world));
+        let objs = crate::street::objects_by_tile(w, &sm.map);
+        let d = objs.all.iter().find(|d| d.class >= 0xF && sim::buildings::building_at(w, d.x, d.y).is_none()).expect("someone on the street");
+        let (vw, vh) = (640, 400);
+        let (sx, sy) = StreetView::scroll_for(i32::from(d.x) * 0x60 + 0x30, i32::from(d.y) * 0x60 + 0x30, vw, vh, false);
+        let view = StreetView { sx, sy, w: vw, h: vh, flip: false };
+        let (items, objs) = draw(&mut Canvas::new(vw, vh), &art, w, &sm, &view, &DrawOpts::default());
+        let it = items.iter().find(|it| it.kind == ItemKind::Object && it.thing == d.thing).expect("drawn");
+        let geo = Geo { ox: (sx + 96000) % 0xC0, oy: (sy - 1 + 96000) % 0x60, cols: (vw >> 5) + 7, rows: (vh >> 5) + 5, flip: false };
+        let mark = art.actor.vehicles.types[33].anims[0].dirs[0][0].sprites[0];
+        let pictures = |marks: &[u16]| {
+            let mut c = Canvas::new(vw, vh);
+            c.cur = 1;
+            draw_object(&mut c, &art, w, &sm, &objs.all[it.obj as usize], it, &geo, marks);
+            (c.ops.len(), c.rects)
+        };
+        let (bare, marked) = (pictures(&[]), pictures(&[mark]));
+        assert!(!bare.1.is_empty() && marked.0 > bare.0, "the person and the mark are drawn");
+        assert_eq!(marked.1, bare.1);
+    }
+
     /// Owner play-test 3 P3 (run 66 c): the cut-away rectangle of 0x5C5400 / 0x5C2B20 and 0x5C7430's block test.
     #[test]
     fn cut_rect_and_rings() {
@@ -2533,6 +2629,25 @@ mod marker_tests {
         }
         assert_eq!(k, items.len(), "view {vi}: item count");
         assert!(n > 3000 && birds == 24, "{n} items, {birds} bird items");
+    }
+}
+
+#[cfg(test)]
+mod piece_rect_tests {
+    use super::{Canvas, Src};
+
+    /// 0x5CC3F0: a half of a map piece that stores no pixels owns no screen cell.
+    #[test]
+    fn an_empty_half_of_a_piece_claims_nothing() {
+        let rects = |empty| {
+            let mut c = Canvas::new(64, 64);
+            c.blit_piece(&[1; 32 * 32], 8, 8, Src::Piece(0), empty);
+            c.rects.iter().map(|r| (r.1, r.2, r.3, r.4)).collect::<Vec<_>>()
+        };
+        assert_eq!(rects([false, false]), [(8, 8, 40, 40)]);
+        assert_eq!(rects([true, false]), [(8, 24, 40, 40)]);
+        assert_eq!(rects([false, true]), [(8, 8, 40, 24)]);
+        assert!(rects([true, true]).is_empty());
     }
 }
 

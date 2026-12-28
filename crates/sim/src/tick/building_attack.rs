@@ -309,12 +309,7 @@ fn repair_switch_set(impact: u8, ctrl_class: u8, gang_is_ai: bool) -> bool {
 }
 
 fn controller_gang(w: &World, c: Option<ObjId>) -> u8 {
-    let Some(c) = c else { return 0xF };
-    match class_of(w, c) {
-        0x1E => w.gangs.iter().position(|g| g.boss == c).map_or(0xF, |i| i as u8),
-        0x1C..=0x1F => w.obj(c).data.hood_base().map_or(0xF, |h| (h.flags & 0x1F) as u8),
-        _ => 0xF,
-    }
+    crate::gang_ai_handlers7::controller_gang(w, c.map_or(Ref::Null, Ref::To))
 }
 
 /// The save tile (block index, file index) of map tile (x, y), as `Map_tile_at` 0x664D50 finds it: by the block's

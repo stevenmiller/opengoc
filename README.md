@@ -47,7 +47,7 @@
 - **Modern:** runs natively on current Windows and on Linux, with more view sizes and fullscreen.
 - **Moddable (from source):** a mods layer with shareable profiles can be built from the source; it is not in the download yet.
 
-It is a work in progress and may still differ from the original. See [known differences and measured accuracy](docs/player/known-differences.md). Multiplayer is not available.
+It is a work in progress and may still differ from the original. See [known differences and measured accuracy](docs/player/known-differences.md). [Multiplayer](docs/player/multiplayer.md) is an early preview for two people on a private LAN, for one week. From source you can also try [independent mode](docs/player/independent-mode.md), which plays a city made for this project without an original install.
 
 OpenGOC is unofficial and is not affiliated with or endorsed by the rights holders of Gangsters: Organized Crime. The game's name is used only to say what OpenGOC is compatible with.
 
@@ -61,7 +61,7 @@ OpenGOC is unofficial and is not affiliated with or endorsed by the rights holde
 
 Windows SmartScreen may warn that this is an unrecognised app. To continue, select **More info**, then **Run anyway**. The release page lists the ZIP's SHA-256 hash so you can check the download.
 
-To play with the original's bugs left in, tick **Use original behavior** in the launcher. Balance choices such as how common witnesses are or how fast rival gangs grow are separate: they are on **New Game → Game Options → Game Rules** (see [game rules](docs/player/game-rules.md)).
+In the launcher, **Advanced → Individual fixes** lists corrections and **Advanced → Extras** lists conveniences such as mouse wheel zoom and resizable lists. **Use original behavior** switches both off. For balance choices such as rival raids and new hoods' skills, choose **New Game → Game Options → Game Rules**. These choices stay with your save. See [Game Rules](docs/player/game-rules.md).
 
 ---
 
@@ -133,7 +133,7 @@ chmod +x ~/Downloads/opengoc-linux/play.sh
 ### Good to know
 
 - The game starts fullscreen; press **F11** or **Alt+Enter** to switch to a window.
-- The game folder is only read, never changed. Saves go under `~/.local/share/opengoc/Saved Games`.
+- The game folder is only read, never changed. By default, saves go under `~/.local/share/opengoc/Saved Games`.
 - The remembered folder is stored in `${XDG_CONFIG_HOME:-~/.config}/opengoc/game-dir`. Delete that file to be asked again.
 - Sound needs a PulseAudio-compatible server (PipeWire works); without one the game runs silently.
 - Menu text uses Arial or a similar font (`fonts-liberation` above). `OPENGOC_FONT` and `OPENGOC_FONT_BOLD` can name a font file.
@@ -165,7 +165,11 @@ You can instead set `OPENGOC_GAME_EXE`, or put `game_exe = "<path>"` in `opengoc
 
 ### Saves
 
-The Windows launcher runs the game from `%LOCALAPPDATA%\OpenGOC`. It reads saves from that folder's `Saved Games` and from your install's, but only writes to its own. If you start `game.exe` yourself, saves go in the current folder. In our tests the original game could load OpenGOC's saves, but keep backups.
+To keep different games or versions separate, use **Save folder → Browse** in the Windows launcher. Choose a dedicated folder outside the original game folder. The game uses it for manual saves, autosaves, loading and the Hall of Fame. **Reset to default** switches back. Neither choice moves or deletes files.
+
+On Linux, use `./opengoc.sh --save-dir "/path/to/folder"` or `./opengoc.sh --browse-save-dir` (requires Zenity). The launcher remembers the choice. Use `./opengoc.sh --reset-save-dir` to switch back.
+
+By default, the Windows launcher runs the game from `%LOCALAPPDATA%\OpenGOC`. It reads saves from that folder's `Saved Games` and from your install's, but only writes to its own. If you start `game.exe` yourself, saves go in the current folder. In our tests the original game could load OpenGOC's saves, but keep backups.
 
 ### Mods and display
 
@@ -208,4 +212,4 @@ OpenGOC is released under the [GPL-3.0-or-later](LICENSE) licence.
 
 It is based on the Rust implementation of the engine written by **Evilfreud**. See [AUTHORS.md](AUTHORS.md) and [NOTICE](NOTICE).
 
-More: [changelog](CHANGELOG.md) · [known differences](docs/player/known-differences.md) · [game rules](docs/player/game-rules.md) · [third-party notices](THIRD_PARTY.md)
+More: [changelog](CHANGELOG.md) · [known differences](docs/player/known-differences.md) · [game rules](docs/player/game-rules.md) · [how to judge a front](docs/player/fronts.md) · [third-party notices](THIRD_PARTY.md)

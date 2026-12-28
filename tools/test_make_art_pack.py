@@ -90,19 +90,25 @@ class ArtPackTests(unittest.TestCase):
             self.assertEqual({i for i, old in enumerate(read_bank(before[0])) if frames[i] != old},
                              {*range(8, 16), *range(19, 37)})
             self.assertEqual(len({frame[-1] for frame in frames[25:37]}), 12)
-            for i in (8, 20, 21, 22, 23, 24):  # mouse tip
+            for i in (8, 20, 21, 22, 24):  # mouse tip
                 self.assertEqual(frames[i][2:4], (0, 0))
                 self.assertNotEqual(frames[i][-1][0], 0)
             for w, h, x, y, _, _, _ in frames[10:16]:
                 self.assertEqual((-x, -y), (w//2, h//2))
             self.assertEqual(frames[9][2:4], (-3, 0))
+            # The trail is wider than its ring. Its tip sits four pixels in.
+            self.assertEqual(frames[23][:4], (34, 24, -4, 0))
+            self.assertNotEqual(frames[23][-1][4], 0)
+            for i, extent in [(8, (11, 19)), (14, (13, 13)), (15, (13, 13)), (20, (12, 12))]:
+                mark = Image.frombytes('L', frames[i][:2], frames[i][-1])
+                self.assertEqual(mark.crop(mark.getbbox()).size, extent)
             # The order pointers are open rings: the street shows above and below the object.
-            for i in range(21, 25):
+            for i in (21, 22, 24):
                 w, h, x, y, _, _, pixels = frames[i]
                 self.assertEqual((w, h, x, y), (26, 26, 0, 0))
-                for clear in ((14, 9), (14, 20), (19, 19), (25, 0), (0, 25)):
+                for clear in ((14, 9), (14, 18), (18, 18), (24, 14), (14, 24), (25, 0), (0, 25)):
                     self.assertEqual(pixels[clear[1]*w + clear[0]], 0, (i, clear))
-                for drawn in ((14, 5), (5, 11), (24, 11), (14, 24), (14, 14), (1, 5), (5, 1)):
+                for drawn in ((14, 5), (5, 11), (22, 11), (14, 22), (14, 13), (1, 5), (5, 1)):
                     self.assertNotEqual(pixels[drawn[1]*w + drawn[0]], 0, (i, drawn))
             self.assertEqual(len({frames[i][-1] for i in range(21, 25)}), 4)
             self.assertEqual(frames[9][-1][11*21 + 15], 0)  # beside the barred arrow
@@ -159,10 +165,15 @@ class ArtPackTests(unittest.TestCase):
                 for i, runs in layout.COSTUMES.items():
                     layers = read_bank((dest / f'outfit-{i}.spr').read_bytes())
                     self.assertEqual(len(layers), 2 * sum(run[1] for run in runs if run))
-                    first, count = runs[0]
-                    self.assertTrue(all(any(r[-1]) for r in layers[first:first+count]))
-                    if runs[3] or i == 2:
-                        self.assertTrue(any(any(r[-1]) for r in layers[:len(layers)//2]))
+                    # Clothes are worn over the head; a blank choice is a bare head or no coat.
+                    cells, half = layout.costume(i, size), len(layers)//2
+                    self.assertEqual([any(r[-1]) for r in layers[:half]], [bool(cell) for cell in cells[:half]])
+                    # The game draws the second half behind the head. Only the back of a hat goes there.
+                    for behind, cell, front in zip(layers[half:], cells[half:], cells):
+                        self.assertEqual(cell, layout.REAR.get(front))
+                        self.assertTrue(cell or not any(behind[-1]))
+                        if front in [layout.CELLS[hat] for hat in layout.FEDORAS]:
+                            self.assertTrue(any(behind[-1]))
             art.make(root)
             self.assertFalse(any(p.is_file() for p in portraits.rglob('*')))
 
@@ -171,12 +182,18 @@ class ArtPackTests(unittest.TestCase):
         from PIL import Image, ImageChops
         from blender.portraits import convert
         from ui_art import render
-        palette = [(0, 0, 0)] + [(v, v-12, v-26) for v in range(26, 255)] + [(250, 250, 250)]*26
         for n in convert.SIZES:
-            plate = convert.photo_ground(n, palette)
-            self.assertEqual(plate.tobytes(), convert.photo_ground(n, palette).tobytes())
-            self.assertGreater(plate.getextrema()[0], 0)
-            self.assertGreater(plate.getpixel((n//2, n//2)), plate.getpixel((0, 0))+40)
+            plate = convert.photo_ground(n)
+            self.assertEqual(plate.tobytes(), convert.photo_ground(n).tobytes())
+            # Only the paper's own inks, never the key: white round the head, a stipple in the lower corners.
+            low, high = plate.getextrema()
+            self.assertGreater(low, convert.INKS)
+            self.assertLessEqual(high, convert.INKS+len(convert.PAPER))
+            tones = [convert.PAPER[v-1-convert.INKS][0] for v in plate.tobytes()]
+            corner = [tones[y*n+x] for y in range(n-8, n) for x in range(8)]
+            middle = [tones[y*n+x] for y in range(n//2-4, n//2+4) for x in range(n//2-4, n//2+4)]
+            self.assertGreater(sum(middle)/64, 238)
+            self.assertGreater(sum(middle)/64, sum(corner)/64+8)
         sitter = Image.new('RGBA', (240, 240))
         sitter.paste((25, 10, 40, 255), (90, 0, 150, 240))
         with patch.dict(render.enamel.ART, hat=sitter), patch.dict(render.mixed.references):
@@ -222,6 +239,144 @@ class ArtPackTests(unittest.TestCase):
                     hits = [i for i in (1, 5, 11, 13) if parts[i].getpixel(point)]
                     self.assertEqual(hits, [part], (n, woman, point))
 
+    def test_the_cast_covers_every_face(self):
+        from blender.portraits import bust, cast, layout
+        self.assertEqual(sorted(cast.SITTERS), list(range(layout.FACES)))
+        self.assertEqual(len(cast.SITTERS), sum(len(look.faces) for look in (*cast.MEN, *cast.WOMEN, *cast.OLDER)))
+        self.assertTrue(set(cast.SMALL) <= set(cast.SITTERS))
+        for number, look in [*cast.SITTERS.items(), *cast.SMALL.items()]:
+            woman = layout.female(number)
+            self.assertEqual(layout.female(cast.lead(number)), woman)
+            self.assertEqual([len(look.hair), len(look.eyes), len(look.mouths)], [4, 6, 4])
+            for hair in look.hair:
+                self.assertTrue(set(hair.split()[1:]) <= set(bust.DYES), hair)
+            for eyes in look.eyes:
+                self.assertIn(eyes.split()[0], bust.BROWS)
+            if woman:
+                self.assertEqual(cast.whiskers(number) + cast.whiskers(number, 64), ())
+        # Real variety, not one head in different colours.
+        self.assertGreater(len({look.skin for look in cast.SITTERS.values()}), 30)
+        self.assertGreater(len({(k.temple, k.cheek, k.jaw, k.chin, k.nose) for k in cast.SITTERS.values()}), 35)
+        # A moustache or beard only on the lower faces that have one in the game.
+        self.assertEqual([sum(len(cast.whiskers(n, size)) for n in range(33)) for size in (80, 64)], [39, 43])
+
+    def test_the_small_set_has_its_own_cast(self):
+        from blender.portraits import cast, convert, layout
+        rendered = {f'face-{n}' for n in range(layout.FACES)} | set(cast.EXTRAS)
+        self.assertTrue(rendered <= set(convert.STRIPS))
+        for number in range(layout.FACES):
+            self.assertEqual(cast.strip(number), f'face-{cast.lead(number)}')
+            self.assertIn(cast.strip(number, 64), rendered)
+            self.assertEqual(cast.sitter(number, 64) is cast.sitter(number), number not in cast.SMALL)
+        # Two women change places; IDs that share a person share the strip.
+        self.assertEqual([cast.strip(n, 64) for n in (49, 58)], ['face-58', 'face-49'])
+        self.assertEqual(cast.strip(28, 64), cast.strip(10, 64))
+
+    def test_every_garment_can_be_sewn(self):
+        from blender.portraits import cast, convert, layout, tailor
+        for name in [*layout.CELLS, *(w for names in cast.DRESSED.values() for w in names)]:
+            for part in name.split(' + '):
+                kind, *words = part.split()
+                if kind == 'lady':
+                    self.assertIn(words[0], tailor.WOMEN, name)
+                else:
+                    self.assertTrue(kind in tailor.HATS or kind in tailor.MEN, name)
+        self.assertTrue(layout.costume(6, 64)[8] and not layout.costume(6)[8])  # the shopkeeper's straw hat
+        # The small set's own colours: every name replaces a sprite of that costume, and really differs from the large card.
+        for number, runs in layout.SMALL.items():
+            large, small = layout.costume(number), layout.costume(number, 64)
+            self.assertEqual(len(large), len(small))
+            for first, names in runs.items():
+                self.assertLessEqual(first+len(names), len(large)//2)
+                for k, name in enumerate(names, first):
+                    self.assertEqual(small[k], layout.CELLS[name] if name else None)
+                    if name != 'lady coat cream':
+                        self.assertNotEqual(small[k], large[k], (number, k))
+        for number in layout.COSTUMES:
+            cells = layout.costume(number)
+            self.assertEqual(len(cells), 2*sum(run[1] for run in layout.COSTUMES[number] if run))
+        # Both leaders of the start menu and the front-page faces go through the same choices: some with a hat, some bare.
+        for number in (0, 1, 12, 13, 14, 15, 17, 18):
+            hats = [bool(layout.costume(number)[k]) for k in layout.hat_run(number)]
+            self.assertTrue(any(hats) and not all(hats), number)
+        for face in range(layout.FACES):
+            for seat in range(8):
+                for garment in convert.attire(face, seat, hat=True):
+                    self.assertIn(garment, layout.CELLS)
+                    self.assertEqual(garment.startswith(('lady', 'picture', 'cloche')), layout.female(face), garment)
+
+    def test_no_hair_above_a_hat(self):
+        from PIL import Image
+        from blender.portraits import convert, layout
+        for n in convert.SIZES:
+            crown, brim, shoulder = round(n*.1), round(n*.3), round(n*.6)
+            hat = Image.new('L', (n, n))
+            hat.paste(255, (n//4, crown, n//2, brim))       # a crown left of the middle
+            hat.paste(255, (n//8, brim, n-n//8, brim+3))    # a wide brim
+            hat.paste(255, (0, shoulder, n, n))             # the coat it comes with
+            field = convert.over(hat)
+            self.assertEqual(field.getpixel((n//3, crown-1)), 255)
+            self.assertEqual(field.getpixel((n*3//4, brim-1)), 255)       # beside the crown, over the brim
+            self.assertEqual(field.getpixel((n*3//4, brim+4)), 0)         # the face stays
+            self.assertEqual(field.getpixel((1, shoulder-1)), 0)          # so does the paper over a shoulder
+        hats = [c for c in layout.CELLS if layout.hatted(c)]
+        self.assertEqual(len(hats), 29)
+        for number in layout.COSTUMES:
+            for k in layout.hat_run(number):
+                cell = layout.costume(number)[k]
+                self.assertTrue(cell is None or any(layout.CELLS[h] == cell for h in [*hats, 'kippa']), (number, k))
+
+    def test_the_back_of_a_brim_goes_behind_the_head(self):
+        try:
+            import numpy as np
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow and numpy are required for the optional Blender converter')
+        from unittest.mock import patch
+        from blender.portraits import brims, convert, layout
+        hats = [garment for garment in layout.CELLS if layout.hatted(garment)]
+        # Photographs of the real meshes: the front half of each hat in green, the inside of the back in red.
+        strips = {sheet: 8 for sheet in {layout.CELLS[hat][0] for hat in hats}}
+        photos = {sheet: np.zeros((brims.FINE, 8*brims.FINE, 4), 'uint8') for sheet in strips}
+        for hat in hats:
+            sheet, column = layout.CELLS[hat]
+            cell = photos[sheet][:, column*brims.FINE:(column+1)*brims.FINE]
+            front, back = brims.halves(hat)
+            self.assertGreater(front.sum(), 2000, hat)
+            cell[front], cell[back] = (0, 200, 0, 255), (220, 0, 0, 255)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(convert, 'STRIPS', strips):
+            for sheet, photo in photos.items():
+                Image.fromarray(photo).save(pathlib.Path(tmp) / f'{sheet}.png')
+            cells, palette = convert.atlas(tmp)
+        palette = np.array(palette + [(0, 0, 0)]*(256-len(palette)))
+        for n in convert.SIZES:
+            z, x = 80 - (np.arange(n)[:, None]+.5)*80/n, abs((np.arange(n)+.5)*80/n - 40)
+            for hat in hats:
+                key = layout.CELLS[hat]
+                inks = [np.asarray(cells[(n,) + cell]) for cell in (key, layout.REAR[key])]
+                front, behind = [(palette[ink][..., 0] > 150) & (palette[ink][..., 1] < 60) & (ink > 0) for ink in inks]
+                self.assertFalse(((inks[0] > 0) & (inks[1] > 0)).any(), (n, hat))
+                # From the chin to the crown, as wide as the temples. It may show above the brim, never under it.
+                woman = hat.startswith(('picture', 'cloche', 'beret'))
+                wide, top = layout.fit(woman, 17, 58)
+                head = (x < wide) & (z < top)
+                self.assertEqual((front & head).sum(), 0, (n, hat))
+                if hat.startswith('fedora'):
+                    self.assertGreater((behind & head).sum(), n//8, (n, hat))     # it is there, behind the temples
+                    self.assertGreater((behind & ~head).sum(), n//2, (n, hat))    # and beside them, as before
+        # The press photographs and staff keys put a sitter together from the same two parts.
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet, column = layout.CELLS['fedora black']
+            Image.fromarray(photos[sheet]).save(pathlib.Path(tmp) / f'{sheet}.png')
+            face = Image.new('RGBA', (6*brims.FINE, brims.FINE))
+            for i in range(6):
+                face.paste((0, 0, 200, 255), (i*brims.FINE + 72, 40, i*brims.FINE + 168, 180))
+            face.save(pathlib.Path(tmp) / 'face-0.png')
+            dressed = np.asarray(convert.sitter(tmp, 0, 0, ('fedora black',)))
+        red = (dressed[..., 0] > 150) & (dressed[..., 3] > 0)
+        self.assertFalse(red[:, 73:167].any())
+        self.assertTrue(red[:, :72].any() and red[:, 168:].any())
+
     def test_street_fire_blast(self):
         # The rolling fireball of the blast bank (damage_convert.py); street_effects took over the marks.
         from blender.vehicles import fire
@@ -229,12 +384,19 @@ class ArtPackTests(unittest.TestCase):
         self.assertEqual(len(blast), 16)
 
         def heat(image):
-            lit = [v for v in image.tobytes() if v]
+            # The flash is hotter than the ramp, though its white sits below it in the palette.
+            lit = [256 if v == fire.FLASH else v for v in image.tobytes() if v]
             return sum(lit)/len(lit)
         self.assertEqual([heat(b) for b in blast[::3]], sorted((heat(b) for b in blast[::3]), reverse=True))
         area = [sum(map(bool, b.tobytes())) for b in blast]
         self.assertGreater(max(area[4:12]), 2.5*area[0])
-        self.assertLess(area[-1], area[0])
+        # The smoke breaks up into clots, not into a screen of single dots.
+        self.assertLess(area[-1], .6*max(area))
+        last = blast[-1]
+        lone = sum(1 for y in range(1, last.height-1) for x in range(1, last.width-1) if last.getpixel((x, y))
+                   and not any(last.getpixel((x+a, y+b)) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))))
+        self.assertLess(lone, .02*area[-1])
+        self.assertTrue(all(b.getbbox()[0] > 0 and b.getbbox()[2] < b.width for b in blast))
 
     def test_classic_head_and_hat_fit(self):
         from blender.portraits import classic, layout, render, wardrobe
@@ -1039,7 +1201,7 @@ class ArtPackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'own shopfronts'):
             art.make('unused', building_pngs=pathlib.Path('unused'), opus_buildings=pathlib.Path('unused'),
                      shopfront_pngs=pathlib.Path('unused'))
-        jobs = [job for job in looks.renders() if job[1] in ('attic', 'flat-a', 'penthouse')]
+        jobs = [job for job in looks.renders() if job[1] in ('attic', 'steep', 'penthouse')]
         walls = [p for p, _, _ in layout.cells('attic')]
         caps = [p for p, _, _ in layout.cells('roof')]
         single = {p for p, _, _ in layout.cells('penthouse')}
@@ -2054,38 +2216,95 @@ class ArtPackTests(unittest.TestCase):
         for models in convert.VARIANTS.values():
             self.assertTrue(set(models) <= set(cars))
 
-    def test_people_outfits_are_distinct_and_seeded(self):
-        try:
-            import bpy  # noqa: F401
-            self.skipTest('needs plain Python, not Blender')
-        except ImportError:
-            pass
-        import ast
-        source = (pathlib.Path(__file__).parent / 'blender/people/render.py').read_text(encoding='utf-8')
-        tree = ast.parse(source)
-        wanted = {'COLOURS', 'LISTS', 'ORIGINAL', 'SKIN', 'HAIR', 'TAILORED', 'outfit'}
-        body = [n for n in tree.body if (isinstance(n, ast.Assign) and n.targets[0].id in wanted)
-                or (isinstance(n, ast.FunctionDef) and n.name in wanted)]
-        scope = {'random': __import__('random')}
-        exec(compile(ast.Module(body, []), 'render.py', 'exec'), scope)
-        from blender.people import layout
+    def test_people_outfits_follow_the_originals_wardrobe(self):
+        from blender.people import clothes, layout
+        paints = set(clothes.COLOURS) | set(clothes.METAL)
+        everyone = {}
         for model in layout.MODELS:
-            looks = [scope['outfit'](model, k) for k in range(layout.VARIANTS)]
-            self.assertEqual(looks, [scope['outfit'](model, k) for k in range(layout.VARIANTS)])
-            # The police all wear one uniform. Everybody else has a coat of his own.
-            self.assertEqual(len({l['cloth'] for l in looks}), 1 if model == 'officer' else layout.VARIANTS)
-            for key in ('skin', 'hair'):
-                self.assertEqual({l[key] for l in looks}, set(scope[key.upper()]))
-            if model != 'officer':
-                self.assertEqual(len(scope['TAILORED'][model]), layout.VARIANTS - 4)
-            if model == 'dress':
-                self.assertTrue({'vest', 'stripe', 'cuffs'} <= {l['detail'] for l in looks})
-            self.assertEqual(looks[0]['cloth'], scope['ORIGINAL'][model]['cloth'])
+            looks = [clothes.outfit(model, k) for k in range(layout.VARIANTS)]
+            everyone[model] = looks
+            # The police share one uniform on three men. Nobody else in a slot is dressed the same.
+            self.assertEqual(len({tuple(sorted(l.items(), key=str)) for l in looks}),
+                             3 if model == 'officer' else layout.VARIANTS)
+            self.assertEqual(len({clothes.original(model, k) for k in range(layout.VARIANTS)}),
+                             3 if model == 'officer' else layout.VARIANTS)
             for l in looks:
-                for name in (l['cloth'], l['hat'], l['band'], l['trim'], l['pants'], l['skin'], l['hair']):
-                    self.assertIn(name, scope['COLOURS'])
-        hats = {scope['outfit'](m, k)['style'] for m in layout.MODELS for k in range(layout.VARIANTS)}
-        self.assertTrue({'fedora', 'wide', 'flat', 'cloche', 'boater'} <= hats)
+                for key in ('cloth', 'trim', 'pants', 'hat', 'band', 'skin', 'hair'):
+                    self.assertIn(l[key], paints)
+                self.assertTrue(l['front'] is None or l['front'] in paints)
+        # The plain round of each slot: bareheaded, the men in one dark suit over a white shirt.
+        for model in ('suit', 'coat', 'dress'):
+            self.assertEqual(everyone[model][0]['style'], 'bare')
+        for model in ('suit', 'coat'):
+            self.assertEqual((everyone[model][0]['cloth'], everyone[model][0]['front']), ('soot', 'shirt'))
+            # Both slots have every cut and every kind of head on the street.
+            self.assertEqual({l['cut'] for l in everyone[model]}, set(clothes.CUTS))
+            self.assertEqual({l['style'] for l in everyone[model]}, {'bare', 'fedora', 'banded'})
+        self.assertEqual({l['cloth'] for l in everyone['officer']}, {'patrol'})
+        self.assertEqual({(l['skirt'], l['style']) for l in everyone['dress']},
+                         {(s, h) for s in ('bronze', 'violet', 'brick') for h in ('bare', 'cap', 'brimmed')})
+
+    def test_blood_is_one_set_per_figure_in_its_own_inks(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('needs Pillow')
+        from blender.people import convert, layout
+        from blender.vehicles.convert import FRAME
+        self.assertTrue(set(convert.RED) < set(convert.INKS))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            names = {f'pool-{d}-{f}.png' for d in range(8) for f in range(4)}
+            names |= {layout.filename(m, k, d, f) for m in ('suit', 'dress') for k in layout.BLOOD[:3]
+                      for d in range(8) for f in range(4)}
+            hidden = layout.filename('suit', 'head', 5, 1)
+            for n, name in enumerate(sorted(names)):
+                image = Image.new('RGBA', tuple(3*v for v in FRAME))
+                if name != hidden:  # the body can cover a wound completely
+                    image.paste((190, 20, 20, 255), (3*(n % 90), 60, 3*(n % 90) + 9, 72))
+                image.save(root / name)
+            colours = [(i, i, i) for i in range(256)]
+            for slot, ink in convert.RED.items():
+                colours[slot] = ink
+            for kind in layout.BLOOD:
+                block = list(convert.blood(root, colours, kind))
+                self.assertEqual(len(block), len(layout.OUTFITS) * 32)
+                for i, ((w, h, x, y, fw, fh), pixels) in enumerate(block):
+                    self.assertEqual((fw, fh, len(pixels)), (*FRAME, w*h))
+                    slot, d, f = i // 32, i % 32 // 4, i % 4
+                    if kind == 'head' and (d, f) == (5, 1) and slot % 4 != 3:
+                        self.assertEqual(pixels, bytes(1))
+                    else:
+                        self.assertTrue(set(pixels) <= set(convert.RED))
+                    # Every man shares the first man's pictures, every woman the first woman's.
+                    self.assertEqual((w, h, x, y, pixels), (*block[i % 32 + (96 if slot % 4 == 3 else 0)][0][:4],
+                                                             block[i % 32 + (96 if slot % 4 == 3 else 0)][1]))
+
+    def test_people_inks_keep_the_rare_bright_shades(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('needs Pillow')
+        from blender.people import convert
+        from blender.vehicles.convert import FRAME
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'crowd.png'
+            crowd = Image.new('RGBA', tuple(3*n for n in FRAME))
+            # A mass of dark wool in many shades, a little blond hair and a white shirt.
+            for x in range(FRAME[0]):
+                crowd.paste((x % 60, x % 52, x % 44, 255), (3*x, 30, 3*x + 3, 3*FRAME[1]))
+            crowd.paste((236, 180, 40, 255), (0, 30, 9, 39))
+            crowd.paste((250, 246, 236, 255), (30, 30, 39, 39))
+            crowd.save(path)
+            colours = [(i, i, i) for i in range(256)]
+            convert.learn([path], colours)
+            again = [(i, i, i) for i in range(256)]
+            convert.learn([path], again)
+            self.assertEqual(colours, again)
+            self.assertEqual([c for i, c in enumerate(colours) if i not in convert.INKS],
+                             [(i, i, i) for i in range(256) if i not in convert.INKS])
+            for shade in ((236, 180, 40), (250, 246, 236)):
+                self.assertLess(min(max(abs(a-b) for a, b in zip(shade, colours[i])) for i in convert.INKS), 12)
 
     def test_metadata_references_and_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2219,7 +2438,12 @@ class ArtPackTests(unittest.TestCase):
             cards = read_bank(after[pathlib.Path(card_font)])
             small = read_bank(after[compact])
             self.assertEqual(len(small), 256)
-            self.assertEqual(after[compact], (root / window_type.WINDOW).read_bytes())
+            # The compact book keeps its own advances when city labels are fitted.
+            self.assertEqual(after[compact], window_type.book_bank(art.framed_bank, '640'))
+            city = read_bank((root / window_type.WINDOW).read_bytes())
+            self.assertEqual([g[1:4] for g in small], [g[1:4] for g in city])
+            self.assertLess(city[ord('I')][0], small[ord('I')][0])
+            self.assertEqual(city[ord('o')], small[ord('o')])
             for face in (cards, small):
                 self.assertFalse(any(face[32][6]))
                 self.assertTrue(all(any(c[6]) for c in face[33:127]))
@@ -2258,14 +2482,22 @@ class ArtPackTests(unittest.TestCase):
             for i in (0, 16, 17, 18):
                 frame = Image.frombytes('L', frames[i][:2], frames[i][6])
                 inside = frame.crop((4, 3, 19, 18))
-                if i == 18:  # no close button on this style
-                    self.assertEqual(len(inside.getcolors()), 1)
+                if i in (0, 18):  # plain brass: no close button, so no dark well
+                    self.assertNotIn(frames[i][6][30], inside.tobytes())
                     continue
+                self.assertEqual({frame.getpixel(at) for at in ((3, 2), (20, 19), (3, 19), (20, 2))}, {frames[i][6][30]})
                 self.assertNotEqual(inside.getpixel((7, 7)), inside.getpixel((7, 1)))
                 for flip in (Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.TRANSPOSE):
                     self.assertEqual(inside.tobytes(), inside.transpose(flip).tobytes())
-            self.assertEqual(buttons[10][:6], read_bank(original_dialog[1])[10][:6])
-            self.assertEqual(buttons[14], read_bank(original_dialog[1])[14])
+            # The symbols sit on wide plates. Pressing extends the rim without moving its centre.
+            self.assertEqual(buttons[0][:2], (57, 32))
+            for i in range(4, 16, 2):
+                h = 31 if i == 14 else 30
+                self.assertEqual(buttons[i][:4], (55, h, 0, 0))
+                self.assertEqual(buttons[i+1][:4], (57, h, -1, 0))
+                for button in buttons[i:i+2]:
+                    w = button[0]
+                    self.assertTrue(all(button[6][(h//2)*w+x] for x in (0, w-1)))
             # the book palette keeps the text inks, the placeholder greys and the key; the book never uses the key
             for res in layout.SETS:
                 book = after[pathlib.Path('Graphics', 'Interface', res, 'Newspaper.bmp')]
@@ -2424,8 +2656,13 @@ class ArtPackTests(unittest.TestCase):
             self.assertEqual([s[:4] for s, _ in keys[:6]], [(19, 16, 3, 4)]*3 + [(20, 16, 47, 3)]*3)
             self.assertEqual(list(map(bool, keys[9][1])), list(map(bool, face[48][1])))
             self.assertEqual(len(bank(layout.LOG)), 14)
-            self.assertEqual(len(bank(layout.TAGS)), 16)
-            self.assertEqual(len(bank(layout.ARROWS)), 6)
+            for name, count, size in [(layout.TAGS, 16, (56, 32)), (layout.ARROWS, 6, (13, 16))]:
+                frames = bank(name)
+                self.assertEqual(len(frames), count)
+                for spec, pixels in frames:
+                    self.assertEqual(spec[:2], size)
+                    self.assertEqual(len(pixels), size[0] * size[1])
+                self.assertNotEqual(frames[0], frames[1])
             shop = bank(layout.SHOP)
             self.assertEqual(len(shop), 15)
             self.assertEqual(len({pixels for _, pixels in shop[:9]}), 9)
@@ -2544,6 +2781,11 @@ class ArtPackTests(unittest.TestCase):
         from ui_art import layout, render
         cars = {'showroom-' + model: Image.new('RGBA', (64, 32), colour)
                 for model, colour in zip(('sedan', 'delivery', 'coupe'), ('red', 'blue', 'green'))}
+        # The saloon seen from the side is for the lists only.
+        views = {**cars, 'showroom-saloon': Image.new('RGBA', (64, 24), 'red')}
+        with patch.object(render.enamel, 'ART', views):
+            self.assertNotEqual(render.enamel.vehicle('sedan', 'lit', 90, 40).getbbox(), render.enamel.vehicle('coupe', 'lit', 90, 40).getbbox())
+            self.assertEqual(render.enamel.vehicle('sedan', 'lit', 90, 40, market=True).getbbox(), render.enamel.vehicle('coupe', 'lit', 90, 40, market=True).getbbox())
         with patch.object(render.enamel, 'ART', cars):
             for res in layout.SETS:
                 def picture(i):
@@ -2652,14 +2894,22 @@ class ArtPackTests(unittest.TestCase):
             self.assertEqual(len(faces), 11)
 
     def test_graph_mount_surrounds_both_title_and_plot(self):
-        from ui_art import layout, render, kit
+        from ui_art import layout, render
         for res in layout.SETS:
             w, h = layout.SIZES[res, 21, 0][:2]
             page = render.page_sprite(res, 21, 0, w, h)
-            x, y = round(w*.037), round(h*.022)
-            for row in (y+6, round(h*.094), h//2, round(h*.785)-6):
+            for fraction, row in ((.105, .04), (.062, .5)):
+                x, y = round(w*fraction), round(h*row)
                 for col in (x, w-1-x):
-                    self.assertEqual(page.getpixel((col, row))[:3], kit.BRASS_DARK)
+                    self.assertNotEqual(page.getpixel((col, y)), page.getpixel((w//2, y)))
+            # The plot lies on pale fibrous paper with a soft fold down the middle, inside a darker mat.
+            def tone(box):
+                part = page.crop(tuple(round(v) for v in box)).convert('L')
+                return sum(part.getdata())/(part.width*part.height)
+            field, fold, mat = tone((w*.2, h*.3, w*.4, h*.6)), tone((w*.49, h*.3, w*.51, h*.6)), tone((w*.02, h*.3, w*.055, h*.6))
+            self.assertGreater(field, 225)
+            self.assertTrue(2 < field-fold < 20, (field, fold))
+            self.assertGreater(field-mat, 20)
 
     def test_graph_pictures(self):
         from ui_art import layout, render
@@ -2750,7 +3000,9 @@ class ArtPackTests(unittest.TestCase):
             up, down = (render.streets_button(res,state) for state in (False,True))
             self.assertEqual(up.getchannel('A').tobytes(),down.getchannel('A').tobytes())
             self.assertNotEqual(up.tobytes(),down.tobytes())
-            self.assertEqual(up.tobytes(),page(18,27).tobytes())
+            # the compact streets frame is the foot of the page's cell
+            cell = page(18,27)
+            self.assertEqual(up.tobytes(),cell.crop((0,cell.height-up.height,*cell.size)).tobytes())
 
     def test_ui_requires_the_mixed_edition(self):
         from unittest.mock import patch
@@ -3195,7 +3447,7 @@ class ArtPackTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'expected transparent sitters'):
                     oils.finish(path)
 
-    def test_illustrated_keys_only_print_inside_the_six_wells(self):
+    def test_illustrated_keys_keep_one_outline_and_their_seats(self):
         from PIL import Image
         from ui_art import key_print as keys, layout
         colours = [(255, 0, 255)] + [(v, v, v) for v in range(255)]
@@ -3215,23 +3467,36 @@ class ArtPackTests(unittest.TestCase):
                 seat = keys.seat(res, bank, frame)
                 if not seat:
                     continue
-                name, rect, muted = seat
+                name, rect, state = seat
                 touched[bank, frame] = name
-                self.assertEqual(muted, bank == 0 and frame in (8, 11))
+                self.assertEqual(state, (frame-6) % 3 if bank == 0 else 0)
                 base = Image.new('L', (w, h), 1)
                 base.putpixel((0, 0), 0)
                 result = keys.stamp(shots, res, bank, frame, (w, h), base.tobytes(), colours)
                 printed = Image.frombytes('L', (w, h), result)
+                if bank == 0:
+                    # A staff key brings its own outline: cut corners, the whole seat, nothing beside it.
+                    self.assertEqual(printed.getbbox(), rect)
+                    self.assertEqual(printed.getpixel(rect[:2]), 0)
+                    self.assertTrue(printed.getpixel(((rect[0]+rect[2])//2, rect[1])))
+                    outline = printed.point(lambda v: 255 if v else 0).tobytes()
+                    if state == 1:      # pressed: a new rim round the same picture
+                        self.assertEqual(outline, rest[0])
+                        inner = rect[0]+5, rect[1]+5, rect[2]-5, rect[3]-5  # past the cut corners
+                        self.assertEqual(printed.crop(inner).tobytes(), rest[1].crop(inner).tobytes())
+                        self.assertNotEqual(printed.tobytes(), rest[1].tobytes())
+                    rest = outline, printed
+                    continue
                 self.assertGreater(printed.crop(rect).getextrema()[1], 1)
                 self.assertGreater(printed.crop(rect).getextrema()[0], 0)
                 printed.paste(1, rect)
                 self.assertEqual(printed.tobytes(), base.tobytes())
             expected = {(4, 0): 'plus', (4, 2): 'plus'}
-            for first, count, name in ((6, 3, 'boot'), (9, 3, 'fallen'), (12, 2, 'crew'),
-                                       (15, 2, 'ladder'), (18, 2, 'pay')):
+            for first, count, name in ((6, 3, 'boot'), (9, 3, 'fallen'), (12, 3, 'crew'),
+                                       (15, 3, 'ladder'), (18, 3, 'pay')):
                 expected.update({(0, first+i): name for i in range(count)})
             self.assertEqual(touched, expected)
-            self.assertEqual(keys.seat(res, 4, 0)[1], (6, 48, 31, 73) if res == '800' else (6, 39, 25, 58))
+            self.assertEqual(keys.seat(res, 4, 0)[1], (6, 48, 31, 73) if res == '800' else (4, 39, 26, 61))
 
     def test_order_miniatures_keep_every_socket_and_spare_the_skill_keys(self):
         from PIL import Image
@@ -3390,7 +3655,7 @@ class ArtPackTests(unittest.TestCase):
                 page.putpixel((0, 0), 0)
                 self.assertEqual(page.tobytes(), bytes(base))
             # Tabs of every shape and the rails without keys are among them.
-            self.assertEqual({w[3] for ws in seats.values() for w in ws}, {False, True, 'lip', 'booth', 'face'})
+            self.assertEqual({w[3] for ws in seats.values() for w in ws}, {False, True, 'lip', 'booth', 'face', 'medal'})
             self.assertTrue(any(scene_print.bare_edge(*address) for address in seats))
             # Nothing of the square tile under a lieutenant's tab shows round the new picture.
             for frame in (30, *range(63, 71)):
@@ -3423,7 +3688,7 @@ class ArtPackTests(unittest.TestCase):
         self.assertEqual({name for name, _ in shots}, names)
         colours = [(255, 0, 255)] + [(i, (i*7) % 256, 255-i) for i in range(1, 256)]
         sizes = {scene_print.BANKS.get(bank): specs for bank, specs in layout.CITY.items()}
-        sizes.update(prompts=[(32, 32)]*16, menu=layout.MENU_BUTTONS, flags=layout.flags())
+        sizes.update(prompts=[scene_plan.prompt_size(i) for i in range(16)], menu=layout.MENU_BUTTONS, flags=layout.flags())
         self.assertEqual({at[1] for at in places if at[0] == 'flags'}, set(layout.flags()))
         for (bank, frame), keys in places.items():
             w, h = sizes[bank][frame][:2]
@@ -3540,8 +3805,12 @@ class ArtPackTests(unittest.TestCase):
                 for state in (0, 1):
                     key = render.streets_button(res, state)
                     size = layout.page_sprites(res)[18, 27+state][:2]
-                    self.assertEqual(key.size, size)
-                    self.assertEqual(key.tobytes(), render.page_sprite(res, 18, 27+state, *size).tobytes())
+                    self.assertEqual(key.size, layout.SPRITES[res][2, 123+state][:2])
+                    # the compact frame is the foot of the page's cell, with nothing printed above it
+                    page = render.page_sprite(res, 18, 27+state, *size)
+                    foot = size[1] - key.height
+                    self.assertEqual(key.tobytes(), page.crop((0, foot, *size)).tobytes())
+                    self.assertIsNone(page.crop((0, 0, size[0], foot)).getbbox() if foot else None)
                     self.assertEqual(key.getpixel((0, key.height//2))[3], 0)
                     frames.append(key)
                 self.assertEqual(frames[0].getbbox(), frames[1].getbbox())
@@ -3675,6 +3944,22 @@ class ArtPackTests(unittest.TestCase):
                     self.assertIsNone(frame.getbbox())
                 else:
                     self.assertEqual(frame.tobytes(), painted.tobytes())
+
+    def test_market_catalogue_prints_a_photograph_under_every_item(self):
+        from ui_art import layout, render
+
+        for res in layout.SETS:
+            for sheet in (0, 13):
+                w, h = layout.SIZES[res, 17, sheet][:2]
+                page = render.page_sprite(res, 17, sheet, w, h).convert('RGBA')
+                _, centres = layout.MARKET[sheet][res]
+                for (cx, cy), face in zip(centres, layout.MARKET_FACES[sheet], strict=True):
+                    fw, fh = layout.SIZES[res, 16, face][:2]
+                    # The photograph's warm studio tones, not the grey newsprint, all round the item's face.
+                    for x, y in ((cx, cy), (cx-fw//2+2, cy-fh//2+2), (cx+fw//2-2, cy+fh//2-2)):
+                        r, g, b, a = page.getpixel((x, y))
+                        self.assertEqual(a, 255, (res, sheet, x, y))
+                        self.assertGreaterEqual(r-b, 20, (res, sheet, x, y, (r, g, b)))
 
     def test_market_bar_matches_the_notes_not_the_knobs(self):
         from PIL import Image, ImageDraw
@@ -3827,6 +4112,16 @@ class ArtPackTests(unittest.TestCase):
             backing = render.page_sprite(res, 14, 2, w, h)
             self.assertGreater(backing.getpixel((w-4, h-4))[0], 160)
 
+    def test_side_tabs_leave_the_binding_visible_between_seats(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            for bank, frame, count in ((0, 30, 8), (24, 0, 5)):
+                size = layout.SIZES[res, bank, frame][:2]
+                alpha = render.page_sprite(res, bank, frame, *size).getchannel('A')
+                for x, y, w, h in layout.side_slots(*size, count):
+                    self.assertEqual(alpha.getpixel((x+w//2, y+h//2)), 255)
+                    self.assertIsNone(alpha.crop((0, y-1, size[0], y)).getbbox())
+
     def test_ring_relief_meets_at_the_gutter_without_changing_the_page_keys(self):
         from PIL import Image, ImageChops
         from ui_art import layout, render
@@ -3835,7 +4130,8 @@ class ArtPackTests(unittest.TestCase):
             pair = render.ring_pair(k)
             w, h = pair.width//2, pair.height//2
             # The hole must stay visible between the wire and the lower cut edge.
-            for dx in (-22, 18):
+            centre = -6 if res == '800' else 0
+            for dx in (centre-23, centre+23):
                 for dy in (-7, 7):
                     x = round(w + dx*k - .5)
                     y = round(h + dy*k - .5)
@@ -3959,7 +4255,7 @@ class ArtPackTests(unittest.TestCase):
     def test_book_rails_share_the_same_empty_and_pressed_keys(self):
         from ui_art import layout, render
         keys = render.fittings
-        for res, side in (('800', 36), ('640', 28)):
+        for res, side in (('800', 40), ('640', 30)):
             frames = {(f, i): pic for f, i, pic in keys.rails(res)}
             blank = keys.socket(side)
             for (bank, index), pic in frames.items():
@@ -4018,11 +4314,16 @@ class ArtPackTests(unittest.TestCase):
         from ui_art import layout, render
         for res in layout.SETS:
             keys = {i: pic for f, i, pic in render.fittings.round_keys(res) if f == 16}
+            side = 26 if res == '640' else 37
+            expected_rail = Image.new('L', keys[0].size)
+            disc = render.fittings.socket(side, circular=True).getchannel('A')
+            for row in range(3):
+                xy = (9, 51+32*row+int(row > 0)) if res == '640' else (3, 11+41*row)
+                expected_rail.paste(disc, xy)
+            self.assertEqual(keys[0].getchannel('A').tobytes(), expected_rail.tobytes())
             for i in range(1, 7):
                 self.assertEqual(keys[i].size, layout.SIZES[res, 16, i][:2])
-                # Pressed and disabled overlays replace exactly the idle
-                # disc, not the shaded rail outside its circumference.
-                side = 26 if res == '640' else 37
+                # Pressed and disabled overlays replace exactly the idle disc.
                 dx = 1 + int(res == '640' and (i-1) % 3 == 0) - layout.SIZES[res, 16, i][2]
                 mask = keys[i].getchannel('A')
                 expected = Image.new('L', mask.size)
@@ -4169,6 +4470,14 @@ class ArtPackTests(unittest.TestCase):
             if res == '640':
                 self.assertIsNone(layer.crop((0, 0, w, 38)).getbbox())
 
+    def test_news_index_keeps_four_inner_columns(self):
+        from ui_art import layout, render
+        for res in layout.SETS:
+            w, h = layout.SIZES[res, 19, 7][:2]
+            page = render.page_sprite(res, 19, 7, w, h)
+            for i in (1, 2, 3):
+                self.assertEqual(page.getpixel((i*w//4, h//2))[:3], render.broadsheet.HAIR)
+
     def test_newspaper_cuts(self):
         from ui_art import press_type
         # Flat-ended stems, an open counter and a straight-sided bowl.
@@ -4208,8 +4517,52 @@ class ArtPackTests(unittest.TestCase):
         self.assertIsNotNone(ImageChops.difference(approved, fallback).getbbox())
         # The soft shadow fades beyond the bounds of the lettering.
         left, top, right, bottom = approved.convert('L').point(lambda v: 255 if v > 128 else 0).getbbox()
-        self.assertTrue(3*220 < left < right < 3*416)
-        self.assertTrue(3*18 < top < bottom < 3*87)
+        self.assertEqual((left//3, top//3, (right+2)//3, (bottom+2)//3), (222, 13, 416, 80))
+
+    def test_option_marks_use_the_full_face(self):
+        from ui_art import render
+        for i in (13, 14):
+            button = render.menu_button(i)
+            mark = [(x, y) for y in range(button.height) for x in range(button.width)
+                    if (p := button.getpixel((x, y)))[3] and abs(p[0] - p[1]) >= 50]
+            for axis in (0, 1):
+                values = [xy[axis] for xy in mark]
+                self.assertGreaterEqual(max(values) - min(values) + 1, 22)
+                self.assertLessEqual(abs(min(values) + max(values) - button.size[axis] + 1), 2)
+
+    def test_menu_wells_register_with_the_controls(self):
+        from PIL import Image
+        from ui_art import render
+        for page, box in [('load', (59, 33, 581, 219)), ('lessons', (59, 33, 581, 219)),
+                          ('missions', (59, 33, 581, 219)), ('advanced', (193, 52, 447, 338)),
+                          ('gameoptions', (53, 72, 591, 183)), ('details', (271, 227, 369, 245))]:
+            image = render.tabletop.controls(Image.new('RGB', (640, 480)), page, True)
+            left, top, right, bottom = box
+            x = left + 10
+            self.assertEqual(image.crop((0, top, 640, bottom)).getbbox(), (left, 0, right, bottom-top))
+            self.assertNotEqual(image.getpixel((x, top)), (0, 0, 0))
+            self.assertEqual(image.getpixel((x, bottom)), (0, 0, 0))
+
+    def test_menu_backdrop_dots_soften_light_but_leave_flat_fields_plain(self):
+        from PIL import Image
+        from ui_art import convert
+        colours = [(0, 255, 0), (0, 0, 0), (250, 20, 20)] + [(min(255, 40*i),)*3 for i in range(1, 8)] + [(255, 255, 255)]*246
+        image = Image.new('RGB', (64, 32))
+        image.putdata([(x*2+60,)*3 if y < 20 else (70, 70, 70) for y in range(32) for x in range(64)])
+        out = convert.screened(image, colours, {2})
+        rows = [out[64*y:64*y+64] for y in range(32)]
+        self.assertFalse({0, 2} & set(out))
+        self.assertGreater(sum(a != b for a, b in zip(rows[8], rows[8][1:])), 12)
+        self.assertEqual(len(set(b''.join(rows[21:]))), 1)
+
+    def test_new_game_text_well_stays_dark_under_white_type(self):
+        from PIL import Image
+        from ui_art import render
+        for shade in (0, 90, 180, 255):
+            image = render.tabletop.controls(Image.new('RGB', (640, 480), (shade,)*3), 'new', True)
+            well = image.crop((63, 199, 577, 328)).convert('L').getextrema()
+            self.assertLess(well[1], 112, shade)
+            self.assertEqual(image.getpixel((30, 260)), (shade,)*3)
 
     def test_book_scene_controls_keep_their_record_sizes(self):
         from unittest.mock import patch
@@ -4276,10 +4629,12 @@ class ArtPackTests(unittest.TestCase):
         from unittest.mock import patch
         from PIL import Image, ImageChops
         from ui_art import render
-        # A solid ink probe in the crown-to-brim band of the studio stamp.
-        stamp = Image.new('RGBA', (100, 100))
-        stamp.paste('magenta', (6, 42, 94, 82))
-        with patch.dict(render.enamel.ART, fedora=stamp):
+        for side in (18, 22):
+            left, top, right, foot = render.pieces.counter_hat(side).getchannel('A').point(lambda v: 255 if v > 127 else 0).getbbox()
+            self.assertAlmostEqual((left+right)/2, side/2, delta=1)
+            self.assertAlmostEqual((top+foot)/2, side/2, delta=1)
+        # A solid ink probe in place of the hat.
+        with patch.object(render.pieces, 'counter_hat', lambda side: Image.new('RGBA', (side, side), 'magenta')):
             for res in render.layout.SETS:
                 w, h = render.layout.page_sprites(res)[1, 29][:2]
                 card = render.page_sprite(res, 1, 29, w, h)
@@ -4535,6 +4890,12 @@ class ArtPackTests(unittest.TestCase):
             self.assertEqual({v for g in bank for v in g[6]}, {0, 255})
         tip = read_bank(own[wt.TIP])
         self.assertLess(tip[0x8D][6].count(255), tip[0x8E][6].count(255))
+        # CText advances one beyond the ink. Test whole synthetic lines, not a glyph table.
+        window = read_bank(own[wt.WINDOW])
+        from string import ascii_lowercase, ascii_uppercase
+        for text, advance in [(ascii_uppercase, 227), (ascii_lowercase, 170), ('01/23/45', 50)]:
+            self.assertEqual(sum(window[ord(c)][0] + 1 for c in text), advance)
+        self.assertEqual(max(g[1] + g[3] for g in window), 15)
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root/'Graphics').mkdir()

@@ -39,11 +39,12 @@ def catalogue():
         0x7B5B58: "Make a name for yourself.", 0x7B5B84: "Claim %i blocks.",
         0x7B5BE8: "Build a fortune of ", 0x7B5C00: "%s.", 0x7B5C50: "Lead after %i weeks.",
         0x7B5CBC: "640 x 480", 0x7B5CC4: "800 x 600", 0x7B5CCC: "1024 x 768",
-        0x7B5CDA: "Screen resolution: %s", 0x7B5D08: "Economy: %s", 0x7B5D38: "Opponents: %s",
+        # Setup_describe separates the three settings by a blank line.
+        0x7B5CDA: "Screen resolution: %s\n", 0x7B5D08: "Economy: %s\n", 0x7B5D38: "Opponents: %s",
         0x7B879C: "Open campaign", 0x7B87B0: "Target: %i blocks", 0x7B87FC: "Target: %s",
-        0x7B884C: "Deadline: week %i", 0x7B88B9: "Economy: %s", 0x7B88EC: "Opponents: %s",
+        0x7B884C: "Deadline: week %i", 0x7B88B9: "Economy: %s\n", 0x7B88EC: "Opponents: %s",
         # Questions, notifications and standings.
-        0x79D738: "No guide for this item.", 0x7A3E5C: "Leave the game?",
+        0x79D738: "No guide for this item.", 0x7A3E5C: "Leave town and end the game?",
         0x7A5414: "Start in another city?", 0x7A5440: "Play this city from the start?",
         0x7A547C: "End this campaign?", 0x7BDA70: "Session restored.",
         0x7BDA28: "This save cannot be opened.", 0x7BDAC8: "Could not write the save.",
@@ -59,8 +60,8 @@ def catalogue():
         0x7BD2C4: "Partners", 0x7BD2D8: "Truce", 0x7BD2E4: "Hostile",
         0x7C117C: "One recruit ready.", 0x7C11A4: "Nobody ready to join.",
         # Order and staff cards.
-        0x7A3E94: "Collect dues", 0x7A3EC8: "Open shop", 0x7A3ED8: "Take charge",
-        0x7A3EA4: "Order 7", 0x7A3E80: "Change dues", 0x7A3F08: "Stand watch",
+        0x7A3E94: "Buy property", 0x7A3EC8: "Open shop", 0x7A3ED8: "Take charge",
+        0x7A3EA4: "Collect dues", 0x7A3E80: "Change dues", 0x7A3F08: "Stand watch",
         0x7A3F28: "Pressure", 0x7A3F64: "Wreck", 0x7A3FFC: "Choose a recruit",
         0x7A4014: "Mark a district", 0x7A4028: "Select a target", 0x7A4058: "Mark a site",
         0x7A4078: "Choose someone", 0x7A4088: "Level 0", 0x7A4094: "Level 1",
@@ -73,7 +74,7 @@ def catalogue():
         0x7BCF9C: "Low risk", 0x7BCFA8: "Some risk", 0x7BCFB4: "High risk", 0x7BCFC0: "the authorities",
         0x7A297C: "Extortion charge", 0x7A2988: "Threats", 0x7A2998: "Illegal dealing",
         0x7BAAD4: "Off duty", 0x7BAB98: "Busy", 0x7BABEC: "Giving to", 0x7BAC00: "Scouting",
-        0x7BAC0C: "On rounds", 0x7BAC18: "Hiring", 0x7BAC24: "Task 16", 0x7BAC40: "Demanding dues",
+        0x7BAC0C: "On rounds", 0x7BAC18: "Hiring", 0x7BAC24: "Heading back to HQ", 0x7BAC40: "Demanding dues",
         0x7BAC4C: "Pressuring", 0x7BAC5C: "Taking a hostage", 0x7BAC70: "Lying in wait",
         0x7BAC7C: "Fighting", 0x7BAC98: "Wrecking", 0x7BACA4: "Setting fire to", 0x7BACC0: "Shipping goods",
     }
@@ -96,13 +97,18 @@ def catalogue():
     # Keep uncertain categories numbered rather than guessing what they mean.
     group([0x7A3F88, 0x7A3F98, 0x7A3FB4, 0x7A3FC4, 0x7A3FA4], ["Use police", "Go legal", "Seek election", "Quit race", "Return to crime"])
     group([0x7A42C8, 0x7A42E0, 0x7A423C], ["Bookkeeper", "Counsel", "Crew member"])
-    group([0x7BACD0, 0x7BACDC, 0x7BACE8, 0x7BACFC, 0x7BAD0C], ["Checking books", "Task 37", "Using police", "Going legal", "Seeking office"])
+    group([0x7BACD0, 0x7BACDC, 0x7BACE8, 0x7BACFC, 0x7BAD0C], ["Checking books", "Hiding income", "Using police", "Going legal", "Seeking office"])
+    # legal::case_status: three active states, then state 3 with verdict 0..3.
     group([0x7BD088, 0x7BD0A0, 0x7BD0B4, 0x7BD0C8, 0x7BD0DC, 0x7BD0F0, 0x7BD100],
-          ["Stage 1", "Stage 2", "Stage 3", "Result A", "Result B", "Result C", "Result D"])
+          ["Questioning", "Hearing underway", "Adjourned", "No verdict", "Acquitted", "Convicted", "Charges dropped"])
+    # City Plan block labels (plan::block_label); the clipboard reuses the three district labels.
     group([0x79C68C, 0x79C698, 0x79C6B0, 0x79C6C0, 0x79C6CC, 0x79C6E0, 0x79C6EC, 0x79C6F8,
            0x79C71C, 0x79C730, 0x79C740, 0x79C750, 0x79C75C, 0x79C768, 0x79C77C, 0x79C78C, 0x79C79C,
            0x79C7B0, 0x79C7CC, 0x79C7D8, 0x79C7E8, 0x79C7F8, 0x79C814],
-          [f"Site {i}" for i in (0, 4, 6, 7, 8, 10, 11, 15, 38, *range(40, 48), 49, 51, 52, 53, 54, 56)])
+          ["Homes", "Radio Studio", "Customs House", "Press Office", "Registry Office", "Goods Warehouse",
+           "Factories", "Shops and offices", "Railway Depot", "Rail bridge", "Rail crossing", "Town Hall", "City Infirmary",
+           "City Police HQ", "Fire House", "Post Office", "Market Cross", "Grand Hotel", "Court House", "Washhouse",
+           "Site 53", "Federal Office", "Children's Home"])  # TODO(verify): block 0x35 has no new-city builder.
     group([0x7A2554, 0x7A2564, 0x7A257C, 0x7A2594], ["Trade news", "Police desk", "Good works", "Civic news"])
     group([0x79AF2C, 0x79AF38, 0x79AF50, 0x79AF64, 0x79AF78, 0x79AF90, 0x79AFA8, 0x79AFB4, 0x79AFD4],
           ["Share", "Local power", "Wealth", "Blocks", "Turf", "Team count", "Percent", "Allegiance", "Heat level"])
@@ -114,9 +120,11 @@ def catalogue():
         group(range(start, start + 11 * 24, 24), skills)
     group([0x79BFFC, 0x79C00C, 0x79C018, 0x79C03C, 0x79C048], skills[1:4] + skills[7:9])
     group([0x7AD758 + 0x2E8 + 24 * i for i in range(8)], [f"Period {i + 1}" for i in range(8)])
-    group([0x7AD758 + off for off in (0x2A8, 0x4F0, 0x508, 0x520)], ["Sum", "Audit A", "Audit B", "Audit C"])
+    group([0x7AD758 + off for off in (0x2A8, 0x4F0, 0x508, 0x520)], ["Hidden tax", "Takings", "Paid in", "Skimmed"])
+    # accountant::sheet draws expenses in ledger order wages, 0x500, 0x508, 0x504.
+    # Other includes donations, campaigning and work on existing premises.
     group([0x7ADFB0 + off for off in (0x124, 0x13C, 0x168, 0x194, 0x1C0, 0x200, 0x22C, 0x258, 0x2DC, 0x308,
                                       0x38C, 0x3A4, 0x3D0, 0x3FC, 0x334, 0x360, 0x428, 0x284, 0x2B0)],
           ["Receipts", "Legal", "Illicit", "Other", "In / out", "Surplus", "Tax due", "Tax sent", "After tax",
-           "Funds", "Costs", "Payroll", "Cost A", "Cost B", "Holdings", "Wealth", "Cost C", "At risk", "Exposure"])
+           "Funds", "Costs", "Payroll", "Bribes", "Property", "Holdings", "Wealth", "Other", "At risk", "Exposure"])
     return words

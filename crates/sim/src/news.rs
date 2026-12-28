@@ -60,6 +60,7 @@ pub static SECTION_NAMES: NewsList<6> = NewsList::new([News::SecBusiness, News::
 
 /// The portrait next to the headline (`+0x3BCC`, built by 0x53F4E0).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum Portrait {
     /// A living person of the world.
     Person(ObjId),
@@ -72,6 +73,7 @@ pub enum Portrait {
 
 /// The newspaper of one week.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Newspaper {
     /// Items per `Org_news_add` kind − 1 (see [`BUTTON_KINDS`]).
     pub sections: [Vec<String>; 6],
@@ -1249,23 +1251,30 @@ fn front(ctx: &Ctx) -> Newspaper {
         n.victims = deaths.iter().take(8).enumerate().filter_map(|(i, e)| dead_portrait(e, Some(i as u32))).collect();
     }
     appeals(ctx, &mut n);
-    // Kind 12: donations {byte gang, u32 amount}, summed per gang 0..3.
-    let mut gifts = [0i64; 4];
-    for e in &r.entries {
+    donations(ctx, &mut n);
+    n
+}
+
+// Kind 12: donations {byte gang, u32 amount}. Keep the four-slot loop when the rule
+// is off; a city with extra rivals can also name those donors when it is on.
+fn donations(ctx: &Ctx, n: &mut Newspaper) {
+    use crate::gang_slots::{MAX_GANGS, ORIGINAL_GANGS};
+    let slots = if ctx.w.city_rules.rival_donations { ctx.w.gang_count() } else { ORIGINAL_GANGS };
+    let mut gifts = [0i64; MAX_GANGS];
+    for e in &ctx.w.game.report.entries {
         if let EntryData::Kind12 { b, v } = &e.data {
             if let Some(s) = gifts.get_mut(usize::from(*b)) {
                 *s += i64::from(*v as i32);
             }
         }
     }
-    for (g, &sum) in gifts.iter().enumerate() {
+    for (g, &sum) in gifts[..slots].iter().enumerate() {
         if sum != 0 {
             if let Some(boss) = ctx.gang_boss(g as u8) {
                 n.add(4, exe().fmt(News::Donation, &[&ctx.person_name(boss), &(sum as i32).to_string()]));
             }
         }
     }
-    n
 }
 
 /// The rest of `News_build` after the gangs learned this week's buildings: the take-overs (kind 13) and constructions
@@ -1442,6 +1451,32 @@ mod tests {
             (197, 155, "On H31 ST between V39 AVE & V40 AVE"),
         ] {
             assert_eq!(location(&m, x, y).as_deref(), Some(want), "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn rival_donations_report_the_boss_and_total_even_for_extra_slots() {
+        use crate::tick::order_steps4::add_donation;
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        w.game.report.entries.clear();
+        // Supply a fifth boss slot without needing a large-city save.
+        w.gangs.push(w.gangs[2].clone());
+        add_donation(&mut w, 1, 100);
+        add_donation(&mut w, 4, 250);
+        add_donation(&mut w, 1, 300);
+        for enabled in [false, true] {
+            w.city_rules.rival_donations = enabled;
+            let ctx = Ctx::new(&w, None);
+            let gift = |g, amount: &str| exe().fmt(News::Donation, &[&ctx.person_name(ctx.gang_boss(g).unwrap()), amount]);
+            let mut paper = Newspaper::default();
+            donations(&ctx, &mut paper);
+            let mut expected = vec![gift(1, "400")];
+            if enabled {
+                expected.push(gift(4, "250"));
+            }
+            assert_eq!(paper.sections[3], expected);
         }
     }
 

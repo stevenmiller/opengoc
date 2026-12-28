@@ -79,8 +79,9 @@ pub struct TargetLists {
     pub lists: Vec<Vec<ObjId>>,
     /// List n's selectable grid (tiles).
     pub grids: Vec<BitGrid>,
-    /// The unmodified Explore and Collect copies (+0x2E58 / +0x2E78) for viewing a block plan.
-    pub block_masks: [BitGrid; 2],
+    /// Unreserved Explore, Collect and Adjust grids for viewing or cancelling a block plan.
+    /// The original shares the last two, but GO6 removes empty shops from Collect only.
+    block_masks: [BitGrid; 3],
     /// Our empty lots by the business sizes of Set up business (bizcard.rs).
     pub lots: Lots,
     /// The order verbs' states as 0x5AB220 stored them when the lists were built (organiser `+0x3118`): fixed for
@@ -258,6 +259,14 @@ pub fn tile_grid(w: &World) -> BitGrid {
     plans::galloc(tw, th)
 }
 
+/// Schools and hospitals are municipal tiles, not charity people. Never use a
+/// resident as a stand-in for a building that has no donation recipient.
+pub(super) fn civic_donation(w: &World, x: i32, y: i32) -> bool {
+    w.city_rules.civic_donations && tile_ref(w, x, y).is_some_and(|t| {
+        matches!(&t.body, TileBody::Kind8 { b_44, .. } if w.city_rules.accepts_civic_donation(t.kind, *b_44))
+    })
+}
+
 /// The set tiles of a grid (y outer, x inner).
 pub fn cells(g: &BitGrid) -> Vec<(i32, i32)> {
     let mut v = Vec::new();
@@ -321,6 +330,14 @@ impl TileChange {
 }
 
 impl TargetLists {
+    pub(super) fn plan_layer(&self, list: usize) -> Option<&BitGrid> {
+        match list {
+            0 | 1 => Some(&self.block_masks[list]),
+            0x16 => Some(&self.block_masks[2]),
+            _ => self.grids.get(list),
+        }
+    }
+
     pub(super) fn change_tiles(&mut self, class: u8, sel: &BitGrid, change: TileChange) {
         match class {
             1 | 4 | 5 | 6 | 8 | 10 | 14 | 15 => {
@@ -692,6 +709,24 @@ impl<'a> B<'a> {
         }
     }
 
+    /// Lists 1 (Collect) and 0x16 (Adjust). Only Collect skips empty shops with GO6.
+    fn protection(&mut self, skip_empty: bool) {
+        for (x0, y0) in self.blocks() {
+            for (x, y) in Self::inner(x0, y0) {
+                if !(1..=10).contains(&self.kind(x, y)) || !self.anchor(x, y)
+                    || !self.protected(x, y) || self.ours(x, y) || self.flags88(x, y) & 8 != 0
+                {
+                    continue;
+                }
+                if skip_empty && sim::buildings::building_at(self.w, x as i16, y as i16).is_some_and(|b| b.bits_28 & 0x10 != 0) {
+                    continue;
+                }
+                self.mark(x, y);
+                self.add(self.controller(x, y));
+            }
+        }
+    }
+
     /// The entities on the tile, head first (`Tile_first_object` 0x61EF40 / `Tile_next_object` 0x61EF60).
     fn people(&self, x: i32, y: i32) -> Vec<ObjId> {
         self.w.tile_people.at(x as i16, y as i16).iter().copied().filter(|&o| !self.w.is_removed(o)).collect()
@@ -772,6 +807,9 @@ impl TargetLists {
     /// so no tile of the list's grid is added for him.
     pub fn build_for(w: &World, player: usize, gl11: bool) -> TargetLists {
         let mut t = TargetLists::build(w, player);
+        if crate::fixes::global().has("GU46") {
+            t.include_closed_squealers(w, player);
+        }
         if gl11 {
             let list = &mut t.lists[0xE];
             list.extend(sim::tick::lawyer_orders::gang_case_detectives(w, player).into_iter().map(|(d, _)| d));
@@ -779,6 +817,34 @@ impl TargetLists {
             list.dedup();
         }
         t
+    }
+
+    /// GU46: the lieutenant's Bribe list still has the shopkeeper after the business closes.
+    /// Offer that person on the other three cards without reopening the shop or changing its group.
+    fn include_closed_squealers(&mut self, w: &World, player: usize) {
+        let c = Ctx::new(w, player);
+        for i in 0..self.lists[0xD].len() {
+            let id = self.lists[0xD][i];
+            if c.ty(id) != 0xF || !c.squealer(id) || w.obj(id).data.life_state() != Some(0) {
+                continue;
+            }
+            let Some((x, y)) = obj_pos(w, id) else { continue };
+            if !tile_ref(w, x, y).is_some_and(|t| t.kind == 3 && t.a == -1)
+                || c.group(x, y) != 2 || c.controller(x, y) != Some(id)
+            {
+                continue;
+            }
+            let tiles = building_vt70(w, x, y);
+            for n in [0xA, 0xB, 0x14] {
+                if let Err(at) = self.lists[n].binary_search(&id) {
+                    self.lists[n].insert(at, id);
+                }
+                gset(&mut self.grids[n], x, y);
+                for &(tx, ty) in &tiles {
+                    gset(&mut self.grids[n], tx, ty);
+                }
+            }
+        }
     }
 
     /// [`TargetLists::build`], or with `fast` false the plain way the run 80 b speed-up is checked against (test
@@ -812,7 +878,7 @@ impl TargetLists {
         }
         let (centre, other) = lots.unwrap_or_else(|| (tile_grid(w), tile_grid(w)));
         let lots = Lots::build(centre, other, &grids[0x17]);
-        let block_masks = [grids[0].clone(), grids[1].clone()];
+        let block_masks = [grids[0].clone(), grids[1].clone(), grids[0x16].clone()];
         let mut t = TargetLists { lists, grids, block_masks, lots, verbs: [[0; 8]; 4] };
         t.verbs = t.compute_verb_states();
         t
@@ -833,11 +899,6 @@ impl TargetLists {
             let (l, g) = b.take();
             done.lists.push((n, l, g));
         };
-        // lists 1 and 0x16
-        let protect = |b: &B, x: i32, y: i32| {
-            let k = b.kind(x, y);
-            (1..=10).contains(&k) && b.anchor(x, y) && b.protected(x, y) && !b.ours(x, y) && b.flags88(x, y) & 8 == 0
-        };
         // n = 0, Explore: per block's inner tiles, unknown anchors of kind 1..9
         if want(0) {
             for (x0, y0) in b.blocks() {
@@ -855,31 +916,12 @@ impl TargetLists {
             put(&mut b, 0);
         }
 
-        // n = 1, Collect protection: per block's inner tiles (the first pass only finds one; same result)
         if want(1) {
-            for (x0, y0) in b.blocks() {
-                for (x, y) in B::inner(x0, y0) {
-                    if protect(&b, x, y) {
-                        b.mark(x, y);
-                        let c = b.controller(x, y);
-                        b.add(c);
-                    }
-                }
-            }
+            b.protection(crate::fixes::global().has("GO6"));
             put(&mut b, 1);
         }
-
-        // n = 0x16, Adjust protection: the same test, no first pass
         if want(0x16) {
-            for (x0, y0) in b.blocks() {
-                for (x, y) in B::inner(x0, y0) {
-                    if protect(&b, x, y) {
-                        b.mark(x, y);
-                        let c = b.controller(x, y);
-                        b.add(c);
-                    }
-                }
-            }
+            b.protection(false);
             put(&mut b, 0x16);
         }
 
@@ -1126,6 +1168,9 @@ impl TargetLists {
                     }
                     let c = b.controller(x, y);
                     b.add(c);
+                } else if civic_donation(w, x, y) {
+                    // Walk every part, rather than marking unrelated municipal tiles on a mixed block.
+                    gset(&mut b.g, x, y);
                 }
             }
             put(&mut b, 0xC);
@@ -1470,6 +1515,67 @@ mod tests {
         crate::testdata::session(&g, "Week 25.011")
     }
 
+    fn living_shopkeeper(w: &World, me: usize) -> (ObjId, i32, i32) {
+        let c = Ctx::new(w, me);
+        w.lists.actors.iter().find_map(|&id| {
+            let (x, y) = obj_pos(w, id)?;
+            let tile = tile_ref(w, x, y)?;
+            (c.ty(id) == 0xF && tile.kind == 3 && tile.a == -1 && c.controller(x, y) == Some(id)
+                && w.obj(id).data.life_state() == Some(0)).then_some((id, x, y))
+        }).expect("a living shopkeeper")
+    }
+
+    #[test]
+    fn go6_removes_the_empty_shop_and_keeper_from_collect_only() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let mut s = Session::load(&dir, "Scene2.dat").unwrap();
+        let me = s.player();
+        let w = &mut s.world;
+        let (id, x, y) = living_shopkeeper(w, me);
+        let (bi, k) = sim::tick::building_attack::save_tile(w, x as i16, y as i16).unwrap();
+        let gang = w.gangs[me].boss;
+        sim::tile_controller::set_owner(w, bi, k, Some(gang));
+        let TileBody::Kind3 { building, .. } = &mut w.game.city.blocks[bi].tiles[k].body else { panic!() };
+        building.bits_28 |= 0x10;
+        building.bits_38_b &= !8;
+        let c = Ctx::new(w, me);
+        let mut b = B::new(w, &c);
+        for skip in [false, true] {
+            b.protection(skip);
+            let (list, grid) = b.take();
+            assert_eq!(list.contains(&id), !skip);
+            assert_eq!(gbit(&grid, x, y), !skip);
+        }
+    }
+
+    #[test]
+    fn gu46_closed_shop_keeps_a_live_squealer_pickable() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let mut s = Session::load(&dir, "Scene2.dat").unwrap();
+        let me = s.player();
+        let w = &mut s.world;
+        let (id, x, y) = living_shopkeeper(w, me);
+        let (b, k) = sim::tick::building_attack::save_tile(w, x as i16, y as i16).unwrap();
+        let TileBody::Kind3 { building, .. } = &mut w.game.city.blocks[b].tiles[k].body else { panic!() };
+        building.bits_28 |= 0x10;
+        w.obj_mut(id).data.actor_mut().unwrap().bits_24.0[8] |= 1 << me;
+        let mut t = TargetLists::build(w, me);
+        assert!(t.lists[0xD].contains(&id));
+        for n in [0xA, 0xB, 0x14] {
+            assert!(!t.lists[n].contains(&id));
+        }
+        let before = t.clone();
+        t.include_closed_squealers(w, me);
+        for n in [0xA, 0xB, 0x14] {
+            assert!(t.lists[n].binary_search(&id).is_ok() && gbit(&t.grids[n], x, y));
+        }
+        assert_eq!(t.lists[0xD], before.lists[0xD]);
+        w.obj_mut(id).data.actor_mut().unwrap().bits_24b = 2;
+        let mut dead = before.clone();
+        dead.include_closed_squealers(w, me);
+        assert_eq!(dead.lists, before.lists);
+    }
+
     /// #18: undo one order, not the whole visit. Also check the centre/single split
     /// and the three larger lot grids without needing installed scenario data.
     #[test]
@@ -1487,7 +1593,7 @@ mod tests {
         let mut t = TargetLists {
             lists: vec![vec![]; N_LISTS],
             grids: vec![sites.clone(); N_LISTS],
-            block_masks: [sites.clone(), sites.clone()],
+            block_masks: [sites.clone(), sites.clone(), sites.clone()],
             lots: Lots::build(centre, ring, &sites),
             verbs: [[0; 8]; 4],
         };
@@ -1499,6 +1605,10 @@ mod tests {
             t.change_tiles(class, &first, TileChange::Release);
             assert_eq!(t.grids[n], first);
         }
+        // GO6: viewing or cancelling an adjustment still includes the empty shop.
+        t.block_masks[1] = first.clone();
+        assert_eq!(t.plan_layer(1), Some(&first));
+        assert_eq!(t.plan_layer(0x16), Some(&sites));
         let lots = t.lots.clone();
         assert_eq!(plans::gcount(&lots.nine), 9);
         t.change_tiles(2, &lots.nine, TileChange::Reserve);

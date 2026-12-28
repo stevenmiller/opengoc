@@ -10,6 +10,7 @@ pub mod building_construct;
 pub mod building_window;
 pub mod captive_week;
 pub mod city_rules;
+pub mod block_survey;
 pub mod gang_difficulty;
 pub mod chief_die;
 pub mod car_riders;

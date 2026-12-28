@@ -75,6 +75,8 @@ PAINTS = {
     'gutter': '13232c 0c181f 172c33',
     'gable': 'a39e97 b0aaa3 98948e b6b2ad a2a8b8',
     'gable_low': '3c3734 332f2d 443f3a 2a2827',
+    'well': '2f271b 3a3022 281f16 42372a 352a1c 231c14',
+    'plaster': 'b9b3a6 c4beb2 aea89b beb6a4 b2aca2 c9c3b6',
     'yard': '9b8458 8d8040 a78c62 8a7a48 a58862',
     'tank': '5aa6dc 6a9ede 4fb4c8 6cb8e2',
     'verd': '93ab9e a9b4ac 7fa08f 9fb2c0 b0aba0 8c9c96',
@@ -282,28 +284,49 @@ def block(m, ink='wall', right='pitch'):
 
 
 def dormered(m, lit, low):
-    """A broad slope with a gabled bay facing south; only its east end falls away into the dark."""
-    block(m, 'soot')
+    """A broad slope over a row of dormers facing south; only its east end falls away into the dark."""
+    block(m, 'well')
     m.face(lit, [(0, 0, 0), (20, 0, 0), (14, 11, 1), (0, 11, 1)])
     m.face(lit, [(0, 11, 1), (5, 11, 1), (1, 20, .2), (0, 20, .2)])
     m.face('brown_low', [(20, 0, -.1), (20, 20, -.1), (17, 20, -.1), (14, 10, -.1)])
-    m.face('soot', [(5, 10, .9), (15, 10, .9), (19, 20, .9), (1, 20, .9)])
+    m.face('well', [(5, 10, .9), (15, 10, .9), (19, 20, .9), (1, 20, .9)])
     m.face(low, [(6, 11, 1.1), (14, 11, 1.1), (17.6, 20, 1.1), (2.4, 20, 1.1)])
+    # Each dormer: a small lit head and cheek over a dark light, and its shade down the slope.
+    pale = 'bank_lit' if lit == 'stone' else 'stone'
+    head = 'stone' if lit == 'stone' else 'brown'
+    for x in (5, 9, 13):
+        m.box(head, x, 13, x+2, 14, 1.1, .4)
+        m.box('brown' if lit == 'stone' else low, x, 14, x+1, 16, 1.1, .3)
+        m.box('wall', x+1, 14, x+2, 16, 1.1, .3)
+        m.box('brown_low', x+1, 16, x+3, 17, 1.1, .1)
+    # Lead along the break of the slope, and a few slipped slates above it.
+    m.box(pale if lit == 'stone' else head, 6, 10, 14, 11, 1, .3)
+    rng = Random(66 if lit == 'stone' else 79)
+    fleck(m, low, 1, 2, 14, 9, .10, rng, 1)
+    fleck(m, pale, 1, 2, 14, 9, .08, rng, 1.05)
 
 
 def ridged(m, n):
-    """57: a long ridge west to east, with a stack on either side."""
+    """57: a long ridge west to east, broken in the middle by a party wall, with a stack on either side."""
     m.box('stone_low', 0, 0, 20, 20, -9, 1)
     fleck(m, 'brown', 0, 11, 20, 20, .3, Random(57), 1.2)
     fleck(m, 'brown', 0, 2, 20, 9, .25, Random(58), 1.2)
     m.face('stone', [(0, 0, -6), (20, 0, -6), (20, 10, 1), (0, 10, 1)])
-    m.face('stone_low', [(0, 10, 1), (20, 10, 1), (20, 20, -2), (0, 20, -2)])
+    m.face('brown', [(0, 10, 1), (20, 10, 1), (20, 20, -2), (0, 20, -2)])
+    m.box('stone_low', 0, 13, 20, 20, -2, 3)
+    # The ridge itself reads as one line: lit on top, dark just below.
+    m.box('bank_lit', 0, 9, 20, 10, 1, .5)
+    m.box('brown_low', 0, 10, 20, 11, 1, .5)
     m.box('bank_lit', 0, 1, 20, 2, -5.4, .4)
     m.box('stone_low', 0, 0, 20, 1, -5, .8)
     m.box('brown', 9, 2, 11, 3, -3, 3)
     m.box('wall', 10, 3, 12, 6, -3, 2)
-    m.box('bank_lit', 8, 15, 9, 18, -1, 2)
-    m.box('stone', 9, 15, 10, 18, -1, 1.6)
+    # The break: a coped party wall down both slopes.
+    m.box('bank_lit', 9, 7, 11, 12, 1, 1)
+    m.box('brown_low', 11, 8, 12, 14, 1, .8)
+    fleck(m, 'brown', 0, 13, 20, 19, .3, Random(59), 1)
+    m.box('bank_lit', 8, 15, 9, 18, 1, .6)
+    m.box('stone', 9, 15, 10, 18, 1, .5)
 
 
 def pyramid(m, n):
@@ -346,6 +369,9 @@ def studio_roof(m, n):
         for k in range(3):
             m.box('aqua', x+1+2*k, y+1, x+2+2*k, y+2, -4, .6)
             m.box('plum', x+1+2*k, y+2, x+2+2*k, y+3, -4, .5)
+        # A narrow glint along the sill of the long window.
+        m.box('blue', x, y+4, x+7, y+5, -5, 1.45)
+        m.box('teal', x+4, y+4, x+6, y+5, -5, 1.5)
 
 
 def slates(m, n):
@@ -606,18 +632,36 @@ def lot(m, soot=True, trim=True):
 PLOTS = (3, 12, 21)
 
 
+def fittings(m, x, y, w, rng, count, pale='bank_lit', dim='stone_low'):
+    """Vents, hatches and ledges of one or two pixels, each with its own shade: no two roofs alike."""
+    spots = [(i, j) for i in range(1, w-1) for j in range(1, 6)]
+    for i, j in rng.sample(spots, count):
+        wide = min(rng.choice((1, 1, 2)), w-1-i)
+        m.box(pale, x+i, y+j, x+i+wide, y+j+1, .7, .3)
+        m.box(dim, x+i, y+j+1, x+i+wide, y+j+2, .7, .2)
+
+
 def little(m, kind, x, y, rng, dark=False, w=8):
-    """One house of a plan block, eight pixels square: the rooftop pieces boiled down."""
+    """One house of a plan block, eight pixels square: the rooftop pieces boiled down.
+
+    Houses of one block stay close in value, but a dark quarter must stay clearly darker than a pale one:
+    that is how the districts read on the whole plan. The interest is in small things: a ledge, a vent, a lit pane."""
     def at(ink, x0, y0, x1, y1, h=1.0, z=-1):
         m.box(ink, x+x0, y+y0, x+min(w, x1), y+y1, z, h)
     lit, low = ('brown', 'brown_low') if dark else ('stone', 'stone_low')
     if kind in ('hip', 'red'):
-        at('stone_low' if not dark else 'court_low', 0, 0, w, 8, .8)
+        at(low, 0, 0, w, 8, .8)
+        fleck(m, 'brown' if not dark else 'stone_low', x+3, y+3, x+w, y+8, .62 if not dark else .08, rng, -.2)
         if dark:
-            fleck(m, 'pitch', x+3, y+3, x+w, y+8, .45, rng, -.2)
+            fleck(m, 'well', x+4, y+4, x+w, y+8, .4, rng, -.15)
         edge = [(x+w, y), (x+w-3, y+3), (x+3, y+6), (x, y+8)] if not dark else [(x+w-1, y), (x+w-4, y+3), (x+2, y+5), (x, y+7)]
         m.poly(lit, [(x, y), *edge], -1, 1)
-        fleck(m, 'bank_lit' if not dark else 'stone', x+1, y+1, x+5, y+4, .4, rng, 0)
+        fleck(m, 'bank_lit' if not dark else 'stone', x+1, y+1, x+5, y+4, .35, rng, 0)
+        fleck(m, 'brown' if not dark else low, x, y+1, x+4, y+6, .12, rng, .1)
+        # A row of dormer cheeks along the shaded foot.
+        k = rng.randrange(2)
+        for i in range(2+k, w-1, 3):
+            at('brown' if not dark else 'stone_low', i, 5, i+1, 6, 1.2)
         if kind == 'red':
             for k in (0, 2, 3, 6):
                 at('brick', 0, k, 1, k+1, 1.6)
@@ -625,34 +669,46 @@ def little(m, kind, x, y, rng, dark=False, w=8):
             at('fence', 2, 0, 6, 1, 1.3) if not dark else at('brick', 0, 0, w, 1, 1.3)
     elif kind == 'white':
         at('cream' if not dark else 'deck', 0, 0, w, 8, 1.4)
-        at('white', 1, 1, 3, 3, 1.8)
+        fleck(m, 'plaster' if not dark else 'deck_low', x, y+2, x+w, y+7, .3 if not dark else .55, rng, .45)
+        fleck(m, 'white_low' if not dark else 'stone_low', x, y+2, x+w, y+7, .14, rng, .5)
+        at('white' if not dark else 'cream', 1, 1, 3, 2, 1.8)
         at('wall', 4, 0, 5, 2, 1.5)
-        at('aqua' if not dark else 'teal', w-3, 0 if dark else 1, w, 1 if dark else 2, 1.7)
-        at('cobalt' if not dark else 'navy', w-3, 1 if dark else 2, w, 3, 1.6)
-        fleck(m, 'white' if not dark else 'cream', x, y+3, x+w, y+7, .35, rng, .5)
-        at('wall', 0, 7, w, 8, .4)
+        at('aqua' if not dark else 'teal', w-3, 1, w-1, 2, 1.7)
+        at('cobalt' if not dark else 'navy', w-3, 2, w, 3, 1.6)
+        fittings(m, x, y+1, w, rng, 2)
+        at('stone_low', 0, 7, w, 8, .4)
     elif kind == 'band':
-        at('deck' if not dark else 'brown', 0, 0, w, 4, 1.3)
-        at('cream', 0, 3, w, 4, 1.5)
-        at('blue' if not dark else 'gutter', 1, 4, w, 5, 1.2)
-        at('navy', 1, 5, w, 7, 1.1)
-        at('blue', 4, 5, 5, 6, 1.2)
+        at('deck' if not dark else 'brown', 0, 0, w, 5, 1.3)
+        fleck(m, 'deck_low' if not dark else 'stone', x, y, x+w, y+3, .3, rng, .35)
+        fittings(m, x, y-1, w, rng, 1)
+        at('cream', 0, 4, w, 5, 1.5)
+        at('navy', 1, 5, w-1, 7 if dark else 6, 1.1)
+        # A few panes in the long window catch the light.
+        for i in rng.sample(range(1, w-1), 2):
+            at('blue', i, 5, i+1, 6, 1.2)
         at('white_low', 0, 2, 1, 7, 1.4)
-        at('soot', 0, 7, w, 8, .3)
+        at(low, 1, 6, w, 7, .9)
+        if not dark:
+            fleck(m, lit, x+1, y+6, x+w, y+7, .35, rng, 0)
+        at('well', 0, 7, w, 8, .3)
     elif kind == 'mosaic':
         at('mosaic' if not dark else 'mosaic_low', 0, 0, w, 8, 1.3)
-        at('white', 0, 0, 1, 2, 1.7)
-        at('deck', 1, 0, 2, 1, 1.6)
+        at('white_low', 0, 0, 1, 2, 1.7)
+        at('deck', 1, 0, w-3, 1, 1.6)
         at('plum', w-2, 5, w, 8, 1.4)
-        fleck(m, 'blue', x+1, y+2, x+w, y+7, .22, rng, .5)
+        fleck(m, 'blue', x+1, y+2, x+w, y+7, .15, rng, .5)
+        fleck(m, lit, x, y+1, x+w-2, y+8, .22 if not dark else .12, rng, .55)
+        fittings(m, x, y, w, rng, 2, 'white_low')
     else:   # a vault beside a flat
         at('deck', 0, 0, w, 7, 1.3)
         at(lit, 5, 0, w, 7, 1.7)
-        at('white', 0, 3, 1, 6, 1.7)
-        at('pitch', 1, 4, 2, 6, 1.4)
+        fleck(m, 'brown' if not dark else low, x+5, y+3, x+w, y+7, .25, rng, .75)
+        at('white_low', 0, 3, 1, 6, 1.7)
+        at('well', 1, 4, 2, 6, 1.4)
         at('white', 0, 5, 2, 7, 1.7)
-        at('pitch', 1, 4, 2, 5, 1.75)
-        at('wall', 0, 7, w, 8, .4)
+        at('well', 1, 4, 2, 5, 1.75)
+        fittings(m, x, y-1, 5, rng, 1)
+        at('stone_low', 0, 7, w, 8, .4)
 
 
 # Three rows of three, west to east; the middle one is the court.
@@ -670,14 +726,16 @@ BLOCKS = {
 def houses(m, n, take=0):
     rng, dark = Random(n + 31*take), n < 10
     lot(m)
-    m.box('soot' if dark else 'stone_low', 3, 3, 29, 29, -1, .2)
+    m.box('well' if dark else 'stone_low', 3, 3, 29, 29, -1, .2)
     for y, row in zip(PLOTS, BLOCKS[n].split('/')):
         for x, kind in zip(PLOTS, row.split()):
             if kind == 'court':
-                m.box('court_low' if dark else 'stone_low', x-1, y-1, x+9, y+1, -.9, .1)
-                m.box('court_low' if dark else 'stone_low', x-1, y, x+1, y+7, -.9, .12)
-                m.box('court', x+1, y+1, x+8, y+8, -.9, .2)
-                m.box('brown_low', x+3, y+6, x+5, y+8, -.7, .2)
+                # Barely below the roofs, or their shadows close into one black lane across the block.
+                m.box('court_low' if dark else 'stone_low', x-1, y-1, x+9, y+1, -.3, .1)
+                m.box('court_low' if dark else 'stone_low', x-1, y, x+1, y+7, -.3, .12)
+                m.box('court', x+1, y+1, x+8, y+8, -.3, .2)
+                fleck(m, 'court_low', x+1, y+1, x+8, y+8, .12, rng, -.1)
+                m.box('brown_low', x+3, y+6, x+5, y+8, -.1, .2)
             else:
                 little(m, kind, x, y, rng, dark)
 

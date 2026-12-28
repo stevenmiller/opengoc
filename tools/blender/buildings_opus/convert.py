@@ -13,6 +13,8 @@ from . import looks
 from ..buildings import convert as street, layout
 
 RECORD = 1028
+# Effects and team marks later repaint four of the accents; a wall must never land on one of those.
+INKS = street.INKS + [i for i in street.ACCENTS if not 36 <= i < 40]
 stencil = cache(street.mask)
 
 
@@ -29,7 +31,7 @@ def read_rows(path):
 
 def pictures(source, colours, shapes, jobs):
     """Yield (piece, column, 1024 indexed pixels) for each rendered part."""
-    slots = street.INKS + street.ACCENTS
+    slots = INKS
     palette = Image.new('P', (1, 1))
     palette.putpalette([c for i in slots for c in colours[i]])
     for name, part, column in jobs:

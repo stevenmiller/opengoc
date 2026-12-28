@@ -179,9 +179,21 @@ pub(crate) fn font_h(art: &Art) -> i32 {
     crate::msgbox::line_height(if art.print_ui { art.glyphs() } else { &art.font })
 }
 
+/// Runs `make` with the font of the place labels. 0x708EA0 (street), 0x754570 (Rooftop) and 0x4EC3D0 (City Plan) all
+/// measure and draw with the window font `DAT_0080C3CC`, also over the organiser, whose own text uses the book font
+/// (the interface pack's printed labels keep the book face).
+pub(crate) fn with_label_font<T>(art: &Art, make: impl FnOnce() -> T) -> T {
+    let org = art.use_org_font.get();
+    art.use_org_font.set(org && art.print_ui);
+    let made = make();
+    art.use_org_font.set(org);
+    made
+}
+
 /// Padding and ink shared by names on the street, roof and plan.
 pub(crate) fn label_style(art: &Art) -> (i32, u8) {
-    if art.print_ui { (5, 1) } else { (3, INK) }
+    // 0x708EA0 / 0x754570 / 0x4EC3D0: use the same origin for both borders.
+    (3, if art.print_ui { 1 } else { INK })
 }
 
 /// A filled box with a border, as 0x738650 + 0x7386D0.
@@ -798,6 +810,16 @@ mod tests {
         assert!(!d.press(3700));
         d.release(5600);
         assert!(!d.press(6200), "more than 500 ms after the release");
+    }
+
+    #[test]
+    fn label_inset_does_not_depend_on_the_paper() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let mut art = Art::load(&g).expect("window art");
+        for printed in [false, true] {
+            art.print_ui = printed;
+            assert_eq!(label_style(&art).0, 3);
+        }
     }
 
     #[test]

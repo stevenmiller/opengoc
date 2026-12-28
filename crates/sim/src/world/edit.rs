@@ -257,6 +257,11 @@ impl World {
         for g in &mut self.gangs {
             g.deliveries.retain(|d| !all.contains(&d.vehicle));
         }
+        // the place `+0x15C` of a deleted vehicle goes with it (the side table is the port's, not saved; ids are never
+        // reused, so a left-over entry only grew the table: 80 entries after 21 weeks of an independent city)
+        for o in &all {
+            self.vehicle_targets.remove(o);
+        }
         // run 82 s: an up-to-date index holds an object only under its own id (`first_by_id` of the current ids;
         // every change of a list or an id marks it stale), so only those keys are looked at; a stale one is walked
         // whole as before (a Huge city's index has ~40 000 entries; `World_cleanup_week` removes objects one by one)
@@ -273,6 +278,13 @@ impl World {
                 }
             }
         }
+    }
+
+    /// A multiplayer checkpoint read back (`canonical::Decode`): the id index is not part of the checkpoint, so it
+    /// is rebuilt from the lists. The sessions refresh the index before every checkpoint, so the live world's index
+    /// was this one too.
+    pub(crate) fn decoded(&mut self) {
+        self.reindex();
     }
 
     /// Rebuilds the id indexes from the current lists (the game's search order, removed objects left out).
@@ -360,5 +372,34 @@ mod crime_event_dtor_tests {
         fbi.links = vec![link("+0xC0"), link("+0xBC"), link("+0x8C")];
         clear_crime_event_investigator(1, &mut fbi);
         assert_eq!(fbi.links.iter().map(|l| l.field).collect::<Vec<_>>(), ["+0xC0", "+0x8C"]);
+    }
+}
+
+#[cfg(test)]
+mod vehicle_target_tests {
+    use crate::world::{Class, World};
+
+    /// A deleted car loses its re-plan place `+0x15C` (`World::vehicle_targets`); other cars keep theirs. Skips
+    /// without an installation (it starts from the install's first scenario).
+    #[test]
+    fn removed_car_drops_its_vehicle_target() {
+        let Ok(dir) = formats::GameDir::locate(&[]) else {
+            eprintln!("skip: no game installation");
+            return;
+        };
+        let (Ok(bytes), Ok(tables)) = (dir.read("Scenarios/Scene1.dat"), formats::tables::Tables::load(&dir)) else {
+            eprintln!("skip: no scenario or tables");
+            return;
+        };
+        let mut w = World::from_save(formats::save::parse(&bytes).unwrap(), tables);
+        let cars: Vec<_> = (0..w.objects.len() as u32).map(crate::world::ObjId).filter(|&id| w.obj(id).class == Class::Car).take(2).collect();
+        let [gone, kept] = cars[..] else { panic!("the scenario has two cars") };
+        let place = crate::behaviour::Pos { x: 10, y: 12, sx: 0x30, sy: 0x30 };
+        w.vehicle_targets.insert(gone, place);
+        w.vehicle_targets.insert(kept, place);
+        w.remove_object(gone);
+        assert!(w.removed.contains(&gone));
+        assert!(!w.vehicle_targets.contains_key(&gone));
+        assert_eq!(w.vehicle_targets.get(&kept), Some(&place));
     }
 }

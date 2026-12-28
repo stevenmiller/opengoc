@@ -10,16 +10,19 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 import numpy as np
 
 import kit
-from layout import STOCK_PHOTOS
+from layout import STOCK_PHOTOS, market_photos
 
 # Under a row picture the print is this warm grey, so that its soft edge does not show as a halo.
 GROUND = (205, 189, 153)
 # Slips as (left, top, right, bottom, torn edges), photographs, and the blocks of small type.
 PAGES = {
-    0: ((317, 343), [(0, 0, 317, 343, 'b')], [(8, 20, 309, 317)], [(8, 6, 180, 14), (10, 322, 120, 338), (190, 322, 306, 336)]),
-    13: ((283, 475), [(2, 0, 278, 158, 'r'), (0, 150, 283, 316, 'r'), (3, 308, 276, 475, 'r')],
-         [(24, 14, 240, 138), (24, 166, 240, 298), (24, 322, 240, 452)],
-         [(246, 12, 272, 142), (246, 170, 274, 304), (246, 326, 268, 462), (26, 143, 238, 149), (26, 302, 238, 308), (26, 458, 238, 466)]),
+    # The two market sheets take their photographs from layout.MARKET (None here): a single studio for the six
+    # weapons, one per motor, under the centres where the game registers the items.
+    0: ((317, 343), [(0, 0, 317, 343, 'b')], None,
+       [(8, 6, 180, 14), (10, 238, 152, 334), (164, 238, 306, 334)]),
+    13: ((283, 475), [(2, 0, 278, 160, 'r'), (0, 152, 283, 318, 'r'), (3, 315, 276, 475, 'r')], None,
+         [(234, 10, 270, 150), (26, 118, 226, 152), (190, 160, 274, 308), (20, 162, 180, 208),
+          (196, 324, 267, 462), (8, 456, 190, 468)]),
     12: ((215, 358), [(6, 0, 194, 62, 'r'), (4, 58, 206, 120, 'r'), (7, 116, 196, 180, 'r'), (2, 175, 200, 239, 'r'),
                       (6, 234, 213, 299, 'r'), (3, 295, 197, 358, 'r')],
          STOCK_PHOTOS[12], []),
@@ -82,8 +85,23 @@ def small_type(d, box, rng, k):
         y += 4.4*k
 
 
-def page(index, w, h, seed):
-    (bw, bh), slips, photos, blocks = PAGES[index]
+def photos_for(index, res='800'):
+    """The photograph boxes of a sheet in the large sheet's pixels."""
+    photos = PAGES[index][2]
+    if photos is not None:
+        return photos
+    boxes = market_photos(index, res)
+    if index == 0:
+        # One studio behind all six weapons, kept inside the slip's margins.
+        bw, bh = PAGES[index][0]
+        return [(max(8, min(b[0] for b in boxes)), max(20, min(b[1] for b in boxes)),
+                 min(bw-8, max(b[2] for b in boxes)), min(bh-110, max(b[3] for b in boxes)))]
+    return boxes
+
+
+def page(index, w, h, seed, res='800'):
+    (bw, bh), slips, _, blocks = PAGES[index]
+    photos = photos_for(index, res)
     ss = 3
     k = ss*w/bw
     kx, ky = ss*w/bw, ss*h/bh

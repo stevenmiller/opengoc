@@ -131,3 +131,37 @@ fn stance_buttons_give_their_own_help_on_every_gang_tab() {
     }
     assert!(own >= 5 && rival >= 5, "own {own}, rival {rival}");
 }
+
+/// The Gangs page drawn on a fresh session before `org_art::init` (as the multiplayer smoke test's window did), then
+/// the stance test after the usual set-up. Run by [`organiser_tables_do_not_depend_on_who_drew_first`] in a process of
+/// its own: the organiser's record tables live as long as the process, so only a fresh one shows the order.
+#[test]
+#[ignore = "run in a process of its own by organiser_tables_do_not_depend_on_who_drew_first"]
+fn gangs_page_drawn_before_init() {
+    let Some(g) = formats::test_game_dir() else { return };
+    let art = Art::load(&g).unwrap();
+    let s = Session::shared_city(&g).unwrap();
+    for page in [Page::Gangs, Page::Recruit, Page::Lieutenants] {
+        let mut o = Organiser::new();
+        o.page = page;
+        o.draw(&mut Frame::new(800, 600), &art, &s);
+    }
+    stance_buttons_give_their_own_help_on_every_gang_tab();
+}
+
+/// An organiser drawn before the organiser art was set up left its record tables empty for the rest of the process
+/// (the stance buttons, the recruit sort, the team strip and the clipboard's page arrow then failed in every later
+/// test of the run). Now the tables come from the install either way.
+#[test]
+fn organiser_tables_do_not_depend_on_who_drew_first() {
+    if formats::test_game_dir().is_none() || setup().is_none() {
+        eprintln!("skipped: needs the install and a saved game");
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().expect("this test program"))
+        .args(["organiser::help_hit_tests::gangs_page_drawn_before_init", "--exact", "--ignored", "--test-threads", "1"])
+        .output()
+        .expect("run the test program");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}

@@ -2,7 +2,7 @@
 //! The entry point both launcher executables share (OpenGOC.exe, the simple vanilla launcher, and
 //! OpenGOC Mods.exe, the full profile and mod manager): the mode comes from the executable's own name, so the two
 //! builds run the same code. `--self-test` checks the selected window headlessly; `--fixes-screens <dir>` captures
-//! the launcher and the Advanced → Individual fixes page in three states (`--dpi <n>`: at that DPI, 96 without it); `--probe <path>` reads the
+//! the launcher and both Advanced pages (`--dpi <n>`: at that DPI, 96 without it); `--probe <path>` reads the
 //! selected program's mod-support answer and exits without running it.
 
 use std::path::PathBuf;
@@ -41,7 +41,11 @@ pub fn main() {
         .map(|n| mode_for_executable(&n))
         .unwrap_or(LauncherMode::Vanilla);
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(not(windows))]
+    let _ = mode;
+    #[cfg(windows)]
     let png = arg(&args, "--png").map(PathBuf::from);
+    #[cfg(windows)]
     let report = arg(&args, "--report").map(PathBuf::from);
     if let Some(path) = arg(&args, "--probe") {
         let program = PathBuf::from(path);
@@ -109,7 +113,19 @@ pub fn main() {
         say(&format!("launcher: {e}"));
         std::process::exit(1);
     }
-    #[cfg(not(windows))]
+    // The .app has the picker built into the game. A workspace launch uses the
+    // same code by replacing this process with the sibling game binary.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::process::CommandExt;
+        let error = match std::env::current_exe() {
+            Ok(exe) => std::process::Command::new(exe.with_file_name("game")).args(&args[1..]).exec(),
+            Err(error) => error,
+        };
+        eprintln!("Cannot start the game next to the launcher: {error}");
+        std::process::exit(1);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         say("OpenGOC Launcher is a Windows app");
         std::process::exit(1);

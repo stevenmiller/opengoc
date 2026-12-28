@@ -3,7 +3,7 @@
 import key_models as k
 from key_models import ink, loft, plate
 import order_models as o
-from order_models import at, box, halo, shape, tommy, wall, wide
+from order_models import at, box, halo, shape, stroke, wall, wide
 from scenes_boxes import dollar, rolled, surface
 
 
@@ -19,7 +19,21 @@ def _ground():
 
 def _weapon(way):
     _ground()
-    tommy((-.6, 0, -3.0), 3.3, (0, -34, 0), line=.7)
+    # A long-barrelled service revolver in profile. Keep daylight between
+    # the barrel and arrow, and leave the trigger guard open at icon scale.
+    steel = ink('#536678', .28, .45)
+    walnut = ink('#983f1b', .55)
+    box(-13.6, 2, -2, 1.1, 0, steel, 2.8, .45, .75)
+    box(-12.9, -10.9, .6, 2.2, 0, steel, 1.2, .25, .4)
+    box(-10, -1, -3.2, -1.8, 0, '#242832', 2, .3)
+    shape([(-3, 1), (7, 1), (10, 2.4), (9, -.4), (11, -3), (7, -6), (-3, -5)],
+          0, steel, 3, .6, .75)
+    stroke([(0, 0, -4), (1, 0, -8), (5, 0, -8), (7, 0, -4)], .85, '#20222a', soft=5)
+    box(-3.3, 4, -5.1, 1.6, -2, steel, 3.6, .9, .55)
+    for z in (-.3, -2.8):
+        box(-2.7, 2.4, z-.55, z+.55, -4, '#222834', .4, .3)
+    shape([(5, -4), (8.8, -2.6), (11, -4), (14, -12), (8, -13.5), (7, -8)],
+          -1, walnut, 3.2, .8, .8)
     _arrow(way)
 
 
@@ -33,16 +47,25 @@ def disarm():
 
 def _car(way):
     _ground()
-    car = at(0, 0, -7.4, .98, (0, 0, -7))
-    body, black, chrome = ink('#4c5648', .3), ink('#17181c', .5), ink('#d8dde0', .2, .4)
-    shape([(-14, -2.4), (14, -2.4), (14.2, 2.4), (7.0, 3.6), (4.6, 10.4), (-8.6, 10.4), (-10.4, 3.4), (-14, 2.6)], -3, body, 7, .9, .7, car)
-    for x0, x1 in ((-8.0, -2.4), (-1.0, 4.0)):
-        box(x0, x1, 4.0, 9.0, -3.5, '#d2e4ea', .5, .3, .4, car, glow=.35)
-    for x in (-8.6, 8.8):
-        loft([(0, 0, 0, 4.0, 4.0), (2.4, 0, 0, 4.0, 4.0)], black, at(x, -3.0, -2.6, 1, (90, 0, 0), car), line=wide(.6))
-        loft([(2.4, 0, 0, 2.0, 2.0), (2.9, 0, 0, 1.6, 1.6)], ink('#c8541c', .4), at(x, -3.0, -2.6, 1, (90, 0, 0), car), line=0)
-    box(-13.6, 13.8, -2.6, -1.0, -3.4, chrome, 1, .3, .35, car)
-    k.ball((13.8, -3.2, 2.0), (1.3, 1.2, 1.3), ink('#fff4c4', .2, glow=.5), car, line=wide(.4))
+    # Upright saloon: high roof, narrow bonnet, exposed wheels, sweeping
+    # wings and a running board. The arrow alone changes direction.
+    body = ink('#24526a', .34)
+    black = ink('#15161c', .5)
+    chrome = ink('#f3d99e', .24, .35)
+    shape([(-13, -9), (-12, -2), (-10, 2.2), (1, 2.2), (3, -3),
+           (12, -3.6), (12, -9)], 0, body, 5, .6, .65)
+    box(-11.5, 2.2, 1.2, 3.1, 0, black, 6, .65)
+    for x in (-10, -4.4):
+        box(x, x+4, -3.5, .7, -2.8, '#d1edf6', .6, .3, .35, glow=.42)
+    box(-6, 6, -10, -8.5, -3, black)
+    box(10.7, 12.4, -8.4, -3.4, -3, chrome, 1.5, .25, .4)
+    for x in (-9.4, 9.4):
+        wheel = at(x, -3, -9.6, 1, (90, 0, 0))
+        loft([(0, 0, 0, 3.8, 3.8), (2.4, 0, 0, 3.8, 3.8)], black, wheel, line=wide(.6))
+        loft([(2.4, 0, 0, 1.9, 1.9), (3, 0, 0, 1.6, 1.6)], chrome, wheel, line=0)
+        stroke([(x-4.6, -4, -9), (x-3, -4, -5.8), (x, -4, -5),
+                (x+3, -4, -5.8), (x+4.6, -4, -9)], .9, black, soft=4)
+    k.ball((12.7, -4.8, -4.4), (1.5, 1.3, 1.6), ink('#fff4c4', .2, glow=.5), line=wide(.45))
     _arrow(way)
 
 

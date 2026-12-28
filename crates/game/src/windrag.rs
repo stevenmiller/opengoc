@@ -262,6 +262,8 @@ pub enum Kind {
     Move,
     /// `+0x90`: resizing by these edges (a corner promotion of 0x736230 adds one).
     Resize(Edges),
+    /// GU40: the pressed edges, original geometry and visible UI bounds stay fixed until release.
+    ListResize { edges: Edges, start: Geom, bounds: (i32, i32, i32, i32) },
 }
 
 impl Drag {
@@ -276,12 +278,25 @@ impl Drag {
         Some(Drag { kind, anchor: (mx, my) })
     }
 
+    /// GU40 only. The original resize slot updates its anchor and can promote an edge to a
+    /// corner. That assumes a relative mouse which the game can warp back to each limit.
+    /// Our list windows use absolute pointer positions and their own layout minima instead.
+    pub fn track_list(&mut self, start: Geom, bounds: (i32, i32, i32, i32)) {
+        if let Kind::Resize(edges) = self.kind {
+            self.kind = Kind::ListResize { edges, start, bounds };
+        }
+    }
+
+    pub fn resizing(&self) -> bool {
+        !matches!(self.kind, Kind::Move)
+    }
+
     /// The zone the cursor shows while this runs (`DAT_0080CA10`, kept while the button is held; a corner promotion
     /// sets it): 0x192 for a move, the edges' zone for a resize.
     pub fn zone(&self) -> u32 {
         match self.kind {
             Kind::Move => 0x192,
-            Kind::Resize(e) => e.zone(),
+            Kind::Resize(e) | Kind::ListResize { edges: e, .. } => e.zone(),
         }
     }
 
@@ -294,6 +309,30 @@ impl Drag {
                 None
             }
             Kind::Resize(e) => resize_step(g, e, &mut self.anchor, b, screen, mx, my),
+            Kind::ListResize { edges, start, bounds } => {
+                *g = *start;
+                let (left, top, right, bottom) = *bounds;
+                // Round the displacement, not the pointer: a press anywhere in the grip
+                // starts at zero. Keep the whole frame visible, including its borders.
+                if edges.l || edges.r {
+                    let dx = (mx - self.anchor.0 + 2) & !3;
+                    let max = if edges.l { start.x + start.w - left } else { right - start.x - b.left - b.right };
+                    g.w = (start.w + if edges.l { -dx } else { dx }).clamp(0, max.max(0) & !3);
+                    if edges.l {
+                        g.x += start.w - g.w;
+                    }
+                }
+                if edges.t || edges.b {
+                    let dy = my - self.anchor.1;
+                    let max = if edges.t { start.y + start.h - top } else { bottom - start.y - b.title - b.edge };
+                    g.h = (start.h + if edges.t { -dy } else { dy }).clamp(0, max.max(0));
+                    if edges.t {
+                        g.y += start.h - g.h;
+                    }
+                }
+                // The list applies its current natural minimum (Geom::list_minimum).
+                None
+            }
         }
     }
 
@@ -470,6 +509,49 @@ mod tests {
         assert_eq!(Drag::begin(9, true, true, 0, 0), None);
         assert_eq!(Drag::begin(0x192, false, true, 0, 0), None);
         assert_eq!(Drag::begin(6, true, false, 0, 0), None);
+    }
+
+    #[test]
+    fn gu40_uses_the_press_not_the_previous_frame() {
+        let start = Geom::new(120, 90, 160, 75, S);
+        let b = Borders::DEFAULT;
+        // A cropped view, a short list and a press not aligned to a four-pixel boundary.
+        let bounds = (40, 30, 609, 420);
+        for zone in 1..=8 {
+            let e = Edges::of_zone(zone);
+            let ax = if e.l { 121 } else if e.r { 287 } else { 201 };
+            let ay = if e.t { 91 } else if e.b { 189 } else { 140 };
+            assert_eq!(start.hit(b, 1, ax, ay), zone);
+            let mut d = Drag::begin(zone, true, true, ax, ay).unwrap();
+            d.track_list(start, bounds);
+            let mut g = start;
+            let mut frame = |dx, dy| {
+                let old = (g.x, g.y);
+                assert_eq!(d.step(&mut g, b, S, ax + dx, ay + dy), None);
+                g.list_minimum(old, (132, 51));
+                assert_eq!((d.zone(), d.anchor), (zone, (ax, ay)));
+                assert_eq!(if e.l { g.x + g.w } else { g.x }, if e.l { 280 } else { 120 });
+                assert_eq!(if e.t { g.y + g.h } else { g.y }, if e.t { 165 } else { 90 });
+                g
+            };
+            assert_eq!(frame(0, 0), start);
+            let (sx, sy) = (if e.l { -1 } else { 1 }, if e.t { -1 } else { 1 });
+            let slow = frame(4 * sx, sy);
+            assert_eq!(slow.w, if e.l || e.r { 164 } else { 160 });
+            assert_eq!(slow.h, if e.t || e.b { 76 } else { 75 });
+            assert_eq!(frame(4 * sx, sy), slow);
+            let max = frame(2000 * sx, 2000 * sy);
+            assert_eq!(max.w, if e.l { 240 } else if e.r { 480 } else { 160 });
+            assert_eq!(max.h, if e.t { 135 } else if e.b { 305 } else { 75 });
+            assert_eq!(frame(2000 * sx, 2000 * sy), max);
+            let min = frame(-2000 * sx, -2000 * sy);
+            assert_eq!(min.w, if e.l || e.r { 132 } else { 160 });
+            assert_eq!(min.h, if e.t || e.b { 51 } else { 75 });
+            assert_eq!(frame(-1900 * sx, -1900 * sy), min);
+            assert_eq!(frame(4 * sx, sy), slow);
+            assert_eq!(frame(0, 0), start);
+            assert_eq!(d.end(), None);
+        }
     }
 
     #[test]

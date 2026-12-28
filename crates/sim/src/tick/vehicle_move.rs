@@ -50,6 +50,7 @@ pub fn carry(p: &mut PosW) {
 /// One step of a maneuver (game `+0x2590` script entry `+4` → 0xC-byte steps): heading change, length in
 /// sub-units, and items `(op, value, at)` that fire when the rest of the step drops to `at` or below.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct ScriptStep {
     pub delta: i8,
     pub len: u16,
@@ -63,6 +64,7 @@ pub struct ScriptStep {
 /// count (u16, to `+4`), `a` (byte, `+0`), `b` (u16, `+2`), then the items {u8, u8, u16} (run 49 a, as the parser);
 /// the emulator `move_golden` start / script cases run the real file's steps through the original.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct Maneuvers(pub Vec<Vec<ScriptStep>>);
 
 impl Maneuvers {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The Windows GDI mask API on Linux: the front end's captions rasterized from an installed sans font into the same
+//! The Windows GDI mask API on Unix: the front end's captions rasterized from an installed sans font into the same
 //! 0 / 1 mask, hinted for one-bit output as GDI hints it. Arial is preferred (also the Windows copy under WSL), then metric-compatible and common fonts.
 //! `OPENGOC_FONT` / `OPENGOC_FONT_BOLD` name a font file to use instead.
 
@@ -17,6 +17,21 @@ pub struct GdiFont {
     pub external_leading: i32,
 }
 
+#[cfg(target_os = "macos")]
+const REGULAR: &[&str] = &[
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/Library/Fonts/Arial.ttf",
+    "/System/Library/Fonts/Supplemental/Verdana.ttf",
+];
+
+#[cfg(target_os = "macos")]
+const BOLD: &[&str] = &[
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/Library/Fonts/Arial Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Verdana Bold.ttf",
+];
+
+#[cfg(not(target_os = "macos"))]
 const REGULAR: &[&str] = &[
     "/mnt/c/Windows/Fonts/arial.ttf",
     "/usr/share/fonts/truetype/msttcorefonts/Arial.ttf",
@@ -29,6 +44,7 @@ const REGULAR: &[&str] = &[
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
 ];
 
+#[cfg(not(target_os = "macos"))]
 const BOLD: &[&str] = &[
     "/mnt/c/Windows/Fonts/arialbd.ttf",
     "/usr/share/fonts/truetype/msttcorefonts/Arial_Bold.ttf",
@@ -53,11 +69,17 @@ fn find(bold: bool) -> Option<Vec<u8>> {
     let known = if bold { BOLD } else { REGULAR };
     std::env::var(var).ok().and_then(|p| load(&p))
         .or_else(|| known.iter().find_map(|p| load(p)))
-        .or_else(|| {
-            let pattern = if bold { "sans:bold" } else { "sans" };
-            let out = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output().ok()?;
-            load(std::str::from_utf8(&out.stdout).ok()?)
-        })
+        .or_else(|| fallback(bold))
+}
+
+#[cfg(target_os = "macos")]
+fn fallback(_: bool) -> Option<Vec<u8>> { None }
+
+#[cfg(not(target_os = "macos"))]
+fn fallback(bold: bool) -> Option<Vec<u8>> {
+    let pattern = if bold { "sans:bold" } else { "sans" };
+    let out = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output().ok()?;
+    load(std::str::from_utf8(&out.stdout).ok()?)
 }
 
 /// The font file of the menu text, for the sharp text's outlines.

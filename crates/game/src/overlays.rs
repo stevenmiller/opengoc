@@ -22,7 +22,8 @@ thread_local! {
     static LIEUT: Cell<usize> = const { Cell::new(0) };
 }
 
-fn lieut() -> usize {
+/// The lieutenant picked for Lieutenant's Area, as last set (rival_view.rs puts it back).
+pub fn lieut() -> usize {
     LIEUT.with(Cell::get)
 }
 

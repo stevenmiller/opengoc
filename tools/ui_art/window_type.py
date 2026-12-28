@@ -55,7 +55,7 @@ SMALL = {
 # joins. A little flare at the feet echoes the painted headings.
 OFFICE = {
     'A': (56, 108, 108, 198, 198, 254, 387, 387, 387),
-    'B': '7e6363637e6363637e', 'C': '1e336360606063331e',
+    'B': '7c6663667c6363637e', 'C': '1e336360606063331e',
     'D': '7c666363636363667c', 'E': '7f6060607e6060607f',
     'F': '7f6060607e60606060', 'G': '3e63c1c0cfc3c3633e',
     'H': '636363637f63636363', 'I': '0f060606060606060f',
@@ -80,8 +80,8 @@ OFFICE = {
     '0': '1e333333333333331e', '1': '03070f03030303030f',
     '2': '1e330303060c18303f', '3': '1e3303030e0303331e',
     '4': '06060e1626263f0606', '5': '3f30303e030303331e',
-    '6': '0e18303e333333331e', '7': '3f030306060c0c1818',
-    '8': '1e3333331e3333331e', '9': '1e333333331f03061c',
+    '6': '0e18303e3b3333331e', '7': '3f030306060c0c1818',
+    '8': '1e3333121e3333331e', '9': '1e333333371f03061c',
     '$': '083e6b68380e0b0b6b3e08',
 }
 # Narrow and wide sorts get their own counters. Don't scale a dark stem
@@ -91,13 +91,15 @@ ALTERNATES = {
     ('n', 5): '1e1b1b1b1b1b', ('u', 5): '1b1b1b1b1b0f',
     ('v', 5): '1b1b1b0a0e04', ('s', 5): '0f180e03031e',
     ('I', 2): '030303030303030303', ('1', 3): '030703030303030307',
-    ('B', 8): 'fec3c3c3fec3c3c3fe', ('C', 8): '3e63c1c0c0c0c1633e',
+    ('B', 8): 'fcc6c3c6fcc3c3c3fe', ('C', 8): '3e63c1c0c0c0c1633e',
     ('D', 8): 'f8ccc6c3c3c3c6ccf8', ('H', 8): 'c3c3c3c3ffc3c3c3c3',
     ('P', 7): '7e6363637e60606060', ('R', 7): '7e6363637e6c666363',
     ('T', 8): 'ff1818181818181818', ('U', 8): 'c3c3c3c3c3c3c3663c',
     ('0', 7): '3e636363636363633e', ('2', 7): '3e6303060c1830607f',
     ('5', 7): '7f60607e030303633e', ('w', 9): (387, 387, 443, 443, 238, 198),
     ('j', 4): '0300030303030303030e', ('Z', 9): (511, 3, 6, 12, 24, 48, 96, 192, 511),
+    # The large book's sign: the bowls stand clear of the bar.
+    ('$', 9): (16, 124, 214, 403, 400, 208, 124, 22, 19, 403, 214, 124, 16),
 }
 PUNCT = {'!': (1,1,1,1,1,0,1), '"': (9,9,9), "'": (3,3,2), ',': (3,3,2),
          '.': (1,), '-': (1,), ':': (1,0,0,1), ';': (3,0,0,3,2),
@@ -227,8 +229,26 @@ def book_bank(framed_bank, res, reference=None):
     return framed_bank([(cell, glyph(i, False, cell[:2]).tobytes()) for i, cell in enumerate(cells)])
 
 
+def window_cell(code):
+    """Fit the independent title and dialog face, not the book or the smaller tips.
+
+    Narrow the plain uprights and short arms; give diagonals and broad arches
+    more space. This keeps long headings centred and dates on the log grid.
+    """
+    w, h, x, y, _, line = own_cell(code, False)
+    ch = unicodedata.normalize('NFD', chr(code))[0]
+    if ch in 'IJ/':
+        w -= 2
+    elif ch in 'LMPRSWjmz':
+        w -= 1
+    elif ch in 'AXZrvw':
+        w += 1
+    return w, h, x, y, w, line
+
+
 def banks(framed_bank, reference=None):
     for name in (WINDOW, TIP):
         tip = name == TIP
-        cells = metrics(Path(reference) / name) if reference else [own_cell(i, tip) for i in range(256)]
+        cells = metrics(Path(reference) / name) if reference else [
+            own_cell(i, True) if tip else window_cell(i) for i in range(256)]
         yield name, framed_bank([(cell, glyph(i, tip, cell[:2]).tobytes()) for i, cell in enumerate(cells)])

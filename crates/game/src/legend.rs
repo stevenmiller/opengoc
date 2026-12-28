@@ -1368,10 +1368,11 @@ mod tests {
         let mut d = windrag::Drag::begin(z, true, true, cx, cy).expect("a resize");
         let rh = row_h(&art);
         let mut gm = l.geom;
+        d.track_list(gm, (0, 0, screen.0, screen.1));
         d.step(&mut gm, b, screen, cx + 40, cy + 5 * rh);
         l.set_geom(&art, gm, true);
         assert_eq!(l.list.shown, MAX_SHOWN + 5, "five more rows");
-        assert!(l.geom.w >= start.w + 36 && l.geom.h == start.h + 5 * rh, "{:?} from {start:?}", l.geom);
+        assert!(l.geom.w == start.w + 40 && l.geom.h == start.h + 5 * rh, "{:?} from {start:?}", l.geom);
         assert!(l.list.col_w() > l.list.text_w, "a wider text column");
         let (lx, ly, lw, lh) = l.list_rect(&art);
         let (cx0, cy0) = l.client(&art);

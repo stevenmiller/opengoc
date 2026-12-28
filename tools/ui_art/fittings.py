@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Finish the book's replaceable keys after making the shared ink samples."""
-from PIL import Image, ImageDraw, ImageEnhance, ImageOps
+import math
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 import catalog
 import decisions
@@ -12,18 +15,22 @@ import verbs
 
 
 def socket(side, subject=None, pressed=False, circular=False, *, black=False):
-    """A rolled brass rim and an ivory well. A selected key sinks into red lacquer."""
+    """Shallow inset squares, raised circular fittings and a red selection lip."""
     n = side * 4
     face = Image.new('RGBA', (n, n), kit.SECTION)
     draw = ImageDraw.Draw(face)
-    for inset, light, dark in ((0, '#534334', '#38281d'),
-                               (4, '#fff2c3', '#a67c42'),
-                               (8, '#b89359', '#ebd5a0'),
-                               (11, '#745132', '#fff1c9')):
-        if pressed and inset in (4, 8):
-            light, dark = '#931f16', '#e73b21'
+    if circular:
+        rim = ((0, '#655d49', '#383329'), (4, '#fff6cd', '#897b53'),
+               (9, '#cec7a4', '#ece4c5'))
+    else:
+        # Two fine opposed edges, not a second raised button beneath
+        # every empty slot. The outer rule belongs to the whole column.
+        rim = ((0, '#a49a78', '#fff7d5'), (4, '#d8ceac', '#f7edc8'))
+    for inset, light, dark in rim:
+        if pressed:
+            light, dark = '#a11513', '#e73b21'
         end = n-1-inset
-        radius = max(2, 13-inset)
+        radius = max(1, 6-inset)
         if circular:
             draw.ellipse((inset, inset, end, end), dark)
             draw.pieslice((inset, inset, end, end), 135, 315, light)
@@ -32,8 +39,14 @@ def socket(side, subject=None, pressed=False, circular=False, *, black=False):
             draw.rounded_rectangle((inset, inset, end-2, end-2), radius, light)
     inner = n-26
     well = Image.linear_gradient('L').resize((inner, inner))
-    ivory = Image.new('RGBA', well.size, '#f4e8c9')
-    ivory.paste('#e6d1ac', (0, 0, inner, inner), well)
+    ivory = Image.new('RGBA', well.size, '#fff9e3' if circular else '#d5cba9')
+    ivory.paste('#d1c69e' if circular else '#eae1c3', (0, 0, inner, inner), well)
+    if black:
+        # The three resource switches are ink on flat stock, not brass knobs.
+        draw.ellipse((0, 0, n-1, n-1), '#b61f17' if pressed else '#807956')
+        draw.ellipse((7, 7, n-8, n-8), '#dbd6b2')
+        ivory.paste('#fffae4', (0, 0, inner, inner))
+        ivory.paste('#aca47c', (0, 0, inner, inner), well)
     name = str(enamel.ALIASES.get(subject, subject))
     car = enamel.motor_badge(inner-4) if subject == 'car' else None
     if black and subject is not None:
@@ -79,10 +92,6 @@ def groups():
         yield 2, bg, first, 36 if bg == 29 else first + len(names)
 
 
-# The group columns of the lieutenants, lawyer and accountant end in a knob and a slot (a ball in a tray at 640).
-WELLS = {(0, 82), (0, 83), (9, 0), (9, 1), (13, 0), (13, 1)}
-
-
 def rails(res):
     """Print the same art into the background and its overlaid states.
 
@@ -97,12 +106,20 @@ def rails(res):
         w, h = layout.SIZES[res, bank, bg][:2]
         left, _, side = layout.rail_key(res, bank, bg, 0)
         x = left+side//2
-        rail = Image.new('RGBA', (w, h))
-        # The map lies under the full width of a right-page strip. Extend the paper
-        # back to the binding, without moving its pictures or their click targets.
+        # Cover the full map width. The independent kit overprints the
+        # binding margin from its own page records in registration.fit_book.
         start = 0 if bank in (2, 11) else max(0, x-half)
-        ImageDraw.Draw(rail).rounded_rectangle((start, 1, min(w-1, x+half), h-2), 4,
-                                              kit.SECTION, kit.RULE)
+        # A single strip of stock. Let the lower selectors and the
+        # round clipboard clasp sit directly on it, without a second rim.
+        end = min(w, x+half+1)
+        falloff = Image.linear_gradient('L').resize((w, h))
+        shade = ImageOps.colorize(falloff, '#ad9f80', '#c9bd9d',
+                                  mid='#fff3cf', midpoint=118)
+        rail = Image.new('RGBA', (w, h))
+        ImageDraw.Draw(rail).rounded_rectangle((start, 1, end-1, h-2), 5, '#998c6e')
+        inside = Image.new('L', rail.size)
+        ImageDraw.Draw(inside).rounded_rectangle((start+1, 2, end-2, h-3), 4, 255)
+        rail.paste(shade, mask=inside)
         for row, name in enumerate(names):
             rail.paste(socket(side, name), layout.rail_key(res, bank, bg, row)[:2])
             for start, key in ((pressed, socket(side, name, True)), (blank, socket(side))):
@@ -112,10 +129,6 @@ def rails(res):
                 cover = Image.new('RGBA', layout.SIZES[res, bank, index][:2])
                 cover.paste(key, layout.rail_key(res, bank, bg, row, index)[:2])
                 yield bank, index, cover
-        if (bank, bg) in WELLS:
-            well = kit.Pic(w, h)
-            pieces.rail_well(well, x + 1, w, h, 1000*bank + bg)
-            rail.alpha_composite(well.image(threshold=.5))
         yield bank, bg, rail
 
 
@@ -136,8 +149,6 @@ def round_keys(res):
     # The compact strip overlaps the clipboard. Leave its top and the
     # binding clear. Seat both states on the same pixel, including the
     # extra left bearing of the first compact pressed sprite.
-    # An olive pill: the idle keys on it and the disabled covers are grey-olive, a pressed key is bright.
-    rail.alpha_composite(pieces.olive_pill(w, h, (3, 39, 36, h) if small else (0, 0, 42, h)))
     for row, name in enumerate(('bust_hat', 'car', 'pistol')):
         index = row+1
         side = 26 if small else 37
@@ -145,8 +156,7 @@ def round_keys(res):
         rail.alpha_composite(pieces.grey_olive(socket(side, name, circular=True, black=True)), (x, y-dy))
         for slot, art in ((index, name), (index+3, None)):
             w, h, sx, _ = layout.SIZES[res, 16, slot]
-            # Only replace the disc. An opaque rectangular matte would
-            # flatten the brushed rail and cut through its rounded ends.
+            # Only replace the disc; leave the stock showing around it.
             cover = Image.new('RGBA', (w, h))
             key = socket(side, art, art is not None, circular=True, black=True)
             cover.alpha_composite(key if art is not None else pieces.grey_olive(key),
@@ -156,19 +166,11 @@ def round_keys(res):
 
 
 def card_controls(res):
-    # A one-bit key turns the partial coverage of a long straight edge into
-    # speckles. Cut a continuous edge just inside each of our two modelled
-    # sheets instead. The card and its lower stack are not the same width.
+    # The modelled wheel brings its own outline: discs, stepped cards and all. The sprite has a one-bit key.
     deck = enamel.ART.get('insert-deck')
     if deck is not None:
-        w, h = layout.SIZES[res, 10, 0][:2]
-        card = deck.resize((w, h), Image.Resampling.LANCZOS)
-        enamel.place(card, 'scales', int(.70*w), int(.58*h), int(.19*h))
-        mask = Image.new('L', card.size)
-        d = ImageDraw.Draw(mask)
-        d.rounded_rectangle((2, 2, w-3, h//2-1), 3, 255)
-        d.rounded_rectangle((round(.025*w), h//2-3, round(.94*w), round(.90*h)), 2, 255)
-        card.putalpha(mask)
+        card = deck.resize(layout.SIZES[res, 10, 0][:2], Image.Resampling.LANCZOS)
+        card.putalpha(card.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
         yield 10, 0, card
 
     # 0x475570: the large frames navigate the deck; the narrow pair
@@ -210,7 +212,7 @@ def close_keys(res):
     # Person card, clipboard, tax panel and dismiss marks. The folded
     # page corners double as map navigation, not standalone X buttons.
     for bank, idle, pressed in ((9, 40, 41), (26, 245, 246), (0, 104, 105),
-                                (7, 0, 5), (7, 54, 55), (7, 62, 63), (22, 29, 31)):
+                                (7, 0, 5), (7, 55, 54), (7, 62, 63), (22, 29, 31)):
         for index in (idle, pressed):
             yield bank, index, mark_key(layout.SIZES[res, bank, index][:2], index == pressed)
     for bank, index in ((9, 42), (13, 17)):
@@ -235,10 +237,15 @@ def pay_keys(res):
             w, h = layout.SIZES[res, bank, first+step][:2]
             side = min(w, h)
             face = socket(side, circular=True, pressed=bool(step % 2))
+            # Brass thumb pieces at either end of the money clip.
+            if not step % 2:
+                metal = ImageOps.colorize(face.convert('L'), '#403422', '#f4e4aa', mid='#93733a')
+                metal.putalpha(face.getchannel('A'))
+                face = metal
             # A broad upright arrow on each knob. Only the direction changes.
             arrow = Image.new('RGBA', (80, 80))
             ImageDraw.Draw(arrow).polygon([(40, 12), (70, 44), (51, 44), (51, 65),
-                                           (28, 65), (28, 44), (9, 44)], '#462718')
+                                           (28, 65), (28, 44), (9, 44)], '#473627', '#f6e6b7', 2)
             if step >= 2:
                 arrow = ImageOps.flip(arrow)
             face.alpha_composite(arrow.resize(face.size, Image.Resampling.LANCZOS))
@@ -303,6 +310,61 @@ def clipboard(res):
     return board
 
 
+def wire_clip(side):
+    """A narrow steel clip lying across the corner of the note, long side down to the right."""
+    clip = kit.Pic(side, side)
+    k = side/40
+
+    def run(x, far, near, r, turn):        # a U-turn of radius r about (x, far)
+        return [(x+r*math.cos(math.radians(a)), far+near*r*math.sin(math.radians(a))) for a in turn]
+    path = [(-1.4, 12)] + run(1.6, 37, 1, 3, range(180, -1, -15)) + run(.7, 4.6, -1, 3.9, range(0, 181, 15)) + [(-3.2, 32)]
+    lean = math.radians(-43)
+    points = [(k*(4.4+u*math.cos(lean)-v*math.sin(lean)), k*(4+u*math.sin(lean)+v*math.cos(lean))) for u, v in path]
+    wire = clip.stroke(points, max(1.4, 1.7*k))
+    clip.shadow(wire, 1, 1.2, .8, .55)
+    clip.paint(clip.stroke(points, max(2.3, 2.6*k)), (74, 72, 74), .85)
+    clip.paint(wire, (166, 169, 176))
+    clip.paint(clip.stroke([(x-.35, y-.35) for x, y in points], .6), (255, 255, 252), .75)
+    return clip.image(threshold=.5)
+
+
+def punch(sheet, x, y, r):
+    """The half-round cut in the left edge of the note, lit on its lower lip."""
+    pen = ImageDraw.Draw(sheet)
+    pen.ellipse((x-r-1, y-r-1, x+r+1, y+r+1), '#a79d84')
+    pen.arc((x-r-1, y-r-1, x+r+1, y+r+1), 0, 100, '#fffaf0')
+    pen.ellipse((x-r, y-r, x+r, y+r), (0, 0, 0, 0))
+    pen.rectangle((0, y-r-1, x-1, y+r+1), (0, 0, 0, 0))
+
+
+def lifted_corner(sheet, edge, bottom, curl):
+    """Roll up the lower left corner: a rounded lip, bright along its bend, that shades the page below it."""
+    w, h = sheet.size
+    n = 4
+    u = (np.arange(w*n)+.5)[None, :]/n-edge
+    v = bottom-(np.arange(h*n)+.5)[:, None]/n
+    over = (u+v-curl)/curl                  # 0 along the fold, near .7 at the tip
+    bend = [(0, 1)]
+    for a, b, c in (((0, 1), (.42, .74), (.84, .84)), ((.84, .84), (.74, .42), (1, 0))):
+        bend += [tuple((1-t)**2*i+2*t*(1-t)*j+t*t*k for i, j, k in zip(a, b, c)) for t in np.linspace(.1, 1, 10)]
+    lip = Image.new('L', (w*n, h*n))
+    ImageDraw.Draw(lip).polygon([((edge+x*curl)*n, (bottom-y*curl)*n) for x, y in bend], 255)
+    fall = lip.transform(lip.size, Image.Transform.AFFINE, (1, 0, -2*n, 0, 1, 1.5*n)).filter(ImageFilter.GaussianBlur(2.2*n))
+    page = np.asarray(sheet.convert('RGB').resize(lip.size, Image.Resampling.NEAREST), np.float32)
+    # The whole corner turns away from the light before it lifts.
+    dim = 1-.26*np.exp(-np.clip(u+v-curl, 0, None)/(1.6*curl))-.38*np.asarray(fall, np.float32)/255
+    page = page*np.broadcast_to(dim, page.shape[:2])[..., None]
+    tones = [(128, 118, 96), (196, 187, 160), (250, 245, 230), (222, 213, 188), (186, 176, 150)]
+    roll = np.stack([np.interp(over, (0, .12, .30, .52, .70), c) for c in zip(*tones)], -1)
+    cover = np.asarray(lip, np.float32)[..., None]/255
+    page = page*(1-cover)+roll*cover
+    small = Image.fromarray(np.clip(page, 0, 255).astype(np.uint8)).resize((w, h), Image.Resampling.BOX)
+    x, y = np.arange(w)[None, :]+.5-edge, bottom-(np.arange(h)[:, None]+.5)
+    alpha = np.where((x+y < curl) & (y < curl), 0, np.asarray(sheet.getchannel('A')))
+    small.putalpha(Image.fromarray(alpha.astype(np.uint8)))
+    return small
+
+
 def skill_paper(res, index):
     """Line up the rules under skill_line in both banks, not h/12."""
     w, h = layout.SIZES[res, 1, index][:2]
@@ -310,6 +372,15 @@ def skill_paper(res, index):
     if index == 2:
         first, pitch = (26, 13) if small else (33, 16)
         sheet = pieces.paper(w, h, 1000+index)
+        # The clip crosses the corner but ends before the first live label.
+        side = 32 if small else 40
+        # Turn up the writing paper at the panel switch, not the entire leaf.
+        edge = 11 if small else 14
+        curl = 19 if small else 24
+        bottom = h-3
+        sheet = lifted_corner(sheet, edge, bottom, curl)
+        punch(sheet, edge, round(h*.41), 4 if small else 5)
+        sheet.alpha_composite(wire_clip(side), (0, 0))
         end = w-5
     else:
         # Print straight on the page below the last portrait. Stop before
@@ -320,7 +391,8 @@ def skill_paper(res, index):
     rules = ImageDraw.Draw(sheet)
     for i in range(11):
         y = first + pitch*i
-        rules.line((4, y, end, y), '#b1b9ba')
+        start = edge + (curl if y > bottom-curl else 0) if index == 2 else 4
+        rules.line((start, y, end, y), '#b1b9ba')
     return sheet
 
 

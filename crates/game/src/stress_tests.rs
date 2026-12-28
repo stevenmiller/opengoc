@@ -15,10 +15,15 @@
 //! | `STRESS_UI` | input events per planning phase (150) |
 //! | `STRESS_ACTIONS` | most player actions per planning phase (25; 0 for long games the computer gangs play) |
 //! | `STRESS_FULL` | one week in this many is ticked to its end; the others are cut short (4) |
+//! | `STRESS_SURVIVE` | keep the player in the game ([`protect`]), for late weeks (off) |
+//! | `STRESS_ARGS` | the game's own arguments, separated by spaces: `--fix-bugs`, `--original-bugs`, `--keep-bug ID` (none) |
 //! | `STRESS_TRACE` | print every action |
 //!
 //! `stress_menu` does the same to the front end: random input on every menu page and on the pages after each game
 //! ending, starting what the menu launches (`STRESS_SEEDS`, `STRESS_UI` events per seed, default 20 000).
+//!
+//! A game that ends well also prints what came of it, [`Tally`]: orders by their answer and their result, arrests,
+//! trials, elections and mergers. Counting changes nothing in the game or its trace.
 //!
 //! A failing game prints its source, seed, week, the panic with its place and the last actions; the same source and
 //! seed repeat it: each game has a process of its own, a new, empty temp folder and a clock that only the harness
@@ -32,15 +37,22 @@ use crate::plan::Marker;
 use crate::session::Session;
 use crate::setup::{Leader, Setup};
 use crate::{organiser, street_balloons, street_orders, Ui, View};
+use formats::save::report::EntryData;
 use formats::GameDir;
+use sim::court_week::CourtCase;
+use sim::crime_events::flag84::ARRESTED;
 use sim::order_issue as oi;
+use sim::plans::world::Given;
 use sim::world::{ObjId, Ref, World};
 use sim::{actions, resources};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+#[path = "stress_protection.rs"]
+mod protection;
 
 const SCREEN: (i32, i32) = (800, 600);
 
@@ -208,12 +220,15 @@ fn sources(g: &GameDir, seeds: &[u32]) -> Vec<(Source, u32)> {
 }
 
 /// The window loop's state as `main` builds it for a headless run.
-fn new_ui(g: &GameDir, art: &Art) -> Ui {
+pub(crate) fn new_ui(g: &GameDir, art: &Art) -> Ui {
     let (w, h) = SCREEN;
     let (vx, vy, vw, vh) = crate::toolbar::Layout::new(art, crate::toolbar::Kind::Plan, w, h).client();
     Ui {
         view: View { x: vx, y: vy, w: vw, h: vh, sx: 0, sy: 0 },
         debug_info: false,
+        rival: None,
+        rival_ask: None,
+        history: Default::default(),
         sel: None,
         people: false,
         people_aid: true,
@@ -239,6 +254,7 @@ fn new_ui(g: &GameDir, art: &Art) -> Ui {
         hud_portrait: None,
         quit: None,
         merger: None,
+        book: crate::black_book::State::default(),
         week_proc: None,
         layer_switch: None,
         leave: None,
@@ -270,6 +286,170 @@ fn new_ui(g: &GameDir, art: &Art) -> Ui {
     }
 }
 
+/// What came of the player's actions and which rare events the game met. The harness only reads the world for it, so
+/// the player's choices and the trace stay the same.
+#[derive(Default)]
+struct Tally {
+    /// Job cards by [`Given`]: taken, taken though the lieutenant has the same plan already, too large an area, refused.
+    given: [u32; 4],
+    /// The player's reported orders by their result in the last week's report ([`Tally::week_end`]).
+    results: [u32; 4],
+    /// People arrested, of the player's gang and of the others.
+    arrests: [u32; 2],
+    /// Prisoners at the last week's end, by game id.
+    jailed: HashSet<u32>,
+    trials: u32,
+    /// Cases closed: acquitted, convicted, without a verdict.
+    verdicts: [u32; 3],
+    /// Elections started / decided.
+    elections: [u32; 2],
+    mergers: u32,
+    /// Times [`protect`] brought the player's boss back, got him out of custody, paid, kept his headquarters, or kept
+    /// the last rival.
+    rescues: [u32; 5],
+}
+
+/// What [`Tally`] compares over a weekly turn: the court cases, the race's week and the mergers so far.
+struct BeforeWeekEnd {
+    cases: Vec<CourtCase>,
+    race: u8,
+    mergers: u32,
+}
+
+impl Tally {
+    fn give(&mut self, r: &Given) {
+        let k = match r {
+            Given::Added { .. } => 0,
+            Given::Duplicate { .. } => 1,
+            Given::Smaller { .. } => 2,
+            Given::Refused(_) => 3,
+        };
+        self.given[k] += 1;
+    }
+
+    /// Before the weekly turn, which lets most prisoners go.
+    fn before_week_end(&mut self, w: &World) -> BeforeWeekEnd {
+        let mut now = HashSet::new();
+        for (i, o) in w.objects.iter().enumerate() {
+            let (Some(h), Some(id)) = (o.data.hood_base(), o.data.game_id()) else { continue };
+            if h.flags & ARRESTED == 0 || w.is_removed(ObjId(i as u32)) || o.data.life_state() != Some(0) {
+                continue;
+            }
+            now.insert(id);
+            if !self.jailed.contains(&id) {
+                self.arrests[usize::from(h.flags & 0x1F != u32::from(w.values.g_505))] += 1;
+            }
+        }
+        self.jailed = now;
+        BeforeWeekEnd {
+            cases: sim::court_week::court_cases(w).iter().map(|c| c.0).collect(),
+            race: w.game.chunk23.g_2555,
+            mergers: w.gang_merger.count,
+        }
+    }
+
+    /// After the weekly turn, before the streets button clears the report.
+    fn week_end(&mut self, w: &World, b: &BeforeWeekEnd) {
+        for e in &w.game.report.entries {
+            // kind 7: another gang's
+            if let (0, EntryData::WithList { v4, .. }) = (e.kind, &e.data) {
+                self.results[order_result(*v4)] += 1;
+            }
+        }
+        for (c, _) in sim::court_week::court_cases(w) {
+            let was = b.cases.iter().find(|o| (o.police, o.event) == (c.police, c.event)).map_or(0, |o| o.state);
+            self.trials += u32::from(c.state == 1 && was != 1);
+            if c.state == 3 && was != 3 {
+                if let Some(n) = self.verdicts.get_mut(usize::from(c.verdict).wrapping_sub(1)) {
+                    *n += 1;
+                }
+            }
+        }
+        let race = w.game.chunk23.g_2555;
+        self.elections[0] += u32::from(b.race == 0 && race == 1);
+        self.elections[1] += u32::from(b.race == 5 && race == 6);
+        self.mergers += w.gang_merger.count.saturating_sub(b.mergers);
+    }
+}
+
+/// The index in [`Tally::results`] of a report entry's result (`sim::tick::order_report`): 1 is done; 2 is what an
+/// order left at the week's end gets, or a round with people not visited; 5 and 0xB name somebody who refused; the rest
+/// failed (0), or their man died (4) or was arrested (7).
+fn order_result(v: u32) -> usize {
+    match v {
+        1 => 0,
+        2 => 1,
+        5 | 0xB => 2,
+        _ => 3,
+    }
+}
+
+impl std::fmt::Display for Tally {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let list = |v: &[u32]| v.iter().map(u32::to_string).collect::<Vec<_>>().join("/");
+        write!(
+            f,
+            "cards taken/again/too large/refused {}, results done/unfinished/refused/failed {}, arrests own/other {}, trials {}, verdicts acquitted/convicted/dropped {}, \
+             elections started/decided {}, mergers {}, rescues boss/custody/cash/headquarters/rival {}",
+            list(&self.given), list(&self.results), list(&self.arrests), self.trials, list(&self.verdicts), list(&self.elections), self.mergers, list(&self.rescues)
+        )
+    }
+}
+
+/// `STRESS_SURVIVE`: what would end the game at this week's end is put right just before the weekly turn, so that it
+/// goes on into the late weeks. A dead boss lives again (the turn puts him back in his headquarters), an arrested one is
+/// let go, a gang short of money gets the typed cheat's 50 000, and headquarters the player shut down or put up
+/// for sale stay (a gang without any loses its boss). The last rival is kept the same way, and at war, or the player
+/// would have won. The week itself, other people's deaths and arrests, and an ending the turn makes itself are left as
+/// they are.
+fn protect(w: &mut World, player: usize, t: &mut Tally) {
+    use sim::week::{gang_alive, gang_data, gang_data_mut};
+    let saved = keep_gang(w, player);
+    for (n, s) in t.rescues.iter_mut().zip(saved) {
+        *n += u32::from(s);
+    }
+    let (x, y) = headquarters(w, player);
+    use sim::buildings::{CLOSED, FOR_SALE, OPEN, SHUT_DOWN};
+    if sim::buildings::flags_at(w, x, y).is_some_and(|f| f & (SHUT_DOWN | FOR_SALE) != 0) {
+        sim::buildings::set_flags(w, x, y, |f| (f & !(SHUT_DOWN | FOR_SALE | CLOSED)) | OPEN);
+        t.rescues[3] += 1;
+    }
+    let rivals: Vec<usize> = (0..w.gang_bytes()).filter(|&g| g != player && gang_alive(w, g)).collect();
+    // `sim::game_end`'s test: either of the two gangs is at war with the other
+    let at_war = |w: &World, g: usize| gang_data(w, g).stance.bytes()[player] != 0 || gang_data(w, player).stance.bytes()[g] != 0;
+    let enemies: Vec<usize> = rivals.iter().copied().filter(|&g| at_war(w, g)).collect();
+    if let ([], [g, ..]) | ([g], _) = (enemies.as_slice(), rivals.as_slice()) {
+        let kept = keep_gang(w, *g).contains(&true);
+        if enemies.is_empty() {
+            gang_data_mut(w, player).stance[*g] = 1;
+        }
+        t.rescues[4] += u32::from(kept || enemies.is_empty());
+    }
+}
+
+/// Puts right what makes gang `g` leave the game at the week's end: its boss is dead or arrested, or it cannot pay.
+fn keep_gang(w: &mut World, g: usize) -> [bool; 3] {
+    let boss = w.gangs[g].boss;
+    let dead = !matches!(w.obj(boss).data.life_state(), Some(0));
+    if let Some(a) = w.obj_mut(boss).data.actor_mut() {
+        a.bits_24b = 0;
+    }
+    let flags = sim::court_week::hood_flags_mut(&mut w.obj_mut(boss).data).filter(|f| **f & ARRESTED != 0);
+    let arrested = flags.map(|f| *f &= !ARRESTED).is_some();
+    let poor = (sim::week::gang_data(w, g).cash as i32) < 20_000;
+    if poor {
+        for &c in crate::cheats::HANSON {
+            crate::cheats::hanson(w, g, u32::from(c));
+        }
+    }
+    [dead, arrested, poor]
+}
+
+fn headquarters(w: &World, player: usize) -> (i16, i16) {
+    let p = &sim::week::gang_data(w, player).pos_2d0;
+    (p.x as i16, p.y as i16)
+}
+
 struct Run<'a> {
     g: &'a GameDir,
     art: &'a Art,
@@ -283,6 +463,9 @@ struct Run<'a> {
     saves: u32,
     /// `STRESS_ACTIONS`.
     actions: i32,
+    /// `STRESS_SURVIVE`.
+    survive: bool,
+    tally: Tally,
 }
 
 impl Run<'_> {
@@ -693,7 +876,8 @@ impl Run<'_> {
         let flags = if self.rng.chance(30) { self.rng.next() as u16 & (sim::plans::flag::PRIORITY | sim::plans::flag::WAIT | sim::plans::flag::PRIVATE) } else { 0 };
         note(format!("order kind {kind} lt {lt:?} target {target:?} men {men} money {money} radius {radius} flags {flags:#x}"));
         let card = oi::card(kind, Some(target), radius, money, men, flags);
-        let _ = self.s.with_serial(|w, n| oi::issue(w, gang, lt, &card, n));
+        let r = self.s.with_serial(|w, n| oi::issue(w, gang, lt, &card, n));
+        self.tally.give(&r);
     }
 
     fn cancel_order(&mut self) {
@@ -875,6 +1059,9 @@ impl Run<'_> {
         let (x, y) = sim::tick::building_attack::map_pos(&self.s.world, bi, ti);
         let what = self.rng.below(7);
         note(format!("building action {what} at {x},{y}"));
+        if self.survive && what == 0 && headquarters(&self.s.world, self.s.player()) == (i32::from(x) as i16, i32::from(y) as i16) {
+            return;
+        }
         let w = &mut self.s.world;
         let (x, y) = (i32::from(x) as i16, i32::from(y) as i16);
         match what {
@@ -1147,7 +1334,18 @@ impl Run<'_> {
                 break;
             }
             let ui = &mut self.ui;
-            let ended = self.s.tick_with(|w| ui.persons.close_all(w));
+            let (tally, survive, player) = (&mut self.tally, self.survive, self.s.player());
+            let mut before = None;
+            let ended = self.s.tick_with(|w| {
+                ui.persons.close_all(w);
+                before = Some(tally.before_week_end(w));
+                if survive {
+                    protect(w, player, tally);
+                }
+            });
+            if let Some(b) = before {
+                self.tally.week_end(&self.s.world, &b);
+            }
             self.check_mixed(if ended { "the week's end" } else { "a tick" });
             if ended {
                 self.ui.orders.clear(&mut self.s.world);
@@ -1211,7 +1409,8 @@ fn play(g: &GameDir, art: &Art, source: &Source, seed: u32, weeks: usize, dir: P
     let mut rng = Rng(hash);
     note(format!("start {} seed {seed}", source.name()));
     let edition = if matches!(source, Source::Fan(_)) { crate::edition::Edition::Fan } else { crate::edition::Edition::Legacy };
-    crate::apply_edition(&[], edition, None, true);
+    let args: Vec<String> = std::env::var("STRESS_ARGS").unwrap_or_default().split_whitespace().map(str::to_string).collect();
+    crate::apply_edition(&args, edition, None, true);
     let mut s = source.start(g, &mut rng).unwrap_or_else(|e| panic!("START: {e}"));
     // every game starts in the organiser
     s.open_organiser();
@@ -1223,7 +1422,14 @@ fn play(g: &GameDir, art: &Art, source: &Source, seed: u32, weeks: usize, dir: P
     let marks = crate::plan::markers(&s.world);
     let number = |n: &str, d: usize| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let actions = number("STRESS_ACTIONS", 25) as i32;
-    let mut run = Run { g, art, s, ui, f: Frame::new(SCREEN.0, SCREEN.1), marks, rng, mouse: (0, 0), dir, saves: 0, actions };
+    let survive = number("STRESS_SURVIVE", 0) != 0;
+    if survive {
+        // a free game: no target or week that ends it
+        s.world.game.settings.g_25a8[0] = 0;
+        // no new game turns the Fan edition's merger option on by itself, only a save does
+        s.world.gang_merger.on = edition == crate::edition::Edition::Fan;
+    }
+    let mut run = Run { g, art, s, ui, f: Frame::new(SCREEN.0, SCREEN.1), marks, rng, mouse: (0, 0), dir, saves: 0, actions, survive, tally: Tally::default() };
     let events = number("STRESS_UI", 150);
     let full = number("STRESS_FULL", 4).max(1);
     let mut played = 0;
@@ -1239,7 +1445,7 @@ fn play(g: &GameDir, art: &Art, source: &Source, seed: u32, weeks: usize, dir: P
     if run.s.game_over.is_none() && run.s.processing_due && run.s.week_box.is_none() {
         run.save_load(false);
     }
-    format!("{played} weeks, {} save checks, ending {:?}", run.saves, run.s.game_over.map(|o| o.code))
+    format!("{played} weeks, {} save checks, ending {:?}\n  {}", run.saves, run.s.game_over.map(|o| o.code), run.tally)
 }
 
 /// A new, empty folder of this process below the temp folder. Windows gives process numbers out again, so a folder that
@@ -1320,7 +1526,9 @@ fn guarded(name: &str, g: &GameDir, work: impl FnOnce(&GameDir, &Art, PathBuf) -
     std::env::set_current_dir(before).expect("current folder");
     match outcome {
         Ok(summary) => {
-            println!("STRESS ok   {name}: {summary}, trace {:016x} in {:.0} s", TRACE.load(Ordering::Relaxed), t0.elapsed().as_secs_f64());
+            // what follows the first line goes below the result line
+            let (summary, more) = summary.split_once('\n').map_or((summary.as_str(), String::new()), |(a, b)| (a, format!("\n{b}")));
+            println!("STRESS ok   {name}: {summary}, trace {:016x} in {:.0} s{more}", TRACE.load(Ordering::Relaxed), t0.elapsed().as_secs_f64());
             if let Err(e) = std::fs::remove_dir_all(&folder) {
                 println!("(could not delete {}: {e})", folder.display());
             }
@@ -1499,4 +1707,30 @@ fn each_game_gets_an_empty_folder() {
     for p in [a, b] {
         std::fs::remove_dir_all(p).unwrap();
     }
+}
+
+/// Everything [`protect`] is for at once: without it the weekly turn ends the game, with it the game goes on.
+#[test]
+fn survival_mode_keeps_the_player_in_the_game() {
+    let Some(g) = formats::test_game_dir() else { return };
+    crate::names::init(&g);
+    let play = |survive: bool| {
+        let mut s = Session::new_city(&g, &Setup::default(), &Leader::default(), 1).expect("a new city");
+        s.world.game.settings.g_25a8[0] = 0;
+        let player = s.player();
+        let boss = s.world.gangs[player].boss;
+        s.world.obj_mut(boss).data.actor_mut().unwrap().bits_24b = 2;
+        *sim::court_week::hood_flags_mut(&mut s.world.obj_mut(boss).data).unwrap() |= ARRESTED;
+        sim::week::gang_data_mut(&mut s.world, player).cash = 0;
+        let (x, y) = headquarters(&s.world, player);
+        assert!(sim::buildings::shut_down(&mut s.world, x, y));
+        let mut tally = Tally::default();
+        if survive {
+            protect(&mut s.world, player, &mut tally);
+        }
+        s.end_week();
+        (s.game_over.map(|o| o.code), tally.rescues)
+    };
+    assert_eq!(play(false), (Some(8), [0; 5]));
+    assert_eq!(play(true), (None, [1, 1, 1, 1, 0]));
 }

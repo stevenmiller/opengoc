@@ -26,6 +26,8 @@ pub struct LauncherSettings {
     pub game_exe: String,
     /// An explicit game program; empty: `game.exe` next to the launcher, then `mods/game.exe`.
     pub game_program: String,
+    /// An empty value keeps the game's platform default. The selected directory itself holds the files.
+    pub save_dir: String,
     /// The profile the launcher opens on (and the one "Play (with these mods)" uses).
     pub profile: String,
     /// Close the launcher once the game has started.
@@ -45,7 +47,7 @@ pub struct LauncherSettings {
     /// (`--ui-scale 1`) or `2` (`--ui-scale 2`); only meaningful with a
     /// `--view-size`; the toolbar, windows and organiser drawn twice as large).
     pub ui_scale: String,
-    /// The Advanced page's **Mouse wheel zoom** (on by default): the wheel zooms between the street view, the Rooftop
+    /// The Extras page's **Mouse wheel zoom** (on by default): the wheel zooms between the street view, the Rooftop
     /// view and the City Plan. A setting, not a bug fix; off is passed as `--no-wheel-zoom`.
     pub wheel_zoom: bool,
     /// **Sharp text** (off by default): text drawn at the window's own resolution. The game keeps it too (its Game
@@ -55,6 +57,12 @@ pub struct LauncherSettings {
     pub detectives: u8,
     pub ai_expansion: u8,
     pub witnesses: u8,
+    pub top_hoods: u8,
+    pub businessmen: u8,
+    pub skill_labels: bool,
+    pub rival_raids: bool,
+    /// Old opt-ins also serve as defaults for saves predating the two Game Rules.
+    pub legacy_rules: Vec<String>,
 }
 
 impl Default for LauncherSettings {
@@ -62,6 +70,7 @@ impl Default for LauncherSettings {
         LauncherSettings {
             game_exe: String::new(),
             game_program: String::new(),
+            save_dir: String::new(),
             profile: mods::VANILLA.to_string(),
             close_after_start: true,
             check_updates: true,
@@ -75,6 +84,11 @@ impl Default for LauncherSettings {
             detectives: 0,
             ai_expansion: 0,
             witnesses: 0,
+            top_hoods: 0,
+            businessmen: 0,
+            skill_labels: false,
+            rival_raids: false,
+            legacy_rules: Vec::new(),
         }
     }
 }
@@ -117,11 +131,15 @@ impl LauncherSettings {
                 return LauncherSettings::default();
             }
             match key {
-                "game_exe" | "game_program" => {
+                "game_exe" | "game_program" | "save_dir" => {
                     if value.len() > MAX_PATH_VALUE_BYTES || !seen.insert(key) {
                         return LauncherSettings::default();
                     }
-                    if key == "game_exe" { s.game_exe = value } else { s.game_program = value }
+                    match key {
+                        "game_exe" => s.game_exe = value,
+                        "save_dir" => s.save_dir = value,
+                        _ => s.game_program = value,
+                    }
                 }
                 "profile" => {
                     if !seen.insert(key) || !valid_name(&value) {
@@ -129,7 +147,7 @@ impl LauncherSettings {
                     }
                     s.profile = value;
                 }
-                "close_after_start" | "original_bugs" | "check_updates" | "wheel_zoom" | "sharp_text" => {
+                "close_after_start" | "original_bugs" | "check_updates" | "wheel_zoom" | "sharp_text" | "skill_labels" | "rival_raids" => {
                     if !seen.insert(key) {
                         return LauncherSettings::default();
                     }
@@ -139,6 +157,8 @@ impl LauncherSettings {
                         "original_bugs" => s.original_bugs = v,
                         "wheel_zoom" => s.wheel_zoom = v,
                         "sharp_text" => s.sharp_text = v,
+                        "skill_labels" => s.skill_labels = v,
+                        "rival_raids" => s.rival_raids = v,
                         _ => s.check_updates = v,
                     }
                 }
@@ -150,7 +170,7 @@ impl LauncherSettings {
                     let ids = crate::fixes::split_ids(&value).collect();
                     if key == "fixes_off" { s.fixes_off = ids } else { s.fixes_on = ids }
                 }
-                "detectives" | "ai_expansion" | "witnesses" => {
+                "detectives" | "ai_expansion" | "witnesses" | "top_hoods" | "businessmen" => {
                     let Some(code) = value.parse::<u8>().ok().filter(|&v| v <= 2) else { return Self::default() };
                     if !seen.insert(key) {
                         return Self::default();
@@ -158,6 +178,8 @@ impl LauncherSettings {
                     match key {
                         "detectives" => s.detectives = code,
                         "ai_expansion" => s.ai_expansion = code,
+                        "top_hoods" => s.top_hoods = code,
+                        "businessmen" => s.businessmen = code,
                         _ => s.witnesses = code,
                     }
                 }
@@ -178,6 +200,16 @@ impl LauncherSettings {
                 _ => {}
             }
         }
+        // Keep the old IDs on disk so an older launcher and untagged saves still see them.
+        for (id, key, value) in [("G1", "skill_labels", &mut s.skill_labels), ("GA16", "rival_raids", &mut s.rival_raids)] {
+            if s.fixes_on.iter().any(|v| v == id) {
+                s.fixes_on.retain(|v| v != id);
+                s.legacy_rules.push(id.to_owned());
+                if !seen.contains(key) {
+                    *value = true;
+                }
+            }
+        }
         s
     }
 
@@ -188,14 +220,18 @@ impl LauncherSettings {
         out.push('\n');
         out.push_str(&format!("game_exe = {}\n", one_line(&self.game_exe)));
         out.push_str(&format!("game_program = {}\n", one_line(&self.game_program)));
+        out.push_str(&format!("save_dir = {}\n", one_line(&self.save_dir)));
         out.push_str(&format!("profile = {}\n", one_line(&self.profile)));
         out.push_str(&format!("close_after_start = {}\n", self.close_after_start));
         out.push_str(&format!("check_updates = {}\n", self.check_updates));
         out.push_str(&format!("original_bugs = {}\n", self.original_bugs));
         out.push_str(&format!("wheel_zoom = {}\n", self.wheel_zoom));
         out.push_str(&format!("sharp_text = {}\n", self.sharp_text));
-        out.push_str(&format!("fixes_off = {}\nfixes_on = {}\n", self.fixes_off.join(","), self.fixes_on.join(",")));
+        let on = self.fixes_on.iter().chain(&self.legacy_rules).map(String::as_str).collect::<Vec<_>>();
+        out.push_str(&format!("fixes_off = {}\nfixes_on = {}\n", self.fixes_off.join(","), on.join(",")));
+        out.push_str(&format!("skill_labels = {}\nrival_raids = {}\n", self.skill_labels, self.rival_raids));
         out.push_str(&format!("detectives = {}\nai_expansion = {}\nwitnesses = {}\n", self.detectives, self.ai_expansion, self.witnesses));
+        out.push_str(&format!("top_hoods = {}\nbusinessmen = {}\n", self.top_hoods, self.businessmen));
         out.push_str(&format!("view_size = {}
 ", one_line(&self.view_size)));
         out.push_str(&format!("ui_scale = {}
@@ -206,7 +242,15 @@ impl LauncherSettings {
     /// The game is the editor for these choices. Keep the launcher copy in
     /// sync on startup; only restore it when a registry value is absent.
     pub fn sync_city_rules(&mut self, read: impl Fn(&str) -> Option<u32>, mut restore: impl FnMut(&str, u32)) {
-        for (key, value) in [("DETECTIVES", &mut self.detectives), ("AI_EXPANSION", &mut self.ai_expansion), ("WITNESSES", &mut self.witnesses)] {
+        for (key, value) in [("SKILL_LABELS", &mut self.skill_labels), ("RIVAL_RAIDS", &mut self.rival_raids)] {
+            match read(key) {
+                Some(v) => *value = v == 1,
+                None if *value => restore(key, 1),
+                None => {}
+            }
+        }
+        for (key, value) in [("DETECTIVES", &mut self.detectives), ("AI_EXPANSION", &mut self.ai_expansion), ("WITNESSES", &mut self.witnesses),
+            ("TOP_HOODS", &mut self.top_hoods), ("BUSINESSMEN", &mut self.businessmen)] {
             match read(key) {
                 Some(v @ 0..=2) => *value = v as u8,
                 Some(_) => *value = 0,
@@ -222,6 +266,16 @@ impl LauncherSettings {
         match stored {
             Some(v) => self.sharp_text = v == 1,
             None if self.sharp_text => restore(1),
+            None => {}
+        }
+    }
+
+    /// The View size is also the game's stored value (`platform::display::VALUE_VIEW_SIZE`), which the player can change
+    /// during a game: take it over at start; a choice the game does not know yet is handed to it.
+    pub fn sync_view_size(&mut self, stored: Option<u32>, restore: impl FnOnce(u32)) {
+        match stored {
+            Some(v) => self.view_size = view_size_of_code(v),
+            None if !self.view_size.trim().is_empty() => restore(view_size_to_code(&self.view_size)),
             None => {}
         }
     }
@@ -283,6 +337,16 @@ pub fn ui_scale_needs_fallback(view_size: &str, ui_scale: &str) -> bool {
     }
     let Some((w, h)) = view_dimensions(view_size) else { return false };
     w / 2 < UI_MIN_LOGICAL.0 || h / 2 < UI_MIN_LOGICAL.1
+}
+
+/// The `view_size` text of the game's stored value (empty: Native).
+pub fn view_size_of_code(v: u32) -> String {
+    platform::display::view_size_from_code(v).map_or(String::new(), |(w, h)| format!("{w}x{h}"))
+}
+
+/// The game's stored value for a `view_size` text.
+pub fn view_size_to_code(view_size: &str) -> u32 {
+    platform::display::view_size_code(view_dimensions(view_size))
 }
 
 fn view_dimensions(view_size: &str) -> Option<(i32, i32)> {
@@ -363,6 +427,7 @@ mod tests {
         let s = LauncherSettings {
             game_exe: r"D:\Games\selected.exe".into(),
             game_program: r"D:\Build\game.exe".into(),
+            save_dir: "test saves".into(),
             profile: "custom2".into(),
             close_after_start: false,
             check_updates: false,
@@ -376,6 +441,11 @@ mod tests {
             detectives: 2,
             ai_expansion: 1,
             witnesses: 2,
+            top_hoods: 1,
+            businessmen: 2,
+            skill_labels: true,
+            rival_raids: true,
+            legacy_rules: Vec::new(),
         };
         let text = s.render();
         assert_eq!(LauncherSettings::parse(&text), s);
@@ -402,6 +472,23 @@ mod tests {
         assert!(s.sharp_text && sent.is_none(), "turned on in the game");
         s.sync_sharp_text(None, |v| sent = Some(v));
         assert!(s.sharp_text && sent == Some(1), "the game does not know it yet");
+    }
+
+    /// The View size follows the size chosen during a game, Native included.
+    #[test]
+    fn view_size_follows_the_game() {
+        let mut sent = None;
+        let mut s = LauncherSettings { view_size: "1920x1080".into(), ..Default::default() };
+        s.sync_view_size(None, |v| sent = Some(v));
+        assert_eq!((s.view_size.as_str(), sent), ("1920x1080", Some(1920 << 16 | 1080)), "the game does not know it yet");
+        s.sync_view_size(Some(2560 << 16 | 1440), |_| panic!("the game's value wins"));
+        assert_eq!(s.view_size, "2560x1440");
+        s.sync_view_size(Some(0), |_| panic!("the game's value wins"));
+        assert_eq!(s.view_size, "");
+        s.sync_view_size(None, |_| panic!("nothing chosen"));
+        for (_, v) in VIEW_SIZES {
+            assert_eq!(view_size_of_code(view_size_to_code(v)), v);
+        }
     }
 
     /// The Advanced page's Mouse wheel zoom: on by default (also in a file written before the setting existed),

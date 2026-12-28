@@ -7,6 +7,7 @@ use super::{city, economy, header, misc, report};
 use crate::Result;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct GameState {
     /// Which loader's layout the file uses (from the chunk 24 version).
     pub layout: Layout,

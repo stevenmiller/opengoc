@@ -141,13 +141,13 @@ pub fn rob_candidates(s: &RobScan, m: &mut dyn RobMap, fix_ga16: bool) -> Vec<(i
 }
 
 /// The gang index of a tile controller for `Tile_controller_gang` 0x61FC30: a person of type 0x1C..0x1F gives
-/// `+0x84 & 0x1F` (a gang object 0x1E: its slot; run 49 c, the shipped saves Week 25.011 / 26.012, sds.02,
-/// sadasd.01: every gang object's `+0x84` is 0xF00 + its slot), else 0xF.
+/// `+0x84 & 0x1F` (a gang object 0x1E: 0xF00 + its slot; run 49 c, the shipped saves Week 25.011 / 26.012, sds.02,
+/// sadasd.01), else 0xF. A boss who was replaced keeps his number, and the shops he ran keep him as controller, so
+/// they still count as run by his gang.
 pub(crate) fn controller_gang(w: &World, c: Ref) -> u8 {
     let Some(c) = c.obj() else { return 0xF };
     let o = w.obj(c);
     match o.data.entity().map_or(0, |e| e.kind) {
-        0x1E => w.gangs.iter().position(|g| g.boss == c).map_or(0xF, |i| i as u8),
         0x1C..=0x1F => o.data.hood_base().map_or(0xF, |h| (h.flags & 0x1F) as u8),
         _ => 0xF,
     }
@@ -271,7 +271,7 @@ fn rob_candidates_world_with(w: &mut World, gi: usize, fix_ga16: bool, fix_ga10:
     let scan = rob_scan(w, gi);
     let links = crate::world::fast_hash::link_map(&w.tile_links);
     let mut m = WorldRob { w, links, map: w.place_map_shared(), rng: w.rng, gi };
-    let list = rob_candidates(&scan, &mut m, fix_ga16);
+    let list = rob_candidates(&scan, &mut m, fix_ga16 || w.city_rules.ga16);
     let rng = m.rng;
     w.rng = rng;
     let map = w.place_map_shared();

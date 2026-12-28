@@ -61,7 +61,11 @@ def overlays(colours):
     # bank of 16 frames, and start several of them close together.
     colours[fire.SOOT:fire.SOOT+5] = fire.HEAT
     data = bytearray(struct.pack('<IBB', 0, 1, 16))
+    # The darkest soot is whichever trained ink comes nearest; the last slots of other kits stay out of it.
+    burnt = min(range(186, fire.CINDER), key=lambda i: sum((a-b)**2 for a, b in zip(colours[i], (52, 24, 17))))
+    swap = [burnt if i == fire.CINDER else i for i in range(256)]
     for image in fire.blast():
+        image = image.point(swap)
         data.extend(struct.pack('<6hI', *image.size, 0, 0, *image.size, 0))
         data.extend(image.tobytes())
     return bytes(data)

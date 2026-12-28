@@ -1,0 +1,24 @@
+name: macOS app
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install both Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Test the native build
+        run: cargo test --locked -p platform -p formats -p fix_registry -p launcher
+      - name: Build and sign the universal app
+        run: bash tools/macos/build_app.sh target/OpenGOC-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenGOC-macos
+          path: target/OpenGOC-macos.zip
+          if-no-files-found: error

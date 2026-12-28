@@ -278,8 +278,89 @@ pub fn vehicle_week(w: &mut World, map: &mut Map, id: ObjId) -> bool {
     true
 }
 
+/// The end of `Vehicle_set_pos` 0x615E80 (0x615FAE..0x616077) as `Vehicle_place_at` 0x614E10 reaches it, before its
+/// tail clears both request bits: `+0x60` bit 6 = `Vehicle_go_to_plan` 0x617090, then `+0x158` bit 0, a park left for
+/// later (the car stood on a junction when it was told to stop): owned (`+0x54` bit 2) `Vehicle_park` 0x615730, else
+/// `Vehicle_park_ownerless` 0x615970. Unlike in the vehicle weekly ([`vehicle_week`]) the way-point queue still holds
+/// the drive the week's end cut short, so the park searches a stop near the new place and may route to it: random
+/// numbers, tile marks and tile slots. Without it a lieutenant's car sent home with a park pending drew two numbers
+/// too few and the rest of the week's end went another way.
+fn requests_on_set_pos(w: &mut World, map: &mut Map, id: ObjId, v: &mut Vehicle, s: SlotState, at: Pos, dirs: u8) {
+    use crate::vehicle_route as vr;
+    let f54 = unpack_54(v.b_0);
+    let mut f60 = unpack_60(v.b_1);
+    let mut f158 = unpack_158(v.bits_158);
+    if f60 & 0x40 != 0 {
+        go_to_plan_week(w, map, id, v, at, dirs, f54, &mut f60, &mut f158);
+    }
+    if f158 & 1 != 0 {
+        let class = v.base.kind;
+        let mut pv = vr::ParkVehicle {
+            pos: at,
+            heading: v.f_48[2],
+            dirs,
+            flags54: f54,
+            flags60: f60,
+            flags158: f158,
+            state4f: v.f_48[7],
+            dest: pos_of(&v.pos),
+            queue: v.waypoints.iter().map(crate::tick::vehicle_run::to_wp).collect(),
+        };
+        let owned = f54 & 4 != 0;
+        if if owned { vr::park_early(map, &mut pv) } else { vr::park_ownerless_early(map, &mut pv, class) } {
+            // the router reads the game tables (a copy: the slot calls' `Junction_leave` writes them)
+            let game = w.game.clone();
+            let World { rng, objects, game: gm, game_links, tile_people, .. } = w;
+            let jw = JWorld { game: gm, glinks: game_links, objects };
+            let mut hook = crate::tick::officer_die::PeopleSlots { s, jw, tiles: tile_people, me: id, me_class: class };
+            let res = if owned {
+                vr::park_with(map, &game, rng, &mut pv, &mut hook)
+            } else {
+                vr::park_ownerless_with(map, &game, rng, &mut pv, class, &mut hook)
+            };
+            let s = hook.s;
+            if res.routed > 0 {
+                // the stopping gap of `Vehicle_fill_slots` (`+0x54` bits 3..6) and the slots it claimed
+                v.b_0 = pack_54((f54 & !0x78) | (s.flags_54 & 0x78));
+                let mut links = std::mem::take(&mut w.obj_mut(id).links);
+                store_slots(v, &mut links, &s);
+                w.obj_mut(id).links = links;
+            }
+            store_waypoints(v, &pv.queue, res.routed != 0);
+            v.pos = sv_pos(pv.dest);
+            v.f_48[7] = pv.state4f;
+        }
+        (f60, f158) = (pv.flags60, pv.flags158);
+    }
+    v.b_1 = pack_60(f60);
+    v.bits_158 = pack_158(f158);
+}
+
+/// As in the street tick, a stop updated in place (0x617090) or a route cut short (0x6161E0)
+/// keeps each surviving waypoint's +0xC word. A fresh route has new nodes.
+fn store_waypoints(v: &mut Vehicle, queue: &[crate::path::Waypoint], rerouted: bool) {
+    let old = &v.waypoints;
+    v.waypoints = queue.iter().enumerate().map(|(i, q)| {
+        let mut saved = sv_wp(q);
+        if !rerouted {
+            if let Some(prev) = old.get(i).filter(|p| p.head.kind == q.kind) {
+                saved.head.f_0c = prev.head.f_0c;
+            }
+        }
+        saved
+    }).collect();
+}
+
+fn sv_wp(q: &crate::path::Waypoint) -> formats::save::objects::vehicle::Waypoint {
+    use formats::save::objects::vehicle as sv;
+    sv::Waypoint {
+        head: sv::WaypointHead { pos: sv_pos(q.pos), kind: q.kind, f_0a: q.dx as u8, f_0b: q.dy as u8, f_0c: 0 },
+        f_08: if q.kind <= 2 { Some([q.b8, q.b9]) } else { None },
+    }
+}
+
 /// `Vehicle_go_to_plan` 0x617090 inside the weekly's `Vehicle_set_pos` (`+0x60` bit 6): [`police_car::go_to_plan`]
-/// on the vehicle at `at` with its (cleared) queue, the stop `+0x12C`, the place `+0x15C` ([`World::vehicle_targets`],
+/// on the vehicle at `at` with its queue (cleared in the weekly, still present during placement), the stop `+0x12C`, the place `+0x15C` ([`World::vehicle_targets`],
 /// (-1, -1) after a load) and the new tile `+0x124`; the tile marks go straight to the week map.
 #[allow(clippy::too_many_arguments)]
 fn go_to_plan_week(w: &mut World, map: &mut Map, id: ObjId, v: &mut Vehicle, at: Pos, dirs: u8, f54: u32, f60: &mut u32, f158: &mut u32) {
@@ -315,13 +396,7 @@ fn go_to_plan_week(w: &mut World, map: &mut Map, id: ObjId, v: &mut Vehicle, at:
         w.vehicle_targets.remove(&id);
     }
     use formats::save::objects::vehicle as sv;
-    v.waypoints = queue
-        .iter()
-        .map(|q| sv::Waypoint {
-            head: sv::WaypointHead { pos: sv_pos(q.pos), kind: q.kind, f_0a: q.dx as u8, f_0b: q.dy as u8, f_0c: 0 },
-            f_08: if q.kind <= 2 { Some([q.b8, q.b9]) } else { None },
-        })
-        .collect();
+    store_waypoints(v, &queue, false);
     v.pos = sv_pos(stop);
     v.f_48[7] = state_4f;
     if !had_plan && plan.is_some() {
@@ -467,9 +542,9 @@ pub(crate) fn place_pool_car(w: &mut World, map: &mut Map, id: ObjId, at: Pos) -
     // `Car0D_place_at` reaches `Vehicle_set_pos` before its tail clears `+0x128` / `+0x140`.
     // Preserve that call's `Junction_leave`: doing the reset first loses the queued vehicle and leaves its lane masks claimed.
     let links = w.obj(id).links.clone();
-    let s = load_slots(&v, &links, map, [0; 12]);
+    let mut s = load_slots(&v, &links, map, [0; 12]);
     let new_tile = map.tile(placed.x.into(), placed.y.into()).map(|t| t.flags2c);
-    let _ = leave_junction_on_set_pos(s.junction, s.flags_140, new_tile, |j, flags| {
+    (s.junction, s.flags_140) = leave_junction_on_set_pos(s.junction, s.flags_140, new_tile, |j, flags| {
         let mut jw = JWorld { game: &mut w.game, glinks: &mut w.game_links, objects: &mut w.objects };
         jw.call(JOp::Leave, j, id, flags);
     });
@@ -480,6 +555,7 @@ pub(crate) fn place_pool_car(w: &mut World, map: &mut Map, id: ObjId, at: Pos) -
     v.base.pos = sv_pos(placed);
     w.tile_people.leave(id);
     w.tile_people.join(id, placed.x, placed.y);
+    requests_on_set_pos(w, map, id, &mut v, s, placed, dirs);
     v.f_48[7] = 0;
     // `+0x49` = `+0x50` = 4, then `Vehicle_set_axis` 0x613680 on the new heading (decomp 0x614E10; run 35 M3: the
     // saved axis words `+0x64..+0x78` of the gang cars after `Week_end`, tests/run35_week_fields.rs)
@@ -550,6 +626,74 @@ mod tests {
         let (junction, _) = leave_junction_on_set_pos(-1, 0x80, Some(0), |j, _| calls.push(j));
         assert_eq!(junction, -1);
         assert_eq!(calls, vec![3]);
+    }
+
+    /// A car told to stop on a junction parks at its next tile change (`+0x158` bit 0). When the week ends first, the
+    /// change is the one that puts it back at its gang's place, and `Vehicle_set_pos` 0x615E80 parks it there with the
+    /// drive it still had queued: its stop is then marked as a parked owned car's (0x60 instead of 0x80). Found with a
+    /// lieutenant's car in a recorded campaign (week 22), where the two numbers the park draws were missing.
+    /// Built from the installed first scenario (skipped without it); no table value is compared.
+    #[test]
+    fn a_car_sent_home_with_a_park_pending_parks_there() {
+        use crate::tick::vehicle_run::{pack_158, pack_54, unpack_158, unpack_54};
+        use crate::world::World;
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped pending park test without the installed scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let base = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let mut checked = 0;
+        for &c in &base.lists.cars {
+            let at = super::pos_of(&base.obj(c).data.vehicle().unwrap().base.pos);
+            // (the stop's marks, numbers drawn, the request bit left) of one placement
+            let place = |pending: bool| {
+                let mut w = base.clone();
+                let v = super::base_mut(&mut w.obj_mut(c).data).unwrap();
+                v.b_0 = pack_54(unpack_54(v.b_0) & !2 | 4);
+                v.bits_158 = pack_158(unpack_158(v.bits_158) & !7 | u32::from(pending));
+                let far = crate::behaviour::Pos { x: at.x, y: at.y + 200, sx: 0x30, sy: 0x30 };
+                v.waypoints = vec![super::sv_wp(&crate::path::Waypoint { kind: 0, pos: far, b8: 0, b9: 0, dx: 0, dy: 1 })];
+                let mut map = w.place_map();
+                super::place_pool_car(&mut w, &mut map, c, at);
+                let v = w.obj(c).data.vehicle().unwrap();
+                let mark = map.tile(v.pos.x.into(), v.pos.y.into()).map_or(0, |t| t.flags2c & 0xE0);
+                (mark, w.rng.seed, unpack_158(v.bits_158) & 7)
+            };
+            let (plain, parked) = (place(false), place(true));
+            assert_eq!((plain.0 & 0x60, plain.2, parked.2), (0, 0, 0), "both request bits end cleared");
+            if parked.0 == 0x60 {
+                assert_ne!(plain.1, parked.1, "the park draws random numbers");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no car parked");
+    }
+
+    /// 0x615E80 answers the plan request first. 0x617090 updates a stop in place, not by creating a new waypoint.
+    #[test]
+    fn placement_keeps_the_stop_when_both_requests_are_pending() {
+        use crate::tick::vehicle_run::{pack_158, pack_54, pack_60, unpack_158, unpack_54, unpack_60};
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = crate::world::World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let c = w.lists.cars[0];
+        let v = super::base_mut(&mut w.obj_mut(c).data).unwrap();
+        let at = super::pos_of(&v.base.pos);
+        v.b_0 = pack_54(unpack_54(v.b_0) & !2 | 4);
+        v.b_1 = pack_60(unpack_60(v.b_1) | 0x40);
+        v.bits_158 = pack_158(unpack_158(v.bits_158) & !7 | 1);
+        let mut stop = super::sv_wp(&crate::path::Waypoint { kind: 2, pos: at, b8: 0, b9: 0, dx: 0, dy: 0 });
+        stop.head.f_0c = 73;
+        v.waypoints = vec![stop];
+        w.vehicle_targets.insert(c, at);
+        let mut map = w.place_map();
+        super::place_pool_car(&mut w, &mut map, c, at);
+        let v = w.obj(c).data.vehicle().unwrap();
+        assert!(!w.vehicle_targets.contains_key(&c));
+        assert_eq!((unpack_60(v.b_1) & 0x40, unpack_158(v.bits_158) & 1), (0, 0));
+        assert_eq!(v.waypoints[0].f_08, Some([1, 1]));
+        assert_eq!(v.waypoints[0].head.f_0c, 73);
     }
 
     /// Lane counts (`+0x2C` bits 8..23) of the street tile (x, y) on the World's own tiles.

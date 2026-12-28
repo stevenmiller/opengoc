@@ -161,7 +161,7 @@ fn judge_other(w: &mut World, me: ObjId, c: ObjId, s: &mut Scan, stubs: &mut Stu
 /// The block-grid scan of collect (0x4CDDA0 / 0x49B0F0): blocks (x outer, y inner) set in the grid, their inner
 /// 3 × 3 tiles in pointer-slot order (column by column); kind 3 / 9 with a controller c: a shopkeeper with flags & 0xA → refusing (5, bit
 /// cleared), else flags & 1 → skipped, else paying (bit set); others: [`judge_other`].
-fn scan_block_grid(w: &mut World, me: ObjId, grid: &formats::save::objects::BitGrid, stubs: &mut Stubs) -> Scan {
+fn scan_block_grid(w: &mut World, me: ObjId, grid: &formats::save::objects::BitGrid, stubs: &mut Stubs, skip_empty: bool) -> Scan {
     let mut s = Scan::new(2);
     let (bw, bh) = (w.game.city.blocks_w as i32, w.game.city.blocks_h as i32);
     for x in 0..bw {
@@ -171,8 +171,13 @@ fn scan_block_grid(w: &mut World, me: ObjId, grid: &formats::save::objects::BitG
             }
             // block tile pointers +0x18.. are column-major (slot = tx·5 + ty; emulator item order): tx outer
             for (tx, ty) in [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3)] {
-                let Some(t) = tile_info(w, (y * bw + x) as usize, ty * 5 + tx) else { continue };
+                let (bi, k) = ((y * bw + x) as usize, ty * 5 + tx);
+                let Some(t) = tile_info(w, bi, k) else { continue };
                 let Some(c) = t.ctrl.filter(|_| t.kind == 3 || t.kind == 9) else { continue };
+                // This scan also lists unvisited shops, independently of the collection step.
+                if skip_empty && super::order_business::empty_shop(w, bi, k) {
+                    continue;
+                }
                 if class(w, c) == 0xF {
                     if t.flags & 0xA != 0 {
                         s.add(c);
@@ -302,7 +307,7 @@ fn report(w: &mut World, stubs: &mut Stubs, o: &RouteHead, result: u32, p: &Pers
 /// Collect (vt `+0x164`: 0x4CDDA0 / 0x49B0F0).
 fn report_collect(w: &mut World, stubs: &mut Stubs, o: &RouteHead, p: &Person) {
     move_money(w, p.id, 0);
-    let mut s = scan_block_grid(w, p.id, &o.grid_28, stubs);
+    let mut s = scan_block_grid(w, p.id, &o.grid_28, stubs, super::order_business::fix_go6());
     report(w, stubs, o, s.result(), p, Some(&mut s));
 }
 
@@ -1062,6 +1067,61 @@ mod tests {
     use formats::save::objects::Pos;
     use formats::GameDir;
 
+    /// A rival took the last protection account in our block. Buying that shop
+    /// (0x4CC8F0) should put the block back on our map, even when the rival stays.
+    #[test]
+    fn buying_a_shop_recovers_the_lost_block() {
+        use super::*;
+        use crate::tile_controller::set_owner;
+        use crate::week::{gang_data, territory_grid};
+
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let start = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load();
+        let (ours, rival) = (start.gangs[0].boss, start.gangs[1].boss);
+        let lt = start.obj(ours).child_list("t1f_a")[0];
+
+        // Find two independent open shops in a block neither gang holds.
+        let (bi, k, other) = start.game.city.blocks.iter().enumerate().find_map(|(bi, b)| {
+            if b.v_6a[0] != 0 || b.v_6a[1] != 0 {
+                return None;
+            }
+            let mut shops = b.tiles.iter().enumerate().filter_map(|(k, t)| {
+                let TileBody::Kind3 { building, .. } = &t.body else { return None };
+                let keeper = tile_info(&start, bi, k)?.ctrl?;
+                (t.a == -1 && building.bits_28 & 0x10 == 0 && class(&start, keeper) == 0x0F).then_some(k)
+            });
+            Some((bi, shops.next()?, shops.next()?))
+        }).expect("a block with two shops");
+        let xy = crate::tile_controller::list_pos(&start, bi, k);
+        let holds = |w: &World, g| crate::plans::gbit(territory_grid(gang_data(w, g)), i32::from(xy[0] / 5), i32::from(xy[1] / 5));
+
+        for shared in [false, true] {
+            let mut w = start.clone();
+            set_owner(&mut w, bi, k, Some(ours));
+            assert!(holds(&w, 0));
+            set_owner(&mut w, bi, k, Some(rival));
+            assert!(!holds(&w, 0) && holds(&w, 1));
+            if shared {
+                set_owner(&mut w, bi, other, Some(rival));
+            }
+
+            let buyer = Person::load(&w, lt).unwrap();
+            let mut order = crate::tick::people::new_order(&mut 0);
+            order.f_10 = 6;
+            order.f_20.0 = 100;
+            (order.pos_14.x, order.pos_14.y) = (xy[0] as i16, xy[1] as i16);
+            let cash = gang_data(&w, 0).cash;
+            assert_eq!(buy_result(&mut w, &mut Stubs::default(), &buyer, &mut order), 1);
+            assert_eq!(gang_data(&w, 0).cash, cash - 100);
+            assert_eq!(tile_info(&w, bi, k).unwrap().ctrl, Some(lt));
+            assert!(w.gangs[0].tiles.tiles_21c.contains(&xy));
+            assert!(!w.gangs[1].tiles.tiles_21c.contains(&xy));
+            assert!(holds(&w, 0));
+            assert_eq!(holds(&w, 1), shared);
+        }
+    }
+
     /// `Order_buy_finish` 0x4CC8F0 writes the price into the reported order's `+0x4A` for a business of kind 3 / 9 only
     /// (0x4CCB60): the branches of a goods store or dock (0x4CCDD9) and of a soup kitchen (0x4CCE42) leave it alone.
     #[test]
@@ -1114,6 +1174,173 @@ mod tests {
         let tables = formats::tables::Tables::load(&game).ok()?;
         let save = formats::save::parse(&std::fs::read(game.path("Saved Games/Week 11.011")).ok()?).ok()?;
         Some(crate::world::World::from_save(save, tables).after_game_load())
+    }
+
+    #[test]
+    fn go6_unvisited_empty_shop_is_not_reported_as_paying_or_refusing() {
+        use super::*;
+        let Some(mut w) = world() else { return };
+        let me = w.gangs[0].boss;
+        let (bi, k, keeper) = (0..w.game.city.blocks.len()).find_map(|bi| {
+            [6, 7, 8, 11, 12, 13, 16, 17, 18].into_iter().find_map(|k| {
+                let tile = &w.game.city.blocks[bi].tiles[k];
+                let c = tile_info(&w, bi, k)?.ctrl?;
+                (tile.kind == 3 && tile.a == -1 && class(&w, c) == 0xF).then_some((bi, k, c))
+            })
+        }).unwrap();
+        let bw = w.game.city.blocks_w as usize;
+        let mut grid = crate::plans::galloc(bw as i32, w.game.city.blocks_h as i32);
+        crate::plans::gset(&mut grid, (bi % bw) as i32, (bi / bw) as i32);
+        for flags in [0, 8] {
+            let TileBody::Kind3 { building, .. } = &mut w.game.city.blocks[bi].tiles[k].body else { unreachable!() };
+            building.bits_28 |= 0x10;
+            building.bits_38_b = flags;
+            let mut stubs = Stubs::default();
+            assert!(scan_block_grid(&mut w, me, &grid, &mut stubs, false).list.contains(&keeper));
+            assert!(!scan_block_grid(&mut w, me, &grid, &mut stubs, true).list.contains(&keeper));
+        }
+    }
+
+    /// Isolate the new source with an inert root. Stage a successful finish for each
+    /// real planned order, not the intervening staffing, walk or combat.
+    #[test]
+    fn rival_donations_use_spare_money_and_stay_a_half_year_apart() {
+        use super::*;
+        use crate::gang_ai_turn::{goal_tree, store_goal_tree, tree_turn};
+        use crate::week::{gang_data, gang_data_mut};
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped: rival donation test needs the scenario and door records");
+            return;
+        };
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let locations = formats::locations::parse_locations(&dir.read("Graphics/Map Graphics/locations.dat").unwrap()).unwrap();
+        let doors = locations.records.iter().map(|r| r.b.to_le_bytes().map(|b| b as i8)).collect();
+        let mut w = World::from_save(save, tables).with_assets(crate::world::GameAssets { doors, ..Default::default() }).after_game_load();
+        let gi = 1;
+        let lt = w.obj(w.gangs[gi].boss).child_list("t1f_a")[0];
+        let p = Person::load(&w, lt).unwrap();
+        let mut tree = goal_tree(&w, gi);
+        tree.set_root(0);
+        store_goal_tree(&mut w, gi, &tree);
+        gang_data_mut(&mut w, gi).grid_b.data.fill(0xFF);
+        for block in &mut w.game.city.blocks {
+            block.b_68 = 64;
+        }
+        for (enabled, ai, cash, allowance, eligible) in [
+            (false, true, 50_000, 50_000, false),
+            (true, false, 50_000, 50_000, false),
+            (true, true, 0, 0, false),
+            (true, true, 49_999, 50_000, false),
+            (true, true, 50_000, 49_999, false),
+            (true, true, 50_000, 50_000, true),
+        ] {
+            w.city_rules.rival_donations = enabled;
+            w.values.per_player[gi] = ai as u8;
+            w.rng = crate::rng::GameRng::new(12345);
+            let before = w.rng;
+            let mut paid = Vec::new();
+            for week in 0..52 * 20 {
+                w.game.city.g_2594 = week;
+                let g = gang_data_mut(&mut w, gi);
+                g.cash = cash;
+                g.allowance = allowance;
+                let turn = tree_turn(&mut w, gi);
+                if turn.orders.is_empty() {
+                    assert_eq!(turn.ran, [0]);
+                    assert_eq!(gang_data(&w, gi).allowance, allowance);
+                    continue;
+                }
+                assert!(eligible);
+                assert_eq!(week % 26, 7);
+                assert_eq!(turn.ran, [0, 37]);
+                assert_eq!(turn.orders.len(), 1);
+                let order = &turn.orders[0];
+                assert_eq!(order.kind, 8);
+                let (x, y) = (order.pos.x, order.pos.y);
+                let amount = crate::gang_ai_donate::place_donation(&w, x as u16, y as u16);
+                assert_eq!(turn.h3.money, [(0, amount)]);
+                assert_eq!(gang_data(&w, gi).allowance, allowance - amount as u32);
+                let mut head = crate::tick::people::new_order(&mut 0);
+                head.f_10 = order.kind;
+                (head.pos_14.x, head.pos_14.y) = (x, y);
+                head.f_20.0 = amount as u32;
+                crate::tick::people::set_order_flags(&mut head, 0xC01);
+                let plan = Plan { head, f_50: 1, f_54: 1, f_5c: 0, f_60: 0, f_64: 0, f_68: 7 };
+                plan_report(&mut w, &mut Stubs::default(), &p, &plan, None);
+                assert_eq!(gang_data(&w, gi).cash, cash - amount as u32);
+                paid.push(week);
+            }
+            if eligible {
+                eprintln!("staged payments in 20 years: {}", paid.len());
+                assert!((10..=30).contains(&paid.len()));
+                assert!(paid.windows(2).all(|pair| pair[1] - pair[0] >= 26));
+            } else {
+                assert!(paid.is_empty());
+                assert_eq!(w.rng, before);
+            }
+        }
+    }
+
+    /// Order 8 at 0x49B700 -> 0x4CE3A0: the finish reads the place, not the recipient.
+    #[test]
+    fn donation_finish_uses_the_place_and_leaves_fear_alone() {
+        use super::*;
+        let Some(dir) = formats::test_game_dir() else { return };
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        for civic in [None, Some(11), Some(5)] {
+            let mut w = World::from_save(save.clone(), tables.clone()).after_game_load();
+            w.city_rules.civic_donations = civic.is_some();
+            check_donation(&mut w, civic);
+        }
+    }
+
+    fn check_donation(w: &mut super::World, civic: Option<u8>) {
+        use super::*;
+        let lt = w.obj(w.gangs[0].boss).child_list("t1f_a")[0];
+        let p = Person::load(&w, lt).unwrap();
+        let chief = w.lists.t21.unwrap();
+        let gang = (p.body.f_84 & 0x1F) as usize;
+        let mut head = crate::tick::people::new_order(&mut 0);
+        head.f_10 = 8;
+        let (bi, tile) = w.game.city.blocks.iter().enumerate().find_map(|(i, b)| {
+            b.tiles.iter().find(|t| match &t.body {
+                TileBody::Kind7 { v_44, .. } => civic.is_none() && v_44[0] == 1,
+                TileBody::Kind8 { b_44, .. } => civic == Some(*b_44) && w.city_rules.accepts_civic_donation(t.kind, *b_44),
+                _ => false,
+            }).map(|t| (i, t))
+        }).unwrap();
+        let (x, y) = (tile.base.b_4, tile.base.b_5);
+        (head.pos_14.x, head.pos_14.y) = (x as i16, y as i16);
+        w.game.city.blocks[bi].b_68 = 100;
+        head.f_20.0 = crate::gang_ai_donate::place_donation(w, x.into(), y.into()) as u32;
+        let cash = crate::week::gang_data(&w, 0).cash;
+        let actor = w.obj_mut(chief).data.actor_mut().unwrap();
+        actor.hostility[gang] = 100;
+        let fear = actor.fear;
+        // 0x4CE3A0 walks every reporter group, not just its leader. This also applies to ordinary donations.
+        let mut reporters = Vec::new();
+        for &leader in &w.lists.t23 {
+            reporters.push(leader);
+            reporters.extend_from_slice(w.obj(leader).child_list("members"));
+        }
+        assert!(reporters.len() > w.lists.t23.len());
+        for &m in &reporters {
+            w.obj_mut(m).data.actor_mut().unwrap().hostility[gang] = 100;
+        }
+        let mut plan = Plan { head, f_50: 1, f_54: 1, f_5c: 0, f_60: 0, f_64: 0, f_68: 7 };
+        for (flags, paid, h, reporter_h, land) in [(0x801, false, 100, 100, 100), (0xC01, true, 95, 90, 116)] {
+            crate::tick::people::set_order_flags(&mut plan.head, flags);
+            plan_report(w, &mut Stubs::default(), &p, &plan, None);
+            let actor = w.obj(chief).data.actor().unwrap();
+            assert_eq!((actor.hostility[gang], actor.fear), (h, fear));
+            for &m in &reporters {
+                assert_eq!(w.obj(m).data.actor().unwrap().hostility[gang], reporter_h);
+            }
+            assert_eq!(w.game.city.blocks[bi].b_68, land);
+            assert_eq!(crate::week::gang_data(&w, 0).cash, if paid { cash.wrapping_sub(plan.head.f_20.0 as _) } else { cash });
+        }
     }
 
     #[test]

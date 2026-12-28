@@ -50,9 +50,11 @@ ALLOW = {
 }
 BS = re.escape('\\')
 IDENTIFIER_ALLOW = {}  # Public title/publisher/store/path exceptions; this must stay empty.
+# Owner, 2026-12-24: only the README may name the game (title only); see tools/public_guard.py TITLE_ALLOW.
+TITLE_ALLOW = {'README.md'}
 CATEGORIES = {
-    'identifier': re.compile(r'\bGang' + 'sters' + r'\s*[:–—-]\s*Organized' + r' Crime\b|'
-                             r'\bGang' + r'sters Map Editor\b|'
+    'title': re.compile(r'\bGang' + 'sters' + r'\s*[:–—-]\s*Organized' + r' Crime\b', re.I),
+    'identifier': re.compile(r'\bGang' + r'sters Map Editor\b|'
                              r'\b(?:window(?: title)?|caption|application title)\s*(?:is|[:=])?\s*[\"“]?Gang' + r'sters\b|'
                              r'\bHot' + r'house(?: Creations)?\b|\bEi' + r'dos\b|'
                              r'\bG' + 'O' + r'G(?: Galaxy)?\b|\bSte' + r'am\b|\bgang' + r'sters\.exe\b|'
@@ -98,7 +100,8 @@ def scan_texts(texts, names):
             continue
         counts = {}
         for number, line in enumerate(text.splitlines(), 1):
-            hit = [category for category, rx in CATEGORIES.items() if rx.search(line)]
+            hit = [category for category, rx in CATEGORIES.items()
+                   if rx.search(line) and not (category == 'title' and rel in TITLE_ALLOW)]
             if any(term.casefold() in line.casefold() for term in names):
                 hit.append('private')
             if hit:

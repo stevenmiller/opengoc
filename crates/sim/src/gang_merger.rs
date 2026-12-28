@@ -30,6 +30,7 @@ pub const TAG_GANG_MERGER: u8 = 0x24;
 
 /// A merger offered to the player's gang, waiting for the answer (front-end dialog).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Offer {
     /// The bankrupt gang's slot.
     pub from: u8,
@@ -41,6 +42,7 @@ pub struct Offer {
 
 /// The option and its state (World field `gang_merger`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct GangMerger {
     /// The New Game option.
     pub on: bool,
@@ -144,6 +146,7 @@ pub fn candidates(w: &World, from: usize) -> Vec<(usize, Standing)> {
 
 /// What `Week_end` step 14 does about a computer gang that must go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum Outcome {
     /// Not a merger case (option off, not bankrupt, nothing to take over, or nobody can pay).
     None,

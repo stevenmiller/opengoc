@@ -4,14 +4,14 @@
 //! (`sim::buildings`): open / close, the construction switch, shut down and sell (both with the original's
 //! "Do you really want …" confirmation, modes 2 / 3). `BuildingWindow.spr` art in the 0x736FA0 frame;
 //! The header and body are the pieces of 0x6B1840 in its order (`sim::building_window::text::build`: the first piece
-//! is the header, the rest the body); the only front-end text left is "Nothing here to run, boss." for a tile
-//! without a building record.
+//! is the header, the rest the body). GU45 optionally adds the legal business's accounts.
 
 use crate::gfx::{Art, Frame};
-use crate::info::gang_name;
 use crate::session::Session;
 use sim::building_window::{self as bwin, View};
 use sim::buildings;
+
+pub(crate) mod fronts;
 
 /// The text surface's fill (`BuildingWindow_build_text` 0x6B1840: `Surface_fill` 0x738650 of the window's own
 /// surface `+0x110`, client width x 0x1B8, with palette index 0xFF before the texts; 0x6B09B0 blits it at the client
@@ -92,6 +92,7 @@ enum Btn {
     Pay,
     PayUp,
     PayDown,
+    Fronts(fronts::Action),
 }
 
 /// The open building window: its tile, mode and the cached view (refreshed after every click and week end).
@@ -136,13 +137,20 @@ pub struct BuildingWin {
     /// The windows open when this one was opened (`Popups_add_location` 0x752BD0 walks the building windows, then
     /// the person popups): its first place is found among them ([`crate::popups::place`]).
     pub opened_over: Vec<crate::popups::Place>,
+    /// The place in the order of opening: the lowest is the window 0x752BD0 reuses.
+    pub born: u32,
     /// The window's layer (window table byte `+6`, `Window_current_layer` 0x62ECF0 while it is refreshed): 0 = the
     /// city, 1 = the organiser. 0x6B10A0 ends by disabling the sack / give / pay buttons `+0x124..+0x126` when the
     /// layer is 0 (disassembly: `UI_enter_city` 0x738C50 sets layer 0, `UI_enter_organiser` 0x738AA0 layer 1; run 51
     /// d), so a hood can be sacked / paid only from the organiser's map windows.
     pub layer: u8,
+    /// Its buttons do nothing: a window over a rival's plans (rival_view.rs, not in the original).
+    pub look_only: bool,
     /// `--fix-bug GU20` (from `fixes::global()` at the opening): no undrawn round-button zones without the strip.
     fix_gu20: bool,
+    /// GU45: show the books of a known legal business run by the player.
+    show_accounts: bool,
+    front_table: Option<fronts::Page>,
     /// Run 78 e: the button pressed and waiting for its release (0x6B3DE0: Return to Base `+0x125`, Yes `+0x129`, No
     /// `+0x12A` = 1 on the press; the release over the same zone acts; while the window is hovered any other zone
     /// clears it).
@@ -155,10 +163,20 @@ pub struct BuildingWin {
     pub sacked: Option<sim::world::ObjId>,
 }
 
+/// The gang names in the window's lines (0x6B4D60, 0x6B4F20): each gang's short name `+0x2BC`, "F. Surname". A longer
+/// name can wrap the line once more, and the window is as tall as its text.
+fn short_gang_names(w: &sim::world::World) -> Vec<String> {
+    (0..w.gang_count()).map(|g| crate::organiser::gang_header(&sim::week::gang_data(w, g).f_2bc)).collect()
+}
+
 impl BuildingWin {
     /// The window for map tile (x, y), or None when the tile has no window (off the map).
     pub fn open(s: &mut Session, x: i16, y: i16) -> Option<BuildingWin> {
-        let mut b = BuildingWin { x, y, mode: Mode::Normal, wage: 0, wage_changed: false, pay_st: [0; 2], pay_rep: (true, 0, true), view: None, title: String::new(), hits: Vec::new(), tips: Vec::new(), faces: Default::default(), fan: crate::edition::running_fan(), rect: (0, 0, 0, 0), close_box: (0, 0, 0, 0), closed: false, geom: None, resized: false, borders: crate::windrag::Borders::DEFAULT, strip_size: std::cell::Cell::new((96, 24)), opened_over: Vec::new(), layer: 0, fix_gu20: crate::fixes::global().has("GU20"), armed: None, masks: Vec::new(), sacked: None };
+        let mut b = BuildingWin { x, y, mode: Mode::Normal, wage: 0, wage_changed: false, pay_st: [0; 2], pay_rep: (true, 0, true), view: None, title: String::new(), hits: Vec::new(), tips: Vec::new(), faces: Default::default(), fan: crate::edition::running_fan(), rect: (0, 0, 0, 0), close_box: (0, 0, 0, 0), closed: false, geom: None, resized: false, borders: crate::windrag::Borders::DEFAULT, strip_size: std::cell::Cell::new((96, 24)), opened_over: Vec::new(), born: 0, layer: 0, look_only: false, fix_gu20: crate::fixes::global().has("GU20"),
+            show_accounts: !crate::fixes::original_mode() && crate::fixes::global().has("GU45"),
+            front_table: None,
+            armed: None, masks: Vec::new(), sacked: None };
+
         b.refresh(s);
         b.view.is_some().then_some(b)
     }
@@ -241,7 +259,7 @@ impl BuildingWin {
                     p.name_line = format!("{} \"{}\" {}", s_(&gd.first_name), s_(&gd.nick_name), s_(&gd.second_name));
                     p.name = s_(&gd.second_name);
                     fl.show_person = false;
-                    let names: Vec<String> = (0..w.gang_count()).map(|g| gang_name(w, g)).collect();
+                    let names = short_gang_names(w);
                     return (fl, names);
                 }
             }
@@ -255,7 +273,7 @@ impl BuildingWin {
             };
             p.name = last.to_string();
         }
-        let names: Vec<String> = (0..w.gang_count()).map(|g| gang_name(w, g)).collect();
+        let names = short_gang_names(w);
         (fl, names)
     }
 
@@ -264,10 +282,12 @@ impl BuildingWin {
     /// each carries its call's colour (the pieces of `sim::building_window::text::build`; index 0 in the measured
     /// frames except the pay line's wage (0x15, red 0xB0 while underpaid), a Loss line (0xB0) and a rival gang's
     /// control line (the gang colour)).
-    fn body_coloured(&self, s: &Session) -> (String, Vec<u8>) {
+    /// The optional business id also gates the front table button on the very same readout.
+    /// Its last part: where each text piece ends (bytes), for the line breaks ([`wrap`]).
+    fn body_coloured(&self, s: &Session) -> (String, Vec<u8>, Option<usize>, Vec<usize>) {
         let plain = |t: String| {
             let n = t.chars().count();
-            (t, vec![0u8; n])
+            (t, vec![0u8; n], None, Vec::new())
         };
         let Some(v) = &self.view else { return plain(String::new()) };
         let w = &s.world;
@@ -284,7 +304,9 @@ impl BuildingWin {
                 let out = t[0].text.clone() + &rest;
                 let mut cols = vec![t[0].color; t[0].text.chars().count()];
                 cols.extend(t[1..].iter().flat_map(|p| std::iter::repeat(p.color).take(p.text.chars().count())));
-                return (out, cols);
+                let mut at = 0;
+                let ends = t.iter().map(|p| { at += p.text.len(); at }).collect();
+                return (out, cols, None, ends);
             }
             // The original's text builder 0x6B1840 has no pay-editor text: the editor 0x4765C0 (the organiser's
             // pay records `+0x13F8`, drawn over the text at client (0x14, 0x46)) shows the wage and its buttons. Only
@@ -299,7 +321,27 @@ impl BuildingWin {
         }
         let (fl, names) = self.fields(s, v);
         let pieces = bwin::text::build(&fl, s.player() as u8, &names);
-        let (mut text, mut cols) = (String::new(), Vec::new());
+        let (mut text, mut cols, mut ends) = (String::new(), Vec::new(), Vec::new());
+        let mut shop = None;
+        // Keep the stock table last: its pictures are positioned from the bottom of the text.
+        if self.show_accounts && self.mode == Mode::Normal {
+            let block = &w.game.city.blocks[v.vbi];
+            let tile = &block.tiles[v.vk];
+            if let Some((mut accounts, id)) = shop_accounts(&fl, &tile.body, block.b_68) {
+                shop = Some(id);
+                // Housing has its own reset rule, not a row of the pairing table.
+                if tile.kind == 3 {
+                    accounts.push_str(&fronts::summary(&w.tables, id));
+                }
+                if let Some((with, without)) = front_cover(s, v) {
+                    accounts.push_str(&format!("Suspicion {with} ({without} without front)\n"));
+                }
+                // The large portrait extends below the original text origin.
+                accounts.push(NL);
+                cols.resize(accounts.chars().count(), 0);
+                text.push_str(&accounts);
+            }
+        }
         for p in pieces.iter().skip(1) {
             let t = p.text.as_str();
             // 0x6B4D60 is drawn right after " a week." with no break in between (see FIX_GLUED_CONTROL_LINE).
@@ -309,11 +351,12 @@ impl BuildingWin {
             }
             text.push_str(t);
             cols.extend(std::iter::repeat(p.color).take(t.chars().count()));
+            ends.push(text.len());
         }
         // Run 50 f2: no further lines. 0x6B1840 (ported call by call in `sim::building_window::text`) has no text for
         // a pending sale / shut-down (`+0x200` / shut-down flags) or the office; the front end's old notes for them
         // are gone.
-        (text, cols)
+        (text, cols, shop, ends)
     }
 
     /// The body text alone (the measuring aid and the tests).
@@ -423,10 +466,14 @@ impl BuildingWin {
         self.hits.clear();
         self.masks.clear();
         self.tips.clear();
+        if self.front_table.is_some() {
+            self.draw_front_table(f, art, &s.world.tables);
+            return;
+        }
         let (head, head_ink) = self.header(s);
-        let (body, body_cols) = self.body_coloured(s);
-        let head_lines = wrap(art, &head, HEAD_W);
-        let body_lines = wrap(art, &body, TEXT_W);
+        let (body, body_cols, shop, ends) = self.body_coloured(s);
+        let head_lines = wrap(art, &head, &[], HEAD_W);
+        let body_lines = wrap(art, &body, &ends, TEXT_W);
         let strip = self.strip();
         let sh = self.strip_h(art);
         if let Some(sp) = art.icons.get(STRIP - 1) {
@@ -445,7 +492,7 @@ impl BuildingWin {
         // Measured on 75 windows of every kind in the original: 1 line 90, office 24 (strip) + 75 + 15 * 6 = 189, tenement
         // 99 + 15 * 8 = 219, a store 99 + 15 * 12 = 279, alley 15.
         let text_y = if self.view.as_ref().is_some_and(|v| v.special.is_some()) { 0 } else { TEXT_Y };
-        let lines = text_lines(art, &body, TEXT_W);
+        let lines = text_lines(art, &body, &ends, TEXT_W);
         let text_bottom = text_y + LINE * lines;
         let h = sh
             + match self.mode {
@@ -459,8 +506,8 @@ impl BuildingWin {
         // the first place (the original reuses its oldest window, main.rs `open_building`).
         let opened_over: Vec<Option<crate::popups::Place>> = self.opened_over.iter().copied().map(Some).collect();
         let g = self.geom.get_or_insert_with(|| {
-            let d = crate::popups::Dims::from_sprites(&art.sprites);
-            let p = crate::popups::place(crate::popups::Kind::Location, &opened_over, (f.w, f.h), d)
+            let d = crate::popups::Dims::from_sprites(&art.sprites, &art.icons);
+            let p = crate::popups::place(crate::popups::Kind::Location, &opened_over, (f.w - origin.0, f.h - origin.1), d)
                 .unwrap_or(crate::popups::Place { x: FRAME_X, y: FRAME_Y, w: W, h: CLIENT_H });
             crate::windrag::Geom::new(origin.0 + p.x, origin.1 + p.y, p.w, CLIENT_H, (f.w, f.h))
         });
@@ -517,6 +564,9 @@ impl BuildingWin {
                 if st[i] != 2 {
                     self.hits.push((r.0, r.1, r.2, r.3, what));
                 }
+            }
+            if let Some(id) = shop {
+                self.button(f, art, x + 104, top + 3, "Front table", true, Btn::Fronts(fronts::Action::Open(id)));
             }
             f.clip = saved;
         }
@@ -769,6 +819,7 @@ impl BuildingWin {
     fn commit_wage(&mut self, s: &mut Session, ctrl: Option<sim::world::ObjId>) {
         if self.mode == Mode::Pay && self.wage_changed {
             if let Some(id) = ctrl {
+                crate::multiplayer::commands::emit(crate::multiplayer::commands::Org::Wage { who: id.0, wage: self.wage.max(0) as u16 });
                 sim::actions::set_wage(&mut s.world, id, self.wage as i16);
             }
         }
@@ -823,6 +874,7 @@ impl BuildingWin {
                 Btn::No => 0x19C,
                 Btn::PayUp => 199,
                 Btn::PayDown => 200,
+                Btn::Fronts(_) => return None,
             },
             (z, _) => z,
         };
@@ -833,6 +885,10 @@ impl BuildingWin {
     /// (windrag.rs), None off the window: edges 1..8, the close box 400, the title bar 0x192, the client 9, where the
     /// buttons stand for their zones (0x198).
     pub fn zone(&self, fx: i32, fy: i32) -> Option<u32> {
+        if self.front_table.is_some() {
+            // The reference page has a fixed frame, not the shop's drag or resize handles.
+            return self.contains(fx, fy).then_some(if self.hit_at(fx, fy).is_some() { 0x198 } else { 9 });
+        }
         let g = self.geom?;
         // with the strip, `Window_hit_test` 0x735820 gives its zones 100.. (0xB right of the strip sprite) between the
         // title bar and the client; 0x6B0CF0 turns a disabled one (byte 2) into 0xB
@@ -844,6 +900,7 @@ impl BuildingWin {
             0 => None,
             100..=0x67 => Some(if self.states()[(z - 100) as usize] == 2 { 0xB } else { z }),
             9 if self.hit_at(fx, fy).is_some() => Some(0x198),
+            0xB if matches!(self.hit_at(fx, fy), Some(Btn::Fronts(_))) => Some(0x198),
             z => Some(z),
         }
     }
@@ -897,10 +954,17 @@ impl BuildingWin {
 
     /// A button's action (the press, or the release for [`Self::release_at`]'s buttons).
     fn act(&mut self, s: &mut Session, what: Btn) {
+        if self.look_only {
+            return;
+        }
         let (tx, ty) = (self.x, self.y);
         let b = self.view.as_ref().and_then(|v| v.buttons);
         let ctrl = self.view.as_ref().and_then(|v| v.ctrl.obj());
         match what {
+            Btn::Fronts(action) => {
+                self.front_action(&s.world.tables, action);
+                return;
+            }
             // zone 100 (kind 0x24)
             Btn::Open => {
                 if let Some(Some(open)) = b.map(|b| b.open) {
@@ -973,19 +1037,68 @@ impl BuildingWin {
     }
 }
 
+/// The same visibility as the player's profit line, using the linked shop's anchor. Read the
+/// saved books (0x626DC0), not a forecast: land and market may have changed since settlement.
+fn shop_accounts(fl: &bwin::text::Fields, tile: &formats::save::city::TileBody, land: u8) -> Option<(String, usize)> {
+    use formats::save::city::TileBody;
+    if !fl.active || !fl.known || fl.empty || fl.bankrupt {
+        return None;
+    }
+    let (TileBody::Kind3 { k3, .. } | TileBody::Kind9 { k3, .. }) = tile else { return None };
+    if k3.b_44 == 0x96 {
+        return None; // skipped by the legal weekly update
+    }
+    let income = bwin::text::money(i32::from(k3.w_58[2] as i16));
+    let costs = bwin::text::money(i32::from(k3.w_58[3] as i16));
+    let band = (land >> 4) + 1;
+    let text = format!(
+        "\nIncome {income}   Costs {costs}\nLand {band}/16   Market {}%\nEfficiency {}%\n",
+        fl.market, k3.b_4c
+    );
+    Some((text, usize::from(k3.b_44)))
+}
+
+/// Base suspicion with and without this front, before gang adjustments. Use the same
+/// calculation as 0x6EC950; reveal nothing about an unknown or rival operation.
+fn front_cover(s: &Session, v: &View) -> Option<(u8, u8)> {
+    use sim::illegal_suspicion::{front_anchor, front_of_xy, reset_value, Front};
+    if !v.front {
+        return None;
+    }
+    let w = &s.world;
+    let (bi, k) = bwin::tile_index(w, v.vx / 5 * 5 + 2, v.vy / 5 * 5 + 2)?;
+    let formats::save::city::TileBody::Kind2 { building, k2 } = &w.game.city.blocks[bi].tiles[k].body else { return None };
+    if matches!(k2.b_54, 10 | 15..) || !sim::gang_bits::knows(w, bi, k, building.bits_28, s.player())
+        || sim::week::tile_controller(w, bi, k).1 != Some(s.player())
+    {
+        return None;
+    }
+    w.tables.crimes.get(sim::illegal_suspicion::crime_index(k2.b_54))?;
+    let (x, y) = front_anchor(w, k2);
+    let base = |front| reset_value(&w.tables, k2.b_54, front);
+    Some((base(front_of_xy(w, x, y))?, base(Front::None)?))
+}
+
 /// Word wrap of `Text_flow` 0x6A3380 (`gfx::flow`), trailing empty lines dropped.
-fn wrap(art: &Art, text: &str, width: i32) -> Vec<String> {
-    let mut out = crate::gfx::flow_lines(art, text, width);
+fn wrap(art: &Art, text: &str, ends: &[usize], width: i32) -> Vec<String> {
+    let mut out = piece_lines(art, text, ends, width);
     while out.last().is_some_and(String::is_empty) {
         out.pop();
     }
     out
 }
 
+/// The lines of a text whose pieces end at `ends`: 0x6B1840 calls `Text_flow` once for each.
+fn piece_lines(art: &Art, text: &str, ends: &[usize], width: i32) -> Vec<String> {
+    let mut at = 0;
+    let pieces: Vec<&str> = ends.iter().copied().chain([text.len()]).map(|e| &text[std::mem::replace(&mut at, e)..e]).collect();
+    crate::gfx::flow_pieces(art.glyphs(), &pieces, width)
+}
+
 /// The finished lines of the text as the cursor counts them (0x6A3360 after the text fit 0x6B57C0 has ended an open
 /// line): also the empty ones at the end.
-fn text_lines(art: &Art, text: &str, width: i32) -> i32 {
-    let v = crate::gfx::flow_lines(art, text, width);
+fn text_lines(art: &Art, text: &str, ends: &[usize], width: i32) -> i32 {
+    let v = piece_lines(art, text, ends, width);
     (v.len() - usize::from(v.last().is_some_and(String::is_empty))).max(1) as i32
 }
 
@@ -1003,6 +1116,92 @@ mod tests {
     use crate::gfx::{Art, Frame};
     use crate::plan::{self, Selection};
     use sim::building_window::star_level;
+
+    #[test]
+    fn gu45_legal_front_books() {
+        use formats::save::city::TileBody;
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        if !g.has_executable() {
+            return;
+        }
+        let Some(mut s) = crate::testdata::session(&g, "Week 11.011") else { return };
+        crate::names::init(&g);
+        crate::portrait::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut doors: Vec<_> = s.world.game.city.blocks.iter().flat_map(|b| &b.tiles).filter_map(|t| {
+            if let TileBody::Kind2 { k2, .. } = &t.body {
+                Some((k2.b_54 == 10, k2.rec_56.a as i16, k2.rec_56.b as i16))
+            } else {
+                None
+            }
+        }).collect();
+        doors.sort_by_key(|d| d.0); // prefer a working front over HQ
+        for (hq, x, y) in doors {
+            let Some(mut win) = BuildingWin::open(&mut s, x, y) else { continue };
+            let view = win.view.as_ref().unwrap();
+            let (mut fl, _) = win.fields(&s, view);
+            if !view.front || !fl.known || fl.empty || fl.bankrupt {
+                continue;
+            }
+            let block = &s.world.game.city.blocks[view.vbi];
+            let body = &block.tiles[view.vk].body;
+            let (TileBody::Kind3 { k3, .. } | TileBody::Kind9 { k3, .. }) = body else { continue };
+            let [_, _, gross, cost] = k3.w_58;
+            let money = |v: u16| sim::building_window::text::money(i32::from(v as i16));
+            win.show_accounts = false;
+            let original = win.body(&s);
+            win.show_accounts = true;
+            let (text, cols, shop, _) = win.body_coloured(&s);
+            assert_eq!(shop, Some(usize::from(k3.b_44)));
+            let extra = text.strip_suffix(&original).unwrap();
+            assert!(extra.contains(&format!("Income {}   Costs {}", money(gross), money(cost))));
+            assert!(extra.contains(&format!("Land {}/16", block.b_68 / 16 + 1)));
+            assert!(extra.contains(&format!("Market {}%", fl.market)));
+            assert!(extra.contains(&format!("Efficiency {}%", k3.b_4c)));
+            assert_eq!(text.chars().count(), cols.len());
+            if hq {
+                assert!(!extra.contains("without front)"));
+            } else if let Some((with, without)) = super::front_cover(&s, view) {
+                assert!(extra.contains(&format!("Suspicion {with} ({without} without front)")));
+            }
+            fl.active = false;
+            assert_eq!(super::shop_accounts(&fl, body, block.b_68), None);
+            fl.active = true;
+            fl.known = false;
+            assert_eq!(super::shop_accounts(&fl, body, block.b_68), None);
+            let mut f = Frame::new(800, 600);
+            win.draw(&mut f, &art, &s);
+            assert!(win.rect.1 + win.rect.3 <= f.h);
+            if let Some(path) = std::env::var_os("OPENGOC_FRONT_PNG") {
+                std::fs::write(path, platform::png::encode(&f.px, 800, 600)).unwrap();
+            }
+            if hq {
+                // The reference save's front hides HQ. Give it a different operation in
+                // memory to exercise the cover line, then conceal that operation.
+                let (bi, k) = sim::building_window::tile_index(&s.world, x / 5 * 5 + 2, y / 5 * 5 + 2).unwrap();
+                let TileBody::Kind2 { k2, .. } = &mut s.world.game.city.blocks[bi].tiles[k].body else { panic!() };
+                k2.b_54 = 0;
+                s.world.tables.crimes[sim::illegal_suspicion::crime_index(0)].suspicion = 7; // synthetic, no byte wrap
+                let (with, without) = super::front_cover(&s, win.view.as_ref().unwrap()).unwrap();
+                assert!(with < without);
+                assert!(win.body(&s).contains(&format!("Suspicion {with} ({without} without front)")));
+                if let Some(path) = std::env::var_os("OPENGOC_FRONT_PNG") {
+                    let mut f = Frame::new(800, 600);
+                    win.draw(&mut f, &art, &s);
+                    let file = std::path::PathBuf::from(path).with_file_name("front-cover-synthetic.png");
+                    std::fs::write(file, platform::png::encode(&f.px, 800, 600)).unwrap();
+                }
+                let player = s.player();
+                let TileBody::Kind2 { building, .. } = &mut s.world.game.city.blocks[bi].tiles[k].body else { panic!() };
+                building.bits_28 &= !(1 << player);
+                assert!(!win.body(&s).contains("without front)"));
+            }
+            win.mode = super::Mode::ConfirmSell;
+            assert_eq!(win.body(&s), sim::building_window::confirm_sell(win.view.as_ref().unwrap().value));
+            return;
+        }
+        panic!("no known legal front in reference save");
+    }
 
     /// Headless render of the building window on Week 25.011 (writes `building_window_*.png` to the temp dir for a
     /// look): a City Plan click on tile (141, 41) (street view pick of the same home) and on the municipal building
@@ -1040,7 +1239,7 @@ mod tests {
             // run 72 e: the text fit 0x6B57C0 sets the client height to the text cursor's y (body top 0x4B + one
             // line per body line), below the strip
             let ch = b.geom.unwrap().h;
-            let lines = super::wrap(&art, &b.body(&s), super::TEXT_W).len() as i32;
+            let lines = super::wrap(&art, &b.body(&s), &b.body_coloured(&s).3, super::TEXT_W).len() as i32;
             assert_eq!(ch, super::TEXT_Y + super::LINE * lines + b.strip_h(&art), "{name}");
             assert!(ch < CLIENT_H, "{name}: {ch}");
             assert_eq!(px_at(8 + W - 2, 68 + ch - 2), PANEL);
@@ -1205,6 +1404,41 @@ mod tests {
         }
     }
 
+    /// 0x6B4F20 names the gang that takes the money by its short name (`+0x2BC`), the name on the Gangs page. The
+    /// label "gang 1 (First Last)" was longer: a line more, and the taller window took the clicks on a lieutenant's tab.
+    #[test]
+    fn protection_line_uses_the_short_gang_name() {
+        let Some(g) = formats::test_game_dir() else { return };
+        crate::names::init(&g);
+        let mut s = crate::session::Session::new_game(&g, "Scene1.dat").unwrap();
+        let (bw, bh) = (s.world.game.city.blocks_w as i16, s.world.game.city.blocks_h as i16);
+        let mut rivals = 0;
+        for (x, y) in (0..bh * 5).flat_map(|y| (0..bw * 5).map(move |x| (x, y))) {
+            if sim::buildings::building_at(&s.world, x, y).is_none() {
+                continue;
+            }
+            let Some(b) = BuildingWin::open(&mut s, x, y) else { continue };
+            let Some(v) = &b.view else { continue };
+            let (mut fl, names) = b.fields(&s, v);
+            let Some(pay) = fl.pay.clone().filter(|p| usize::from(p.gang) != s.player()) else { continue };
+            // as the player sees it once the place is known
+            fl.known = true;
+            let text: String = sim::building_window::text::build(&fl, s.player() as u8, &names).into_iter().map(|p| p.text).collect();
+            let gang = usize::from(pay.gang);
+            let mut probe = names.clone();
+            probe[gang] = "@@".into();
+            let marked: String = sim::building_window::text::build(&fl, s.player() as u8, &probe).into_iter().map(|p| p.text).collect();
+            if !marked.contains("@@") {
+                continue;
+            }
+            let short = crate::organiser::gang_header(&sim::week::gang_data(&s.world, gang).f_2bc);
+            assert_eq!(short.chars().nth(1), Some('.'));
+            assert_eq!(text, marked.replace("@@", &short));
+            rivals += 1;
+        }
+        assert!(rivals > 0, "no place pays a rival gang");
+    }
+
     /// Tooltips of 0x6B0CF0 on a business of the player's run by a hood: Sack Hood / Return to Base / Hood Pay on
     /// the round buttons at (x, client y + 0x54); the pay editor's Increase / Decrease Pay (0x5916B0). Writes
     /// `building_window_tips.png` (the Hood Pay tooltip drawn) to the temp dir.
@@ -1335,7 +1569,7 @@ mod tests {
         assert!(b.click(s, cx + 122 + 5, cy + 55));
         assert_eq!(b.mode, super::Mode::Normal);
         b.draw(&mut f, art, s);
-        let lines = super::text_lines(art, &b.body(s), super::TEXT_W);
+        let lines = super::text_lines(art, &b.body(s), &b.body_coloured(s).3, super::TEXT_W);
         assert_eq!(b.geom.unwrap().h, super::TEXT_Y + super::LINE * lines + sh, "text fit 0x6B57C0");
         eprintln!("client heights: pay {} text {} ({lines} lines)", super::PAY_H + sh, b.geom.unwrap().h);
         // GU19: put the hood's wage to 0 through the editor, then a new window's editor steps it to -1

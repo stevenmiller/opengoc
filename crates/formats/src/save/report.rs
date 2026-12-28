@@ -10,6 +10,7 @@ use crate::{Error, Result};
 
 /// 6-byte record read by `0x6062F0` (also used by the map tiles): `u16 +0; u16 +2; u8 +4; u8 +5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct Rec6 {
     pub a: u16,
     pub b: u16,
@@ -27,6 +28,7 @@ impl Rec6 {
 /// 0x566900, `OrderHead_read` 0x566C60 = the reader of the orders saved with the people; legacy `0x4499D0`): a
 /// copy of the order the entry reports on (0x437DC0 fills kinds 0 / 7, 0x4386E0 kind 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct ReportObject {
     /// Two packed flag bytes → bits of `+0x08`.
     pub flags: [u8; 2],
@@ -86,6 +88,7 @@ fn object(c: &mut Cur, layout: Layout) -> Result<ReportObject> {
 /// The data of one report entry, by kind (`+0x04`). `d`/`e` are the bytes at entry `+0x0D`/`+0x0E` (a tile; u16 in
 /// memory and in the Fan V2 layout, run 82 b).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum EntryData {
     /// Kinds 0 and 7: object, `u32` (→ data `+4`), `u32 n` and `n × 8` bytes (data `+8`, `+0xC`).
     WithList { object: ReportObject, v4: u32, items: Vec<[u8; 8]>, d: u16, e: u16 },
@@ -119,6 +122,7 @@ pub enum EntryData {
 
 /// One report entry (0x24-byte object; `u32 kind` → `+4` first, then `u32` → `+0`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Entry {
     pub kind: u32,
     /// `+0x00`: game id (`+0x40`) of the person the entry is about — kind 1 `LastWeekReport_dead` 0x438480 /
@@ -180,6 +184,7 @@ fn entry(c: &mut Cur, layout: Layout) -> Result<Entry> {
 
 /// Chunk 18.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct LastWeekReport {
     /// The 13 report phrases (`u32 len; char[len]`, pointers at `+0x3F4`), only in [`Layout::Saved`]:
     /// the we-failed line … the lost-hoods line.

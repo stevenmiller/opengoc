@@ -8,12 +8,14 @@ Palettes: the organiser draws every sprite and its text through the book's palet
 records name palette slots for their ink. Those slots get our own ink colours (INKS); 32 and 192 remain neutral,
 while 255 is the newspaper's own ink. Four accents keep the small hatbands distinct. Other slots come from one colour
 reduction (median cut, no dithering) of every organiser picture, shared by both sets. The menu pages share one
-palette of their own, because the button bank is drawn through each page's palette.
+palette of their own, because the button bank is drawn through each page's palette. Their backdrops are
+the one place with diffused dots: see `screened`.
 """
 import struct
 from pathlib import Path
+from random import Random
 
-from PIL import Image, ImageChops, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from . import layout, press_type
 
@@ -114,6 +116,25 @@ def indexed(image, colours, transparent):
     return out
 
 
+def screened(image, colours, reserved=()):
+    """Palette indices of a menu backdrop, with diffused dots where the light changes slowly.
+
+    One palette serves every menu page, so a lamp's pool on dark wood would break into hard-edged
+    patches. Flat areas (the name fields, the sign's letters) keep their one nearest colour.
+    No dot takes the key colour or a `reserved` slot, whose bright gang and ribbon colours would sparkle.
+    """
+    rgb = image.convert('RGB')
+    pal = Image.new('P', (1, 1))
+    barred = {0, *reserved}
+    pal.putpalette([c for i, entry in enumerate(colours) for c in (colours[1] if i in barred else entry)])
+    dots = rgb.quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG)
+    dots = Image.frombytes('L', rgb.size, dots.tobytes().translate(bytes(1 if i in barred else i for i in range(256))))
+    spread = ImageChops.difference(rgb.filter(ImageFilter.MaxFilter(3)), rgb.filter(ImageFilter.MinFilter(3)))
+    change = ImageChops.lighter(ImageChops.lighter(*spread.split()[:2]), spread.getchannel(2))
+    plain = Image.frombytes('L', rgb.size, indexed(rgb, colours, False))
+    return Image.composite(dots, plain, change.point(lambda v: 255 if v else 0)).tobytes()
+
+
 def attribute_inks(colours, images, fixed, count=12, reach=22):
     """Give the attribute scenes the greens, yellows and olives the book lacks.
 
@@ -174,6 +195,12 @@ def read_bank(data):
     return records
 
 
+# The street keys' own colours, which a median cut of the plain pictures would not keep: worn olive stone,
+# teal, the gangs' green, the deep blue and orange of a lit list.
+STREET_INKS = ((96, 84, 44), (134, 118, 70), (166, 152, 100), (192, 178, 124), (214, 204, 154), (236, 230, 184), (42, 146, 156), (104, 190, 188),
+               (36, 204, 34), (30, 142, 32), (24, 62, 146), (58, 118, 194), (248, 152, 32), (240, 104, 22))
+
+
 def city_pieces(root, folder, framed_bank, scenes=None):
     """Pack the optional city controls through game.pal, not the organiser's book palette."""
     if not (Path(folder) / 'city').is_dir():
@@ -198,6 +225,7 @@ def city_pieces(root, folder, framed_bank, scenes=None):
     fixed.update({0xBC: (198, 38, 36), 0xB7: (222, 128, 40), 0xD6: (222, 194, 66), 0xE3: (62, 110, 158)})
     # Shared list: dark text and a reversed hover row on warm stock.
     fixed.update({0x88: (44, 38, 32), 0xA8: (217, 200, 169), 0xFB: (250, 239, 210)})
+    fixed.update(zip(sorted(free - set(fixed)), STREET_INKS))
     pictures = {layout.city_name(bank, i): im for bank, frames in banks.items() for i, im in enumerate(frames)}
     stock = mixed_stock(folder, pictures, city=True)
     colours = palette([stock.get(name, im) for name, im in pictures.items()], {**fixed, 0: BOOK_KEY})
@@ -211,18 +239,35 @@ def city_pieces(root, folder, framed_bank, scenes=None):
             if scenes:
                 from . import scene_print
                 pixels = scene_print.stamp_street(scenes, scene_print.BANKS.get(name), len(records), (w, h), pixels, colours)
+            # The list reads its track width and footer height from the packed
+            # faces (0x68DD00). Fit the finished inserts, including older kits,
+            # without interpolating palette indices or the transparent key.
+            if name in (layout.TAGS, layout.ARROWS):
+                size = (56, 32) if name == layout.TAGS else (13, 16)
+                tile = Image.frombytes('L', (w, h), pixels)
+                pixels = tile.resize(size, Image.Resampling.NEAREST).tobytes()
+                w, h = size
             records.append(((w, h, x, y, w, h), pixels))
         (root / name).write_bytes(framed_bank(records))
     colours[0] = base[0]
     path.write_text('JASC-PAL\n0100\n256\n' + ''.join('%d %d %d\n' % rgb for rgb in colours), encoding='ascii')
 
 
+# Title bar of a window from its top row to its last: a dark lip, light where the title stands, a dark foot.
+TITLE = [(138, 128, 86)]*2 + [(158, 147, 102), (180, 168, 122), (196, 184, 138), (206, 194, 150), (213, 202, 160)] + [(218, 207, 167)]*4 \
+    + [(214, 202, 162), (208, 195, 154), (201, 188, 146), (194, 180, 137), (187, 172, 128), (180, 165, 121), (170, 154, 112), (152, 137, 97)] \
+    + [(138, 128, 86)]*2
+# The face of a prompt's plate, bulging a little.
+PLATE = [(196, 186, 146), (206, 196, 158), (202, 192, 152), (194, 183, 142), (184, 172, 130), (174, 162, 119), (162, 149, 107), (146, 133, 94)]
+
+
 def dialog_pieces(graphics, framed_bank, scenes=None):
     """Options information box: the generated pack's common window edges and button bank.
 
-    These go through game.pal, not the book palette. Keep unrelated frames and button hit sizes.
+    These go through game.pal, not the book palette. Window and hit layout both
+    use the plate dimensions, not the square symbol in the middle (0x4A5830).
     """
-    from . import decisions, scene_print
+    from . import decisions, key_print, scene_plan, scene_print
     from .corners import soften
     palette_rows = (graphics / 'game.pal').read_text(encoding='ascii').splitlines()[3:]
     colours = [tuple(map(int,row.split())) for row in palette_rows]
@@ -230,15 +275,30 @@ def dialog_pieces(graphics, framed_bank, scenes=None):
     def match(rgb):
         return min(range(1,len(colours)), key=lambda i: sum((a-b)**2 for a,b in zip(rgb,colours[i])))
 
-    ink, light, face, red = map(match, [(45,32,27),(247,228,181),(218,193,145),(162,27,19)])
+    ink, light, face, red, shade, cream = map(match, [(45,32,27),(247,228,181),(190,176,130),(162,27,19),(104,95,62),(251,240,212)])
 
-    def imprint(image, mark, x, y):
+    def brushed(rows, w, seed, pillow=False, dim=False):
+        """Worn olive brass: one tone to a row, streaked down the columns so that any two pieces join.
+
+        A `pillow` also turns from the light at the left to the shade at the right.
+        """
+        grain = Random(1928+seed)
+        streak = [grain.uniform(-7, 7) for _ in range(w)]
+        page = Image.new('RGB', (w, len(rows)))
+        for y, tone in enumerate(rows):
+            for x in range(w):
+                turn = (18-52*x/w)*(.6 if dim else 1)-(16 if dim else 0) if pillow else 0
+                v = streak[x]+grain.uniform(-6, 6)+turn
+                page.putpixel((x, y), tuple(max(0, min(255, round(c+v))) for c in tone))
+        return Image.frombytes('L', page.size, key_print.etch(page, colours))
+
+    def imprint(image, mark, x, y, ground=None):
         # Blend coverage into the actual face colour before palette lookup.
-        paper = colours[face]
+        paper = colours[face if ground is None else ground]
         rgb = mark.getpixel((mark.width//2, mark.height//2))[:3]
         ramp = {a: match(tuple((p*(255-a) + c*a)//255 for p, c in zip(paper, rgb)))
                 for _, a in mark.getchannel('A').getcolors()}
-        image.paste(mark.getchannel('A').point(lambda a: ramp.get(a, face)), (x, y))
+        image.paste(mark.getchannel('A').point(lambda a: ramp.get(a, face if ground is None else ground)), (x, y))
 
     path = graphics / 'Sprites.spr'
     frames = read_bank(path.read_bytes())
@@ -249,16 +309,25 @@ def dialog_pieces(graphics, framed_bank, scenes=None):
         image = Image.new('L',(w,h))
         d = ImageDraw.Draw(image)
         if left or index in (1,2):
-            d.rectangle((0,0,w-1,h-1),face)
+            image.paste(brushed(TITLE, w, index))
             d.line((0,0,w-1,0),ink)
             if left or index == 1:
                 x = 0 if left else w-1
                 d.line((x,0,x,h-1),ink)
+                d.line((abs(x-1),1,abs(x-1),h-2),light)
             d.line((0,1,w-1,1),light)
             d.line((0,h-1,w-1,h-1),ink)
-            if left and index != 18:
-                d.rounded_rectangle((3,2,19,18),2,outline=ink)
-                imprint(image, decisions.stamp(11), 6, 5)
+            # Only corner 0x11 has a close box alone; 0x10 has a second key beside it (0x736FA0, 0x735820).
+            for x in {16: (3, 21), 17: (3,)}.get(index, ()):
+                d.rectangle((x,2,x+17,19), ink)
+                d.rectangle((x+1,3,x+16,18), shade)
+                d.line((x+1,18,x+16,18), light)
+                d.line((x+16,3,x+16,18), light)
+                if x == 3:
+                    imprint(image, decisions.stamp(11, colour='#fbf0d4'), 6, 5, shade)
+                else:
+                    d.polygon([(x+5,14),(x+5,8),(x+11,14)], cream)
+                    d.line((x+7,12,x+12,7), cream, 2)
         else:
             # Open-ended rails: winframe repeats these every 32 pixels,
             # sometimes overlapping a corner. Never outline the cut ends.
@@ -281,22 +350,30 @@ def dialog_pieces(graphics, framed_bank, scenes=None):
     path.write_bytes(framed_bank(frames))
     path = graphics / 'Buttons.spr'
     frames = read_bank(path.read_bytes())
-    for index in range(4,12):
-        spec,_ = frames[index]
-        image = Image.new('L',spec[:2],face)
+    for index in range(16):
+        w, h = scene_plan.prompt_size(index)
+        down = w > 55
+        spec = (w, h, -1 if down else 0, 0, w, h)
+        image = Image.new('L', (w, h), face)
+        image.paste(brushed([PLATE[y*len(PLATE)//(h-6)] for y in range(h-6)], w-6, index, pillow=True, dim=down), (3, 3))
         d = ImageDraw.Draw(image)
-        d.rounded_rectangle((0,0,31,31),4,outline=ink,width=2)
-        d.rounded_rectangle((2,2,29,29),2,outline=red if index%2 else light,width=2)
+        d.rounded_rectangle((0, 0, w-1, h-1), 4, outline=red if down else ink, width=2)
+        d.rounded_rectangle((2, 2, w-3, h-3), 2, outline=ink if down else light)
         soften(image)
-        # 4 Cancel, 6 Yes, 8 No, 10 OK. Preserve the original zones.
-        # In a three-way question distinguish Cancel from a red No.
-        imprint(image, decisions.stamp(20, tick=index//2 in (3, 5), muted=index//2 == 2), 6, 6)
-        frames[index] = (spec,image.tobytes())
-    for index in (0, 1, 2, 3, 12, 13, 14, 15) if scenes else ():
-        # Stand-ins until now: the prompts for a letter, for trying again and for a broken line.
-        spec, _ = frames[index]
-        image = Image.new('L', spec[:2], face)
-        frames[index] = (spec, scene_print.stamp_street(scenes, 'prompts', index, spec[:2], image.tobytes(), colours))
+        thumbs = 4 <= index < 12
+        if scenes and (not thumbs or scene_print.has_thumbs(scenes)):
+            pixels = scene_print.stamp_street(scenes, 'prompts', index, (w, h), image.tobytes(), colours)
+            image = Image.frombytes('L', (w, h), pixels)
+        elif thumbs:
+            # A kit without the painted hands: distinguish Cancel from a red No.
+            mark = decisions.stamp(22, tick=index//2 in (3, 5), muted=index//2 == 2)
+            imprint(image, mark, (w-mark.width)//2, (h-mark.height)//2 + int(down))
+        else:
+            # A minimal kit still keeps the generated symbol on a full-size plate.
+            old, pixels = frames[index]
+            symbol = Image.frombytes('L', old[:2], pixels).resize((h-6, h-6), Image.Resampling.NEAREST)
+            image.paste(symbol, ((w-symbol.width)//2, 3))
+        frames[index] = (spec, image.tobytes())
     path.write_bytes(framed_bank(frames))
 
 
@@ -427,7 +504,7 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
             tailored_stats=None, tailored_map=False, pixel_tabs=False, digitized_tabs=None, opus_tabs=None):
     """Writes the kit's pictures into the pack at `root` (after the placeholder pack was generated)."""
     root = Path(root)
-    from . import digitized, insets, key_print, order_print, scene_print, trio
+    from . import digitized, insets, key_print, order_print, registration, scene_print, trio
     shots, orders, scenes = (sitting.load(folder) for sitting in (key_print, order_print, scene_print))
     if pixel_tabs or opus_tabs is not None:
         from . import pixel_tabs as pixel, tab_sitting
@@ -555,7 +632,9 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
         else:
             target.unlink(missing_ok=True)
         replaced = {**layout.SPRITES[res], **layout.page_sprites(res)}
-        for file in sorted({f for f, _ in replaced}):
+        # Print the bound right leaf first: its indexed margin also lies over the map.
+        paper = None
+        for file in [3, *sorted({f for f, _ in replaced} - {3})]:
             path = folder_out / layout.FILE_NAMES[file]
             if not path.is_file():
                 raise FileNotFoundError(f'{path}: run the placeholder pack first (make_art_pack.py does)')
@@ -565,7 +644,7 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
                     name = layout.sprite_name(res, f, i)
                     pixels = print_insert(pictures[name], rating_colours if name in ratings else book_colours,
                                           stock.get(name))
-                    if shots:
+                    if shots and f != 0:
                         pixels = key_print.stamp(shots, res, f, i, (sw, sh), pixels, book_colours)
                     top = (f in (0, 2) and 0 <= i <= 4) or (f == 2 and i in (121, 122))
                     if top and opus_tabs is not None:
@@ -595,7 +674,13 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
                         pixels = order_print.stamp(orders, res, f, i, pixels, order_colours, last)
                     if scenes:
                         pixels = scene_print.stamp(scenes, res, f, i, pixels, final)
+                    if shots and f == 0:    # the staff keys need the bright yellow that the later scenes bring
+                        pixels = key_print.stamp(shots, res, f, i, (sw, sh), pixels, final)
                     records[i] = ((sw, sh, sx, sy, sw, sh), pixels)
+            if file == 3 and layout.sprite_name(res, 3, 0) in stock:
+                paper = registration.image(records[0])
+            elif paper is not None and file in registration.ORDER_STRIPS:
+                registration.native_order_margin(records, res, file, paper)
             path.write_bytes(framed_bank(records))
     city_pieces(root, folder, framed_bank, scenes)
     dialog_pieces(root / 'Graphics', framed_bank, scenes)
@@ -659,7 +744,7 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
     paths = set(menu.glob('*.bmp')) | {menu / name for name in layout.NOTICES if name in backdrops}
     for path in sorted(paths):
         picture = backdrops.get(path.name, page)
-        path.write_bytes(bmp(w, h, menu_colours, indexed(picture, menu_colours, False)))
+        path.write_bytes(bmp(w, h, menu_colours, screened(picture, menu_colours, {*swatches, *folds})))
     records = [((bw, bh, 0, 0, bw, bh), indexed(image, menu_colours, True))
                for (bw, bh, _), image in zip(layout.MENU_BUTTONS, buttons)]
     records = [(size, scene_print.stamp_street(scenes, 'menu', i, size[:2], pixels, menu_colours)) for i, (size, pixels) in enumerate(records)]

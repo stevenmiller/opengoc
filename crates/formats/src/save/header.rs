@@ -12,6 +12,7 @@ use crate::Result;
 
 /// Which loader's layout a file uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum Layout {
     /// `Game_load` `0x450F80`: the shipped scenarios (`Scenarios\`, `Multiplayer Scenarios\`), version
     /// `V1.0b1r161098-01(E)`.
@@ -39,6 +40,7 @@ impl Layout {
 /// Chunk 24: `u32 len; char[len]` — the exe version that wrote the file (with its NUL). The loader reads it
 /// into a temporary buffer and frees it without looking at it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Version {
     /// Without the trailing NUL, e.g. `V1.0b2r291098-01(E)`.
     pub text: String,
@@ -58,6 +60,7 @@ pub fn parse_version(data: &[u8]) -> Result<Version> {
 
 /// Chunk 25.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Settings {
     /// 40 bytes read as one block into game `+0x25A8`: the new-game set-up (`game::setup::Setup::to_g25a8`):
     /// `+0x25A8` objective (0 free, 1 blocks, 2 money, 3 best score: `sim::game_end::Objective`), `+0x25AC`

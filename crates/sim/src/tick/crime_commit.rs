@@ -445,6 +445,18 @@ pub fn slot_144(p: &Person, w: &mut World, r: &mut PeopleRun, target: Option<Obj
     None
 }
 
+/// The Game Rule "No squealer tips" (`GTIP`, off by default, `city_rules::CityRules::no_tips`): the
+/// attitude-triggered tips of extort 0x4DD9C0, collect 0x4CD730, intimidate 0x4DE030, assault 0x4DFCB0, the
+/// gangster's bribe 0x4DD6A0 and the lawyer's bribe 0x75F940 are not made, for every gang. The test comes before the
+/// crime event is created, so the tip's event, its evidence (+5), its report entry (0x43AED0) and the squealer mark
+/// (0x5A4780) are all skipped. Unconditional crime reports ([`slot_144`] at the assault, kill and building attacks),
+/// witnesses and bystanders, existing cases and past marks are untouched. The failed building attack's tip
+/// `Gangster_tip_police_on_tile` 0x4C64C0 ([`tip_on_tile`]) is the same attitude-triggered tip by the building's
+/// controller and goes through [`tip`], so it is skipped too.
+pub fn no_tips(w: &World) -> bool {
+    w.city_rules.no_tips
+}
+
 /// What the tip sites do with a new event: evidence += 5, `LastWeekReport_add_tip` 0x43AED0 (pair {id, 0}),
 /// `Actor_set_flag20` 0x5A4780(g) on the target.
 fn tip_event(w: &mut World, e: ObjId, target: ObjId, g: u8) {
@@ -470,10 +482,11 @@ fn tip_event(w: &mut World, e: ObjId, target: ObjId, g: u8) {
 }
 
 /// The police tip of the order acts: when `target`'s stored attitude toward `p`'s gang is above 200, slot
-/// `+0x144` and, with an event, [`tip_event`]. Returns the event.
+/// `+0x144` and, with an event, [`tip_event`]. Returns the event. Under the Game Rule `GTIP`
+/// ([`no_tips`]) nothing happens: no event, no evidence, no report entry, no mark.
 pub fn tip(p: &Person, w: &mut World, r: &mut PeopleRun, target: ObjId) -> Option<ObjId> {
     let g = (p.body.f_84 & 0x1F) as u8;
-    if squeal(w, target, g) <= 200 {
+    if no_tips(w) || squeal(w, target, g) <= 200 {
         return None;
     }
     let e = slot_144(p, w, r, Some(target))?;
@@ -485,7 +498,7 @@ pub fn tip(p: &Person, w: &mut World, r: &mut PeopleRun, target: ObjId) -> Optio
 /// lawyer himself, his order's type).
 pub fn tip_simple(p: &Person, w: &mut World, r: &mut PeopleRun, target: ObjId) -> Option<ObjId> {
     let g = (p.body.f_84 & 0x1F) as u8;
-    if squeal(w, target, g) <= 200 {
+    if no_tips(w) || squeal(w, target, g) <= 200 {
         return None;
     }
     let kind = p.order.as_ref().map_or(0, |o| o.f_10);

@@ -1,21 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The launcher's bug-fix choice: **Use original behavior** and the **Advanced → Individual fixes** page.
-//!
-//! The rows come from `fix_registry` (the game builds its switch list from the same table), so the page never
-//! keeps a list of its own. The choice is one of three selections:
-//!
-//! - **Recommended** (the default): every fix at its default (on; an experimental or optional fix off). No argument.
-//! - **Original behavior**: every fix off, as the game's `--original-bugs` (a new game then starts with the Classic
-//!   rules). The rows all show unticked.
-//! - **Custom**: any other mix. The game gets `--keep-bug A,B` for the recommended fixes turned off and
-//!   `--fix-bug C` for the experimental fixes turned on. Changing a row while Original behavior is selected starts a
-//!   Custom choice from "everything off".
-//!
-//! The settings file keeps the choice as `original_bugs`, `fixes_off` and `fixes_on` (pure data, unit tested here).
+//! Both Advanced pages share one selection. Recommended uses each row's default.
+//! Original turns both pages off; changing a row from there keeps the other rows off.
+//! Registry IDs travel through fixes_off / fixes_on. Wheel zoom keeps its own setting and flag.
 
 use std::collections::BTreeSet;
 
-use fix_registry::{Fix, FIXES};
+use fix_registry::{Fix, Group, Kind, FIXES};
+
+pub const WHEEL: Fix = fix_registry::extra(true, "Mouse wheel zoom", Group::Interface,
+    "Zoom between map views at the pointer, including on the organiser's maps.");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Fixes,
+    Extras,
+}
+
+impl Page {
+    fn includes(self, f: &Fix) -> bool {
+        (f.kind == Kind::Extra) == (self == Self::Extras)
+    }
+}
+
+fn row_for(id: &str) -> Option<&'static Fix> {
+    if id == WHEEL.id { Some(&WHEEL) } else { fix_registry::find(id).filter(|f| f.player_switch()) }
+}
 
 /// Which of the three selections the choice is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +71,7 @@ impl FixChoice {
 
     /// From the settings file's values. Ids this build does not have, or that are not player switches, are dropped;
     /// an id in the wrong list (a recommended fix in `on`) is dropped too, since it would change nothing.
-    pub fn from_settings(original: bool, off: &[String], on: &[String]) -> FixChoice {
+    pub fn from_settings(original: bool, off: &[String], on: &[String], wheel_zoom: bool) -> FixChoice {
         if original {
             return FixChoice::original();
         }
@@ -73,7 +82,9 @@ impl FixChoice {
                 .map(|f| f.id)
                 .collect()
         };
-        FixChoice { original: false, off: pick(off, false), on: pick(on, true) }
+        let mut choice = FixChoice { original: false, off: pick(off, false), on: pick(on, true) };
+        choice.set(WHEEL.id, wheel_zoom);
+        choice
     }
 
     /// The settings file's `original_bugs`.
@@ -83,7 +94,7 @@ impl FixChoice {
 
     /// The settings file's `fixes_off` (recommended fixes turned off), in id order.
     pub fn off_ids(&self) -> Vec<String> {
-        self.off.iter().map(|s| s.to_string()).collect()
+        self.off.iter().filter(|&&id| id != WHEEL.id).map(|s| s.to_string()).collect()
     }
 
     /// The settings file's `fixes_on` (experimental fixes turned on), in id order.
@@ -103,7 +114,11 @@ impl FixChoice {
 
     /// Whether the fix is on in this choice (unknown ids and non-player ids are off).
     pub fn is_on(&self, id: &str) -> bool {
-        let Some(f) = fix_registry::find(id).filter(|f| f.player_switch()) else { return false };
+        let Some(f) = row_for(id) else { return false };
+        self.enabled(f)
+    }
+
+    fn enabled(&self, f: &Fix) -> bool {
         if self.original {
             false
         } else if !f.on_by_default() {
@@ -115,13 +130,13 @@ impl FixChoice {
 
     /// Turns one fix on or off. Under Original behavior this starts a Custom choice from "every fix off".
     pub fn set(&mut self, id: &str, enabled: bool) {
-        let Some(f) = fix_registry::find(id).filter(|f| f.player_switch()) else { return };
+        let Some(f) = row_for(id) else { return };
         if self.is_on(f.id) == enabled {
             return;
         }
         if self.original {
             self.original = false;
-            self.off = player_fixes().filter(|f| f.on_by_default()).map(|f| f.id).collect();
+            self.off = player_fixes().chain([&WHEEL]).filter(|f| f.on_by_default()).map(|f| f.id).collect();
             self.on.clear();
         }
         if !f.on_by_default() {
@@ -147,9 +162,18 @@ impl FixChoice {
         *self = FixChoice::recommended();
     }
 
+    /// Compare actual ticks, not just the override lists: Original leaves both lists empty.
+    fn differs(&self, f: &Fix) -> bool {
+        self.enabled(f) != f.on_by_default()
+    }
+
     /// How many player switches differ from their recommended state.
     pub fn changed(&self) -> usize {
-        player_fixes().filter(|f| self.is_on(f.id) != f.on_by_default()).count()
+        self.changed_on(Page::Fixes) + self.changed_on(Page::Extras)
+    }
+
+    pub fn changed_on(&self, page: Page) -> usize {
+        player_fixes().chain([&WHEEL]).filter(|f| page.includes(f) && self.differs(f)).count()
     }
 
     /// The game's arguments for this choice.
@@ -173,22 +197,19 @@ impl FixChoice {
         out
     }
 
-    /// The launcher window's few words: "Fixes: Recommended", "Fixes: Original behavior", "Fixes: Custom (3 changed)".
     pub fn short_summary(&self) -> String {
         match self.selection() {
-            Selection::Custom => format!("Fixes: Custom ({} changed)", self.changed()),
-            s => format!("Fixes: {}", s.label()),
+            Selection::Custom => format!("Custom ({} changed)", self.changed()),
+            s => s.label().to_owned(),
         }
     }
 
-    /// One line for the page: the selection and, for Custom, how many fixes differ from recommended.
-    pub fn summary(&self) -> String {
-        match self.selection() {
-            Selection::Custom => {
-                let n = self.changed();
-                format!("Custom ({n} fix{} changed from recommended)", if n == 1 { "" } else { "es" })
-            }
-            s => s.label().to_string(),
+    pub fn summary(&self, page: Page) -> String {
+        let count = self.changed_on(page);
+        if count == 0 {
+            "Using the recommended set".into()
+        } else {
+            format!("{count} changed from recommended")
         }
     }
 }
@@ -201,9 +222,10 @@ pub struct FixRow {
     pub label: String,
     /// The fix's player line (a heading's note for the Experimental group).
     pub line: String,
-    /// "On" / "Off": the recommended state.
+    /// The recommendation, plus the player's setting when different (also readable without colour).
     pub recommended: &'static str,
     pub checked: bool,
+    pub changed: bool,
 }
 
 /// The note under the Experimental heading.
@@ -214,26 +236,46 @@ pub const NO_EXPERIMENTAL: &str = "No experimental fixes in this version.";
 /// The page's rows for a choice: each area's heading and fixes, then the Experimental heading and its fixes (or a
 /// line saying there are none).
 pub fn rows(choice: &FixChoice) -> Vec<FixRow> {
+    visible_rows(choice, Page::Fixes, false)
+}
+
+/// The changed-only view omits empty groups, including Experimental.
+pub fn visible_rows(choice: &FixChoice, page: Page, only_changed: bool) -> Vec<FixRow> {
     let mut out = Vec::new();
-    for (name, fixes) in fix_registry::player_groups(FIXES) {
+    for (name, mut fixes) in fix_registry::player_groups(FIXES) {
         let experimental = name == fix_registry::EXPERIMENTAL_LABEL;
+        if page == Page::Extras && name == Group::Interface.label() {
+            fixes.push(&WHEEL);
+        }
+        fixes.retain(|f| page.includes(f) && (!only_changed || choice.differs(f)));
+        if fixes.is_empty() && (only_changed || !experimental || page == Page::Extras) {
+            continue;
+        }
         out.push(FixRow {
             fix: None,
             label: name.to_string(),
             line: if experimental { EXPERIMENTAL_NOTE.to_string() } else { String::new() },
             recommended: "",
             checked: false,
+            changed: false,
         });
         if experimental && fixes.is_empty() {
-            out.push(FixRow { fix: None, label: String::new(), line: NO_EXPERIMENTAL.to_string(), recommended: "", checked: false });
+            out.push(FixRow { fix: None, label: String::new(), line: NO_EXPERIMENTAL.to_string(), recommended: "", checked: false, changed: false });
         }
         for f in fixes {
+            let changed = choice.differs(f);
             out.push(FixRow {
                 fix: Some(f),
                 label: f.id.to_string(),
                 line: f.line.to_string(),
-                recommended: if f.on_by_default() { "On" } else { "Off" },
-                checked: choice.is_on(f.id),
+                recommended: match (f.on_by_default(), changed) {
+                    (true, false) => "On",
+                    (false, false) => "Off",
+                    (true, true) => "On (yours: Off)",
+                    (false, true) => "Off (yours: On)",
+                },
+                checked: choice.enabled(f),
+                changed,
             });
         }
     }
@@ -264,7 +306,7 @@ mod tests {
         assert_eq!(c.selection(), Selection::Recommended);
         assert!(c.args().is_empty());
         assert!(player_fixes().all(|f| c.is_on(f.id) == f.on_by_default()));
-        assert_eq!(c.summary(), "Recommended");
+        assert_eq!(c.summary(Page::Fixes), "Using the recommended set");
         assert!(!c.is_on("GL9"), "GL9 is not a player switch");
     }
 
@@ -286,10 +328,10 @@ mod tests {
         let kept: Vec<&str> = args[1].split(',').collect();
         assert_eq!(kept, recommended_ids().into_iter().filter(|id| *id != "GU32").collect::<Vec<_>>());
         assert_eq!(args.len(), 2);
-        assert_eq!(c.short_summary(), format!("Fixes: Custom ({} changed)", recommended_ids().len() - 1));
+        assert_eq!(c.short_summary(), format!("Custom ({} changed)", recommended_ids().len()));
         // the box from Custom selects Original behavior; from there it goes back to Recommended
         c.set_original(true);
-        assert_eq!(c.short_summary(), "Fixes: Original behavior");
+        assert_eq!(c.short_summary(), "Original behavior");
         c.set_original(false);
         assert_eq!(c, FixChoice::recommended());
     }
@@ -302,13 +344,13 @@ mod tests {
         c.set("GP2", false);
         assert_eq!(c.selection(), Selection::Custom);
         assert_eq!(c.changed(), 2);
-        assert_eq!(c.summary(), "Custom (2 fixes changed from recommended)");
-        assert_eq!(c.short_summary(), "Fixes: Custom (2 changed)");
+        assert_eq!(c.summary(Page::Fixes), "2 changed from recommended");
+        assert_eq!(c.short_summary(), "Custom (2 changed)");
         // registry order: GA1 comes before GP2
         assert_eq!(c.args(), ["--keep-bug", "GA1,GP2"]);
         c.set("GP2", true);
         assert_eq!(c.args(), ["--keep-bug", "GA1"]);
-        assert_eq!(c.summary(), "Custom (1 fix changed from recommended)");
+        assert_eq!(c.summary(Page::Fixes), "1 changed from recommended");
         c.set("GA1", true);
         assert_eq!(c.selection(), Selection::Recommended, "back at every default is Recommended again");
         c.set("GA1", false);
@@ -320,16 +362,83 @@ mod tests {
     }
 
     #[test]
+    fn changed_rows_include_both_directions_and_only_their_headings() {
+        let mut c = FixChoice::recommended();
+        assert_eq!(c.changed(), 0);
+        assert!(visible_rows(&c, Page::Fixes, true).is_empty());
+        c.set("GC1", false);
+        c.set("GC2", true);
+        assert_eq!(c.changed(), 2);
+        let filtered = visible_rows(&c, Page::Fixes, true);
+        let labels: Vec<_> = filtered.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["Combat", "GC1", fix_registry::EXPERIMENTAL_LABEL, "GC2"]);
+        assert_eq!(filtered[1].recommended, "On (yours: Off)");
+        assert_eq!(filtered[3].recommended, "Off (yours: On)");
+        assert_eq!(filtered[2].line, EXPERIMENTAL_NOTE);
+        assert!(filtered.iter().all(|r| r.changed == r.fix.is_some()));
+        assert_eq!(rows(&c).iter().filter(|r| r.changed).count(), c.changed());
+        c.set("GC1", true);
+        assert_eq!(visible_rows(&c, Page::Fixes, true), &filtered[2..]);
+        c.reset();
+        assert!(rows(&c).iter().all(|r| !r.changed));
+        assert_eq!(c.changed(), 0);
+    }
+
+    #[test]
+    fn extras_filter_count_original_and_reset_include_the_wheel() {
+        let mut c = FixChoice::original();
+        assert!(visible_rows(&c, Page::Extras, false).iter().all(|r| !r.checked));
+        c.set("GU40", true);
+        assert!(!c.is_on(WHEEL.id));
+        c.reset();
+        c.set(WHEEL.id, false);
+        c.set("GU40", true);
+        assert_eq!(c.changed_on(Page::Extras), 2);
+        assert_eq!(c.changed_on(Page::Fixes), 0);
+        let filtered = visible_rows(&c, Page::Extras, true);
+        assert_eq!(filtered.iter().filter_map(|r| r.fix.map(|f| f.id)).collect::<Vec<_>>(), ["GU40", WHEEL.id]);
+        assert_eq!(c.args(), ["--fix-bug", "GU40"]);
+        assert!(c.off_ids().is_empty());
+        c.reset();
+        assert!(c.is_on(WHEEL.id) && !c.is_on("GU40"));
+    }
+
+    #[test]
+    fn gu46_is_an_opt_in_under_individual_fixes_experimental() {
+        let mut c = FixChoice::recommended();
+        assert!(!c.is_on("GU46"));
+        assert!(!FixChoice::original().is_on("GU46"));
+        c.set("GU46", true);
+        let changed = visible_rows(&c, Page::Fixes, true);
+        assert_eq!(changed.len(), 2);
+        assert_eq!(changed[0].label, fix_registry::EXPERIMENTAL_LABEL);
+        assert_eq!(changed[1].label, "GU46");
+        assert!(changed[1].checked);
+        assert!(visible_rows(&c, Page::Extras, true).is_empty());
+        assert_eq!(c.args(), ["--fix-bug", "GU46"]);
+    }
+
+    #[test]
+    fn original_only_marks_fixes_recommended_on() {
+        let c = FixChoice::original();
+        let n = c.changed_on(Page::Fixes);
+        assert_eq!(c.changed(), recommended_ids().len() + 1);
+        assert_eq!(c.summary(Page::Fixes), format!("{n} changed from recommended"));
+        assert!(rows(&c).iter().all(|r| r.changed == r.fix.is_some_and(|f| f.on_by_default())));
+        assert_eq!(visible_rows(&c, Page::Fixes, true).iter().filter(|r| r.fix.is_some()).count(), n);
+    }
+
+    #[test]
     fn settings_values_round_trip_and_unknown_ids_are_dropped() {
         let mut c = FixChoice::recommended();
         c.set("GU35", false);
         c.set("K7", false);
-        let back = FixChoice::from_settings(c.original_bugs(), &c.off_ids(), &c.on_ids());
+        let back = FixChoice::from_settings(c.original_bugs(), &c.off_ids(), &c.on_ids(), true);
         assert_eq!(back, c);
-        let odd = FixChoice::from_settings(false, &["gu35".into(), "ZZ9".into(), "GL9".into()], &["GA1".into()]);
+        let odd = FixChoice::from_settings(false, &["gu35".into(), "ZZ9".into(), "GL9".into()], &["GA1".into()], true);
         assert_eq!(odd.off_ids(), ["GU35"]);
         assert!(odd.on_ids().is_empty(), "a recommended fix in the opt-in list changes nothing");
-        assert_eq!(FixChoice::from_settings(true, &["GA1".into()], &[]), FixChoice::original());
+        assert_eq!(FixChoice::from_settings(true, &["GA1".into()], &[], true), FixChoice::original());
         assert!(valid_id_list("GA1, gp2,K7") && valid_id_list("") && !valid_id_list("GA1;rm") && !valid_id_list("../x"));
         assert_eq!(split_ids(" ga1 ,,GP2").collect::<Vec<_>>(), ["GA1", "GP2"]);
     }
@@ -338,8 +447,11 @@ mod tests {
     fn the_page_lists_every_player_switch_once_with_its_area_and_line() {
         let c = FixChoice::recommended();
         let rows = rows(&c);
-        let ids: Vec<&str> = rows.iter().filter_map(|r| r.fix.map(|f| f.id)).collect();
-        assert_eq!(ids.len(), player_fixes().count());
+        let extras = visible_rows(&c, Page::Extras, false);
+        assert!(extras.iter().filter_map(|r| r.fix).all(|f| f.kind == Kind::Extra));
+        assert!(rows.iter().filter_map(|r| r.fix).all(|f| f.kind != Kind::Extra));
+        let ids: Vec<&str> = rows.iter().chain(&extras).filter_map(|r| r.fix.map(|f| f.id)).collect();
+        assert_eq!(ids.len(), player_fixes().count() + 1);
         let mut sorted = ids.clone();
         sorted.sort_unstable();
         sorted.dedup();
@@ -360,6 +472,6 @@ mod tests {
         let mut opt_in = FixChoice::recommended();
         opt_in.set("GC2", true);
         assert_eq!(opt_in.args(), ["--fix-bug", "GC2"]);
-        assert_eq!(FixChoice::from_settings(false, &[], &opt_in.on_ids()), opt_in);
+        assert_eq!(FixChoice::from_settings(false, &[], &opt_in.on_ids(), true), opt_in);
     }
 }

@@ -38,6 +38,7 @@ install -m 0644 "$root/THIRD_PARTY.md" "$pkg/THIRD_PARTY.md"
 install -m 0644 "$root/LICENSE" "$pkg/LICENSE"
 install -m 0644 "$root/NOTICE" "$pkg/NOTICE"
 install -D -m 0644 "$root/LICENSES/OFL-1.1-fonts.txt" "$pkg/LICENSES/OFL-1.1-fonts.txt"
+install -D -m 0644 "$root/LICENSES/BSD-3-Clause-crypto.txt" "$pkg/LICENSES/BSD-3-Clause-crypto.txt"
 mkdir -p "$(dirname "$out")"
 tar -C "$stage" -czf "$out" opengoc-linux
 printf 'Created %s (%s)\n' "$out" "$version_line"

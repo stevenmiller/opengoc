@@ -54,7 +54,8 @@ FILES = {0: 'LieutenantsLeftScreen.spr', 1: 'LieutenantsLeftScreen1.spr',
 
 # (width, height, x offset, y offset) of each replaced sprite: file 0 and 2 index 0 are the two tab strips,
 # 1..4 their pressed tabs, file 2 index 121 / 122 the help button and 123 / 124 the streets button (normal,
-# pressed), file 1 and 3 index 0 the left and right page.
+# pressed), file 1 and 3 index 0 the left and right page. The compact streets frames keep only the building's
+# rows (12 down in the 41 x 53 cell): the cell's empty top would otherwise reach the map strip's last key.
 SPRITES = {
     '800': {
         (0, 0): (340, 49, 0, 0), (0, 1): (86, 49, 0, 0), (0, 2): (85, 49, 0, 0), (0, 3): (84, 49, 0, 0), (0, 4): (85, 49, 0, 0),
@@ -65,7 +66,7 @@ SPRITES = {
     '640': {
         (0, 0): (272, 39, 0, 0), (0, 1): (67, 37, 0, 0), (0, 2): (68, 37, 0, 0), (0, 3): (67, 37, -1, 0), (0, 4): (68, 37, -1, 0),
         (2, 0): (271, 39, 0, 0), (2, 1): (67, 37, 0, 0), (2, 2): (67, 37, -1, 0), (2, 3): (67, 37, 0, 0), (2, 4): (67, 38, 0, 0),
-        (2, 121): (42, 45, -1, 0), (2, 122): (42, 45, -1, 0), (2, 123): (41, 53, 1, 0), (2, 124): (41, 53, 1, 0),
+        (2, 121): (42, 45, -1, 0), (2, 122): (42, 45, -1, 0), (2, 123): (41, 41, 1, 12), (2, 124): (41, 41, 1, 12),
         (1, 0): (555, 422, -1, 0), (3, 0): (275, 421, 0, 0),
     },
 }
@@ -81,12 +82,38 @@ PAGES = (55, 48, 747, 575)
 RIGHT_PAGE = 409
 
 # Torn stock slips in clippings.py, in the large book's pixels.
-# Each live item and its transfer controls share a photograph's centre line.
+# Live items follow the photo centres. The pool car keys sit lower on their slips.
 STOCK_PHOTOS = {
     12: [(10, 5+59.6*i, 110, 55+59.6*i) for i in range(6)],
     14: [(12, 8, 124, 76), (12, 90, 124, 158), (12, 173, 124, 243)],
     15: [(116, 38, 226, 100), (116, 138, 226, 206), (116, 240, 226, 314)],
 }
+
+# The printed market catalogue (file 17 #0 weapons, #13 vehicles) per book: where the sheet stands and the centre of
+# each item on it, in that book's pixels. Measured off the original's Resources market screens (the centre of each
+# live item rectangle less the sheet's top-left); items in weapon k / vehicle model m order (org_rec ResRight
+# weapon_buy / vehicle_buy). clippings.py prints a photograph under every centre and the independent book
+# (pack_layout.resources) registers the items on the same centres, so the art and the hit boxes agree.
+MARKET = {
+    0: {'800': ((430, 59), ((97, 191), (155, 58), (156, 150), (157, 115), (256, 190), (190, 188))),
+        '640': ((346, 44), ((78, 152), (122, 48), (125, 122), (122, 95), (202, 153), (151, 151)))},
+    13: {'800': ((445, 74), ((126, 56), (99, 264), (97, 386))),
+         '640': ((354, 59), ((101, 45), (82, 205), (78, 307)))},
+}
+# First market face (normal, pressed, disabled follow) of each item, file 16.
+MARKET_FACES = {0: (22, 13, 19, 16, 28, 25), 13: (58, 61, 64)}
+
+
+def market_photos(sheet, res):
+    """Photograph boxes (left, top, right, bottom) in the large sheet's pixels for one book's item centres:
+    each item's large face with a margin, so the smaller book's slightly different centres still land on it."""
+    k = SIZES['800', 17, sheet][0] / SIZES[res, 17, sheet][0]
+    boxes = []
+    for (cx, cy), face in zip(MARKET[sheet][res][1], MARKET_FACES[sheet], strict=True):
+        w, h = SIZES['800', 16, face][:2]
+        x, y = cx*k, cy*k
+        boxes.append((round(x - w/2 - 8), round(y - h/2 - 6), round(x + w/2 + 8), round(y + h/2 + 6)))
+    return boxes
 
 # The front end: a 640 x 480 background per page and one button bank drawn through that page's palette.
 MENU_SIZE = (640, 480)
@@ -143,9 +170,13 @@ def flags_covered():
 
 
 def map_socket(res, width, row):
-    """Left, top and side of a resting key in either City Plan tool strip."""
+    """Left, top and side of a resting key in either City Plan tool strip.
+
+    The spread draws the strip on the large book's 36-pixel step (pages.rs), so the compact seats keep 4/5 of it.
+    Their faces are 26 pixels like the compact pressed frames, not 4/5 of the large seat (23 pixels, 3 too small).
+    """
     scale = SCALE[res]
-    side = round(29*scale)
+    side = 26 if res == '640' else round(29*scale)
     return (width-side)//2, round((10+36*row)*scale), side
 
 
@@ -268,7 +299,7 @@ def size_of(name):
 def rail_key(res, bank, bg, row, cover=None):
     """Left, top and side of a rail key: on the rail itself, or on one of its loose covers."""
     small, right, team = res == '640', bank in (2, 11), bg == 114
-    side, pitch = (28, 34) if small else (36, 43)
+    side, pitch = (30, 34) if small else (40, 43)
     if cover is not None:
         x, y = (16, 17) if small else (20, 20)
         if right and team:
@@ -289,13 +320,20 @@ def round_key(res, first, state):
     """Left, top and side of the round report (35), order (38) and clipboard (99) keys."""
     small = res == '640'
     if first == 99:
-        return (4, 7, 30) if small else (5, 8, 38)
+        return (3, 5, 34) if small else (4, 6, 42)
     # A shared seat measured from the button origin, not the centre of each differently
     # cropped pressed/empty frame. Keep the left rim off the lieutenant's wider card.
     dx, dy = SIZES[res, 0, first+state][2:]
-    x = (6 if small else 7) if first == 35 else (9 if small else 10)
-    y = 2 if small else 5 + int(first == 38)
-    return x-dx, y-dy, 20 if small else 26
+    side = 24 if small else 32
+    x = 15 if small else 18
+    y = (12 if small else 18 + int(first == 38))
+    return x-side//2-dx, y-side//2-dy, side
+
+
+def team_tabs(res):
+    """Origins shared by the book's hit records, rank clocks and portrait covers."""
+    for _, y, _, _ in side_slots(*SIZES[res, 0, 30][:2], 8):
+        yield (3, y) if res == '800' else (6, y+3)
 
 
 def side_slots(w, h, count):

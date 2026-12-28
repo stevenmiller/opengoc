@@ -593,7 +593,7 @@ struct Ctx<'a> {
 /// Creates one person of type `t` for the building at (x, y), with the attribute rolls around `bases`.
 fn create(w: &mut World, cx: &mut Ctx, occ: &mut Occupants, t: u8, bases: &([u8; 4], [u8; 4]), x: i16, y: i16) -> Result<ObjId, PopulationError> {
     let tmpl = template(w, t).ok_or(PopulationError::NoTemplate(t))?;
-    let cg = w.tables.character_generation.clone();
+    let cg = w.city_rules.hood_table(&w.tables.character_generation);
     let ic = cx.kit.illegal;
     let nick = cx.kit.nicknames;
     let n = {
@@ -807,7 +807,7 @@ pub(crate) fn new_hood(w: &mut World) -> Result<ObjId, PopulationError> {
     let kit = w.person_kit().ok_or(PopulationError::NoAssets)?;
     let mut cx = Ctx { kit, views: assets.views(), hc: hood_consts(w) };
     let tmpl = template(w, 0x1D).ok_or(PopulationError::NoTemplate(0x1D))?;
-    let cg = w.tables.character_generation.clone();
+    let cg = w.city_rules.hood_table(&w.tables.character_generation);
     let (ic, nick) = (cx.kit.illegal, cx.kit.nicknames);
     let n = {
         let mut pw = cx.kit.person_world(&cx.views);
@@ -823,7 +823,7 @@ pub(crate) fn new_hood(w: &mut World) -> Result<ObjId, PopulationError> {
 /// 0x400000`; the record is marked used.
 fn hood_from_record(w: &mut World, cx: &mut Ctx, occ: &mut Occupants, k: usize) -> Result<ObjId, PopulationError> {
     let tmpl = template(w, 0x1D).ok_or(PopulationError::NoTemplate(0x1D))?;
-    let cg = w.tables.character_generation.clone();
+    let cg = w.city_rules.hood_table(&w.tables.character_generation);
     let ic = cx.kit.illegal;
     let nick = cx.kit.nicknames;
     let mut n = {

@@ -63,6 +63,8 @@ pub struct StreetArt {
     pub outlined_people: bool,
     /// The last five optional blocks, after the outline: burning (running, falling), kneeling, lying, sitting.
     pub acted_people: bool,
+    /// The first of the four optional blood blocks, which follow all the others: three wounds, then the pool.
+    pub blood_block: Option<usize>,
     /// Optional pack (`vehicle-variants.tsv`): per vehicle sprite type, how many further complete turntables follow
     /// the shadows and where the first starts, as (count, first sprite). Empty without the file.
     pub vehicle_variants: Vec<(usize, usize)>,
@@ -329,6 +331,7 @@ impl StreetArt {
         let mut extended_run = false;
         let mut outlined_people = false;
         let mut acted_people = false;
+        let mut blood_block = None;
         let mut vehicle_variants_table = Vec::new();
         let mut pack_tram = false;
         let (people, veh, actor) = if let Some(mut actor) = g.pack_actor_description().map_err(|e| e.to_string())? {
@@ -338,7 +341,12 @@ impl StreetArt {
             let poses = g.path_cat(formats::AssetCategory::GraphicsSprites, "Graphics/people-poses.txt").map_err(|e| e.to_string())?;
             if poses.try_exists().map_err(|e| e.to_string())? {
                 let order = std::fs::read_to_string(poses).map_err(|e| e.to_string())?;
-                let blocks = match order.trim() {
+                // The blood goes over and under the falls and the bodies, so it needs the outline that replaces them.
+                let (order, bloody) = match order.trim().strip_suffix(" graze chest head pool") {
+                    Some(rest) if rest.contains("outline") => (rest, true),
+                    _ => (order.trim(), false),
+                };
+                let blocks = match order {
                     "walk stand shoot fall" => 4,
                     "walk stand shoot fall run" => 5,
                     "walk stand shoot fall run walk1 walk2" => 7,
@@ -352,7 +360,8 @@ impl StreetArt {
                 extended_run = blocks >= 9;
                 outlined_people = blocks >= 10;
                 acted_people = blocks == 15;
-                let size = blocks * PEOPLE_POSE_SIZE;
+                blood_block = bloody.then_some(blocks);
+                let size = (blocks + if bloody { 4 } else { 0 }) * PEOPLE_POSE_SIZE;
                 let rounds = people.sprites.len() / size;
                 if rounds == 0 || people.sprites.len() != rounds * size {
                     return Err("unexpected people pose layout".into());
@@ -415,7 +424,7 @@ impl StreetArt {
                 })));
             }
         }
-        let mut art = StreetArt { palette, pieces, piece_variants: variants, shopfronts, loc, people, posed_people, people_variants, running_people, extended_walk, extended_run, outlined_people, acted_people, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
+        let mut art = StreetArt { palette, pieces, piece_variants: variants, shopfronts, loc, people, posed_people, people_variants, running_people, extended_walk, extended_run, outlined_people, acted_people, blood_block, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
         art.add_fan_marks();
         Ok(art)
     }

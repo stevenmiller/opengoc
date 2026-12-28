@@ -350,6 +350,11 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
                             order += convert.layout.ACTS
                             for pose in convert.layout.ACTS:
                                 people.extend(convert.acts(people_pngs, colours, pose))
+                        # Last of all, the blood of the falls and the dead (people/blood.py).
+                        if any(people_pngs.glob('pool-*.png')):
+                            order += convert.layout.BLOOD
+                            for kind in convert.layout.BLOOD:
+                                people.extend(convert.blood(people_pngs, colours, kind))
         poses.write_text(' '.join(order) + '\n', encoding='ascii')
     else:
         poses.unlink(missing_ok=True)

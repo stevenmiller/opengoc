@@ -250,6 +250,7 @@ pub fn build_with_clock(
     let assets = scenario.assets.clone().ok_or(BuildError::NoAssets)?;
     let views = assets.views();
     let mut tables = scenario.tables.clone();
+    let cg = scenario.city_rules.hood_table(&tables.character_generation);
     // run 82 f (owner answers Q2, Q4): civilians, police, F.B.I. and the election minimum × the area on a large city
     settings.size.scale_constants(&mut tables.constants);
     // run 82 ae, FL2: the economy's city capacities × the area too (the generator builds to them)
@@ -337,7 +338,7 @@ pub fn build_with_clock(
     let inp = super::start::HqInputs {
         tables: &ht,
         looks: views.looks(),
-        cg: &tables.character_generation,
+        cg: &cg,
         k: &tables.constants,
         ic: &ic,
         nicknames: assets.nicknames,
@@ -659,7 +660,7 @@ pub fn build_with_clock(
         };
         let m = super::people::gang_members_n(
             &mut pw,
-            &tables.character_generation,
+            &cg,
             &tables.constants,
             &ic,
             assets.nicknames,

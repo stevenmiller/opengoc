@@ -13,19 +13,47 @@ from key_models import ball, cord, curve, fuse, ink, loft, plate
 import order_models as o
 from order_models import arm, at, blob, box, dim, halo, hand, lamp, look, person, shape, shoe, stroke, tommy, trouser, wall, wide
 from scenes_boxes import dollar, round_plate, spike
+import scenes_city as city
 from scenes_city import BRASS, STEEL, revolver, streets
 
 sys.path.append(str(Path(__file__).resolve().parents[1]/'blender'))
 import pistol
 
 SAND, RED = '#d8bf8a', '#e0281a'
-GANG = {'red': '#e02a1c', 'green': '#1fb03a', 'blue': '#5a94dc', 'gold': '#f29a24'}
+GANG = {'red': '#f0281c', 'green': '#24d420', 'blue': '#6cb0dc', 'gold': '#ff9420'}
 
 
-def _sand(light='#fff2c4'):
-    wall(SAND)
-    halo(-9, 9, 17, light, 15.9, .95)
-    halo(12, -13, 16, '#8a6f42', 15.8, .75)
+# The worn stone of the resting keys, and the bright grounds of a list that still slows the clock.
+GROUNDS = {'stone': ('#cbbd90', '#fff6cc', '#857648'), 'orange': ('#f07a18', '#ffd040', '#d8380c'), 'blue': ('#2c62b4', '#7cc4e8', '#143a8c')}
+ground = 'stone'
+
+
+def _sand():
+    base, light, shade = GROUNDS[ground]
+    if ground == 'stone':
+        wall(base)
+        halo(-13, 6, 19, light, 15.9, .95)
+        halo(15, 12, 16, shade, 15.8, .7)
+        halo(11, -14, 15, shade, 15.7, .75)
+    else:
+        wall(shade, glow=.15)
+        halo(0, 0, 21, base, 15.9, 1.)
+        halo(0, 0, 12, light, 15.8, .8)
+
+
+def on_ground(name, build):
+    """The same picture on another ground."""
+    global ground
+    ground = name
+    try:
+        build()
+    finally:
+        ground = 'stone'
+
+
+def blank():
+    """A key with nothing on it: the view on show, and an action that is not to be had."""
+    _sand()
 
 
 def _arrow(x, z, angle, size=1., colour=RED, y=-8, line=.7):
@@ -37,56 +65,55 @@ def _arrow(x, z, angle, size=1., colour=RED, y=-8, line=.7):
 
 # --- toolbar ---------------------------------------------------------------
 
+PALE, OLIVE = '#f4e6c2', '#8a7a34'
+
+
 def halt():
     _sand()
-    hand((0, -2, -2.6), 6.0, (0, -90, 0), curl=(.04,)*4, thumb=(52, .1), spread=7, cuff='#fbf6ea', sleeve='#4a4a52', line=.6)
+    hand((0, -2, -3.4), 6.4, (0, -90, 0), skin=PALE, curl=(.04,)*4, thumb=(38, .5), spread=3, cuff=None, line=.75)
 
 
 def onward():
     """The hand drops: carry on."""
     _sand()
-    hand((-2.4, -2, 1.8), 5.4, (0, 0, 0), curl=(0, .95, .95, .95), thumb=(66, .3), cuff='#fbf6ea', sleeve='#4a4a52', line=.6)
-    _arrow(13.4, -9.4, 0, .9)
+    hand((-.6, -2, 2.0), 5.6, (0, 206, 0), skin=PALE, curl=(.1,)*4, thumb=(50, .5), spread=2, flip=-1, cuff='#fffaf0', sleeve=PALE, line=.6)
 
 
 def query():
     _sand()
-    gold = ink('#a87a18', .4, glow=.12)
+    gold = ink('#86701c', .5, glow=.1)
     path = curve([(-6.6, 0, 6.0), (-5.0, 0, 10.6), (0, 0, 12.4), (5.4, 0, 10.0), (6.4, 0, 5.6), (3.4, 0, 2.0), (.4, 0, -1.0), (0, 0, -4.4)], 8)
-    cord(path, 2.5, gold, None, line=wide(1.0))
-    ball((0, 0, -10.8), (2.9, 2.4, 2.9), gold, None, line=wide(1.0))
+    cord(path, 2.5, gold, None, line=wide(.4))
+    ball((0, 0, -10.8), (2.7, 2.4, 2.7), gold, None, line=wide(.4))
 
 
 def _glass():
-    """The magnifier; whatever is modelled inside its ring lies further back."""
-    wood = ink('#6a5a34', .4)
-    cord([(6.0, -4, -5.4), (14.0, -5, -13.6)], 2.4, wood, None, line=wide(.7))
-    steel = k.foil(*STEEL)
-    cord([(-2.6+9.6*cos(2*pi*i/44), -4, 3.0+9.6*sin(2*pi*i/44)) for i in range(44)], 1.5, steel, None, closed=True, line=wide(.7))
+    """The magnifier, thin and pale; whatever is modelled inside its ring lies further back."""
+    olive = ink('#8c7a48', .5, glow=.1)
+    cord([(4.0, -4, -3.4), (13.4, -5, -12.8)], 1.7, olive, None, line=wide(.4))
+    cord([(-2.6+8.8*cos(2*pi*i/44), -4, 3.4+8.8*sin(2*pi*i/44)) for i in range(44)], .85, ink('#d2c092', .5, glow=.15), None, closed=True, line=wide(.4))
 
 
-def lens_plan():
+BRICK = ('#8c6848', '#ee1c10')  # what the lens shows, at rest and when its view is chosen
+
+
+def _lens(half, on):
     _sand()
-    round_plate(-2.6, 3.0, 9.2, 4, '#fbf3dc', 1, .2, glow=.35)
-    box(-5.2, 0, .4, 5.6, 2, '#d8321e', 1, .3, .5, glow=.15)
+    round_plate(-2.6, 3.4, 8.6, 4, '#fdf0d2', 1, .2, glow=.35)
+    box(-2.6-half, -2.6+half, 3.4-half, 3.4+half, 2, BRICK[on], 1, .2, 0, glow=.2)
     _glass()
 
 
-def lens_roof():
-    _sand()
-    round_plate(-2.6, 3.0, 9.2, 4, '#fbf3dc', 1, .2, glow=.35)
-    box(-7.4, 2.2, -1.8, 7.8, 2, '#d8321e', 1, .3, .5, glow=.15)
-    for x in (-5.0, -2.6, -.2):
-        for z in (.6, 3.0, 5.4):
-            box(x-.55, x+.55, z-.55, z+.55, 1.2, '#7a160e', .3, 0)
-    _glass()
+def _standing(x, y, z, pitch):
+    """Upright, a corner towards us, seen from a little above."""
+    return at(0, 0, 0, 1, (0, 0, 44), at(x, y, z, 1, (pitch, 0, 0)))
 
 
-def _tower(root, w, h, brick, roof='#6a6a5c', rows=4):
-    box(-w, w, -h, h, -w, brick, 2*w, .3, .6, root)
+def _tower(root, w, h, brick, roof='#6a6a5c', rows=4, line=.6):
+    box(-w, w, -h, h, -w, brick, 2*w, .3, line, root)
     top = at(0, 0, h, 1, (-90, 0, 0), root)
     box(-w*.86, w*.86, -w*.86, w*.86, -.4, roof, .6, .1, .2, top)
-    for side in (0, 90):
+    for side in (0, -90):
         face = at(0, 0, 0, 1, (0, 0, side), root)
         for q in (-.5, 0, .5):
             for r in range(rows):
@@ -94,54 +121,88 @@ def _tower(root, w, h, brick, roof='#6a6a5c', rows=4):
                 box(q*w*1.1-.16*w, q*w*1.1+.16*w, z-.5*h/rows, z+.5*h/rows, -w-.3, '#5a2c1c', .3, 0, 0, face)
 
 
-def lens_block():
+def _lens_block(on):
     _sand()
-    round_plate(-2.6, 3.0, 9.2, 12, '#fbf3dc', 1, .2, glow=.35)
-    _tower(at(-2.6, 4, 2.4, 1, (24, 0, 42)), 4.2, 4.6, '#d8502c', '#e8c8a0', 3)
+    round_plate(-2.6, 3.4, 8.6, 12, '#fdf0d2', 1, .2, glow=.35)
+    _tower(_standing(-2.6, 4, 2.8, 24), 3.5, 3.8, ('#a87c58', '#e8301c')[on], ('#c8b090', '#f49070')[on], 3, .3)
     _glass()
 
 
-def _hatted(z=-3.2, scale=4.0):
-    root = person((0, 0, z), scale, '#8a6a2c', shirt='#f0e2c0', tie='#6a4a1c', hat=('#c89a34', '#6a4a1c'), eyes=False, turn=(6, 0, 0), line=.5, skin='#c88f60')
-    return root
+def _hatted():
+    """A broad hat and two shoulders, no face to speak of."""
+    coat = ink('#6a5234', .8, glow=.08)
+    shape([(-15, -18), (-15, -12.6), (-9, -8.0), (-3.4, -3.4), (3.4, -3.4), (9, -8.0), (15, -12.6), (15, -18)], 1, coat, 3, .6, .4)
+    shape([(-3.4, -4), (0, -14), (3.4, -4)], .2, '#c0a070', .6, .1)
+    blob((0, 0, -2.6), (4.2, 3.4, 3.8), '#8a5c3c', line=.3)
+    felt = ink('#a88a3c', .8, glow=.12)
+    loft([(-.4, 0, 0, 9.8, 4.6), (.6, 0, 0, 10.0, 4.8), (1.4, 0, 0, 5.0, 4.0), (5.0, 0, 0, 4.4, 3.4), (6.0, 0, 0, 3.0, 2.4)], felt, None, line=wide(.5))
+    box(-4.7, 4.7, 1.4, 2.8, -4.4, '#4a3820', .4, .1)
 
 
-def round_up():
-    """Keep these people in sight: arrows close on a man."""
-    wall('#f2e2be', glow=.2)
+def _corner(sx, sz, inward, fill, edge, reach=13.6):
+    """An arrow lying in one corner of the key, with a coloured edge."""
+    angle = {(-1, 1): -45, (1, 1): 225, (-1, -1): 45, (1, -1): 135}[sx, sz]
+    tip = reach-9.4 if inward else reach
+    root = at(sx*tip, -9, sz*tip, 1., (0, -(angle if inward else angle+180), 0))
+    outline = [(1.6, 0), (-5.0, 6.6), (-7.4, 6.6), (-7.4, 3.0), (-13.4, 3.0), (-13.4, -3.0), (-7.4, -3.0), (-7.4, -6.6), (-5.0, -6.6)]
+    plate([(x*.94, z*.94) for x, z in outline], 0, .6, ink(edge, .5, glow=.2), root, .1, segments=1, line=0)
+    plate([(-1.4, 0), (-5.6, 4.2), (-5.6, 1.5), (-11.6, 1.5), (-11.6, -1.5), (-5.6, -1.5), (-5.6, -4.2)], -1, .6, ink(fill, .5, glow=.3), root, .1, segments=1,
+          line=0)
+
+
+def _gather(corners, inward, fill, edge):
+    """Keep these people in sight, or let them go: arrows close on a man or leave him."""
+    _sand()
+    halo(0, 8, 13, '#fff2cc', 15.6, .8)
     _hatted()
-    for sx, sz in ((-1, 1), (1, 1), (-1, -1), (1, -1)):
-        _arrow(sx*7.6, sz*7.2, {(-1, 1): -45, (1, 1): 225, (-1, -1): 45, (1, -1): 135}[sx, sz], .82, y=-9)
+    for corner in corners:
+        _corner(*corner, inward, fill, edge)
 
 
-def let_go():
-    wall('#a8a478')
-    halo(0, 0, 16, '#d8cc98', 15.9, .8)
-    _hatted()
-    for sx, sz in ((-1, 1), (1, 1), (-1, -1), (1, -1)):
-        _arrow(sx*14.4, sz*14.2, {(-1, 1): 135, (1, 1): 45, (-1, -1): 225, (1, -1): -45}[sx, sz], .82, '#fff6e4', y=-9)
+TOP, ALL = ((-1, 1), (1, 1)), ((-1, 1), (1, 1), (-1, -1), (1, -1))
+round_up = partial(_gather, TOP, True, '#fffaf0', '#d8281c')
+round_up_on = partial(_gather, TOP, False, '#ffffff', '#c8281c')
+let_go = partial(_gather, TOP, False, '#fffaf0', '#d82850')
+let_go_on = partial(_gather, ALL, True, '#f0301e', '#8a1410')
 
 
-def swap():
-    """The view turns over: the far side comes to the front."""
-    _sand('#fff6d8')
-    jade = ink('#2fa8b4', .3, glow=.12)
-    slab = at(0, 0, -.4, 1, (34, 0, 0))
-    plate([(0, 9.4), (11.4, 0), (0, -9.4), (-11.4, 0)], -1.4, 2.8, jade, slab, .4, segments=1, line=wide(.8))
-    shape([(0, 9.0), (10.6, .2), (0, .2), (-10.6, .2)], -1.8, '#7ad4d8', .3, 0, 0, slab, glow=.2)
-    red = ink(RED, .4, glow=.14)
-    for s in (1, -1):
-        path = curve([(s*12.2, -5, s*3.4), (s*9.4, -5, s*9.4), (s*2.4, -5, s*11.6), (-s*2.0, -5, s*11.4)], 8)
-        cord(path, 1.6, red if s > 0 else ink('#efe2c4', .5, glow=.15), None, line=wide(.6))
-        root = at(-s*1.6, -5, s*11.4, 1, (0, 0 if s < 0 else 180, 0))
-        plate([(5.0, 0), (-1.2, 4.0), (-1.2, -4.0)], -1.4, 2.4, red if s > 0 else ink('#efe2c4', .5, glow=.15), root, .4, segments=1, line=wide(.6))
+def swap(on=False):
+    """The view turns over: the near corners and the far ones change places."""
+    _sand()
+    shape([(0, 8.6), (8.6, 0), (0, -8.6), (-8.6, 0)], 0, '#2a98a0', 1, .3, .4, glow=.2)
+    shape([(0, 7.8), (7.2, .4), (-7.2, .4)], -1.2, '#58b8b8', .3, 0, 0, glow=.2)
+    red, grey = ('#e02a1c', '#4a0f10'), ('#b8a88c' if not on else '#d8d0bc', '#3a1a1c')
+    for sx, sz in ALL:
+        _corner(sx, sz, True, *(red if (sz > 0) == on else grey), reach=14.2)
+
+
+def turnover(back=False):
+    """A slab of the city turned in the hand; the red side is the one that comes."""
+    _sand()
+    red, bone = '#e0261a', '#e6dcc4'
+    edge, side, over, under = (red, '#b0a48c', red, bone) if not back else ('#e6dcc4', red, bone, red)
+    shape([(-14, 1.4), (0, -5.6), (14, 1.4), (14, -2.8), (0, -9.8), (-14, -2.8)], 1, side, 1, .2, .6, glow=.15)
+    shape([(0, 8.6), (14, 1.6), (0, -5.4), (-14, 1.6)], 0, edge, 1, .2, .6, glow=.2)
+    shape([(0, 6.4), (9.8, 1.6), (0, -3.2), (-9.8, 1.6)], -1.2, '#4a86b4', .4, 0, .2, glow=.2)
+    shape([(-9.4, 1.6), (9.4, 1.6), (0, -3.0)], -1.7, '#7cc4d0', .2, 0, 0, glow=.2)
+    for s, tone in ((1, over), (-1, under)):
+        mat, z0 = ink(tone, .5, glow=.18), 8.8 if s > 0 else -9.4
+        cord(curve([(s*9.4, -2, z0-s*1.4), (s*6.4, -2, z0+s*2.8), (0, -2, z0+s*4.0), (-s*4.4, -2, z0+s*3.2)], 8), 1.5, mat, None, line=wide(.45))
+        head = at(-s*5.0, -2.4, z0+s*2.8, 1, (0, 24, 0))
+        plate([(-s*5.4, 0), (s*1.4, 3.8), (s*1.4, -3.8)], -1, 2, mat, head, .2, segments=1, line=wide(.45))
 
 
 def hollow():
-    """Take the buildings off the street."""
+    """Take the buildings off the street: one stands here."""
     _sand()
-    _tower(at(0, 0, -4.4, 1, (26, 0, 42)), 6.2, 5.4, '#d8643a', '#5a6a54', 3)
-    _arrow(0, 2.6, -90, 1.0, y=-14)
+    _tower(_standing(0, 0, -1.0, 28), 7.4, 8.8, '#c07850', '#6c7060', 4, .45)
+
+
+def hollow_on():
+    """And here is only its plot."""
+    _sand()
+    halo(0, 4, 13, '#8a7c50', 15.6, .7)
+    shape([(0, 1.4), (12.4, -4.4), (0, -10.6), (-12.4, -4.4)], 0, '#fbeccc', .8, .1, .7, glow=.3)
 
 
 # --- a person's popup ------------------------------------------------------
@@ -159,7 +220,7 @@ def focus():
 
 def switch_view():
     streets(6.4, 1.6, 1.6, block='#e8b494', road='#fff0d4')
-    _tower(at(0, -4, -.6, 1, (26, 0, 42)), 5.6, 7.0, '#d0683c', '#7a7a68', 4)
+    _tower(_standing(0, -4, -.6, 26), 5.6, 7.4, '#d0683c', '#7a7a68', 4)
 
 
 def revoke():
@@ -270,36 +331,38 @@ def nix():
 
 # --- the message log -------------------------------------------------------
 
-def automatic(where=(0, 0, 0), scale=1., turn=(0, -28, 0)):
+def automatic(where=(0, 0, 0), scale=1., turn=(0, -28, 0), steel=('b4bec8', 'c6cfd8')):
     """The boss's own army pistol: muzzle at the upper right."""
     root = at(*where, scale, turn)
-    gun = pistol.build(root, ('b4bec8', 'c6cfd8'))
+    gun = pistol.build(root, steel)
     gun.location, gun.scale, gun.rotation_euler.z = (-.4, 0, -2.6), (.116,)*3, pi
     k.outline(pistol.contour(gun, -1), wide(.55))
     return root
 
 
 def sidearm():
-    _sand('#ffd878')
-    automatic((.6, -1, .4), 1.05)
+    _sand()
+    automatic((.6, -1, .4), 1.12, steel=('5a6066', '767d84'))
     for x, z in ((-12, 14), (10, -4)):
         lamp((x, -26, z), 5200, '#fff4e0', 5)
 
 
-def copcap():
-    """Gangsters and police: the peaked cap."""
+def crooks():
+    """Gangsters and police: a dark pistol laid across a policeman's badge."""
     _sand()
-    cloth, peak = ink('#23305c', .6, glow=.1), ink('#121318', .2)
-    loft([(-3.4, 0, 1, 8.0, 7.0), (.4, 0, 1, 8.6, 7.6), (4.0, 0, 1, 12.4, 10.4), (7.0, 0, 1.4, 12.8, 10.8), (9.4, 0, 2, 9.8, 8.4), (10.4, 0, 2, 5, 4)], cloth, None,
-         line=wide(.8))
-    ball((0, -7.0, -5.0), (9.6, 5.4, 2.5), peak, None, line=wide(.8))
-    cord(curve([(-7.8, -5, -2.4), (0, -8.4, -3.4), (7.8, -5, -2.4)], 8), .6, k.foil(*BRASS), None, line=wide(.3))
-    spike(0, 4.4, 5, 4.4, 2.0, -10, '#f6c43c', pi/2, .7, .25)
+    gold = k.foil(*BRASS)
+    shape([(-9.4, 10.4), (-4.4, 11.4), (0, 14.4), (4.4, 11.4), (9.4, 10.4), (12.0, 3.0), (9.4, -6.4), (0, -14.0), (-9.4, -6.4), (-12.0, 3.0)], 3, gold, 2, .8, .8)
+    cord([(7.0*cos(2*pi*i/36), 2.4, .6+7.0*sin(2*pi*i/36)) for i in range(36)], .8, ink('#8a4a12', .4), None, closed=True, line=0)
+    black = ink('#16161c', .35)
+    gun = at(-.4, -4, 1.0, 1, (0, -42, 0))
+    box(-10.6, 13.4, 1.0, 6.4, -1, black, 3, .8, .5, gun)
+    plate([(-10.4, 2.0), (-3.4, 2.0), (-5.0, -8.6), (-12.4, -7.4)], -1, 3, black, gun, .8, line=wide(.5))
+    box(-9.0, 12.4, 5.2, 5.9, -1.5, '#7a8088', .4, .1, 0, gun, glow=.2)
 
 
 def exclaim():
     _sand()
-    black = ink('#1a1a20', .3)
+    black = ink('#121216', .3)
     loft([(-3.4, 0, 0, 1.6, 1.5), (3.4, 0, 0, 2.9, 2.6), (10.4, 0, 0, 3.7, 3.3), (12.6, 0, 0, 2.6, 2.3)], black, None, line=wide(.4))
     ball((0, 0, -9.0), (3.1, 2.7, 3.1), black, None, line=wide(.4))
 
@@ -307,10 +370,12 @@ def exclaim():
 def tally():
     """Waiting: a held-up hand, and the days scratched on the wall."""
     _sand()
-    for x in (6.0, 9.0, 12.0):
-        stroke([(x, 10, -5), (x, 10, 11)], .75, '#7a4a1c')
-    stroke([(3.6, 9, -1.4), (14.4, 9, 7.4)], .75, '#7a4a1c')
-    hand((-4.4, -2, -3.4), 5.2, (0, -90, 0), curl=(.04,)*4, thumb=(48, .1), spread=5, cuff='#fbf6ea', sleeve='#4a4a52', line=.55)
+    scratch = '#8a6418' if ground == 'stone' else '#d8a83c'
+    for x in (5.4, 8.6, 11.8):
+        stroke([(x, 10, -9), (x, 10, 9)], .85, scratch)
+    for z in (6.4, 11.4):
+        stroke([(-13.4, 10, z), (13.4, 10, z+.6)], .7, scratch)
+    hand((-3.4, -2, -4.4), 5.6, (0, -90, 0), skin=PALE, curl=(.04,)*4, thumb=(34, .5), spread=2, cuff=None, line=.6)
 
 
 def envelope():
@@ -327,11 +392,39 @@ def envelope():
 
 def filter_(colour):
     """This gang's shots only."""
-    wall('#cdb688')
-    round_plate(0, 0, 14.0, 6, '#fff8e8', 1, .3, .6, glow=.2)
-    round_plate(0, 0, 12.6, 5, GANG[colour], 1, .3, glow=.2)
-    halo(-5, 6, 9, '#ffffff', 4.8, .45)
-    revolver((-.4, -2, .4), 1.72, (0, 0, 0), line=.7).scale.x = -1.72
+    _sand()
+    round_plate(0, 0, 14.4, 6, '#fffaf0', 1, .3, .4, glow=.3)
+    round_plate(0, 0, 12.8, 5, GANG[colour], 1, .2, glow=.35)
+    halo(-6, 7, 9, '#ffffff', 4.8, .35)
+    dark = ink('#17171c', .3)
+    steel = ink('#c8d0d8', .3, glow=.2)
+    box(-3.0, 14.2, .8, 3.8, -2, dark, 2, .4, .5)
+    box(-1.4, 13.4, 2.4, 3.4, -2.6, steel, .4, .1)
+    box(-5.4, 1.0, -1.6, 4.4, -2.4, dark, 2.6, .8, .5)
+    box(-4.2, -.2, .8, 2.4, -3.2, steel, .4, .2)
+    plate([(-4.4, 3.8), (-7.0, 5.4), (-9.0, 2.0), (-13.4, -6.0), (-8.8, -7.4), (-5.0, -1.4)], -2, 2.4, ink('#4a2a18', .4), None, .5, line=wide(.5))
+    cord(curve([(-4.4, -2, -1.4), (-3.4, -2, -4.0), (-.4, -2, -3.8), (.2, -2, -1.2)], 6), .55, dark, None, line=0)
+
+
+def lawman():
+    """The city's police: a plain gold shield on the stone."""
+    _sand()
+    city.shield()
+
+
+def agency():
+    """The federal men: a bald eagle behind a striped shield, our own mark."""
+    _sand()
+    wing = [(0, 5.4), (3.4, 6.4), (7.4, 10.0), (14.4, 12.6), (14.0, 8.6), (12.8, 8.0), (13.0, 4.6), (10.8, 4.2), (10.4, 1.0), (7.6, 1.2), (5.0, -4.0), (0, -7.0)]
+    shape([*wing, *((-x, z) for x, z in wing[-2:0:-1])], 1, '#2e241c', 1.4, .3, .3)
+    shape([(-2.6, -5), (2.6, -5), (5.4, -13.4), (0, -14.6), (-5.4, -13.4)], 2, '#fffaf0', 1, .2, .4, glow=.25)
+    blob((0, -1, 9.0), (3.4, 2.6, 3.6), '#fffaf0', line=.4, glow=.25)
+    shape([(-2.4, 9.8), (-6.0, 8.0), (-2.4, 7.4)], -3.6, '#f0b020', .6, .1, .3, glow=.2)
+    shield = [(-4.6, 4.6), (4.6, 4.6), (4.6, -2.0), (0, -7.6), (-4.6, -2.0)]
+    shape(shield, -2, '#fffaf0', .8, .1, .5, glow=.3)
+    for x, foot in ((-3.0, -3.4), (0, -6.8), (3.0, -3.4)):
+        box(x-.75, x+.75, foot, 2.0, -2.8, '#d0281c', .4, 0, glow=.2)
+    box(-4.4, 4.4, 1.6, 4.4, -3.0, '#24489c', .4, 0, glow=.2)
 
 
 def iris():
@@ -412,16 +505,21 @@ def letter_out():
 
 
 def thumb(way):
-    _sand()
-    root = at(1.4, 0, 0, 1)
-    tan, lit = ink('#c88444', .6, glow=.2), ink('#dc9c58', .6, glow=.22)
-    fuse([ball((-1.0, 0, -way*2.0), (5.6, 4, 5.0), tan, line=0), cord([(0, 0, -way*2.0), (6, 0, -way*2.0)], 4.0, tan, line=0)], .3, tan, root, line=wide(.7), soften=8)
+    """A fist with the thumb up or down, blue sleeve at the right, on the worn face of a coin."""
+    wall('#a89b84')
+    halo(-6, 8, 20, '#d8ccb2', 15.9, .9)
+    halo(10, -10, 15, '#6e6350', 15.8, .6)
+    root = at(-1.0, 0, 0, 1.12)
+    tan, lit = ink('#b87848', .6, glow=.18), ink('#d09160', .6, glow=.2)
+    low = -way*2.4
+    fuse([ball((-1.0, 0, low), (5.8, 4, 5.6), tan, line=0), cord([(0, 0, low), (6, 0, low)], 4.6, tan, line=0)], .3, tan, root, line=wide(.6), soften=8)
     for i in range(4):
-        z = -way*(2.4+(i-1.5)*2.5)
-        stroke([(-1.4, -4.4, z), (-6.4, -4.6, z), (-6.8, -2.6, z)], 1.45, lit, root, line=.5, soft=5)
-    cord(curve([(1.4, -1, way*1.0), (-.8, -1.6, way*5.4), (-1.4, -1.6, way*11.6)], 8), lambda t: 2.5-.5*t, lit, root, line=wide(.7))
-    loft([(5.4, -way*2.0, 0, 4.4, 4.6), (7.6, -way*2.0, 0, 4.6, 4.8)], ink('#fffaf0', .7, glow=.25), root, axis='x', line=wide(.5))
-    loft([(7.6, -way*2.0, 0, 5.0, 5.2), (20, -way*2.0, 0, 5.8, 6)], ink('#2f62d0', .7, glow=.15), root, axis='x', line=wide(.6))
+        z = low+way*(1.5-i)*2.7
+        stroke([(-.4, -4.4, z), (-6.2, -4.6, z), (-6.9, -2.6, z)], 1.55-.1*(i == 3), lit, root, line=.5, soft=5)
+    joints = curve([(3.0, -2, way*.2), (.6, -2.6, way*4.4), (-.4, -2.6, way*8.0), (-1.6, -2.6, way*10.6)], 8)
+    fuse([cord(joints, lambda t: 3.3-.6*sin(pi*t)-.3*t, lit, line=0), ball(joints[-1], (3.0, 2.6, 2.7), lit, line=0)], .3, lit, root, line=wide(.6), soften=6)
+    loft([(5.8, low, 0, 5.4, 5.4), (8.4, low, 0, 5.6, 5.6)], ink('#fffaf0', .7, glow=.25), root, axis='x', line=wide(.5))
+    loft([(8.4, low, 0, 6.0, 6.0), (22, low, 0, 7.2, 7.2)], ink('#3a78c0', .7, glow=.15), root, axis='x', line=wide(.5))
 
 
 def again():
@@ -624,9 +722,17 @@ def amphora():
 
 
 BUILDERS = {fn.__name__: fn for fn in (
-    halt, onward, query, lens_plan, lens_roof, lens_block, round_up, let_go, swap, hollow, focus, switch_view, revoke, hold, alight, fire, brawl, tail, stroll,
-    bolt, nix, sidearm, copcap, exclaim, tally, envelope, iris, wastebasket, hats, papers, letter, letter_out, again, joined, parted, cease, takings, repair,
+    blank, halt, onward, query, swap, turnover, hollow, hollow_on, focus, switch_view, revoke, hold, alight, fire, brawl, tail, stroll,
+    bolt, nix, sidearm, crooks, exclaim, tally, envelope, lawman, agency, iris, wastebasket, hats, papers, letter, letter_out, again, joined, parted, cease, takings, repair,
     boarded, sellout, every, owned, racket, kick, homeward, wage, arcade, barrel, banknote, amphora)}
 BUILDERS.update({f'filter_{c}': partial(filter_, c) for c in GANG})
+BUILDERS.update({'round_up': round_up, 'round_up_on': round_up_on, 'let_go': let_go, 'let_go_on': let_go_on, 'swap_on': partial(swap, True),
+                 'turnover_back': partial(turnover, True)})
+for _on in (False, True):
+    BUILDERS.update({f'lens_{view}'+'_on'*_on: build for view, build in (
+        ('plan', partial(_lens, 1.7, _on)), ('roof', partial(_lens, 2.9, _on)), ('block', partial(_lens_block, _on)))})
+# The lists' pictures on the bright grounds, and the City Plan's tools on stone.
+BUILDERS.update({'sidearm_lit': partial(on_ground, 'orange', sidearm), **{f'{fn.__name__}_lit': partial(on_ground, 'blue', fn) for fn in (crooks, exclaim, tally)}})
+BUILDERS.update({f'bar_{name}': partial(city.on_stone, _sand, name) for name in ('bounds', 'bounds_on', 'bank', 'value', 'police', 'hall', 'gun', 'paper')})
 BUILDERS.update({'thumb_up': partial(thumb, 1), 'thumb_down': partial(thumb, -1)})
 BUILDERS.update({'log_first': partial(_step, -1, True), 'log_back': partial(_step, -1, False), 'log_next': partial(_step, 1, False), 'log_last': partial(_step, 1, True)})

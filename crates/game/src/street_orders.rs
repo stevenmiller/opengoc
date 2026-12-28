@@ -89,6 +89,11 @@ impl Mode {
         })
     }
 
+    /// The mode of a network command (0 Kill .. 4 Flee).
+    pub(crate) fn from_index(i: u8) -> Option<Mode> {
+        Mode::from(i32::from(i))
+    }
+
     /// The order type the mode's maker gives (0x70C780, 0x70CB40, 0x70CF00, 0x70D2F0, 0x70D680).
     pub fn order_type(self) -> u8 {
         match self {
@@ -319,6 +324,20 @@ pub struct Given {
 /// Selection marker bits of `+0x84`.
 const MARK_BITS: u32 = 0x1F000;
 
+/// A street order made on a multiplayer view (selection, mode, target, place): the hook sends it to the host and
+/// returns whether it took the order (single player and the editor set none).
+pub(crate) type NetOrder = fn(Mode, &[ObjId], Option<ObjId>, Option<&Pos>) -> bool;
+
+thread_local! {
+    static NET_ORDER: std::cell::Cell<Option<NetOrder>> = const { std::cell::Cell::new(None) };
+}
+
+/// Sets or clears the multiplayer order hook of [`give`].
+#[allow(dead_code)]
+pub(crate) fn set_net_order(hook: Option<NetOrder>) {
+    NET_ORDER.with(|h| h.set(hook));
+}
+
 pub(crate) fn kind(w: &World, id: ObjId) -> u8 {
     w.obj(id).class.type_id().unwrap_or(0)
 }
@@ -402,6 +421,40 @@ impl Orders {
     }
 }
 
+/// A network street order: the selection marks of `people`, as [`Orders::toggle`] adds each one (0x70C0D0).
+/// Clears every person's selection marks and returns them (a multiplayer view compares its world without them).
+#[allow(dead_code)]
+pub(crate) fn take_marks(w: &mut World) -> Vec<(ObjId, u32)> {
+    let mut out = Vec::new();
+    for i in 0..w.objects.len() {
+        let id = ObjId(i as u32);
+        if w.is_removed(id) || !matches!(kind(w, id), 0x1C | 0x1D | 0x1F) {
+            continue;
+        }
+        let v = f84(w, id);
+        if v & MARK_BITS != 0 {
+            out.push((id, v));
+            set_f84(w, id, v & !MARK_BITS);
+        }
+    }
+    out
+}
+
+/// Puts back what [`take_marks`] took.
+#[allow(dead_code)]
+pub(crate) fn put_marks(w: &mut World, marks: &[(ObjId, u32)]) {
+    for &(id, v) in marks {
+        set_f84(w, id, v);
+    }
+}
+
+pub(crate) fn mark(w: &mut World, people: &[ObjId]) {
+    for &id in people {
+        let v = f84(w, id);
+        set_f84(w, id, v & !MARK_BITS | 0x1000);
+    }
+}
+
 /// The order template of the mode's maker: type, flags and place (`ReportObject_ctor` 0x566900(0, 1) and the
 /// fields 0x70C780 .. 0x70D680 set). Draws one order id.
 pub fn template(next_id: &mut i16, mode: Mode, place: Option<Pos>) -> formats::save::objects::person::RouteHead {
@@ -436,6 +489,16 @@ pub fn give(w: &mut World, st: &mut sim::tick::TickState, sel: &mut Vec<ObjId>, 
         (true, None) => return out_g,
         _ => place,
     };
+    // A multiplayer view: the order goes to the host as a live command and is given on every machine at the start
+    // of a tick window (the game's multiplayer::commands::apply_live); the view itself only drops the selection.
+    if !sel.is_empty() && NET_ORDER.with(|h| h.get()).is_some_and(|f| f(mode, sel, target, place.as_ref())) {
+        for &id in sel.iter() {
+            let v = f84(w, id) & !MARK_BITS;
+            set_f84(w, id, v);
+        }
+        out_g.leaders = std::mem::take(sel);
+        return out_g;
+    }
     let sim::tick::TickState { map, anims, actions, sin, stubs, next_order_id, opts, unsaved, markers, vehicle_anims, .. } = st;
     let d = TickData { map, anims, actions, sin, vehicle_anims };
     *next_order_id = w.order_serial;

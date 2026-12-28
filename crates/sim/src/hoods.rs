@@ -579,7 +579,7 @@ mod tests {
             t(5, 100, 7, std::array::from_fn(|i| 20 + i as i32), std::array::from_fn(|i| 3 * i as i32 + 1)),
             t(2, 10, 200, std::array::from_fn(|i| i as i32), [50; 10]),
         ];
-        CharacterGeneration { total_weight: 10, types }
+        CharacterGeneration { total_weight: 10, types, g1_available: false }
     }
 
     /// Golden values from `HoodGen_roll` 0x4F2730 run in the emulator (EmuCall oracle) on the table above:

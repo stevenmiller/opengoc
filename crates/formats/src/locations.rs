@@ -77,6 +77,9 @@ fn grid(c: &mut Cur) -> Result<Grid> {
 pub struct Location {
     pub grids: [Grid; 4],
     pub flag: u8,
+    /// Pack-only: this ground picture already includes all storeys.
+    #[serde(default)]
+    pub whole_building: bool,
 }
 
 /// Record read by 0x726890.
@@ -116,7 +119,7 @@ pub fn parse_locations(data: &[u8]) -> Result<LocationsDat> {
     let mut locations = Vec::with_capacity(n);
     for _ in 0..n {
         let grids = [grid(&mut c)?, grid(&mut c)?, grid(&mut c)?, grid(&mut c)?];
-        locations.push(Location { grids, flag: c.u8()? });
+        locations.push(Location { grids, flag: c.u8()?, whole_building: false });
     }
     let n = c.u16()? as usize;
     let mut records = Vec::with_capacity(n);
@@ -434,6 +437,10 @@ mod tests {
         let d = parse_pack_locations(&loc_json(&|_| {})).unwrap();
         assert_eq!((d.locations.len(), d.records.len(), d.sequences.len(), d.table[13]), (6, 2, 1, 1));
         assert_eq!(d.locations[0].grids[3].cells, vec![vec![1, 2], vec![3, 4, 5]]);
+        assert!(!d.locations[0].whole_building);
+        let station = parse_pack_locations(&loc_json(&|v| v["locations"][0]["whole_building"] = true.into())).unwrap();
+        assert!(station.locations[0].whole_building);
+        assert!(!station.locations[1].whole_building);
         assert_eq!(d.records[0].b.to_le_bytes().map(|b| b as i8), [48; 4]);
         assert_eq!(d.records[1].b.to_le_bytes().map(|b| b as i8), [-1; 4]);
         let err = |edit: &dyn Fn(&mut serde_json::Value)| parse_pack_locations(&loc_json(edit)).unwrap_err().to_string();

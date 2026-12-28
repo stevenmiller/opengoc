@@ -36,6 +36,7 @@ use crate::Result;
 /// 10 (`+0x28` bit 7, loader 0x5A3140): their bytes 10 / 11 are the sex / name group (0x44CC60; saves 11 / 12;
 /// `sim::new_game::sex_group_index`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct ActorBits(pub Vec<u8>);
 impl Rd for ActorBits {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -46,6 +47,7 @@ impl Rd for ActorBits {
 
 record! {
     /// Moving map object, type 0x0F (ctor `0x5A1580`, vtable `0x780118`, 0x54 bytes), load `0x5A3140`.
+    #[derive(canonical::Encode)]
     pub struct Actor {
         base: Entity,
         /// `+0x44` tick / animation counter (+1 per tick; every 16th tick the look-around, behaviour.md).
@@ -88,6 +90,7 @@ record! {
 record! {
     /// Head of a route / order queue (`0x566C60`), the first part of the 0x70-byte `Route` object
     /// (ctor `0x568670`, vtable `0x77FC14`); offsets are relative to that object.
+    #[derive(canonical::Encode)]
     pub struct RouteHead {
         /// Two bytes split into the bit field `+0x0C`.
         bits_0c: [u8; 2],
@@ -114,6 +117,7 @@ record! {
 
 /// One order of a route (`0x562020`): a kind byte, kind-specific arguments, then the byte `+4`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Step {
     /// `+5` order kind.
     pub kind: u8,
@@ -125,6 +129,7 @@ pub struct Step {
 
 /// Arguments of a [`Step`], by kind (fields named after their offset in the 0x28-byte step object).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum StepArgs {
     /// Kinds without arguments (0 and > 0x0F).
     None,
@@ -194,6 +199,7 @@ fn steps(c: &mut Cur) -> Result<Vec<Step>> {
 /// A route: head + order list (`0x5687E0` = `0x566C60` + `0x563230`). Lists of routes (`u32 n; n × Route`) are
 /// loaded by `0x569300`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Route {
     pub head: RouteHead,
     pub steps: Vec<Step>,
@@ -206,6 +212,7 @@ impl Rd for Route {
 
 record! {
     /// Person base (ctor `0x4A4270`), load `0x4A44A0`.
+    #[derive(canonical::Encode)]
     pub struct Person {
         base: Actor,
         /// `+0x58` carry state / body set: the row of `graphics\actions.txt` that `Sprite_anim_index` 0x48A750 combines
@@ -222,6 +229,7 @@ record! {
 
 record! {
     /// Civilian, type 0x10 (ctor `0x5D1D20`, vtable `0x7803C0`, 0x70 bytes), load `0x5D20C0`. Base of all people.
+    #[derive(canonical::Encode)]
     pub struct Civilian {
         base: Person,
         /// `+0x5C + g` (4 bytes): "gang g can see me" (cleared weekly, hoods.md).
@@ -242,6 +250,7 @@ record! {
 
 record! {
     /// Type 0x18 (ctor `0x468AB0`, vtable `0x77E5B8`, 0x8C bytes), load `0x468BE0`.
+    #[derive(canonical::Encode)]
     pub struct Type18 {
         base: Civilian,
         pos_70: Pos,
@@ -252,6 +261,7 @@ record! {
 
 record! {
     /// Type 0x15 (ctor `0x486F90`, vtable `0x77E6F8`, 0x84 bytes), load `0x487060`. Chunk 22, first list.
+    #[derive(canonical::Encode)]
     pub struct Type15 {
         base: Civilian,
         /// 4 × i32, one per gang ([`super::GangTable`], run 82 y).
@@ -262,6 +272,7 @@ record! {
 
 record! {
     /// Type 0x16 (ctor `0x4FBC70`, vtable `0x77F400`, 0x84 bytes), load `0x4FBD40`. Chunk 22, second list.
+    #[derive(canonical::Encode)]
     pub struct Type16 {
         base: Civilian,
         f_70: u8,
@@ -272,6 +283,7 @@ record! {
 
 record! {
     /// Type 0x11 (ctor `0x5160D0`, vtable `0x77F530`, 0x98 bytes), load `0x5194B0`.
+    #[derive(canonical::Encode)]
     pub struct Type11 {
         base: Civilian,
         f_70: u8,
@@ -288,6 +300,7 @@ record! {
     /// Type 0x12 (ctor `0x742380`, vtable `0x782360`, 0xCC bytes), load `0x748140`. Its virtual methods write the
     /// crime-event lines of `EventLog.txt` (the investigator-on-payroll one): the police detective (types 0x11 / 0x12 are
     /// the police people, `sim::patrol::officer`; `Police_allocate_stations` makes detectives of list `+0x198`).
+    #[derive(canonical::Encode)]
     pub struct Type12 {
         base: Type11,
         /// `+0x98` list of type 0x11 people.
@@ -299,6 +312,7 @@ record! {
 
 record! {
     /// Type 0x13 (ctor `0x4252E0`, vtable `0x77E000`, 0x94 bytes), load `0x427A00`.
+    #[derive(canonical::Encode)]
     pub struct Type13 {
         base: Civilian,
         f_70: u8,
@@ -313,6 +327,7 @@ record! {
 
 record! {
     /// Type 0x14 (ctor `0x580100`, vtable `0x77FD68`, 0xC8 bytes), load `0x585170`.
+    #[derive(canonical::Encode)]
     pub struct Type14 {
         base: Type13,
         /// `+0x94` list of type 0x13 people.
@@ -324,6 +339,7 @@ record! {
 
 record! {
     /// Type 0x19 (ctor `0x702640`, vtable `0x781E58`, 0x7C bytes), load `0x7028C0` (only the Civilian part).
+    #[derive(canonical::Encode)]
     pub struct Type19 {
         base: Civilian,
     }
@@ -331,6 +347,7 @@ record! {
 
 record! {
     /// Type 0x23 (ctor `0x6EF0A0`, vtable `0x781748`, 0xD8 bytes), load `0x6EF380`.
+    #[derive(canonical::Encode)]
     pub struct Type23 {
         base: Type19,
         grid: BitGrid,
@@ -343,6 +360,7 @@ record! {
 
 record! {
     /// Type 0x24 (ctor `0x630B30`, vtable `0x780D28`, 0xB0 bytes), load `0x630D80`.
+    #[derive(canonical::Encode)]
     pub struct Type24 {
         base: Civilian,
         /// Low 16 bits → `+0x90`, bits 16–23 → `+0x99` (0 becomes 1).
@@ -360,6 +378,7 @@ record! {
 
 record! {
     /// Base of hoods and gang bosses (ctor `0x460120`), load `0x460BD0`.
+    #[derive(canonical::Encode)]
     pub struct HoodBase {
         base: Civilian,
         /// `+0xA0`: bits 0–4 a cop-killer count, bits 5–7 a week counter (aged by `HoodBase_week` 0x460300).
@@ -400,6 +419,7 @@ record! {
 
 record! {
     /// Hood, type 0x1D (ctor `0x6F1AC0`, vtable `0x781878`, 0xCC bytes), load `0x6F7D50`.
+    #[derive(canonical::Encode)]
     pub struct Hood {
         base: HoodBase,
         /// `+0xAC` the 10 skills, in struct order: arson, fists, driving, business, stealth, explosives,
@@ -421,6 +441,7 @@ record! {
 record! {
     /// Type 0x1C (ctor `0x4C3760`, vtable `0x77EF60`, 0x160 bytes), load `0x4D7D40`: a hood that owns
     /// vehicles (`Garage` at `+0xCC`) and has hoods under him.
+    #[derive(canonical::Encode)]
     pub struct Type1C {
         garage: Garage,
         base: Hood,
@@ -439,6 +460,7 @@ pub const HOURS: usize = 24;
 
 /// Element of the `+0x248` array of type 0x1F (0x18 bytes, ctor `0x49CCF0`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Type1FSlot {
     /// One optional `u32` per hour (`u32 present; if present: u32`).
     pub hours: Vec<Option<u32>>,
@@ -457,6 +479,7 @@ impl Rd for Type1FSlot {
 
 record! {
     /// 0x74-byte object of the two lists of type 0x1F (vtable `0x77EA04`): a route head + six `u32`.
+    #[derive(canonical::Encode)]
     pub struct Plan {
         head: RouteHead,
         f_50: u32,
@@ -470,6 +493,7 @@ record! {
 
 /// Type 0x1F (ctor `0x48C950`, vtable `0x77E848`, 0x284 bytes), load `0x497A30`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Type1F {
     pub base: Type1C,
     pub f_244: u32,
@@ -557,6 +581,7 @@ impl Rd for Type1F {
 
 /// One of the hood classes, stored with its type byte (lists in chunk 5 and in the gang object).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum AnyHood {
     T1A(Box<Type1A>),
     T1B(Box<Type1B>),
@@ -583,6 +608,7 @@ impl AnyHood {
 
 /// Type 0x1A (ctor `0x4BED80`, vtable `0x77EC80`, 0x110 bytes), load `0x4BF2A0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Type1A {
     pub base: HoodBase,
     /// `+0xB0` the accountant's history: 16 × i32, this week's tax cut at index `+0xF0`.
@@ -618,6 +644,7 @@ impl Rd for Type1A {
 
 record! {
     /// 0x54-byte element of the first list of type 0x1B: `u32` at `+0x50`, then a route head.
+    #[derive(canonical::Encode)]
     pub struct Type1BItem {
         f_50: u32,
         head: RouteHead,
@@ -626,6 +653,7 @@ record! {
 
 record! {
     /// 0x0C-byte element of the second list of type 0x1B.
+    #[derive(canonical::Encode)]
     pub struct Type1BPair {
         f_0: u32,
         f_8: u32,
@@ -634,6 +662,7 @@ record! {
 
 record! {
     /// Type 0x1B (ctor `0x75C450`, vtable `0x782568`, 0x128 bytes), load `0x75CB60`.
+    #[derive(canonical::Encode)]
     pub struct Type1B {
         base: HoodBase,
         f_120: u32,
@@ -649,6 +678,7 @@ record! {
 record! {
     /// Type 0x20 (ctor `0x4C2E20`, 0xBC bytes; `Garage` vtable `0x77EF30` at `+0`, Civilian part at `+0x48`),
     /// load = `Garage` vtable slot `+4` = `0x4C2F50`.
+    #[derive(canonical::Encode)]
     pub struct Type20 {
         garage: Garage,
         base: Civilian,
@@ -659,6 +689,7 @@ record! {
 record! {
     /// Crime event (0x48 bytes, ctor `0x722D80`), load `0x723100`. State machine in `0x723FC0` (docs/BUGS.md G2):
     /// state = bits 0–4 of `+0x14`.
+    #[derive(canonical::Encode)]
     pub struct CrimeEvent {
         /// `+0x00` tile of the crime (the anchor tile of a building).
         pos: Pos,
@@ -694,6 +725,7 @@ record! {
 
 record! {
     /// 0x34-byte element of the 24 lists of type 0x21 (ctor `0x57E420`).
+    #[derive(canonical::Encode)]
     pub struct Type21Item {
         f_00: u8,
         f_28: u32,
@@ -704,6 +736,7 @@ record! {
 
 /// Type 0x21 (ctor `0x56BCD0`, 0xEFC bytes; `Garage` vtable `0x77FD50`), load `0x56E770`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Type21 {
     pub garage: Garage,
     pub base: Civilian,
@@ -742,6 +775,7 @@ impl Rd for Type21 {
 
 record! {
     /// Type 0x22 (ctor `0x4F36C0`, 0x1A8 bytes; `Garage` vtable `0x77F3C8`), load `0x4F4DD0`.
+    #[derive(canonical::Encode)]
     pub struct Type22 {
         garage: Garage,
         base: Civilian,
@@ -765,6 +799,7 @@ record! {
 /// Live node priority (`+0x40`) is a signed dword. Only the low byte is saved
 /// (0x674BA0). The loader (0x674960) reads it over the constructor's zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TreePriority(pub i32);
 impl Rd for TreePriority {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -774,6 +809,7 @@ impl Rd for TreePriority {
 
 record! {
     /// Node of the gang's tree (`0x674960`, 0x98 bytes, vtable `0x780F5C`): fields, then `+0x45` children.
+    #[derive(canonical::Encode)]
     pub struct TreeNodeHead {
         f_1c: u32,
         f_18: u32,
@@ -787,6 +823,7 @@ record! {
 
 /// A tree node with its children (`u8` child count at `+0x45`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TreeNode {
     pub head: TreeNodeHead,
     pub children: Vec<TreeNode>,
@@ -802,6 +839,7 @@ impl Rd for TreeNode {
 
 record! {
     /// Gang sub-object at `+0x348` (`0x6784C0`).
+    #[derive(canonical::Encode)]
     pub struct GangTree {
         root: Option<TreeNode>,
         f_350: [u8; 61],
@@ -811,6 +849,7 @@ record! {
 
 record! {
     /// 0x5C-byte gang list element (ctor `0x4A69F0`), load `0x4A7080`.
+    #[derive(canonical::Encode)]
     pub struct GangPath {
         f_4c: u32,
         f_50: u32,
@@ -823,6 +862,7 @@ record! {
 
 /// A list of hoods of any class (`u32 n; n × (u8 type; object)`), as stored in the gang object.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct AnyHoods(pub Vec<AnyHood>);
 impl Rd for AnyHoods {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -834,6 +874,7 @@ impl Rd for AnyHoods {
 record! {
     /// Gang = its boss, type 0x1E (ctor `0x6CAB20`, vtable `0x781428`, 0x844 bytes), load `0x6CCD60`.
     /// One per player in chunks 6–9.
+    #[derive(canonical::Encode)]
     pub struct Gang {
         /// `+0x7F4` first name (char[14]).
         first_name: [u8; 14],

@@ -2,11 +2,20 @@
 
 OpenGOC is an independent reimplementation, not a promise of complete parity. Its behavior depends on the build, game-data installation, selected display options and enabled mods. This page summarizes measured limits and intentional compatibility choices; it contains no original dialogue or game-data tables. The exactness scoreboard documents the measurements and their limits. The project also keeps a separate technical issue register for maintainers.
 
-## Game rules
+## Game Rules
 
-Choose **New Game → Game Options → Game Rules**. The page holds OpenGOC's balance choices, saved with each game: **Detectives** (40, 60 or 80), **Witnesses** (Rare, Standard or Common) and **AI expansion** (Slow, Normal or Fast), with the presets **Classic** (the 1998 game's values), **Standard** (OpenGOC's recommended values, the default), **Easier** and **Harder**. Bug fixes are not on this page: the launcher's **Use original behavior** turns them off, and then a new game starts with Classic. Older saves, which have no rules stored, load with Standard, or with Classic under Use original behavior. See [game rules](game-rules.md) for every setting and preset.
+Choose **New Game → Game Options → Game Rules** for Detectives, Witnesses, AI expansion, rival raids (GA16), new hoods' skills and mix (G1), how far your protection collections reach, the accountant's Evaluate block, and two donation rules (schools and hospitals; rival gangs). These are balance choices saved with the game. Classic and Standard leave GA16, G1, Evaluate block and both donation rules off. Older launcher choices carry over when a save has no setting for them. See [Game Rules](game-rules.md) for details.
 
-## Latest changes (0.2.13 and 0.2.12)
+## Changes in 0.2.17
+
+- Fixed (on by default, each can be turned off with `--keep-bug ID`): one hit on a shopkeeper adds police suspicion once instead of twice (`GP10`); the clipboard's case lists drop the judge and DA of a trial that closed after a sack (`GU44`); a hood stranded with the Kidnap mark and no captor is cleared, also on loading a save (`GZ16`); a gang that splits no longer leaves the breakaway gang with negative money or weapons (`GX16`); and the lawyer calls a case that waits for an investigator "pending" instead of reported (`GU42`).
+- Optional: `GU43` (sort recruits by skill) and `GU45` (shop accounts, front cover and the Front table) are Extras, off by default. `GU46` (a lieutenant can pick a squealer at a closed shop for Assault, Intimidate or Kill) is Experimental, off by default.
+- New in Game Rules, all off in every preset except where noted: **Your collections** (+4 or +8 neighbouring blocks; Easier uses +4), **Accountant: Evaluate block** (Easier turns it on), schools and hospitals take donations, and rival gangs donate now and then. These are OpenGOC additions, not claims about the original.
+- Independent mode (built from the source, no original install needed) has seven fixed scenarios and screened random cities with a shareable seed; see [independent mode](independent-mode.md). Its outcomes are not the original's.
+- Multiplayer is a preview for two people on a private LAN for one week; see [multiplayer](multiplayer.md).
+- The full list for players is in the [release notes](../../RELEASE_NOTES.md).
+
+## Earlier changes (mostly 0.2.12 to 0.2.14)
 
 - Changed on purpose in 0.2.12 (`GL9`, on by default): police street-crime cases can now be solved and reach a trial, as F.B.I. cases always could. In the original, ordinary witnesses almost never count, so police cases were almost never solved. This is a gameplay improvement, not a confirmed original defect. It is now the **Witnesses** rule of the [Game Rules](game-rules.md) page (Standard; Rare is the original): a save keeps its own choice in both modes (a save without one gets Standard, or Classic under Use original behavior), and `--keep-bug GL9` forces the original for testing.
 - Changed on purpose in 0.2.13 (`GL10`, on by default): when the police arrest a hood of a gang that a person plays and an open police case names him, that case is now brought to court, so his arrest is followed by a trial with a judge, an attorney and a jury. In the original an arrest alone solved nothing and the hood was let go at the end of the week. Computer gangs are not covered. This is a gameplay improvement, not a confirmed original defect; `--original-bugs` or `--keep-bug GL10` restores the original.
@@ -16,7 +25,7 @@ Choose **New Game → Game Options → Game Rules**. The page holds OpenGOC's ba
 - Changed on purpose (`GU35`, on by default): on the clipboard's Business Owners page, the **Won't Pay Protection** list now shows the businesses whose owners refused your gang's Collect Protection order during the week that just ended. In the original it was always empty: the refusal mark is wiped at the end of the week, before the planning screen opens. The list keeps last week's refusals until the next week end replaces them. It is not stored in the save, so after you load a save it starts empty until the next week ends. The game's results do not change. `--keep-bug GU35` (or **Use original behavior** / `--original-bugs`) gives the original's empty list.
 - Changed on purpose (`GU34`, on by default): on the **Adjust protection** card, holding a level arrow down used to be able to run on past Zero or Very high, if the original's code is read as it stands (not seen in play). Now a held arrow stops at Zero or Very high, as a single click does. `--keep-bug GU34` (or **Use original behavior** / `--original-bugs`) lets the level keep going; the card then shows no level text outside Zero to Very high.
 - Changed on purpose (`GU33`, on by default): in the **Set up business** type list, the last illegal business type is no longer hidden. The list has room for 10 names on the page, but the original pages by 11, so on the illegal tab (15 types) the last type ended up in an eleventh row below the edge of the page and looked missing. Now page down shows the last 10 types, two short lines under the arrow tell you which ones you see (for example `1-10` and `of 15`), and the mouse wheel scrolls the list. The same now goes for every list on the organiser's clipboard (people, buildings, your lieutenants and businesses, bribed officials, also when the clipboard opens to pick an order's target): the original showed 11 names a page there too, with the eleventh hidden under the page edge. Now each page shows the 10 names you can see, the count under the arrows tells you where you are (for example `11-20` and `of 2003`), the mouse wheel over the clipboard scrolls one name at a time, and typing a name scrolls so it is in view. This is an OpenGOC improvement; `--keep-bug GU33` (or **Use original behavior** / `--original-bugs`) gives the original lists.
-- New (a setting, not a fix): the mouse wheel zooms between the street view, the Rooftop view and the City Plan, one view per notch, centred where the pointer is, and swaps the Rooftop and City Plan windows on the organiser's map pages. The launcher's **Advanced...** window has a **Mouse wheel zoom** box to turn it off (`--no-wheel-zoom`). The original reads no mouse wheel.
+- New (a setting, not a fix): the mouse wheel zooms between the street view, the Rooftop view and the City Plan, one view per notch, centred where the pointer is, and swaps the Rooftop and City Plan windows on the organiser's map pages. The launcher's **Advanced → Extras** page has a **Mouse wheel zoom** box to turn it off (`--no-wheel-zoom`). The original reads no mouse wheel.
 - The organiser no longer prints short confirmation lines (for example that an item was given, sold or hired) at the bottom edge of the book, nor short refusal lines inside the lawyer's and accountant's order cards (for example that there is not enough money). The original shows no such lines; where it answers a refusal by a spoken line, that line still plays.
 - Experimental and optional: a replacement asset pack (people, vehicles, buildings, street pieces) can be used instead of the original pictures. It is off by default and not included in the download; see [display and audio](display-and-audio.md).
 
@@ -52,26 +61,28 @@ Choose **New Game → Game Options → Game Rules**. The page holds OpenGOC's ba
 
 The switch table below says which correction is behind which switch name.
 
-## Original behavior and optional fixes
+## Original behavior, Fixes and Extras
 
-Recommended bug fixes are enabled by default. Experimental fixes must be selected explicitly. Use `--original-bugs` (or check **Use original behavior** in the launcher) to restore original behavior for all switches; `--keep-bug ID` restores original behavior for one issue while leaving the other fixes enabled. The launcher checkbox is off by default. The older `--keep-bugs` and `keep_bugs = true` setting remain accepted as aliases.
+Recommended bug fixes are enabled by default. Experimental fixes must be selected explicitly. Check **Use original behavior** to switch off all Fixes and Extras. From the command line, use `--original-bugs --no-wheel-zoom`; `--keep-bug ID` restores original behavior for one issue while leaving the other fixes enabled. The launcher checkbox is off by default. The older `--keep-bugs` and `keep_bugs = true` setting remain accepted as aliases.
 
 ### Individual fixes (launcher, Advanced)
 
-Most players never need this: keep **Use original behavior** clear for the recommended fixes, or tick it for the 1998 game's behavior. To choose fixes one by one, press **Advanced...** in the launcher. The **Individual fixes** window lists every fix you can switch, grouped by area (Combat, Police and courts, Economy, Interface, AI gangs, Street, and so on), each with a check box, its ID, one line saying what it changes, and its recommended state.
+**Advanced** has two pages. **Individual fixes** groups corrections by area. **Extras** lists conveniences: rival roles (GU30), skill hints (GU31), wide-view scaling (GU32), longer help (GU36) and mouse wheel zoom start on. Resizable lists (GU40), recruit sorting (GU43), the front readout (GU45) and the in-game screen size (GU48) start off.
 
-- Untick a fix to keep the original game's behavior for that one issue; tick it to use the fix. Changes are saved at once and used the next time you press **Play**.
-- **Reset to recommended** puts every fix back to its recommended state.
-- **Use original behavior** (in the launcher or in the window) unticks every fix. If you then tick a fix, your selection becomes **Custom**: the box shows a mixed mark and the launcher says how many fixes differ from the recommended set.
+- Hover over a row for its description. **Recommended** shows the default and, if different, your choice. **Show only changed** and the count apply to the current page. The launcher total covers both.
+- Changes are saved at once and apply the next time you press **Play**. **Reset to recommended** resets both pages.
+- **Use original behavior** unticks both pages. Tick a row afterwards to switch to **Custom** with everything else off.
 - **Experimental** fixes are listed in their own group at the end. They are off unless you tick them, because what the original intended there is not certain. Some, such as `GJ1` (crossing traffic), can change how a whole campaign plays out.
+- Under **Advanced → Individual fixes → Experimental**, tick `GU46` to let a lieutenant target a squealer at a closed shop with Assault, Intimidate or Kill. Bribe works without it.
+- In the same place, tick `GW15` to let a shopkeeper reopen a smashed or burnt shop when repairs finish. This does not reopen shops already repaired or those for sale. It does not change which businesses count as empty for `GO6`.
 
-The window also holds one setting that is not a fix: **Mouse wheel zoom** (ticked by default), on the row beside **Close**. With it ticked, the mouse wheel zooms between the street view, the Rooftop view and the City Plan, one view per notch, and the new view is centred where the pointer was; on the organiser's map pages it swaps the Rooftop and City Plan windows the same way. Untick it to turn the wheel zoom off (the launcher then starts the game with `--no-wheel-zoom`). The original reads no mouse wheel; scrolling the organiser's lists with the wheel is the separate `GU33` fix.
+Unticking **Mouse wheel zoom** sends `--no-wheel-zoom`. Scrolling lists is part of the separate GU33 fix for hidden entries.
 
 A Custom choice does not make a new game start with the Classic rules; only **Use original behavior** does. A fix that changes how saves are written (`GZ3`) follows the same switch as before.
 
-`--fix-bug ID` (repeatable or comma-separated) and `--fix-bugs` remain available to explicitly enable individual or all fixes, including in original-behavior mode. `original_bugs = true` in `opengoc.toml` selects original behavior; `fix_bugs` continues to accept a list or `"all"`. The table below gives examples. For the full list, including opt-in fixes, see the launcher's Individual fixes page or the [bug register](../BUGS.md). Some fixes change simulation outcomes; others affect only presentation, saving, or new-city generation. They are not a guarantee that every reported issue is fixed.
+`--fix-bug ID` (repeatable or comma-separated) and `--fix-bugs` remain available to explicitly enable individual or all fixes, including in original-behavior mode. `original_bugs = true` in `opengoc.toml` selects original behavior; `fix_bugs` continues to accept a list or `"all"`. The table below gives examples. For the full list, including opt-in fixes, see both Advanced pages. The maintainers keep a technical register of every fix. Some fixes change simulation outcomes; others affect only presentation, saving, or new-city generation. They are not a guarantee that every reported issue is fixed.
 
-| Area | ID | What the fix changes |
+| Area | ID | What the setting changes |
 |---|---|---|
 | AI and weekly planning | `GA1` | Base AI diplomacy on the other gang's stance toward the AI gang. |
 | AI and weekly planning | `GN1` | Use the shortest distance when comparing territory. |
@@ -86,7 +97,7 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | AI and weekly planning | `GA12` | Include the first order's bonus and reset manpower for unrelated order types. |
 | AI and weekly planning | `GA14` | Keep a goal type marked present while another goal of that type remains. |
 | AI and weekly planning | `GA15` | Assign the best weapons to the most exposed members first. |
-| AI and weekly planning | `GA16` | Search business candidates at their actual map positions. **Off by default** since 2026-12-21: with it rival gangs rob far more businesses than in the original (in one test city 97 raid cases by week 7 against none). Turn it on under AI gangs for tougher rivals. |
+| Game Rules | `GA16` | Choose **More targets** in [Game Rules](game-rules.md). Off by default. |
 | AI and weekly planning | `GA17` | Include the outermost row and column in nearby-block scans. |
 | AI and weekly planning | `GA19` | Test each possible hideaway or headquarters tile's visibility. |
 | AI and weekly planning | `GA21` | Avoid adding a duplicate protection goal each turn. |
@@ -102,7 +113,12 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | AI and weekly planning | `GX1` | Give a breakaway gang all the remaining vehicles it inherits, not just one. |
 | AI and business accounting | `G8` | Do not carry a previously skimmed amount into a later takings calculation. |
 | AI and business accounting | `OD1` | Credit the gang with the takings actually transferred from a completed order. |
-| People and street behavior | `G1` | Give new hoods the skills named by the original table's own labels. **Off by default**: it changes the skills of every new hood in every gang from week one, and with them the balance of the original. Turn it on under Gangs and hoods. It changes nothing if you have the community `Character Generation.txt`, which already corrects this. |
+| Game Rules | `G1` | Choose **By label** in [Game Rules](game-rules.md). Off by default. |
+| Game Rules | `GDON` | Off by default: schools and hospitals take donations too. Choose it in [Game Rules](game-rules.md). |
+| Game Rules | `GRDON` | Off by default: well-funded rival gangs donate now and then. Choose it in [Game Rules](game-rules.md). |
+| Game Rules | `GRBRIBE` | Off by default: rival gangs with money to spare try to bribe the police chief every 8 weeks. Choose it in [Game Rules](game-rules.md). |
+| Game Rules | `GRCARS` | Off by default: rival gangs leave the cars they buy at their different buildings, not all at the headquarters. Choose it in [Game Rules](game-rules.md). |
+| Game Rules | `GTIP` | Off by default: no squealer tips for any gang. Choose it in [Game Rules](game-rules.md#no-squealer-tips). |
 | People and street behavior | `GS1` | Correct the scan-goal timing test. |
 | People and street behavior | `GT1` | A pool hood who is on fire burns to death instead of burning on. |
 | People and street behavior | `GT2` | Let the week end if the game clock wraps past its maximum value during the week; the original never ends such a week. |
@@ -130,7 +146,10 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | Police and investigation | `GP7` | Continue the detective weekly walk after a dissolved detective. |
 | Police and investigation | `GP8` | Include the listed crime categories in FBI investigations. |
 | Police and investigation | `GZ1` | Remove a killed prisoner from the gang. |
+| Gangs and hoods | `GZ16` | Clear the Kidnap mark from hoods left on hold without a captor. This also works when you load a save. |
+| Gangs and hoods | `GU46` | Experimental, off by default: a lieutenant can pick a squealer at a closed shop for Assault, Intimidate or Kill. Bribe works without it. |
 | Police and investigation | `GX7` | Keep an arrest team aboard its truck until it reaches its stop. |
+| Police and investigation | `GP10` | One successful hit on a shopkeeper adds police suspicion once, not twice. |
 | Courts and elections | `GL1` | Release the accused when a trial has no verdict. |
 | Courts and elections | `GL2` | Visit every perpetrator when removing a court case. |
 | Courts and elections | `GL3` | Jail the convicted lieutenant or gangster, not a retired copy. |
@@ -146,8 +165,12 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | Territory, buildings and saves | `GX11` | Unlink a killed person from the tile list that actually contains them. |
 | Territory, buildings and saves | `GX12` | Remove a demolished, unmanaged business from its owner's property list. |
 | Territory, buildings and saves | `GX13` | Count a lieutenant-run illegal business for the correct gang in elections. |
+| Territory, buildings and saves | `GX16` | Share a splitting gang's money and weapons by everyone who is split, so a breakaway gang no longer starts with negative money or weapons. |
+| Territory, buildings and saves | `GX17` | Give the hoods who follow a breakaway gang its gang mark instead of their old gang's. |
+| Territory, buildings and saves | `GX18` | Let gangs buy and build on a bombed lot again once the ruin is cleared. |
 | Territory, buildings and saves | `GW10` | Return a dropped gangster's own squad to the gang's pool. |
 | Territory, buildings and saves | `GW12` | Remove a hired hood from every other gang's candidate list. |
+| Territory, buildings and saves | `GW15` | Experimental, off by default: a smashed or torched shop opens again once its owner has repaired it. |
 | Territory, buildings and saves | `G4` | Check the right rival gangs for a loss in a free game. |
 | Territory, buildings and saves | `G5` | Correct a mistyped entry in the Hall of Fame wealth table. |
 | Territory, buildings and saves | `G7` | Work out a new gang member's fear from the fear setting instead of reusing the hostility one. |
@@ -155,7 +178,6 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | New-city generation | `NC2` | Apply the base component of the new FBI head's fear calculation. |
 | Organiser and job cards | `GU3` | Make lieutenant swap mode select a target and enable the move action. |
 | Organiser and job cards | `GU4` | Show the prison and captive overlays on squad-hood cards. |
-| Organiser and job cards | `GU5` | Keep the first map selection made from a person-targeting job card. |
 | Organiser and job cards | `GU9` | Take a bomb from the correct stock when retrying an order, and give it back by the cancelled order when a plan is cancelled. |
 | Organiser and job cards | `GU10` | Handle an empty interrogation result list without reading an entry. |
 | Organiser and job cards | `GU12` | Show each accountant card's own order. |
@@ -175,8 +197,13 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | Organiser and job cards | `GU35` | The clipboard's Won't Pay Protection list shows last week's refusals (empty after loading a save until the next week end) instead of always being empty. |
 | Organiser and job cards | `GU34` | A held level arrow on the Adjust protection card stops at Zero / Very high instead of running on. |
 | Organiser and job cards | `GU33` | Show every entry of the clipboard's lists (people, buildings, lieutenants, bribed officials) and the Set Up Business list: page by the 10 rows that fit on the page, show a count such as `1-10 of 15`, and scroll with the mouse wheel. An OpenGOC improvement. |
-| Organiser and job cards | `GU36` | The help window adds OpenGOC's own longer explanation below the original short line (what the control does, what helps or hurts, what to try). An OpenGOC improvement; `--keep-bug GU36` shows the short line only. |
-| Display | `GU32` | In a wide view (launcher **View size** larger than Native), the interface fills the screen's height: the organiser, windows, toolbar, clock, cursor and loading pictures are enlarged smoothly from a 1024x768-sized layout instead of sitting small in the middle. An OpenGOC improvement (the original had no wide view). |
+| Organiser and job cards | `GU44` | The clipboard's case lists drop the judge and DA of a trial that closed after the defendant was sacked, unless they have another open case against you. |
+| Extras | `GU36` | The help window adds OpenGOC's own longer explanation below the original short line (what the control does, what helps or hurts, what to try). An OpenGOC improvement; `--keep-bug GU36` shows the short line only. |
+| Extras | `GU32` | In a wide view (launcher **View size** larger than Native), the interface fills the screen's height: the organiser, windows, toolbar, clock, cursor and loading pictures are enlarged smoothly from a 1024x768-sized layout instead of sitting small in the middle. An OpenGOC improvement (the original had no wide view). |
+| Extras | `GU48` | **Screen size** on the organiser's Game Options page changes the size during a game. An OpenGOC addition: the original only offers it before a game starts. See [View size and UI scale](display-and-audio.md#view-size-and-ui-scale). |
+| Extras | `GU45` | Off by default: a legal business shows its income, costs, land band, market and efficiency, and a front shows its cover. **Front table** compares every pairing. See [how to judge a front](fronts.md). |
+| Extras | `GU43` | Off by default: on the Recruit page's Hoods tab, click a skill to show the best hoods first. |
+| Extras | `GU40` | Off by default: drag a corner to enlarge the business list, the map legend or the Tagged Characters window. |
 | Audio and save compatibility | `GU2` | Use the installed sound filenames for women's organiser actions. |
 | Audio and save compatibility | `GZ3` | Omit the original-incompatible, uncounted arrest-marker people from saved files. |
 
@@ -189,8 +216,8 @@ The exactness scoreboard's dated measurements are bounded comparisons, not an ov
 - All 20 original scenario and multiplayer-scenario starts and all four tutorial starts were field-equal in the measured comparison. Five generated-city starts retained five differences in five fields.
 - Week-end checkpoints were equal in all 100 measured comparisons. This isolates the week-end routine; it is not the same as a complete played week.
 - Week-processing comparisons were equal in all 99 rows of the current scoreboard summary. The campaigns followed past week 32 add 36 more rows at weeks 33 to 38, all equal, so the tested single-player games were compared week by week into week 38.
-- The tracked weekly comparison baseline has 853 rows: 848 compare with no differences, and 5 keep small recorded differences (one week-end row and four ticked weeks, 1 to 4 fields each). A difference is only recorded once it is understood, and no row is above its baseline.
-- Tick coverage is partial. Some city and scenario checkpoints matched; a later-week save retained differences in eight fields, and the ticked weeks above are the remaining small differences.
+- The weekly comparison guard has 906 rows. 835 compare with no differences. 71 keep small recorded differences (1 or 2 fields each) in three multiplayer or scenario starts and one generated city. A difference is only recorded once it is understood, and no row is above its baseline.
+- Tick coverage is partial. Some city and scenario checkpoints matched; a later-week save retained differences in eight fields.
 - Endings and scoring: on 30 tested cases (natural wins at the weeks where the tested campaigns end, constructed wins and losses for every ending, and free games forced far beyond their usual length) the ending code, the page returned to, the final rank, the complete save and the byte-for-byte Hall of Fame table all matched the original.
 - The measured Street, City Plan and selected UI image areas had no differing pixels in those comparisons. This does not cover every resolution, moving scene, organiser contents, or UI state.
 
@@ -200,7 +227,7 @@ These results do not establish full campaign parity, every AI decision, all scen
 
 There is bounded positive evidence for cross-version saves: the original executable accepted several saves written by OpenGOC in its original-format layout, then completed selected week-processing comparisons. This is not a guarantee for every save or every point in a game. In particular, the `GZ3` issue concerns saves taken while arrest markers hold people; use the fix and keep backups when testing transfers. Expanded-city and additional-gang save formats are not readable by the original game. Do not rely on saves being transferable between OpenGOC builds or to the original game.
 
-The main-menu Multiplayer entry is not available in this release. There is no implemented network lobby, host/join flow, or networked multiplayer session. The engine can load the original multiplayer-scenario data as an offline scenario input, but that is not network play. Multiplayer compatibility is therefore not established.
+[Multiplayer](multiplayer.md) is an early preview for two people on a trusted private LAN. It has one scenario, a small planning screen and one fixed-speed week. It does not support live orders, saves, resume, internet play or connections to the original game. A disconnect or a difference between the two games stops play.
 
 ## Game and display options
 
@@ -208,4 +235,4 @@ The main-menu Multiplayer entry is not available in this release. There is no im
 - **Sharp text** is an optional display setting, off by default. It draws the game's text at your screen's resolution with similar free fonts, so the letters look a little different from the original's; words, places, sizes, colours and line breaks are the same. It is not a bug fix, so `--original-bugs` leaves it alone. See [display and audio](display-and-audio.md#sharp-text).
 - An experimental replacement asset pack is optional and off by default. Setting it up does not change what happens in the game, only how it looks (a pack that carries its own actor data can also change movement timing). It still needs your own game install for text, tables, scenarios and anything the pack lacks. See [display and audio](display-and-audio.md).
 - Mods are optional additions, not part of a vanilla run. The built-in vanilla profile starts with mods disabled. A modded profile can change presentation or other behavior; keep separate saves or backups if you switch profiles.
-- The launcher checkbox and `--original-bugs` opt back into original behavior; otherwise implemented fixes are enabled by default. The launcher's **Advanced...** button switches fixes one by one ([individual fixes](#individual-fixes-launcher-advanced)). See [display and audio](display-and-audio.md) and [mods](mods.md).
+- The launcher checkbox opts back into original behavior; otherwise each item uses its own default. The launcher's **Advanced...** button opens Fixes and Extras ([individual fixes](#individual-fixes-launcher-advanced)). See [display and audio](display-and-audio.md) and [mods](mods.md).

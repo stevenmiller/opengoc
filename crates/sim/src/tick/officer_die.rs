@@ -361,12 +361,12 @@ pub fn park_car(w: &mut World, r: &mut PeopleRun, c: ObjId) {
 }
 
 /// The car's tile slots for [`park_car`] (the slot calls of `Vehicle_set_destination`).
-struct PeopleSlots<'a> {
-    s: crate::tick::vehicle::slots::SlotState,
-    jw: crate::tick::vehicle_slots_run::JWorld<'a>,
-    tiles: &'a crate::world::TilePeople,
-    me: ObjId,
-    me_class: u8,
+pub(crate) struct PeopleSlots<'a> {
+    pub(crate) s: crate::tick::vehicle::slots::SlotState,
+    pub(crate) jw: crate::tick::vehicle_slots_run::JWorld<'a>,
+    pub(crate) tiles: &'a crate::world::TilePeople,
+    pub(crate) me: ObjId,
+    pub(crate) me_class: u8,
 }
 
 impl crate::vehicle_route::SetDestSlots for PeopleSlots<'_> {

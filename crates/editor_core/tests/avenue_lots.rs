@@ -2,7 +2,9 @@
 //! Run 68 c: Split / Merge of lot groups beside the tram avenues (docs/map_editor.md §15) and the whole-map junction
 //! check of `validate()`. Reads the shipped files from `re/original` at test time (skips when missing).
 
-use std::path::{Path, PathBuf};
+mod support;
+
+use std::path::PathBuf;
 
 use editor_core::City;
 use formats::save::city::TileBody;
@@ -28,20 +30,13 @@ fn kind(c: &City, x: u32, y: u32) -> u8 {
 #[test]
 fn every_shipped_file_passes_the_whole_map_junction_check() {
     let Some(g) = game_dir() else { return eprintln!("skip: no game install (set OPENGOC_GAME_DIR)") };
-    let mut n = 0;
-    for d in ["Saved Games", "Scenarios", "Tutorials"] {
-        for e in std::fs::read_dir(g.join(d)).unwrap() {
-            let p = e.unwrap().path();
-            if !p.is_file() || p.extension().is_some_and(|x| x == "xtx" || x == "txt") {
-                continue;
-            }
-            let Ok(c) = City::load(&p) else { continue };
-            let v = c.validate();
-            assert!(v.is_empty(), "{}: {:?}", p.display(), &v[..v.len().min(3)]);
-            n += 1;
-        }
+    let files = support::state_files(&g);
+    for p in &files {
+        let c = City::load(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let v = c.validate();
+        assert!(v.is_empty(), "{}: {:?}", p.display(), &v[..v.len().min(3)]);
     }
-    assert!(n >= 15, "{n} files");
+    eprintln!("checked {} city maps", files.len());
 }
 
 /// `Week 25.011`'s 4 x 2 lot at blocks (14..17, 1..2) lies east of the tram avenue column 13: split it, merge it back.

@@ -536,7 +536,7 @@ impl Roof {
     pub fn make_label(&mut self, s: &Session, art: &Art, fx: i32, fy: i32, tx: i32, ty: i32, now: u64) {
         let text = crate::street_balloons::label_text(s, tx, ty);
         let (pad, _) = crate::street_balloons::label_style(art);
-        let w = Frame::text_width(art, &text) + 2 * pad;
+        let w = crate::street_balloons::with_label_font(art, || Frame::text_width(art, &text)) + 2 * pad;
         let h = crate::street_balloons::font_h(art) + 2 * pad;
         let (cmx, cmy) = (fx - self.x, fy - self.y);
         let mut x = cmx + self.sx - (w >> 1);
@@ -785,7 +785,7 @@ pub fn draw_label(f: &mut Frame, art: &Art, x: i32, y: i32, l: &Label) {
     }
     let (pad, ink) = crate::street_balloons::label_style(art);
     let old = art.ink.replace(Some(rgb[usize::from(ink)]));
-    f.text(art, x + pad, y + pad, &l.text);
+    crate::street_balloons::with_label_font(art, || f.text(art, x + pad, y + pad, &l.text));
     art.ink.set(old);
 }
 
@@ -1342,6 +1342,33 @@ mod tests {
         assert_eq!(f.px[(165 + 21) * 800 + 124 + 21], 0xFFFFFF);
         assert_eq!(f.px[(165 + 22) * 800 + 124 + 22], 0);
         assert_eq!(lit(&r, 1000), 0);
+    }
+
+    /// 0x754570 uses the street font even while the book font is active.
+    #[test]
+    fn place_labels_use_the_window_font_over_the_organiser() {
+        let Some(g) = formats::test_game_dir() else { return };
+        let art = Art::load(&g).unwrap();
+        let names = formats::tables::Tables::load(&g).unwrap().economics.businesses;
+        let mut differs = false;
+        for record in [99, 29, 63, 44, 24, 66, 107, 170, 74, 8, 94, 70, 61] {
+            let text = names[record].name.as_str();
+            art.use_org_font.set(false);
+            let street = Frame::text_width(&art, text);
+            art.use_org_font.set(true);
+            differs |= street != Frame::text_width(&art, text);
+            assert_eq!(crate::street_balloons::with_label_font(&art, || Frame::text_width(&art, text)), street);
+            assert!(art.use_org_font.get());
+        }
+        assert!(differs);
+        let l = Label { tile: (0, 0), text: names[29].name.clone(), x: 0, y: 0, w: 84, h: 24, until: 0 };
+        let drawn = |org: bool| {
+            art.use_org_font.set(org);
+            let mut f = Frame::new(90, 30);
+            draw_label(&mut f, &art, 2, 2, &l);
+            f.px
+        };
+        assert!(drawn(true) == drawn(false));
     }
 
     /// Slot 29 / 24 and the clamp of 0x754180 on a 200 x 160-tile map at 800 x 600.

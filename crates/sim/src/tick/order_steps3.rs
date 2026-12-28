@@ -451,6 +451,7 @@ pub fn raid_step(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 /// 0x5A2AE0 ([`chief_hostility`]) and land value `+0x68` −16 (not below 0); tile slot `+0x2C(+0x28() | 0x50)`
 /// ([`World::or_hot_spot`]). Emulator golden: `tests/run22_raid_golden.rs`.
 fn raid_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, pos: Pos) {
+    crate::block_survey::incident(w, me(p), pos, 21);
     attack_alarm(p, w, r, 3);
     let skill = crate::patrol::officer::hood_skills(&w.obj(p.id).data).map_or(0, |s| s[3]);
     let take = raid_take(w, pos, skill);
@@ -778,6 +779,7 @@ fn outside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Po
         tip(p, w, r, pos, ctrl);
         attitude_hit(p, w, r, ctrl, ty);
         hit_effects(p, w, r, 100, ctrl);
+        crate::block_survey::incident(w, me(p), pos, ty);
         lower_land(w, pos, 8);
         let f = flags_of(p);
         set_flags(p, with_phase(f, 3) | 1);
@@ -810,6 +812,7 @@ fn outside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Po
     } else {
         attitude_hit(p, w, r, ctrl, ty);
         tip(p, w, r, pos, ctrl);
+        crate::block_survey::incident(w, me(p), pos, ty);
         lower_land(w, pos, 0x10);
         hit_effects(p, w, r, 200, ctrl);
         sound(w, p, h, Ph::Rand(0x20, 4));
@@ -829,6 +832,7 @@ fn inside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Pos
         set_flags(p, (f & 0x93FF) | 0x1000);
         projectile(p, w, r, 1, pos);
         attitude_hit(p, w, r, ctrl, ty);
+        crate::block_survey::incident(w, me(p), pos, ty);
         lower_land(w, pos, 8);
         hit_effects(p, w, r, 100, ctrl);
         super::crime_commit::tip_on_tile(p, w, r, pos.x, pos.y);
@@ -863,6 +867,7 @@ fn inside_act(p: &mut Person, w: &mut World, r: &mut PeopleRun, ty: u8, pos: Pos
         hit_effects(p, w, r, 400, ctrl);
         sound(w, p, h, Ph::Rand(0x24, 3));
     } else {
+        crate::block_survey::incident(w, me(p), pos, ty);
         lower_land(w, pos, 0x10);
         attack_alarm(p, w, r, 10);
         hit_effects(p, w, r, 200, ctrl);

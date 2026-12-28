@@ -37,6 +37,8 @@ impl Organiser {
     pub(super) fn retry_staff(&mut self, s: &mut Session, k: usize, law: bool) {
         let g = player_gang(s);
         let Some(staff) = s.world.obj(g).child_list(if law { "t1b" } else { "t1a" }).first().copied() else { return };
+        // a multiplayer game: the same give on the host (commands.rs `RetryStaff`)
+        crate::organiser::net(crate::multiplayer::commands::Org::RetryStaff { entry: k as u16, law });
         let Some((mut head, target)) = s.with_serial(|w, n| retry_head(w, k, n)) else { return };
         if !law {
             let r = s.with_serial(|w, n| sim::tick::accountant_orders::give_order(w, staff, &mut head, target, n));
@@ -82,6 +84,12 @@ impl Organiser {
         // the job just added is the last of `+0xF0`
         let is_go_straight = matches!(&s.world.obj(staff).data, sim::world::ObjData::T1B(p) if p.items.last().is_some_and(|it| it.head.f_10 == 0x27));
         if is_go_straight {
+            if crate::multiplayer::commands::capturing() {
+                // a multiplayer game: this player's game ends, the computer takes the gang over (multiplayer.rs
+                // `Driver::go_straight`)
+                self.msg = super::law_card::STRAIGHT_MP.into();
+                return;
+            }
             // Go straight: game `+0x16D0` = 4 and 0x667D10, the game over (law_card.rs)
             s.game_over = crate::gameover::week_end(&mut s.world, Some(4), &mut s.hof_rank);
             self.msg = "Your gang goes straight.".into();
@@ -187,6 +195,30 @@ mod tests {
                 assert_eq!((n(&s), o.msg.as_str()), (before, "The lawyer cannot do that."));
             }
         }
+    }
+
+    /// Multiplayer: Retry Order for the accountant on a capturing view sends one `RetryStaff` command, and the
+    /// host's game after that command is the same as the view after the click.
+    #[test]
+    fn staff_retry_on_a_multiplayer_view_is_a_command() {
+        use crate::multiplayer::commands::{capture, Live, Org};
+        let (mut d, _) = crate::multiplayer::tests::pair("lan-retry-view");
+        let at = d.digest();
+        d.compare(d.prefix(), &at).unwrap();
+        let g = usize::from(d.roster.gangs[0]);
+        let lt = crate::overlays::lieutenants(&d.s.world, g)[0];
+        crate::multiplayer::tests::hire_staff(&mut d, g, sim::world::Class::T1A);
+        let k = crate::multiplayer::tests::retry_entry(&mut d, 0x24, lt);
+        let mut view = crate::multiplayer::game::present(&d.s);
+        let mut o = Organiser::new();
+        let ((), got) = capture(|| o.retry_staff(&mut view, k, false));
+        let cmd = Org::RetryStaff { entry: k as u16, law: false };
+        assert_eq!(got, vec![Live::Org(cmd.clone())]);
+        assert_eq!(o.msg, "Audit order given.");
+        let r = d.command(0, vec![cmd]);
+        assert!(d.apply(0, &r).unwrap()[0].is_ok());
+        let host = crate::multiplayer::game::present(&d.s);
+        assert_eq!(canonical::differences(&host.fingerprint(0u32), &view.fingerprint(0u32)), Vec::<&str>::new());
     }
 
     /// Bug GU9: a Retry Order takes a bomb by the class of the last card opened or viewed (`+0x2DD0` = 0x15), not

@@ -7,6 +7,7 @@ use crate::{Error, Result};
 
 /// One of the 40 records of chunk 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct HistoryEntry {
     /// The river table (docs/systems/map.md, `sim::map`): bit 0 = the river runs diagonally in this block column,
     /// bits 1–7 = its block row (e.g. 0x2E, 0x2F, 0x29, …).
@@ -18,6 +19,7 @@ pub struct HistoryEntry {
 
 /// Chunk 0.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Chunk0 {
     /// 320 bytes read as one block into `G+0x1398`: 40 × {u32, u32}, the river table, one entry per block column
     /// (`sim::map::Map::bands`, `sim::behaviour::city_side`).
@@ -48,6 +50,7 @@ pub fn parse_chunk0(data: &[u8]) -> Result<Chunk0> {
 /// One per gang: the edge bytes of the Territory overlay (`G+0x988 + 4g` = gang g's plane, written by 0x5C3C80;
 /// `sim::plan_overlay::edge_byte`, checked against these saved maps in `plan_overlay_saves`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct BlockMaps {
     /// Run 82 z: one plane per gang slot of the save ([`super::gang_width`]); the planes past it are empty.
     pub maps: [Vec<u8>; super::objects::MAX_GANGS],
@@ -70,6 +73,7 @@ pub fn parse_block_maps(data: &[u8], blocks: usize) -> Result<BlockMaps> {
 /// kinds × 4: byte `4·k + 2·qx + qy` ≠ 0 when quarter (qx, qy) of a street tile of kind k is pavement
 /// (docs/systems/map.md, `sim::map::Map::quarter`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Chunk11 {
     pub g_1220: Vec<u8>,
 }
@@ -86,6 +90,7 @@ pub fn parse_chunk11(data: &[u8]) -> Result<Chunk11> {
 /// the new-game code `0x654AD0`), then `blocks_h + 1` names into `G+0x14E8` (horizontal streets, "… ST",
 /// from `Data\Street.hor`). One name per street line between the blocks.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct StreetNames {
     /// `G+0x156C`, `blocks_w + 1` entries (Street.ver names).
     pub vertical: Vec<Vec<u8>>,
@@ -112,6 +117,7 @@ pub fn parse_street_names(data: &[u8], blocks_w: u32, blocks_h: u32) -> Result<S
 /// One 9-byte record of chunk 16 (12-byte object, reader `0x485C40`, then added to a list by `0x45D870`): a court
 /// case (`CourtCase_ctor` 0x484500, docs/systems/court_week.md, `sim::court_week`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Chunk16Entry {
     /// `+0` state, `+1` weeks left, `+2` police flag (the crime event's `+0x20` == 0: a police case, else FBI),
     /// `+3` verdict (constructor default 0xFF each).
@@ -152,6 +158,7 @@ pub fn parse_chunk16(data: &[u8]) -> Result<Vec<Chunk16Entry>> {
 /// every shipped file; the layout is from the code (run 34 X) and emulator-checked on a save made after a fire and
 /// a bomb (crates/sim/tests/run34_chunk19.rs).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Chunk19 {
     pub markers: Vec<SavedMarker>,
     pub effects: Vec<SavedEffect>,
@@ -162,6 +169,7 @@ pub struct Chunk19 {
 /// then for each tile pointer `+0xC`, `+0x10`, `+0x18`: `u32 present` (the writer stores 1 / 0, the reader tests
 /// for non-zero) and, when present, the tile's `u8 +4` (x) and `u8 +5` (y) (`Map_tile_at` 0x664D50 on load).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct SavedMarker {
     /// `+0` / `+4`: the script of each side (−1 = none).
     pub script: [i32; 2],
@@ -182,6 +190,7 @@ pub struct SavedMarker {
 /// An effect entity as saved (0x51D9D0): the entity part (`Entity` 0x712650 / 0x7126D0, 13 bytes) then `u32 +0x18;
 /// u32 +0x1C; u32 +0x24; u8 +0x20; u8 +0x28`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct SavedEffect {
     pub base: super::objects::Entity,
     /// `+0x18` / `+0x1C`: the drawing offsets.
@@ -281,6 +290,7 @@ pub fn write_chunk19(v: &Chunk19) -> Vec<u8> {
 /// (or `Game_save` called inside a week in the emulator, run 76 b: 16 entries after tick 24000 of the busy week)
 /// holds the live markers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Chunk20 {
     pub entries: Vec<Chunk20Entry>,
     /// Not chunk-20 bytes: the ids of the markers' people (lists `+0x28`, `+0x48`, marker by marker) that
@@ -290,6 +300,7 @@ pub struct Chunk20 {
 
 /// One object of chunk 20 (writer 0x521530 after the kind byte).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Chunk20Entry {
     /// Byte `+0x24` of the object (the marker's mode).
     pub kind: u8,
@@ -337,6 +348,7 @@ pub fn parse_chunk20(data: &[u8]) -> Result<Chunk20> {
 
 /// One 8-byte object of chunk 21 (stored as read: eight single-byte fields).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Chunk21Entry {
     /// `+0`.
     pub b0: u8,
@@ -365,6 +377,7 @@ pub fn parse_chunk21(data: &[u8]) -> Result<Vec<Chunk21Entry>> {
 
 /// Chunk 23 (`0x4BBD30`, this = `G+0x2554`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Chunk23 {
     /// `G+0x2554`.
     pub g_2554: u8,

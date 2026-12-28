@@ -417,6 +417,38 @@ impl World {
         Objects { chunk5, chunk6, chunk7, chunk8, chunk9, chunk10, chunk14, chunk15, chunk22, more_gangs }
     }
 
+    /// Actors reached by the object writers, not merely allocated in the runtime store.
+    fn saved_actor_owners(&self) -> Vec<ObjId> {
+        let l = &self.lists;
+        let mut pending = Vec::new();
+        for list in [&l.residents, &l.t24, &l.junctions, &l.t23, &l.hoods, &l.t7219,
+            &l.actors, &l.t15, &l.t16, &l.objects, &l.trams, &l.trucks, &l.cars] {
+            pending.extend(self.live(list));
+        }
+        pending.extend(self.mixed_saved(&l.mixed_a));
+        if self.layout != formats::save::header::Layout::Scenario {
+            pending.extend(self.mixed_saved(&l.mixed_b));
+        }
+        pending.extend(self.gangs.iter().map(|g| g.boss));
+        pending.extend(l.t20);
+        pending.extend(l.t21);
+        pending.extend(l.t22);
+        pending.push(l.train);
+        let mut seen = std::collections::HashSet::new();
+        let mut actors = Vec::new();
+        while let Some(id) = pending.pop() {
+            if self.removed.contains(&id) || !seen.insert(id) { continue; }
+            let object = self.obj(id);
+            if object.data.actor().is_some() { actors.push(id); }
+            for child in &object.children {
+                pending.extend(self.out_kids(id, child.field));
+            }
+        }
+        // Keep the established prune order among records that are actually written.
+        actors.sort_by_key(|id| id.0);
+        actors
+    }
+
     /// Message-owning records reached by the object writers, excluding unwritten orphan objects.
     fn saved_message_owners(&self) -> Vec<ObjId> {
         let mut pending = self.live(&self.lists.objects);
@@ -648,6 +680,45 @@ fn saved_tile_header(kind: u8, junction: bool, anchor: Option<(u8, u16, u16)>) -
 #[cfg(test)]
 mod save_message_tests {
     use super::*;
+
+    #[test]
+    fn save_prune_leaves_unwritten_actors_untouched() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skip: installed scenario needed for synthetic orphan actors");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let template = w.saved_message_owners().into_iter()
+            .find(|&id| w.obj(id).class == Class::T1F && w.obj(id).data.life_state() == Some(0))
+            .expect("living actor template");
+        let mut target_data = w.obj(template).data.clone();
+        let target_id = w.new_game_id();
+        let a = target_data.actor_mut().unwrap();
+        a.game_id = target_id;
+        a.bits_24b = 1;
+        let target = w.add_object(Class::T1F, target_data, None);
+        for life in [0, 3] {
+            let mut data = w.obj(template).data.clone();
+            let game_id = w.new_game_id();
+            let a = data.actor_mut().unwrap();
+            a.game_id = game_id;
+            a.bits_24b = life;
+            let orphan = w.add_object(Class::T1F, data, None);
+            w.obj_mut(orphan).links = w.obj(template).links.clone();
+            let mut seen = crate::patrol::notice::SeenList::default();
+            seen.count = 1;
+            seen.slots[0] = Some(target);
+            crate::patrol::officer::set_seen(&mut w, orphan, &seen);
+            crate::patrol::officer::set_seen(&mut w, template, &seen);
+            save_prune_seen(&mut w);
+            assert_eq!(crate::patrol::officer::seen(&w, template).count, 0, "written actor must still prune dead targets");
+            let after = crate::patrol::officer::seen(&w, orphan);
+            assert_eq!((after.count, after.slots[0]), (1, Some(target)), "unwritten actor must not run a writer prune");
+            assert!(w.saved_actor_owners().contains(&template));
+            assert!(!w.saved_actor_owners().contains(&orphan));
+        }
+    }
 
     #[test]
     fn game_save_clears_written_message_stacks_but_not_orphans_or_pure_encodes() {
@@ -1013,8 +1084,7 @@ pub fn save_prune_seen_with(w: &mut World, st: &mut crate::tick::TickState) {
     let crate::tick::TickState { map, anims, actions, sin, stubs, next_order_id, opts, unsaved, markers, vehicle_anims, .. } = st;
     let d = crate::tick::people::TickData { map, anims, actions, sin, vehicle_anims };
     let mut r = crate::tick::people::PeopleRun { d: &d, stubs, opts: opts.people, next_order_id, g_16f0: false, unsaved, markers };
-    for i in 0..w.objects.len() {
-        let id = ObjId(i as u32);
+    for id in w.saved_actor_owners() {
         if w.removed.contains(&id) {
             continue;
         }

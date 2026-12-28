@@ -89,7 +89,7 @@ fn save_scenario_and_new_city_failures_all_return_to_the_headless_menu_driver() 
     let launches = [
         Launch::Save(std::path::PathBuf::from("broken-save")),
         Launch::Scenario { title: "missing-scenario".into(), rules: Default::default(), leader: crate::setup::Leader::default() },
-        Launch::NewCity { setup: crate::setup::Setup::default(), leader: crate::setup::Leader::default() },
+        Launch::NewCity { setup: crate::setup::Setup::default(), leader: crate::setup::Leader::default(), seed: None, huge: false },
     ];
     let next = std::cell::Cell::new(0);
     let errors = std::cell::RefCell::new(Vec::new());
@@ -105,7 +105,7 @@ fn save_scenario_and_new_city_failures_all_return_to_the_headless_menu_driver() 
                 Launch::Save(_) => Err("corrupt save".to_string()),
                 Launch::Scenario { .. } => Err("missing or corrupt scenario".to_string()),
                 Launch::NewCity { .. } => Err("new game could not be started".to_string()),
-                Launch::Quit | Launch::Tutorial { .. } => unreachable!("not part of this test"),
+                Launch::Quit | Launch::Tutorial { .. } | Launch::Multiplayer => unreachable!("not part of this test"),
             }
         },
         |error| errors.borrow_mut().push(error.to_string()),

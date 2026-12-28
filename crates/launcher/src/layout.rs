@@ -72,6 +72,10 @@ pub struct SimpleLayout {
     pub dir_label: Rect,
     pub dir_edit: Rect,
     pub dir_browse: Rect,
+    pub save_label: Rect,
+    pub save_edit: Rect,
+    pub save_browse: Rect,
+    pub save_reset: Rect,
     pub status: Rect,
     pub view_label: Rect,
     pub view_combo: Rect,
@@ -81,6 +85,9 @@ pub struct SimpleLayout {
     pub original_bugs: Rect,
     pub close_after: Rect,
     pub check_updates: Rect,
+    pub debug_info: Rect,
+    pub debug_warning: Rect,
+    pub debug_help: Rect,
     pub update_line: Rect,
     pub update_button: Rect,
     pub advanced: Rect,
@@ -95,6 +102,10 @@ impl SimpleLayout {
             ("dir_label", self.dir_label),
             ("dir_edit", self.dir_edit),
             ("dir_browse", self.dir_browse),
+            ("save_label", self.save_label),
+            ("save_edit", self.save_edit),
+            ("save_browse", self.save_browse),
+            ("save_reset", self.save_reset),
             ("status", self.status),
             ("view_label", self.view_label),
             ("view_combo", self.view_combo),
@@ -104,6 +115,9 @@ impl SimpleLayout {
             ("original_bugs", self.original_bugs),
             ("close_after", self.close_after),
             ("check_updates", self.check_updates),
+            ("debug_info", self.debug_info),
+            ("debug_warning", self.debug_warning),
+            ("debug_help", self.debug_help),
             ("update_line", self.update_line),
             ("update_button", self.update_button),
             ("advanced", self.advanced),
@@ -120,13 +134,15 @@ pub fn simple_layout(w: i32, h: i32, dpi: u32) -> SimpleLayout {
     let desk = Desk::new(MAIN, w.max(s(SIMPLE_MIN_W)), h.max(s(SIMPLE_MIN_H)), dpi, SIMPLE_PAPER, false);
     let paper = desk.paper;
     // One block of controls in the middle of the sheet, however large the window is.
-    let (cw, ch) = ((paper.w - s(40)).min(s(720)), s(382));
+    let (cw, ch) = ((paper.w - s(40)).min(s(720)), s(390));
     let (x, y) = (paper.x + (paper.w - cw) / 2, paper.y + (paper.h - ch) / 2);
     let right = x + cw;
     let at = |dx: i32, dy: i32, w: i32, h: i32| Rect { x: x + s(dx), y: y + s(dy), w: s(w), h: s(h) };
     let wide = |dy: i32, h: i32| Rect { x, y: y + s(dy), w: cw, h };
     let from_right = |dy: i32, w: i32, h: i32| Rect { x: right - s(w), y: y + s(dy), w: s(w), h: s(h) };
-    let dir_browse = from_right(56, 90, 28);
+    let dir_browse = from_right(26, 90, 28);
+    let save_reset = from_right(59, 128, 28);
+    let save_browse = Rect { x: save_reset.x - s(96), ..from_right(59, 90, 28) };
     let view_combo = at(74, 156, 150, 28);
     let ui_scale_label = at(242, 160, 64, 20);
     let half = 226;
@@ -135,11 +151,15 @@ pub fn simple_layout(w: i32, h: i32, dpi: u32) -> SimpleLayout {
     SimpleLayout {
         title: title_over(&desk),
         headings: [("Your game", wide(0, s(18))), ("Display", wide(128, s(18))), ("Options", wide(196, s(18)))],
-        rules: [wide(20, 1.max(s(1))), wide(148, 1.max(s(1))), wide(216, 1.max(s(1))), wide(288, 1.max(s(1)))],
-        dir_label: at(0, 32, 300, 20),
-        dir_edit: Rect { w: dir_browse.x - s(10) - x, ..at(0, 56, 0, 28) },
+        rules: [wide(20, 1.max(s(1))), wide(148, 1.max(s(1))), wide(216, 1.max(s(1))), wide(329, 1.max(s(1)))],
+        dir_label: at(0, 30, 108, 20),
+        dir_edit: Rect { w: dir_browse.x - s(120) - x, ..at(112, 26, 0, 28) },
         dir_browse,
-        status: wide(88, s(36)),
+        save_label: at(0, 63, 108, 20),
+        save_edit: Rect { w: save_browse.x - s(120) - x, ..at(112, 59, 0, 28) },
+        save_browse,
+        save_reset,
+        status: wide(90, s(36)),
         view_label: at(0, 160, 74, 20),
         view_combo,
         ui_scale_label,
@@ -148,11 +168,14 @@ pub fn simple_layout(w: i32, h: i32, dpi: u32) -> SimpleLayout {
         original_bugs: at(0, 224, 220, 22),
         close_after: at(half, 224, 260, 22),
         check_updates: at(0, 252, 220, 22),
+        debug_info: at(0, 280, 134, 22),
+        debug_warning: Rect { w: cw - s(140), ..at(140, 282, 0, 20) },
+        debug_help: wide(305, s(20)),
         update_line: Rect { w: update_button.x - s(6) - update_line.x, ..update_line },
         update_button,
-        advanced: at(0, 320, 122, 34),
-        fix_summary: Rect { w: right - s(196) - s(10) - x - s(134), ..at(134, 327, 0, 20) },
-        play: from_right(302, 196, 64),
+        advanced: at(0, 347, 122, 34),
+        fix_summary: Rect { w: right - s(196) - s(10) - x - s(134), ..at(134, 354, 0, 20) },
+        play: from_right(338, 196, 52),
         desk,
     }
 }
@@ -186,6 +209,10 @@ pub struct Layout {
     pub dir_label: Rect,
     pub dir_edit: Rect,
     pub dir_browse: Rect,
+    pub save_label: Rect,
+    pub save_edit: Rect,
+    pub save_browse: Rect,
+    pub save_reset: Rect,
     pub prog_label: Rect,
     pub prog_edit: Rect,
     pub prog_browse: Rect,
@@ -228,6 +255,10 @@ impl Layout {
             ("dir_label", self.dir_label),
             ("dir_edit", self.dir_edit),
             ("dir_browse", self.dir_browse),
+            ("save_label", self.save_label),
+            ("save_edit", self.save_edit),
+            ("save_browse", self.save_browse),
+            ("save_reset", self.save_reset),
             ("prog_label", self.prog_label),
             ("prog_edit", self.prog_edit),
             ("prog_browse", self.prog_browse),
@@ -292,22 +323,24 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
     let fix_summary = Rect { x: advanced.x - s(10) - s(205), ..text(114, 0, 205) };
     let browse = |dy: i32| Rect { x: right - s(90), ..row(dy, 0, 90) };
     let field = |dy: i32| Rect { w: right - s(100) - x - s(148), ..row(dy, 148, 0) };
-    let view_combo = row(216, 148, 130);
-    let ui_scale_combo = row(216, 286, 76);
-    let sharp_text = Rect { y: up_from(216) + s(3), h: s(22), ..row(216, 378, 100) };
+    let save_reset = Rect { x: right - s(128), ..row(148, 0, 128) };
+    let save_browse = Rect { x: save_reset.x - s(96), ..browse(148) };
+    let view_combo = row(250, 148, 130);
+    let ui_scale_combo = row(250, 286, 76);
+    let sharp_text = Rect { y: up_from(250) + s(3), h: s(22), ..row(250, 378, 100) };
     let check_updates = Rect { x: sharp_text.right() + s(6), w: s(212), ..sharp_text };
-    let hint = Rect { x, y: up_from(259), w: cw, h: s(38) };
+    let hint = Rect { x, y: up_from(293), w: cw, h: s(38) };
     let cell = (cw - s(12)) / 2;
     let setting_rows: Vec<Rect> = (0..SETTING_ROWS as i32)
-        .map(|i| Rect { x: x + (i % 2) * (cell + s(12)), y: up_from(322) + (i / 2) * s(31), w: cell, h: s(28) })
+        .map(|i| Rect { x: x + (i % 2) * (cell + s(12)), y: up_from(356) + (i / 2) * s(31), w: cell, h: s(28) })
         .collect();
-    let settings_label = Rect { x, y: up_from(346), w: cw, h: s(20) };
+    let settings_label = Rect { x, y: up_from(380), w: cw, h: s(20) };
 
     // The list fills what is left, with Move up / Move down beside it.
-    let list_y = top + s(37);
+    let list_y = top + s(34);
     let up = Rect { x: right - s(92), y: list_y, w: s(92), h: s(30) };
     let down = Rect { y: up.bottom() + s(6), ..up };
-    let list = Rect { x, y: list_y, w: up.x - s(8) - x, h: settings_label.y - s(8) - list_y };
+    let list = Rect { x, y: list_y, w: up.x - s(8) - x, h: settings_label.y - s(6) - list_y };
 
     Layout {
         title: title_over(&desk),
@@ -326,16 +359,20 @@ pub fn layout(w: i32, h: i32, dpi: u32) -> Layout {
         settings_label,
         setting_rows,
         hint,
-        view_label: text(216, 0, 144),
+        view_label: text(250, 0, 144),
         view_combo,
         ui_scale_combo,
         sharp_text,
-        dir_label: text(182, 0, 146),
-        dir_edit: field(182),
-        dir_browse: browse(182),
-        prog_label: text(148, 0, 146),
-        prog_edit: field(148),
-        prog_browse: browse(148),
+        dir_label: text(216, 0, 146),
+        dir_edit: field(216),
+        dir_browse: browse(216),
+        prog_label: text(182, 0, 146),
+        prog_edit: field(182),
+        prog_browse: browse(182),
+        save_label: text(148, 0, 146),
+        save_edit: Rect { w: save_browse.x - s(8) - field(148).x, ..field(148) },
+        save_browse,
+        save_reset,
         status,
         check_updates,
         update_line,
@@ -371,16 +408,17 @@ pub const FIXES_MIN_H: i32 = 560;
 #[derive(Debug, Clone, PartialEq)]
 pub struct FixesLayout {
     pub desk: Desk,
-    /// "Fix selection: Recommended / Original behavior / Custom (n ...)".
+    /// Whether the selection matches the recommended set, or how many fixes differ.
     pub summary: Rect,
     /// Two lines of help.
     pub help: Rect,
     pub original: Rect,
+    pub only_changed: Rect,
     pub reset: Rect,
     pub list: Rect,
     pub close: Rect,
-    /// A setting beside the fixes, on the Close row: the Mouse wheel zoom check box.
-    pub wheel_zoom: Rect,
+    pub fixes_tab: Rect,
+    pub extras_tab: Rect,
     /// The list's column widths: fix (check box, id or area heading), what it changes, recommended.
     pub columns: [i32; 3],
 }
@@ -391,10 +429,12 @@ impl FixesLayout {
             ("summary", self.summary),
             ("help", self.help),
             ("original", self.original),
+            ("only_changed", self.only_changed),
             ("reset", self.reset),
             ("list", self.list),
             ("close", self.close),
-            ("wheel_zoom", self.wheel_zoom),
+            ("fixes_tab", self.fixes_tab),
+            ("extras_tab", self.extras_tab),
         ]
     }
 }
@@ -407,18 +447,20 @@ pub fn fixes_layout(w: i32, h: i32, dpi: u32) -> FixesLayout {
     let paper = desk.paper;
     let (x, cw) = (paper.x + s(18), paper.w - s(36));
     let (top, bottom) = (paper.y + s(12), paper.bottom() - s(12));
-    let summary = Rect { x, y: top, w: cw, h: s(22) };
-    let help = Rect { x, y: summary.bottom() + s(3), w: cw, h: s(38) };
+    let fixes_tab = Rect { x, y: top, w: s(156), h: s(30) };
+    let extras_tab = Rect { x: fixes_tab.right() + s(6), w: s(112), ..fixes_tab };
+    let summary = Rect { x: extras_tab.right() + s(16), y: top + s(4), w: x + cw - extras_tab.right() - s(16), h: s(22) };
+    let help = Rect { x, y: fixes_tab.bottom() + s(6), w: cw, h: s(38) };
     let reset = Rect { x: x + cw - s(190), y: help.bottom() + s(6), w: s(190), h: s(30) };
-    let original = Rect { x, y: reset.y + s(4), w: s(220), h: s(22) };
+    let original = Rect { x, y: reset.y + s(4), w: s(190), h: s(22) };
+    let only_changed = Rect { x: original.right() + s(16), ..original };
     let close = Rect { x: x + cw - s(110), y: bottom - s(32), w: s(110), h: s(32) };
     let list_y = reset.bottom() + s(8);
     let list = Rect { x, y: list_y, w: cw, h: close.y - s(10) - list_y };
-    let wheel_zoom = Rect { x, y: close.y + s(5), w: close.x - s(8) - x, h: s(22) };
     let (first, last) = (s(172), s(120));
     // the middle column takes the rest, less the vertical scroll bar and the borders
     let middle = (list.w - first - last - s(26)).max(s(300));
-    FixesLayout { desk, summary, help, original, reset, list, close, wheel_zoom, columns: [first, middle, last] }
+    FixesLayout { desk, summary, help, original, only_changed, reset, list, close, fixes_tab, extras_tab, columns: [first, middle, last] }
 }
 
 #[cfg(test)]
@@ -495,7 +537,7 @@ mod tests {
                 let (d, e) = (physical(w, dpi), physical(h, dpi));
                 let l = fixes_layout(d, e, dpi);
                 check(&format!("fixes {w}x{h} at {dpi} dpi"), l.desk.paper, Rect { x: 0, y: 0, w: d, h: e }, &l.rects());
-                assert!(l.wheel_zoom.w >= physical(560, dpi), "the wheel box keeps room for its text");
+                assert!(l.summary.w >= physical(350, dpi), "room for the change count");
                 assert!(l.columns.iter().sum::<i32>() <= l.list.w, "the columns fit the list at {dpi} dpi");
                 assert!(l.list.h >= physical(200, dpi), "the list keeps a usable height");
             }

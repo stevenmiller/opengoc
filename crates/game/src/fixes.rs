@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Game-session defaults for the implemented original-bug corrections (docs/BUGS.md). Every switch is enabled
-//! by default, except those registered as experimental or optional (`fix_registry::Kind::Experimental` /
-//! `Kind::Optional`), which only `--fix-bug ID` turns on. `--original-bugs` restores original behavior; `--keep-bug ID` restores one bug while other
-//! fixes remain enabled. The launcher's Individual fixes page passes its choice as `--keep-bug A,B` / `--fix-bug C`.
+//! Session switches for Fixes and Extras (docs/BUGS.md). The registry defines defaults.
+//! The launcher passes changes as `--keep-bug A,B` / `--fix-bug C`. G1 and GA16 are now
+//! Game Rules: read old launcher opt-ins as fallbacks, not permanent overrides of a saved choice.
 //!
 //! `--fix-bug ID` and `--fix-bugs` remain available to explicitly enable fixes.
 
@@ -14,6 +13,7 @@
 //!
 //! IDs are case-insensitive. `K7` is the kind-7 profit quirk at 0x55F540. Only IDs in [`SWITCHES`] do anything; unknown IDs are reported on stderr.
 
+use sim::city_rules::CityRules;
 use sim::crime_events::DetectiveFixes;
 use sim::gang_ai_turn::AiPlanFixes;
 use sim::tick::run::TickOptions;
@@ -39,6 +39,55 @@ pub fn original_mode() -> bool {
 }
 
 static ORIGINAL_MODE: OnceLock<bool> = OnceLock::new();
+
+/// Old launcher files seed missing rules. Explicit command-line switches still override a save.
+#[derive(Clone, Copy, Default)]
+pub struct RuleSwitches {
+    pub legacy_g1: bool,
+    pub legacy_ga16: bool,
+    g1: Option<bool>,
+    ga16: Option<bool>,
+}
+
+static RULE_SWITCHES: OnceLock<RuleSwitches> = OnceLock::new();
+
+pub fn rule_switches() -> RuleSwitches {
+    RULE_SWITCHES.get().copied().unwrap_or_default()
+}
+
+pub fn init_rules(args: &[String], toml: Option<&str>) {
+    let _ = RULE_SWITCHES.set(RuleSwitches::parse(args, toml));
+}
+
+impl RuleSwitches {
+    fn parse(args: &[String], toml: Option<&str>) -> Self {
+        let fixes = FixSet::for_game(args, toml);
+        let listed = |flag: &str, id: &str| args.windows(2).any(|w| w[0] == flag && split_ids(&w[1]).any(|s| s == id));
+        let explicit = |id: &str| if listed("--keep-bug", id) { Some(false) } else { fixes.has(id).then_some(true) };
+        Self {
+            legacy_g1: listed("--legacy-rules", "G1"),
+            legacy_ga16: listed("--legacy-rules", "GA16"),
+            g1: explicit("G1"),
+            ga16: explicit("GA16"),
+        }
+    }
+
+    pub fn apply(self, mut rules: CityRules) -> CityRules {
+        rules.g1 = self.g1.unwrap_or(rules.g1);
+        rules.ga16 = self.ga16.unwrap_or(rules.ga16);
+        rules
+    }
+
+    pub fn new_game(self, mut rules: CityRules) -> CityRules {
+        rules.g1 = self.legacy_g1;
+        rules.ga16 = self.legacy_ga16;
+        self.apply(rules)
+    }
+
+    pub fn load(self, bytes: &[u8]) -> CityRules {
+        self.apply(CityRules::read_rules(bytes, missing_witnesses(), self.legacy_g1, self.legacy_ga16))
+    }
+}
 
 /// The witnesses a loaded save without the witness record gets (older builds, the 1998 game's own saves): the
 /// mode's new-game default, Standard, or the Classic (1998) Rare under original behaviour, so such a save played
@@ -242,6 +291,7 @@ impl FixSet {
         o.people.fix_go5 = self.has("GO5");
         o.people.fix_gp4 = self.has("GP4");
         o.people.fix_gp6 = self.has("GP6");
+        o.people.fix_gp10 = self.has("GP10");
         o.people.fix_od1 = self.has("OD1");
         o.people.fix_gy1 = self.has("GY1");
         o.people.fix_gq10 = self.has("GQ10");
@@ -291,9 +341,9 @@ pub fn init(args: &[String], _edition: crate::edition::Edition) {
     }
     sim::goods_ledger::set_fix_g6(f.has("G6"));
     sim::building_construct::set_fix_dock_cover(f.has("GX4"));
-    formats::tables::hoods::set_fix_g1(f.has("G1"));
     sim::building_construct::set_fix_inner_pos(f.has("GX5"));
     sim::plans::set_fix_go1(f.has("GO1"));
+    sim::tick::order_business::set_fix_go6(f.has("GO6"));
     sim::vehicle_route::set_fix_gr4(f.has("GR4"));
     sim::election_week::set_fix_gl4(f.has("GL4"));
     sim::tick::hood_goals::set_fix_gb6(f.has("GB6"));
@@ -311,9 +361,13 @@ pub fn init(args: &[String], _edition: crate::edition::Edition) {
     sim::captive_week::set_fix_gz1(f.has("GZ1"));
     sim::succession::set_fix_gx1(f.has("GX1"));
     sim::succession::set_fix_gx9(f.has("GX9"));
+    sim::succession::set_fix_gx16(f.has("GX16"));
+    sim::succession::set_fix_gx17(f.has("GX17"));
+    sim::legal_week::set_fix_gx18(f.has("GX18"));
     sim::police_week::set_fix_gx2(f.has("GX2"));
     sim::police_week::set_fix_gx10(f.has("GX10"));
     sim::week_people::set_fix_gw7(f.has("GW7"));
+    sim::legal_week::set_fix_gw15(f.has("GW15"));
     sim::world::set_fix_gx11(f.has("GX11"));
     sim::tick::lawyer_orders::set_fix_gl5(f.has("GL5"));
     sim::tick::leave_car::set_fix_gq6(f.has("GQ6"));
@@ -579,6 +633,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn legacy_launcher_rules_seed_new_games_and_old_saves_but_not_saved_choices() {
+        let args = a(&["game", "--fix-bug", "GU40", "--legacy-rules", "G1,GA16"]);
+        let switches = RuleSwitches::parse(&args, None);
+        let set = FixSet::for_game(&args, None);
+        assert!(set.has("GU40") && !set.week_options().ai.ga16);
+        let both = CityRules { g1: true, ga16: true, ..CityRules::STANDARD };
+        assert_eq!(switches.new_game(CityRules::STANDARD), both);
+        assert_eq!(switches.load(&[]), both);
+        let mut fan = None;
+        CityRules::STANDARD.append_rules(&mut fan, false, true);
+        assert_eq!(switches.load(&fan.unwrap()), CityRules::STANDARD);
+        let mut fan = None;
+        both.append(&mut fan);
+        let keep = RuleSwitches::parse(&a(&["game", "--keep-bug", "G1,GA16"]), None);
+        assert_eq!(keep.load(&fan.unwrap()), CityRules::STANDARD);
+        let old = RuleSwitches::parse(&a(&["game", "--fix-bug", "G1,GA16"]), None);
+        assert_eq!(old.load(&[]), both);
+    }
+
     /// A named experiment needs an explicit opt-in.
     #[test]
     fn defaults_unchanged_by_the_registry() {
@@ -604,8 +678,8 @@ mod tests {
         assert_eq!(none.ids().collect::<Vec<_>>(), [GL9]);
         assert!(none.unknown().is_empty());
         // an experimental fix opted in alongside
-        let opt = FixSet::for_game(&a(&["game", "--keep-bug", "GA1", "--fix-bug", "GU35"]), None);
-        assert!(!opt.has("GA1") && opt.has("GU35") && opt.ids.len() == FixSet::recommended().ids.len() - 1);
+        let opt = FixSet::for_game(&a(&["game", "--keep-bug", "GA1", "--fix-bug", "GU46"]), None);
+        assert!(!opt.has("GA1") && opt.has("GU46") && opt.ids.len() == FixSet::recommended().ids.len());
     }
 
     /// docs/BUGS.md and the registry agree both ways: a row whose Status names its own id as a switch (`fixed (`ID`` or

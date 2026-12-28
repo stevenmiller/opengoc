@@ -7,6 +7,7 @@ use super::ObjId;
 /// A set of [`ObjId`]s: the subset of `BTreeSet<ObjId>` the world uses, iterated in id order like it (its `Debug`
 /// output is the same too).
 #[derive(Clone, Default)]
+#[derive(canonical::Encode)]
 pub struct IdSet {
     bits: Vec<u64>,
     len: usize,

@@ -118,6 +118,21 @@ impl Sampling {
     }
 }
 
+/// The stored wide view (the launcher's View size and the game's Screen size, GU48): width << 16 | height, 0 for the
+/// game's own frames. Missing: never chosen.
+pub const VALUE_VIEW_SIZE: &str = "RS_VIEW_SIZE";
+
+/// [`VALUE_VIEW_SIZE`] for a wide view, or for none.
+pub fn view_size_code(view: Option<(i32, i32)>) -> u32 {
+    view.map_or(0, |(w, h)| (w as u32 & 0xFFFF) << 16 | (h as u32 & 0xFFFF))
+}
+
+/// The wide view of a stored [`VALUE_VIEW_SIZE`]; none for 0 and for a size no launcher or game writes.
+pub fn view_size_from_code(v: u32) -> Option<(i32, i32)> {
+    let (w, h) = ((v >> 16) as i32, (v & 0xFFFF) as i32);
+    ((640..=7680).contains(&w) && (480..=4320).contains(&h) && (w > 1024 || h > 768)).then_some((w, h))
+}
+
 /// The display settings: scale mode, sampling and fullscreen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -1558,6 +1573,14 @@ mod tests {
 
     /// The cost per frame of the presenter at full-HD sizes (`cargo test --release -p platform bench_presenter
     /// -- --ignored --nocapture`).
+    #[test]
+    fn the_stored_view_size_round_trips() {
+        for v in [None, Some((1280, 720)), Some((3840, 2160)), Some((7680, 4320))] {
+            assert_eq!(view_size_from_code(view_size_code(v)), v);
+        }
+        assert_eq!([800 << 16 | 600, 9000 << 16 | 900, u32::MAX].map(view_size_from_code), [None; 3]);
+    }
+
     #[test]
     #[ignore]
     fn bench_presenter() {

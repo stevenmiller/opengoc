@@ -3,7 +3,7 @@
 Status: **verified** (run 35 J) — `formats::smk` decodes every frame (index buffer and palette) of the City
 loading animations, Intro, Credits and prison bit-exactly as the original decoder does, and the sound of track 1 of
 prison / Intro / Credits as its audio routine gives it (tests `frames_match_smackw32`,
-`audio_matches_smackw32`; oracle `tools/smk_oracle/smk_oracle.ps1`, run in the 32-bit PowerShell from the game
+`audio_matches_smackw32`; the oracle is a private script that is not in the repository: it runs in the 32-bit PowerShell from the game
 folder).
 
 The original plays them with RAD's `SMACKW32.DLL` (imports `_SmackOpen@12` .. `_SmackWait@4`); the game's player is

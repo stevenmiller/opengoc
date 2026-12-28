@@ -22,6 +22,12 @@ struct Row<'a> {
     detail: &'a str,
 }
 
+/// The ratings of a hood card in its order, as the player guide names them.
+pub fn ratings() -> &'static [&'static str; RATINGS] {
+    static NAMES: OnceLock<[&str; RATINGS]> = OnceLock::new();
+    NAMES.get_or_init(|| table(GUIDE).map_or([""; RATINGS], |t| std::array::from_fn(|k| t[ORDERS + k].name)))
+}
+
 // Four cells for orders (including ranges), three for rating rows in card order.
 // Reject malformed or overlapping entries rather than shifting the following IDs.
 fn table(guide: &str) -> Option<[Row<'_>; ORDERS + RATINGS]> {

@@ -22,7 +22,7 @@ def sidearm(parent, x, y, angle, scale):
     """An army pistol on its right side, muzzle to the left. The blueing is paler than in the shop, to read in the shade."""
     group = G(parent, x, y, .3, angle)
     group.scale = (scale,) * 3
-    gun = pistol.build(group, ('3b444f', '49535f'))
+    gun = pistol.build(group, ('6d757c', '80888e'))
     gun.scale = (1.86 / pistol.LENGTH,) * 3
     gun.rotation_euler.x = -pi / 2
     gun.location = (-.03, -.42, .16)

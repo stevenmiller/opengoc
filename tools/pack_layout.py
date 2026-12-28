@@ -72,8 +72,6 @@ FIELDS = (
     (0x7AEBC8, "Pos", "464 468 472 476"),
     (0x7AEBC8, "Spr", "10 26 2c 30 36 c6 cc 15e:25:6 22a:3:6 244:4:e 29a:5:24 3b0 442 46c 488"),
     (0x7AEBC8, "Text", "3c:4:14 3b6:7:14"),
-    (0x7AF078, "Spr", "136 19c 1a2"),
-    (0x7AF078, "Text", "1bc:24:14 3b0:4:14"),
 )
 # Each pair names x and y vectors. List IDs are shared by both page sizes.
 VECTORS = [(0x7AB2D0, 0x7AB2E8), (0x7AB300, 0x7AB320), (0x7AB340, 0x7AB358),
@@ -101,18 +99,19 @@ def sizes(offsets=False):
     return table
 
 
-def stack_slot(width, i):
+def stack_slot(width, i, team=False):
     """Shared column vector: align the key painted by fittings.rails with its loose cover."""
     from ui_art.layout import SIZES, rail_key
 
     res = str(width)
+    bg = 114 if team else 107
     def origin(cover):
-        dx, dy = SIZES[res, 2, cover or 107][2:]
-        x, y, _ = rail_key(res, 2, 107, i, cover)
+        dx, dy = SIZES[res, 2, cover or bg][2:]
+        x, y, _ = rail_key(res, 2, bg, i, cover)
         return x + dx, y + dy
 
     x, y = origin(None)
-    cx, cy = origin(111)
+    cx, cy = origin(bg+1)
     return x - cx, y - cy
 
 
@@ -133,6 +132,15 @@ def twin(width, file, frame):
     from catalog import ALIGN_640
     back = {v: k for k, v in ALIGN_640.get(file, {}).items()}
     return back.get(frame, frame)
+
+
+def staff_keys(put, frames, width, rail_x, orders, reports):
+    """0x46FD00: two discs straddle the rail head. Keep their transparent hit margins apart."""
+    rx = rail_x + (26 if width == 640 else 32)
+    for addr, first, x in ((orders, 38, rx-frames[width, 0, 38][0]), (reports, 35, rx)):
+        y = 58 if width == 640 else 68
+        put(addr, "hh4B3H", x, y-frames[width, 0, first][1]//2,
+            0, first, first+1, first+2, 0, 0, 0)
 
 
 def lawyer_page(width, frames, sprite, button, label, put, left, right, top, height, pane):
@@ -172,14 +180,6 @@ def lawyer_page(width, frames, sprite, button, label, put, left, right, top, hei
     label(LAW+0xB2, cx+206, cy+129, 42)
     for i, first in enumerate((6, 9, 18)):
         key(LAW+0xC6+0xE*i, cx+10+42*i, cy+114, 0, first, first+1, first+2)
-
-    # The column: Orders and Reports on its blank head, where the other staff pages have theirs (the clipboard
-    # key, LT +0x81A, is placed with the lieutenant page).
-    rail_x, rail_w = (right-88) * width // 800, frames[width, 0, 82][0]
-    for off, first, k in ((0x142, 38, 0), (0x134, 35, 1)):
-        bw = frames[width, 0, first][0]
-        put(LAW+off, "hh4B3H", rail_x + rail_w//2 - bw - 1 + k*(bw + 2), (top + 6) * width // 800, 0,
-            first, first + 1, first + 2, 0, 0, 0)
 
     # The report card (crimes, orders): file card, Previous / Next on its edge, five rows, or a person's portrait,
     # plate and four rows; Retry, Edit and Close along its foot.
@@ -227,9 +227,7 @@ def lawyer_page(width, frames, sprite, button, label, put, left, right, top, hei
         o = 0x2F4 + 0x46*k
         candidate(LAW+o, (LAW+o+4, LAW+o+0x10, LAW+o+0x1C), LAW+o+0x22, LAW+o+0x26, LAW+o+0x2A, right+40, top+4+128*k)
 
-    # The right page: paper, Close Page in the corner, and Most Wanted's six boxes (portrait, three name rows).
-    pic(LAW_R, right, top, 3, 0)
-    key(LAW_R+0xC8, right+pane-34, top+4, 0, 62, 62, 62)
+    # Most Wanted's six boxes (portrait, three name rows).
     for k in range(6):
         x, y = right+40, top+10+84*k
         pic(LAW_R+0xFE+0x54*k, x, y, 3, 4)
@@ -237,46 +235,61 @@ def lawyer_page(width, frames, sprite, button, label, put, left, right, top, hei
         for i in range(3):
             label(LAW_R+0x10A+0x54*k+0x14*i, x+92, y+12+20*i, 150)
 
-    # The lawyer's pay editor over the right page: the offer between Increase and Decrease, the cash below.
-    px, py = right+20, top+height-176
-    pic(LAW_R+6, px, py, 0, 97)
-    key(LAW_R+0xC, px+4, py+70, 0, 31, 32, 31)
-    key(LAW_R+0x1A, px+133, py+70, 0, 33, 34, 33)
-    at(LAW_R+0x28, px+30, py+72)
-    at(LAW_R+0x2C, 102, 23)
-    pic(LAW_R+0x30, px+30, py+72, 1, 5)
-    pic(LAW_R+0x8A, px+18, py+40, 12, 0)
-    at(LAW_R+0x90, px+30, py+108)
-    at(LAW_R+0x94, 102, 23)
-    pic(LAW_R+0x98, px+30, py+108, 12, 1)
+
+def page_corners(put, frames, width):
+    """Repeat page_art's leaf at the binding, not at the inset content origin."""
+    from ui_art.layout import GUTTER, PAGES, SIZES
+    x = PAGES[0]*width//800 + SIZES[str(width), 1, 0][2] + GUTTER[str(width)]
+    y = PAGES[1]*width//800
+    edge = x + frames[width, 3, 0][0] - frames[width, 0, 62][0]
+    for sheet, close in ((LAW_R, 0xC8), (POOL, 0x91E), (RECRUIT, 0x92C)):
+        put(sheet, "hhBB", x, y, 3, 0)
+        put(sheet+close, "hh4B3H", edge, y, 0, 62, 62, 62, 0, 0, 0)
 
 
-def lieutenant_pay(width, sprite, button, put, right, top, height):
-    """The Lieutenants page's two wage editors (the lieutenant's and a squad hood's; crates/game/src/org_rec.rs
-    LtPayEd), at the foot of the right page as in the original, in the Lawyer's editor layout (800 units): the note
-    roll, the offer between Increase and Decrease, the cash below. The offer's digit picture is shared."""
-    def pic(addr, x, y, file, frame):
-        sprite(addr, x, y, file, twin(width, file, frame))
+def billfold(put, frames, width, xy, panel, cash, *, size=None, digits=None, window=False):
+    """Centre arrows and amounts on the same brass band in every editor.
+    The building window has just one compact set, even in the large book.
+    """
+    x, y = xy
+    bank, roll, up = (27, 0, 1) if window else (0, 97, 31)
+    nw, nh = frames[width, bank, roll]
+    put(panel, "hhBB", x, y, bank, roll)
+    for offset, first, centre in ((6, up, 16), (0x14, up+2, 146)):
+        w, h = frames[width, bank, first]
+        # Centre on the raised ends of the band, including the clasp's overhang.
+        edge = 0 if window else (2 if width == 640 else 3)
+        bx = x + round(nw*centre/162) - w//2 + (edge if offset == 0x14 else -edge)
+        by = y + round(nh*(86 if window else 87)/165) - h//2
+        put(panel+offset, "hh4B3H", bx, by, bank, first, first+1, first, 0, 0, 0)
 
-    def key(addr, x, y, file, first, pressed, off):
-        button(addr, x, y, file, tuple(twin(width, file, f) for f in (first, pressed, off)))
+    def amount(pos, extent, face, centre, inset, file, first):
+        pad, h = round(nw*inset/162), round(nh*24/165)
+        left, top = x+pad, y+round(nh*centre/165)-h//2
+        put(pos, "hh", left, top)
+        put(extent, "hh", nw-2*pad, h)
+        if face is not None:
+            put(face, "hhBB", left, top, file, first)
 
-    def at(addr, x, y):
-        put(addr, "hh", x * width // 800, y * width // 800)
+    amount(panel+0x22, size or panel+0x26, digits, 86, 31, 1, 5)
+    put(cash, "hhBB", x, y, 27 if window else 12, 19 if window else 0)
+    amount(cash+6, cash+10, cash+14, 120, 14, 12, 1)
 
-    px, py = right+20, top+height-176
-    for panel, size in ((COMMON+0x10, LT+0x716), (COMMON+0x86, LT+0x78C)):
-        cash = panel + (0x38 if panel == COMMON+0x10 else 0x2A)
-        pic(panel, px, py, 0, 97)
-        key(panel+6, px+4, py+70, 0, 31, 32, 31)
-        key(panel+0x14, px+133, py+70, 0, 33, 34, 33)
-        at(panel+0x22, px+30, py+72)
-        at(size, 102, 23)
-        pic(cash, px+18, py+40, 12, 0)
-        at(cash+6, px+30, py+108)
-        at(cash+10, 102, 23)
-        pic(cash+14, px+30, py+108, 12, 1)
-    pic(COMMON+0x3A, px+30, py+72, 1, 5)
+
+def roll_origin(width):
+    """Common foot of the page for the wage and market editors, in bank pixels."""
+    return (342, 343) if width == 640 else (428, 430)
+
+
+def wage_editors(put, frames, width):
+    xy = roll_origin(width)
+    for panel, cash, size, digits in (
+            (LAW_R+6, LAW_R+0x8A, None, LAW_R+0x30),
+            (ACCOUNTANT_RIGHT+0x32, ACCOUNTANT_RIGHT+0xB6, None, ACCOUNTANT_RIGHT+0x5C),
+            (COMMON+0x10, COMMON+0x48, LT+0x716, COMMON+0x3A),
+            (COMMON+0x86, COMMON+0xB0, LT+0x78C, None),
+            (POOL+0x8C8, POOL+0x8F2, None, POOL+0x8BA)):
+        billfold(put, frames, width, xy, panel, cash, size=size, digits=digits)
 
 
 def gangs_page(width, sprite, button, label, put, left, right, top, height):
@@ -288,7 +301,7 @@ def gangs_page(width, sprite, button, label, put, left, right, top, height):
         put(addr, "hh", x * width // 800, y * width // 800)
 
     # The boss card: the gang's short name on its top strip, portrait with its plate, three name rows.
-    cx, cy = left+4, top-1
+    cx, cy = left+4, top-3
     pic(GANGS+0x10, left+3, top-3, 1, 0)
     pic(GANGS+0x26, cx, cy, 1, 29)
     at(GANGS+0x2C, cx+4, cy+26)
@@ -300,20 +313,32 @@ def gangs_page(width, sprite, button, label, put, left, right, top, height):
 
     # The stance panel over the card's foot: the gang's building, five stance keys, and above / below each key
     # the marks for the player's offer and the gang's stance. The informer view reuses the panel and the places.
-    py = cy+128
+    py = cy + (132 if width == 640 else 128)
     for off, frame in ((0xCC, 0), (0x230, 0)):
         pic(GANGS+off, cx, py, 25, frame)
     for off, frame in ((0xC6, 1), (0x22A, 2)):
         pic(GANGS+off, cx+14, py+7, 25, frame)
+    # Match the centres in pieces.card, including the differing compact
+    # bearings on the stance buttons and informer illustrations.
+    from ui_art.layout import SIZES
+    sw, sh = SIZES[str(width), 25, 0][:2]
     for k in range(5):
-        x, y = cx+20+48*k, py+72
-        button(GANGS+0xD2+0xE*k, x, y, 24, (17+k,)*3)
-        button(GANGS+0x118+0xE*k, x, y, 24, (17+k,)*3)
-        pic(GANGS+0x236+0xE*k, x, y, 24, 22+2*k)
-        pic(GANGS+0x15E+6*k, x-7, y-13, 24, 16)
+        mx = cx*width//800 + (35.75+49*k)*sw/263
+        my = py*width//800 + 91.25*sh/128
+
+        def seat(frame):
+            w, h, dx, dy = SIZES[str(width), 24, frame]
+            return round(mx-w/2)-dx, round(my-h/2)-dy
+
+        for off in (0xD2, 0x118):
+            put(GANGS+off+0xE*k, "hh4B3H", *seat(17+k), 24, 17+k, 17+k, 17+k, 0, 0, 0)
+        put(GANGS+0x236+0xE*k, "hhBB", *seat(22+2*k), 24, 22+2*k)
+        x, y = seat(16)
+        gap = round(16*width/800)
+        put(GANGS+0x15E+6*k, "hhBB", x, y-gap, 24, 16)
         for g in range(4):
-            pic(GANGS+0x17C+0x1E*g+6*k, x-7, y+19, 24, 11+g)
-        pic(GANGS+0x29A+0x24*k, x-7, y+19, 24, 11+k)
+            put(GANGS+0x17C+0x1E*g+6*k, "hhBB", x, y+gap, 24, 11+g)
+        put(GANGS+0x29A+0x24*k, "hhBB", x, y+gap, 24, 11+k)
 
     # The informer's report below the panel.
     pic(GANGS+0x3B0, cx-1, py+132, 25, 3)
@@ -321,7 +346,7 @@ def gangs_page(width, sprite, button, label, put, left, right, top, height):
         label(GANGS+0x3B6+0x14*i, cx+18, py+136+16*i, 230)
 
     # The informer's price on the right page: title strip with Accept / Reject, the price, the cash below.
-    px, qy = right+110, top+height-158
+    px, qy = right+110, top+height-140
     pic(GANGS+0x442, px, qy, 0, 97)
     pic(GANGS+0x488, px+16, qy-26, 1, 27)
     button(GANGS+0x48E, px+22, qy-22, 0, (101, 102, 103))
@@ -366,8 +391,9 @@ def lieutenant_card(put, frames, width, x0, y0, hood_y, panel_y):
     # the capacity in w and the width in h; the Resources page shows the
     # same name as static text (+0x70).
     head_y = y0 + (at(0, 25)[1] - y0 - line) // 2
-    label(0x84, (at(10, 0)[0], head_y), 19, cw - 2 * (at(10, 0)[0] - x0))
-    label(0x70, (at(10, 0)[0], head_y), cw - 2 * (at(10, 0)[0] - x0), line)
+    head_x = at(38, 0)[0]
+    label(0x84, (head_x, head_y), 19, at(228, 0)[0] - head_x)
+    label(0x70, (head_x, head_y), at(228, 0)[0] - head_x, line)
     side = 64 if small else 80
     face = (x0 + 2, y0 + 24) if small else (x0 + 3, y0 + 25)
     sprite(0x1C, face, 1, 1)
@@ -396,7 +422,7 @@ def lieutenant_card(put, frames, width, x0, y0, hood_y, panel_y):
     # keys fit before it without touching.
     pay = (at(257, 0)[0] - pw, (by0 + by1 - ph) // 2)
     kw, kh = frames[width, 0, 6]
-    step = min(kw + 4, (pay[0] - bx0 - 4 - kw) // 4)
+    step = min(31 if small else 39, (pay[0] - bx0 - 2 - kw) // 4)
     for i, first in enumerate((6, 9, 15, 12, 18)):
         button(0xE4 + 14*i, (bx0 + 2 + step*i, (by0 + by1 - kh) // 2), (first, first + 1, first + 2))
     row = 14 if pw < 50 else 18
@@ -430,28 +456,29 @@ def lieutenant_card(put, frames, width, x0, y0, hood_y, panel_y):
 
     # Skills or squad panel (file 1 #2), with its toggle in the corner.
     sw, sh = frames[width, 1, 2]
-    sprite(0x12A, (x0, panel_y), 1, 2)
+    # The slip has an inset margin for the paperclip and the curled foot.
+    sprite(0x12A, (x0 - (10 if small else 12), panel_y), 1, 2)
     tw, th = frames[width, 0, 21]
-    button(0x4CC, (x0 + sw - tw - 4, panel_y + 4), (21, 21, 21))
-    pitch = (sh - 16) // 11
+    # Keep the turn at the foot of the slip, not over the first star.
+    button(0x4CC, (x0 + 2, panel_y + sh - th - (2 if small else 1)), (21, 21, 21))
+    pitch = 13 if small else 16
     star_w, _ = frames[width, 1, 3]
-    stars_x = x0 + sw - 8 - 5 * (star_w + 1)
+    stars_x = x0 + sw - (89 if small else 115)
     for i in range(11):
-        y = panel_y + 8 + pitch*i
-        label(0x130 + 24*i, (x0 + 10, y), stars_x - x0 - 14, line)
+        y = panel_y + (13 if small else 18) + pitch*i
+        label(0x130 + 24*i, (x0 + tw + 2, y), stars_x - x0 - tw - 4, line)
         for star in range(10):
             sprite(0x238 + 60*i + 6*star, (stars_x + (star % 5) * (star_w + 1), y), 1, 3 if star < 5 else 4)
     for i in range(9):
-        label(0x4DA + 20*i, (x0 + 12, panel_y + 10 + (sh - 20) // 9 * i), sw - 24, line)
+        label(0x4DA + 20*i, (x0 + tw + 2, panel_y + 17 + pitch*i), sw - tw - (13 if small else 19),
+              16 if small else 21)
 
 
 RES_LEFT = 0x7AE6E0
 RES_RIGHT = 0x7AE410
-# Weapon k's first market face (normal, pressed, disabled), ui_art catalog file 16.
-MARKET_WEAPON = (22, 13, 19, 16, 28, 25)
 
 
-def resources(put, frames, width, lx, ly, rx, ry, page_x1, page_y1):
+def resources(put, frames, width, page_x1, page_y1):
     """The Resources pages: the holder's sheet under the lieutenant card and
     the pool sheet on the right page, one row per weapon or vehicle model.
 
@@ -471,7 +498,7 @@ def resources(put, frames, width, lx, ly, rx, ry, page_x1, page_y1):
         from ui_art.layout import SIZES, STOCK_PHOTOS
         bw, bh = frames[800, 17, sheet]
         # The pool's motor slips have the photo on the right, not the left.
-        count_x, arrow_x = {12: (129, 166), 14: (144, 182), 15: (94, 55)}[sheet]
+        count_x, arrow_x = {12: (129, 166), 14: (144, 182), 15: (94, 40 if small else 44)}[sheet]
         dw, dh = frames[width, 17, 1]
         box = (3*dw + 4, dh)
         for k, (pic, num, btn, photo) in enumerate(zip(pics, nums, keys, STOCK_PHOTOS[sheet], strict=True)):
@@ -488,82 +515,77 @@ def resources(put, frames, width, lx, ly, rx, ry, page_x1, page_y1):
             put(num, "hh", x0 + round(count_x*sw/bw) - box[0]//2, y - box[1]//2)
             if size is None:
                 put(num + 4, "hh", *box)
-            key(btn, centred(arrow_x, arrow), 16, (arrow, arrow + 1, arrow + 2))
+            ax, ay = centred(arrow_x, arrow)
+            if sheet == 15:
+                # The take key belongs below the number, just above the tear.
+                ay += 18 if small else 22
+            key(btn, (ax, ay), 16, (arrow, arrow + 1, arrow + 2))
         return box
 
-    # Holder (left page). Both sheets start under the card.
+    # Holder: the two stacks have different top margins.
+    small = width == 640
+    lx, ly = (44, 169) if small else (51, 210)
     spr(RES_LEFT, (lx, ly), 17, 12)
     rows(12, (lx, ly), [RES_LEFT + 6 + 0x1C*k for k in range(6)],
          [RES_LEFT + o for o in (0xAE, 0xC4, 0xCC, 0xD4, 0xDC, 0xE4)],
          [RES_LEFT + 0x14 + 0x1C*k for k in range(6)], 37, 34, 0xE9)
     spr(RES_LEFT + 0xB6, (0, 0), 17, 1)
+    lx, ly = (49, 169) if small else (62, 210)
     spr(RES_LEFT + 0xEC, (lx, ly), 17, 14)
     rows(14, (lx, ly), [RES_LEFT + 0xF2 + 0xE*m for m in range(3)],
          [RES_LEFT + 0x146 + 8*m for m in range(3)],
          [RES_LEFT + 0x11C + 0xE*m for m in range(3)], 49, 55, 0xE9)
 
     # Pool (right page). One count size record serves every row.
-    sheet_xy = ((rx + page_x1 - frames[width, 17, 12][0]) // 2, ry)
+    sheet_xy = (391, 48) if small else (496, 64)
     spr(RES_RIGHT + 6, sheet_xy, 17, 12)
     box = rows(12, sheet_xy, [RES_RIGHT + 0xC + 0x1C*k for k in range(6)],
                [RES_RIGHT + o for o in (0xB4, 0xCA, 0xD2, 0xDA, 0xE2, 0xEA)],
                [RES_RIGHT + 0x1A + 0x1C*k for k in range(6)], 37, 31, 0xF5, size=True)
     put(RES_RIGHT + 0xB8, "hh", *box)
     spr(RES_RIGHT + 0xBC, (0, 0), 17, 1)
-    sheet_xy = ((rx + page_x1 - frames[width, 17, 15][0]) // 2, ry)
+    sheet_xy = (380, 45) if small else (474, 54)
     spr(RES_RIGHT + 0x1EC, sheet_xy, 17, 15)
     rows(15, sheet_xy, [RES_RIGHT + 0x1F2 + 0xE*m for m in range(3)],
          [RES_RIGHT + 0x22A + 8*m for m in range(3)],
          [RES_RIGHT + 0x242 + 0xE*m for m in range(3)], 70, 67, 0xF5, size=True)
     # Market and pool switches share the page's lower right corner.
     tw, th = frames[width, 16, 76]
-    corner = (page_x1 - tw - 10, page_y1 - th - 8)
+    corner = (page_x1 - tw + (5 if small else 4), page_y1 - th + 5)
     for off in (0xF2, 0x26C):
         key(RES_RIGHT + off, corner, 16, (76, 77, 76))
     for off in (0x1D0, 0x2AA):
         key(RES_RIGHT + off, corner, 16, (78, 79, 78))
-    # Market sheets; the game centres the printed catalogue's items.
-    sheet_xy = (rx, ry)
-    spr(RES_RIGHT + 0x100, sheet_xy, 17, 0)
-    spr(RES_RIGHT + 0x27A, sheet_xy, 17, 13)
-    for k, off in enumerate((0x130, 0x106, 0x122, 0x114, 0x14C, 0x13E)):
-        first = MARKET_WEAPON[k]
-        key(RES_RIGHT + off, sheet_xy, 16, (first, first + 1, first + 2))
-    for m, off in enumerate((0x280, 0x28E, 0x29C)):
-        key(RES_RIGHT + off, sheet_xy, 16, (58 + 3*m, 59 + 3*m, 60 + 3*m))
+    # Market sheets: each item on the centre of its printed photograph (ui_art.layout.MARKET),
+    # the same places the original's market screens show.
+    from ui_art.layout import MARKET, MARKET_FACES, SIZES
+    res = str(width)
+    for sheet, at, offs in ((0, 0x100, (0x130, 0x106, 0x122, 0x114, 0x14C, 0x13E)), (13, 0x27A, (0x280, 0x28E, 0x29C))):
+        (sx, sy), centres = MARKET[sheet][res]
+        spr(RES_RIGHT + at, (sx, sy), 17, sheet)
+        for off, (cx, cy), first in zip(offs, centres, MARKET_FACES[sheet], strict=True):
+            w, h, dx, dy = SIZES[res, 16, first]
+            key(RES_RIGHT + off, (sx + cx - w//2 - dx, sy + cy - h//2 - dy), 16, (first, first + 1, first + 2))
 
     # Price panel: the note roll (file 0 #97) at the foot of the page, the
     # dealer bar above it with Accept and Reject, the price on the roll's
     # band between the two knobs and the gang's cash on the paper below.
-    nw, nh = frames[width, 0, 97]
-    px, py = (rx + page_x1 - nw) // 2, page_y1 - nh - 2
-
-    def on_roll(x, y):
-        return px + round(x * nw / 162), py + round(y * nh / 165)
-
-    bar = 32 * nh // 165
-    spr(RES_RIGHT + 0x15A, (px, py), 0, 97)
-    spr(RES_RIGHT + 0x1A0, (px, py - bar + 2), 0, 21)
-    aw, ah = frames[width, 0, 101]
-    key(RES_RIGHT + 0x1A6, (on_roll(24, 0)[0], py - bar + 2 + (bar - ah) // 2), 0, (101, 102, 103))
-    key(RES_RIGHT + 0x1B4, (on_roll(138, 0)[0] - aw, py - bar + 2 + (bar - ah) // 2), 0, (104, 105, 106))
-    knob_w, knob_h = frames[width, 0, 31]
-    band = on_roll(0, 70)[1], on_roll(0, 102)[1]
-    for off, first, x in ((0x160, 31, px + 2), (0x16E, 33, px + nw - 2 - knob_w)):
-        key(RES_RIGHT + off, (x, (sum(band) - knob_h) // 2), 0, (first, first + 1, first))
-    put(RES_RIGHT + 0x17C, "hh", px + knob_w + 4, band[0])
-    put(RES_RIGHT + 0x180, "hh", nw - 2 * (knob_w + 4), band[1] - band[0])
-    paper = on_roll(0, 104)[1], on_roll(0, 136)[1]
-    spr(RES_RIGHT + 0x184, (px, paper[0]), 0, 21)
-    put(RES_RIGHT + 0x18A, "hh", px + 12, paper[0])
-    put(RES_RIGHT + 0x18E, "hh", nw - 24, paper[1] - paper[0])
-    spr(RES_RIGHT + 0x192, (0, 0), 1, 5)
+    nw = frames[width, 0, 97][0]
+    px, py = roll_origin(width)
+    billfold(put, frames, width, (px, py), RES_RIGHT+0x15A, RES_RIGHT+0x184)
+    # The buttons sit on the ends of the clasp, not a second row of paper.
+    ah = frames[width, 0, 101][1]
+    key_y = py - ah//2 - 3
+    spr(RES_RIGHT + 0x1A0, (px, key_y), 0, 21)
+    inset = 12 if width == 640 else 23
+    key(RES_RIGHT + 0x1A6, (px + inset, key_y), 0, (101, 102, 103))
+    key(RES_RIGHT + 0x1B4, (px + nw - inset - 2 - frames[width, 0, 104][0], key_y), 0, (104, 105, 106))
 
 
 RECRUIT = 0x7ABDE8
 
 
-def recruit(sprite, button, label, frames, right, top, height, pane):
+def recruit(width, sprite, button, label, frames, right, top, height, pane):
     """The Recruit right page, in 800 pixels (the helpers scale them).
 
     Four candidate cards (file 3 #4) in a column beside the category rail:
@@ -574,7 +596,6 @@ def recruit(sprite, button, label, frames, right, top, height, pane):
     """
     cw, ch = frames[800, 3, 4]
     x, pitch = right + 74, ch + 3
-    sprite(RECRUIT, right, top, 3, 0)
     pw, ph = frames[800, 1, 63]
     for row in range(4):
         y = top + 2 + row * pitch
@@ -609,11 +630,8 @@ def recruit(sprite, button, label, frames, right, top, height, pane):
         button(RECRUIT + 0x87A + 14*k, right + (rail_w - kw) // 2, top + 160 + (kh + 6) * k,
                0, (first, first + 1, first + 2))
     hw, hh = frames[800, 2, 125]
-    button(RECRUIT + 0x9A4, right + (rail_w - hw) // 2, top + height - hh - 12, 2, (125, 126, 125))
-    # Close: the page curl over the sheet's turned corner.
-    sw = frames[800, 3, 0][0]
-    curl_w = frames[800, 0, 62][0]
-    button(RECRUIT + 0x92C, 409 + sw - curl_w, 48, 0, (62, 62, 62))
+    foot = 522 if width == 640 else 509
+    button(RECRUIT + 0x9A4, right + 45 - hw//2, foot - hh//2, 2, (125, 126, 125))
 
 
 POOL = 0x7AB460
@@ -622,43 +640,35 @@ POOL = 0x7AB460
 def pool(width, sprite, button, label, put, frames, right, top, height, pane):
     """The hood pool's right page (crates/game/src/org_rec.rs `hoodlist`), in 800 pixels (the helpers scale them).
 
-    Four cards (file 3 #4) beside the skill rail, edge to edge: the portrait at the left, the names on the card's
-    three ruled lines, the selected skill's stars and the wage demanded and paid at the right of the lines. Under the
-    cards the skills sheet (file 1 #53) lists the eleven ratings in one column with their stars; the selected hood's
-    five keys stand in a column at its right. The scroll knobs sit at the rail's foot, under its eleven tabs, and the
-    page curl closes the pool, as on the Recruit page.
+    Four cards beside the skill rail. Leave space for the next row's stars,
+    with scroll arrows between the cards and the edge of the page.
     """
-    cw, ch = frames[800, 3, 4]
-    x, pitch = right + 72, ch - 1
-    sprite(POOL, right, top, 3, 0)
-    sw, sh = frames[800, 1, 3]
+    small = width == 640
+    x = right + (66 if small else 70)
+    pitch = 86
+    sw = frames[800, 1, 3][0]
     for row in range(4):
-        y = top + 1 + row * pitch
+        y = top + 4 + row * pitch
         card = POOL + row * 0xD6
         sprite(card + 6, x, y, 3, 4)
         sprite(card + 0xC, x - 1, y - 4, 1, 55)
         put(card + 0x12, "hh", (x + 4) * width // 800, (y + 1) * width // 800)
         for off in (0x96, 0x9C, 0xA8):
             sprite(card + off, x + 4, y + 1, 1, 23)
-        # ui_art.pieces.card rules the baselines at 29.5, 54 and 79 per cent of the card height, from 38.5 per cent
-        # of its width; the right end of the lines holds the stars, then the wage demanded and the wage paid.
-        names = x + round(cw * .385) + 2
-        right_end = x + cw - 4
-        for line, base in enumerate((.295, .54, .79)):
-            end = right_end - (5 * sw + 2 if line == 0 else 48)
-            label(card + 0x16 + 20*line, names, y + round(ch * base) - 15, end - names)
+        # The first line sits below the stars, not beside them.
+        names, wage = x + (96 if small else 88), x + (199 if small else 196)
+        for line in range(3):
+            label(card + 0x16 + 20*line, names, y + 15 + 19*line, wage - names - 2)
         for k, off in enumerate((0xB4, 0xC8)):
-            label(card + off, right_end - 46, y + round(ch * (.54, .79)[k]) - 15, 46)
+            label(card + off, wage, y + 34 + 19*k, 42)
         for star in range(10):
-            sprite(card + 0x52 + star*6, right_end - 5 * sw + sw * (star % 5), y + round(ch * .295) - sh,
-                   1, 3 if star < 5 else 4)
+            sprite(card + 0x52 + star*6, names + sw * (star % 5), y - 2, 1, 3 if star < 5 else 4)
     # The skills sheet: ui_art.pieces rules its rows 12 + 16 k from its top (organiser skill_line).
-    py = top + 1 + 4 * pitch + 4
-    pw = frames[800, 1, 53][0]
+    py = top + 4 + 3*pitch + 81
     sprite(POOL + 0x4AE, x, py, 1, 53)
     kw, kh = frames[800, 0, 6]
-    keys_x = right + pane - kw - 2
-    stars_x = keys_x - 6 - 5 * (sw + 1)
+    keys_x = right + pane - kw + (8 if small else 7)
+    stars_x = keys_x - 5 - 5 * (sw + 1)
     for i in range(11):
         label(POOL + 0x4B4 + 24*i, x + 10, py + 12 + 16*i, stars_x - x - 14)
         for star in range(10):
@@ -666,33 +676,51 @@ def pool(width, sprite, button, label, put, frames, right, top, height, pane):
                    1, 3 if star < 5 else 4)
     # Sack, Kill, Promote, Pay, Send to the team.
     for k, first in enumerate((6, 9, 25, 18, 12)):
-        button(POOL + 0x85E + 14*k, keys_x, py + 12 + (kh + 2) * k, 0, (first, first + 1, first + 2))
-    # Scroll knobs at the rail's foot (ui_art.skills.rail stops its tabs at 479 of 519); hidden when they cannot move.
-    rail_w = frames[800, 2, 66][0]
-    for off, first, dx in ((0x932, 31, 4), (0x940, 33, 36)):
-        button(POOL + off, right + dx, top + 484, 0, (first, first + 1, 21))
-    curl_w = frames[800, 0, 62][0]
-    button(POOL + 0x91E, 409 + frames[800, 3, 0][0] - curl_w, 48, 0, (62, 62, 62))
-    # The pay editor of a card, in the Lawyer's editor layout at the foot of the page.
-    px, py = right + 20, top + height - 176
-
-    def at(addr, ax, ay):
-        put(addr, "hh", ax * width // 800, ay * width // 800)
-
-    sprite(POOL + 0x8C8, px, py, 0, 97)
-    button(POOL + 0x8CE, px + 4, py + 70, 0, (31, 32, 31))
-    button(POOL + 0x8DC, px + 133, py + 70, 0, (33, 34, 33))
-    at(POOL + 0x8EA, px + 30, py + 72)
-    at(POOL + 0x8EE, 102, 23)
-    sprite(POOL + 0x8BA, px + 30, py + 72, 1, 5)
-    sprite(POOL + 0x8F2, px + 18, py + 40, 12, 0)
-    at(POOL + 0x8F8, px + 30, py + 108)
-    at(POOL + 0x8FC, 102, 23)
-    sprite(POOL + 0x900, px + 30, py + 108, 12, 1)
-    assert x + pw <= right + pane + 12 and rail_w <= 72
+        key_y = py + (5 + 34*k if small else 1 + (kh + 2)*k)
+        button(POOL + 0x85E + 14*k, keys_x, key_y, 0, (first, first + 1, first + 2))
+    # The narrow vertical pair shares the resource picker arrows.
+    x = 730 if small else 723
+    for off, first, y in ((0x932, 7, 234 if small else 163), (0x940, 10, 304 if small else 232)):
+        button(POOL + off, x, y, 16, (first, first + 1, first + 2))
 
 
 ACCOUNTANT = 0x7AD758
+ACCOUNTANT_RIGHT = 0x7ADFB0
+
+
+def clipboard(put, frames, offs, width, x, y):
+    """The wide board below the card (0x473150). Anchor everything to the paper, including the search line."""
+    w, h = frames[width, 26, 244]
+
+    small = width == 640
+
+    def key(off, centre, faces):
+        bw, bh = frames[width, 26, faces[0]]
+        dx, dy = offs[width, 26, faces[0]]
+        put(CLIP+off, "hh4B3H", centre[0]-bw//2-dx, centre[1]-bh//2-dy, 26, *faces, 0, 0, 0)
+
+    put(CLIP, "hhBB", x, y, 26, 244)
+    put(CLIP+6, "hhBB", x+round(.555*w)-frames[width, 26, 254][0]//2, y, 26, 254)
+    buttons_x = x + (268 if small else 332)
+    key(0x1CC, (buttons_x, y + (50 if small else 66)), (245, 246, 245))
+    key(0x1DA, (buttons_x, y + (85 if small else 129)), (240, 242, 240))
+    key(0x1E8, (buttons_x, y + (123 if small else 178)), (241, 243, 241))
+    tx = x + (60 if small else 76)
+    put(CLIP+0x1F6, "4h6B", tx, y+(57 if small else 63), 24, 168 if small else 224, 1, 0, 2, 0, 3, 0)
+    pitch = 17 if small else 21
+    for i in range(11):
+        ty = y + (73 if small else 92) + i*pitch
+        put(CLIP+0x202+20*i, "4h6B", tx, ty, 168 if small else 196, pitch, 1, 0, 2, 0, 3, 0)
+        for off, frame in ((0x2DE, 252), (0x320, 253)):
+            put(CLIP+off+6*i, "hhBB", x+round(.78*w), ty, 26, frame)
+
+    # Two switches at the foot of the board, not the three-way narrow strip.
+    sw, sh = frames[width, 26, 247]
+    put(CLIP+12, "hh6B3H", x+w-sw, y+h-sh-(1 if small else 6), 8, 26, 247, 248, 250, 2, 0, 0, 0)
+    xs, ys = VECTORS[8]
+    for i in range(2):
+        put(xs+2*i, "H", 11 if small else 2)
+        put(ys+2*i, "H", sh-(72 if small else 99)+i*(36 if small else 45))
 
 
 def job_card(put, frames, offs, width, base, x, y):
@@ -709,7 +737,7 @@ def job_card(put, frames, offs, width, base, x, y):
         put(base+6, "hhBB", x-s(14), y-s(18), 8, 2)
     # Rows sit on the ruled lines; the top two leave room for the arrows.
     for line in range(4):
-        put(base+0xA6+line*20, "4h6B", x+s(24), y+ch*(15+17*line)//124, s(172 if line < 2 else 225), s(16),
+        put(base+0xA6+line*20, "4h6B", x+s(20), y+ch*(17+16*line)//124, s(175 if line < 2 else 225), s(15),
             1, 0, 2, 0, 3, 0)
 
     def key(off, cx, cy, faces, file=7):
@@ -717,15 +745,20 @@ def job_card(put, frames, offs, width, base, x, y):
         dx, dy = offs[width, file, faces[0]]
         put(base+off, "hh4B3H", round(cx-w/2-dx), round(cy-h/2-dy), file, *faces, 0, 0, 0)
 
-    # The band's six places (centres 40 apart at 800): Cancel or Edit, Priority, Private or Repeat, Wait, Manpower,
-    # Confirm (Repeat Order, never drawn, shares Confirm's place). Faces: normal, pressed, disabled.
-    band = y + ch*103/124
-    places = [((0xC, 0x98), [(0, 5, 10), (56, 57, 58)]), ((0x1A,), [(1, 6, 11)]),
-              ((0x28, 0x44), [(2, 7, 12), (93, 94, 95)]), ((0x36,), [(3, 8, 13)]),
-              ((0x60,), [(103, 103, 103)]), ((0x52, 0x8A), [(4, 9, 14), (55, 54, 53)])]
-    for k, (keys, faces) in enumerate(places):
-        for off, face in zip(keys, faces):
-            key(off, x + cw*(28+40*k)/257, band, face)
+    # 0x4735E0: Cancel is above the band. The left socket alternates
+    # between private and repeat. Manpower sits between priority and wait.
+    small = width == 640
+    band = y + (79 if small else 101)
+    cancel = x + cw - (14 if small else 19)
+    key(0xC, cancel, y + (13 if small else 18), (0, 5, 10))
+    for off, faces in ((0x28, (2, 7, 12)), (0x44, (93, 94, 95))):
+        key(off, x+s(19), band, faces)
+    key(0x1A, x+s(62), band, (1, 6, 11))
+    key(0x60, x+(87 if small else 106), band, (103, 103, 103))
+    key(0x36, x+(122 if small else 151), band, (3, 8, 13))
+    key(0x52, cancel, band, (4, 9, 14))
+    key(0x98, x+s(197), band, (56, 57, 58))
+    key(0x8A, cancel, band, (55, 54, 53))
     key(0x6E, x + cw*212/257, y + ch*26/124, (47, 49, 51))
     key(0x7C, x + cw*240/257, y + ch*26/124, (48, 50, 52))
 
@@ -837,6 +870,46 @@ def staff_card(put, frames, width, m, x0, y0):
     key(0x28C, (x0 + ow - kw - 8, py + oh - kh - 8), 0, (6, 7, 8))
 
 
+# The compact safe has narrower spaces between its bottom keys. The two
+# sound panels also sit further down than a scaled copy of the large safe.
+SAFE_KEYS_640 = {
+    16: (501, 43), 19: (501, 221), 42: (53, 403), 40: (221, 403),
+    57: (389, 403), 64: (88, 76),
+    60: (125, 333), 61: (165, 333), 67: (126, 373),
+    47: (132, 274), 49: (204, 274), 51: (277, 274), 53: (124, 168), 55: (255, 168),
+}
+
+
+def options(put, width):
+    """0x4780F0: the statement has paired name/date cells, not a two-column menu."""
+    small = width == 640
+
+    def sheet(off, large, compact, frame):
+        put(OPTIONS+off, "hhBB", *(compact if small else large), 22, frame)
+
+    def cell(off, x, y, w, h):
+        # Text hits include the final pixel (0x62A800).
+        put(OPTIONS+off, "4h6B", x, y, w-1, h-1, 1, 0, 2, 0, 3, 0)
+
+    sheet(0x136, (112, 74), (75, 49), 26)
+    for i in range(12):
+        y = 90 + 22*i if small else 129 + 26*i
+        h = 17 if small else 22
+        cell(0x1BC+20*i, 139 if small else 187, y, 146, h)
+        cell(0x2AC+20*i, 278 if small else 346, y, 61, h)
+
+    sheet(0x196, (121, 76), (121, 76), 33)
+    sheet(0x19C, (131, 104), (129, 86), 44)
+    sheet(0x1A2, (164, 99), (158, 86), 45)
+    put(OPTIONS+0x12E, "H", 215 if small else 243)
+    sheet(0x1A8, (152, 172), (89, 164), 46)
+    for i in range(4):
+        if small:
+            cell(0x3B0+20*i, 105, 211 + 13*i, 218, 17)
+        else:
+            cell(0x3B0+20*i, 175, 224 + 21*i, 257, 22)
+
+
 def book():
     from pack_layout_ids import FIXED, IDS
     frames = sizes()
@@ -866,20 +939,27 @@ def book():
         top = frames[800, 0, 0][1] + 2
         height = frames[800, 3, 0][1] - 8
         pane = frames[800, 3, 0][0] - 8
+        # 0x414BA0: keep the inset city window clear of the outer column.
+        # Its compact right page has its own width, not 4/5 of the full one.
+        small = width == 640
+        plan_x = 325 if small else 410
+        plan_y = 40 if small else 51
         for addr in (0x7AC7A0, 0x7AC840, 0x7AC7F0, 0x7AC890):
-            x = left if addr in (0x7AC7A0, 0x7AC840) else right
-            put(addr, "4h", *map(scale, (x, top, right + pane - x, height)))
-        put(OPTIONS + 0x12E, "H", scale(height // 2))
+            x = scale(56) if addr in (0x7AC7A0, 0x7AC840) else plan_x
+            put(addr, "4h", x, plan_y, (598 if small else 745) - x, (459 if small else 574) - plan_y)
+        options(put, width)
 
         # render.strip seats both strips on the same grid. Pressed sprites
         # carry their own inset, just like their unpressed counterparts.
         from ui_art.layout import TAB_X, TAB_Y, side_slots
-        team_tabs = [(3, y) if width == 800 else (6, y+3)
-                     for _, y, _, _ in side_slots(*frames[width, 0, 30], 8)]
+        from ui_art.layout import team_tabs as team_origins
+        team_tabs = list(team_origins(str(width)))
         for k, (xs, ys) in enumerate(VECTORS):
             limit = min((ys - xs) // 2, 11)
             for i in range(limit):
-                if k in (4, 9):
+                if k == 9:
+                    x, y = stack_slot(width, i, team=True)
+                elif k == 4:
                     if i >= len(TAB_X[str(width)]):
                         break
                     x, y = TAB_X[str(width)][i], TAB_Y[str(width)]
@@ -908,10 +988,14 @@ def book():
                     # Match the compact first-row inset in ui_art.layout.rail_key.
                     x, y = (20, 51+43*i) if width == 800 else (17, 39+34*i-int(i == 0))
                 elif k == 6:
-                    # The compact resource art has a transparent header.
-                    x, y = (3, 9+41*i) if width == 800 else (6, 48+32*i)
+                    # Centre the blank covers on the discs as well as the
+                    # pressed ones. Compact row zero has an extra bearing.
+                    x, y = (2, 10+41*i) if width == 800 else (7+int(i > 0), 50+32*i+int(i > 0))
                 elif k == 1:
-                    x, y = scale(3), scale(10+36*i)
+                    # The painted seats of both map strips (ui_art.layout.map_socket): the spread's fixed step,
+                    # which the inset map shares so one set of pressed covers fits both.
+                    from ui_art.layout import map_socket
+                    x, y = scale(3), map_socket(str(width), 0, i)[1]
                 elif k == 2:
                     # The order, recruit and case columns: on the pictures their art paints.
                     x, y = stack_slot(width, i)
@@ -931,7 +1015,7 @@ def book():
             put(addr, "4h6B", *map(scale, (x, y, w, h)), 1, 0, 2, 0, 3, 0)
 
         for member, kind, spec in FIELDS:
-            on_right = member in (COMMON, 0x7AB460, 0x7ABDE8, CLIP, JOB, 0x7AD460, 0x7ADFB0, 0x7AE410, OPTIONS)
+            on_right = member in (COMMON, 0x7AB460, 0x7ABDE8, CLIP, JOB, 0x7AD460, 0x7ADFB0, 0x7AE410)
             origin = (right if on_right else left) + 8
             for i, off in enumerate(offsets(spec)):
                 addr = member + off
@@ -940,8 +1024,6 @@ def book():
                     x, y = origin + 136 * (i // 20), top + 42 + (i % 20) * 18
                     if member == CLIP:
                         x, y = origin + 18, top + 54 + i * 26
-                    if member == OPTIONS:
-                        x, y = left + 120 + (i % 2) * 220, top + 30 + (i // 2) * 24
                     label(addr, x, y, 128)
                 elif kind == "Btn":
                     # Shared command bar: six keys per line, centred on a page.
@@ -978,62 +1060,55 @@ def book():
                         frame = 3 if star % 10 < 5 else 4
                     sprite(addr, x, y, 1, frame)
 
-        lieutenant_card(put, frames, width, scale(left + 8), scale(top + 4),
-                        scale(top + 164), scale(top + height - 214))
+        card_x, card_y = (48, 40) if width == 640 else (56, 49)
+        lieutenant_card(put, frames, width, card_x, card_y, scale(top + 164), 265 if small else 341)
         # The report and order keys sit on the staff column's blank head;
         # the clipboard key goes between its sockets and the mode group.
-        rail_x, rail_w = scale(right - 88), frames[width, 0, 82][0]
-        for off, first, k in ((0x7CE, 38, 0), (0x7DC, 35, 1)):
-            bw = frames[width, 0, first][0]
-            put(LT + off, "hh4B3H", rail_x + rail_w//2 - bw - 1 + k*(bw + 2), scale(top + 6), 0,
-                first, first + 1, first + 2, 0, 0, 0)
+        spine = right - (105 if width == 640 else 103)
+        rail_y = top + (2 if width == 640 else -2)
+        rail_x = scale(spine)
+        for orders, reports in ((LT+0x7DC, LT+0x7CE), (LAW+0x142, LAW+0x134),
+                                (ACCOUNTANT+0x1D0, ACCOUNTANT+0x1C2)):
+            staff_keys(put, frames, width, rail_x, orders, reports)
         # The painted well (pieces.rail_well) and clipboard face are both
         # inset within their frames. Align the circles, not the frame edges.
         from ui_art.layout import round_key
         x, y, side = round_key(str(width), 99, 0)
         # Allow for the transparent margins of the last report hit box
         # (4 / 3 px) so a clipboard click cannot select that report.
-        seat_x, seat_y = (41, 338) if width == 800 else (35, 264+3)
+        seat_x, seat_y = (40, 335) if width == 800 else (33, 268)
         put(LT + 0x81A, "hh4B3H", rail_x + seat_x - x - side//2, scale(top) + seat_y - y - side//2,
             0, 99, 100, 99, 0, 0, 0)
         # Each team tab's clock at the tab's lower right corner, so the lieutenant's face stays in view (report
         # 13-12-21): the tab is rail LT+0x660 + vector 0 + its frame's offset (file 0 #63).
+        tab_x, tab_y = (13, 53) if width == 640 else (10, 49)
         clock = 67 if width == 800 else 66
         tw, th = frames[width, 0, 63]
         tdx, tdy = offs[width, 0, 63]
         kw, kh = frames[width, 1, clock]
         for i, (tx, ty) in enumerate(team_tabs):
-            tx, ty = scale(4) + tx + tdx, scale(top+2) + ty + tdy
+            tx, ty = scale(tab_x) + tx + tdx, scale(tab_y) + ty + tdy
             put(LT+0x670+14*i, "hhBB", tx + tw - kw + 2, ty + th - kh - 3, 1, clock)
         pool(width, sprite, button, label, put, frames, right, top, height, pane)
-        recruit(sprite, button, label, frames, right, top, height, pane)
-        staff_card(put, frames, width, ACCOUNTANT, scale(left + 8), scale(top + 4))
-        for off, first, k in ((0x1C2, 38, 0), (0x1D0, 35, 1)):
-            bw = frames[width, 0, first][0]
-            put(ACCOUNTANT + off, "hh4B3H", rail_x + rail_w//2 - bw - scale(6) + k*(bw + 2), scale(top + 6), 0,
-                first, first + 1, first + 2, 0, 0, 0)
-
+        recruit(width, sprite, button, label, frames, right, top, height, pane)
+        staff_card(put, frames, width, ACCOUNTANT, card_x, card_y)
         for off, frame in ((0x15E, 123), (0x16C, 121)):
-            button(COMMON+off, right+pane+6, 0 if frame == 121 else (554 if width == 800 else 532), 2, (frame, frame+1, frame))
-        for i in range(2):
-            sprite(OPTIONS+0x19C+6*i, left+104+i*74, top+104, 0, 31)
+            button(COMMON+off, right+pane+(8 if small else 7), 0 if frame == 121 else (555 if width == 800 else 534), 2, (frame, frame+1, frame))
 
         # The job card: on the Lieutenants, Accountant and Lawyer pages in the gap under the lieutenant's card, on
         # the other pages near the top of the left page.
-        job_card(put, frames, offs, width, JOB, scale(left+8), scale(top+170))
+        job_card(put, frames, offs, width, JOB, 45 if width == 640 else 56, card_y + frames[width, 1, 29][1])
         job_card(put, frames, offs, width, JOB+0x104, scale(left+24), scale(top+25))
-        sprite(CLIP, right+6, top+14, 5, 154)
-        sprite(CLIP+6, right+136, top+8, 3, 2)
-        for i in range(11):
-            label(CLIP+0x202+i*20, right+152, top+56+i*22, 132)
+        board_x, board_y = (42, 217) if small else (48, 272)
+        clipboard(put, frames, offs, width, board_x, board_y)
         lawyer_page(width, frames, sprite, button, label, put, left, right, top, height, pane)
-        lieutenant_pay(width, sprite, button, put, right, top, height)
+        page_corners(put, frames, width)
+        wage_editors(put, frames, width)
         gangs_page(width, sprite, button, label, put, left, right, top, height)
 
         # The finance sheet has two columns of payments at the top and
         # one wide summary below. Its compact version omits the header.
-        ledger = 0x7ADFB0
-        small = width == 640
+        ledger = ACCOUNTANT_RIGHT
         paper_x, paper_y = scale(right) - 2, scale(top - 3) + (42 if small else 0)
         sw = frames[width, 15, 1][0]
         # The close key is drawn between the base sheet and the overlay.
@@ -1071,8 +1146,7 @@ def book():
             cell(key, row, .09, .52)
             cell(amount, row, .55, .98)
 
-        resources(put, frames, width, scale(left + 8), scale(top + 166), scale(right + 14),
-                  scale(top + 8), scale(right + pane), scale(top + height))
+        resources(put, frames, width, scale(right + pane), scale(top + height))
 
         def rail(addr, x, y, vector, file, bg, first, count, dim=None):
             if dim is None:
@@ -1080,59 +1154,67 @@ def book():
             put(addr, "hh6B3H", scale(x), scale(y), vector, file, bg, first, dim, count, 0, 0, 0)
 
         rail(LT, left, 0, 4, 0, 0, 1, 4, 1)
-        rail(COMMON, right, 0, 9, 2, 0, 1, 4, 1)
-        rail(LT+0x660, 4, top+2, 0, 0, 30, 63, 8, 71)
-        rail(LT+0x7EA, right-88, top, 5, 0, 82, 41, 6)
-        rail(LT+0x7FA, right-88, top, 5, 0, 83, 53, 4)
+        rail(COMMON, right, 0, 4, 2, 0, 1, 4, 1)
+        rail(LT+0x660, tab_x, tab_y, 0, 0, 30, 63, 8, 71)
+        rail(LT+0x7EA, spine, rail_y, 5, 0, 82, 41, 6)
+        rail(LT+0x7FA, spine, rail_y, 5, 0, 83, 53, 4)
         # Stack resources below the longest staff column. The normal
         # faces are painted into the rail, so move the whole group.
-        rail(LT+0x828, right-69 if width == 800 else right-72, 410 if width == 800 else 354, 6, 16, 0, 1, 3)
+        rail(LT+0x828, right-83 if width == 800 else right-90, 410 if width == 800 else 359, 6, 16, 0, 1, 3)
         rail(COMMON+0xEE, right+pane-42, top, 5, 2, 41, 20, 4, 20)
         rail(COMMON+0x10E, right+pane-42, top+204, 5, 2, 41, 11, 4, 11)
-        # The order kinds hang from the City Plan's left edge, as in the original; the recruit types open beside them.
+        # 0x471280: the short recruit strip replaces the foot of the personnel column, not a second map column.
+        stack_x, stack_y = (407, 56) if small else (right, top)
         for i, (bg, first, n) in enumerate([(28, 93, 7), (29, 30, 5), (42, 43, 5), (53, 54, 6)]):
-            rail(COMMON+0x11E+16*i, right, top, 2, 2, bg, first, n, 36 if bg == 29 else first+n)
-        rail(COMMON+0x2BA, right+frames[800, 2, 107][0], top, 2, 2, 107, 108, 3)
-        rail(0x7ABDE8+0x940, right, top, 2, 2, 107, 108, 3)
-        rail(0x7AB460+0x90E, right, top, 2, 2, 66, 67, 11)
+            rail(COMMON+0x11E+16*i, stack_x, stack_y, 2, 2, bg, first, n, 36 if bg == 29 else first+n)
+        def rail_end(bg):
+            return tuple(d+n for d, n in zip(offs[width, 2, bg], frames[width, 2, bg]))
+
+        dx, dy = (a-b for a, b in zip(rail_end(29), rail_end(114)))
+        put(COMMON+0x2BA, "hh6B3H", scale(stack_x)+dx, scale(stack_y)+dy, 9, 2, 114, 115, 118, 3, 0, 0, 0)
+        rail(0x7ABDE8+0x940, stack_x, stack_y, 2, 2, 107, 108, 3)
+        rail(0x7AB460+0x90E, stack_x, stack_y, 2, 2, 66, 67, 11)
         for addr in (0x7AC7F0, 0x7AC890):
-            rail(addr+8, right+pane+10, top, 1, 4, 0, 1, 3)
-            rail(addr+24, right+pane+10, top+108, 1, 4, 7, 8, 10)
-            button(addr+40, right+pane-46, top+4, 0, (41, 42, 41))
+            # Compact keys on the original's inset centres (64, 92, 121 and 161 .. 422, measured on its
+            # screens) to within 2 px, the last one clear of the streets building below it.
+            rail(addr+8, right+pane+8, top+(3 if small else 4), 1, 4, 0, 1, 3)
+            rail(addr+24, right+pane+8, top+(124 if small else 126), 1, 4, 7, 8, 10)
+            button(addr+40, 719 if small else 718, 50 if small else 48, 0, (62, 62, 62))
         # The selected tool needs an outline, not the default card background.
         sprite(0x7AC890+0x36, 0, 0, 4, 28)
         # The Lawyer page's report tabs and order kinds share the column; the crime kinds sit on the right page.
-        rail(LAW+0x150, right-88, top, 5, 9, 0, 2, 6)
-        rail(LAW+0x160, right-88, top, 5, 9, 1, 14, 4)
+        rail(LAW+0x150, spine, rail_y, 5, 9, 0, 2, 6)
+        rail(LAW+0x160, spine, rail_y, 5, 9, 1, 14, 4)
         rail(LAW_R+0xEA, right, top, 2, 11, 0, 1, 11)
-        rail(0x7AD758+0x1DE, right-88, top, 5, 13, 0, 2, 5)
-        rail(0x7AD758+0x1EE, right-88, top, 5, 13, 1, 12, 1)
-        rail(0x7AEBC8+0x16, 4, top+2, 7, 24, 0, 1, 5)
-        rail(0x7AEBC8+0x360, right-88, top, 5, 24, 32, 33, 1)
-        rail(0x7AEBC8+0x370, 4, top+336, 10, 24, 35, 39, 3)
+        rail(0x7AD758+0x1DE, spine, rail_y, 5, 13, 0, 2, 5)
+        rail(0x7AD758+0x1EE, spine, rail_y, 5, 13, 1, 12, 1)
+        rail(0x7AEBC8+0x16, tab_x, 47 if small else 49, 7, 24, 0, 1, 5)
+        rail(0x7AEBC8+0x360, spine, rail_y, 5, 24, 32, 33, 1)
+        rail(0x7AEBC8+0x370, 14 if small else 11, top+(329 if small else 328), 10, 24, 35, 39, 3)
 
-        # Filter groups share the pack's wide clipboard art. The sub-rails
-        # are alternatives on a single strip, not consecutive rows.
-        rail(CLIP+12, right, top, 3, 5, 195, 196, 3)
+        # Each primary rail leaves its second half free for the current sub-group.
+        def filters(off, file, bg, count, sub=False):
+            if small:
+                px, py = (board_x+28, board_y+49) if sub else (board_x+8, board_y+45)
+            else:
+                px, py = (board_x+34, board_y+64) if sub else (board_x+4, board_y+54)
+            put(CLIP+off, "hh6B3H", px, py, 3, file, bg, bg+1, bg+count+1, count, 0, 0, 0)
+
         for off, bg, count, runs in [
             (0x1C, 0, 8, [(17, 7), (32, 3), (39, 1), (42, 7), (57, 4), (66, 1), (69, 4), (78, 3)]),
             (0xAC, 85, 7, [(100, 8), (117, 8), (134, 8), (151, 6), (164, 7), (179, 7), (194, 7)]),
             (0x12C, 209, 7, [(0, 6), (32, 3), (42, 7), (57, 4), (66, 1), (69, 4), (78, 3)]),
             (0x1AC, 224, 2, []), (0x1BC, 229, 5, []),
         ]:
-            rail(CLIP+off, right+42, top, 3, 26, bg, bg+1, count)
+            filters(off, 26, bg, count)
             for i, (start, n) in enumerate(runs):
-                rail(CLIP+off+16*(i+1), right+112, top, 3, 29 if start == 0 else 26, start, start+1, n)
+                filters(off+16*(i+1), 29 if start == 0 else 26, start, n, True)
 
     # The small payment popover has one unpaired record set.
     width = 800
-    sprite(BASE, 0, 0, 12, 0)
-    button(BASE+6, 8, 8, 12, (12, 13, 12))
-    button(BASE+20, 8, 48, 12, (14, 15, 14))
-    sprite(BASE+56, 0, 0, 12, 0)
-    for off in (0x22, 0x3E):
-        put(BASE+off, "4h", 32, 20, 86, 26)
-        sprite(BASE+off+8, 32, 20, 12, 1)
+    # The market borrows this editor's offer digits; its own cash uses
+    # the dark-on-paper face rather than a second brass inscription.
+    billfold(put, frames, width, (0, 0), BASE, BASE+0x38, digits=BASE+0x2A, window=True)
 
     # The fixed-place pages' records, in both sets (the 640 twin at the scaled place), each on bytes no other
     # record uses.
@@ -1143,7 +1225,10 @@ def book():
             size = struct.calcsize(fmt)
             if any(used[at:at + size]):
                 raise ValueError(f"fixed record 0x{addr:X} overlaps another record")
-            struct.pack_into(fmt, data, at, x * width // 800, y * width // 800, *pics, *ids)
+            xy = x * width // 800, y * width // 800
+            if width == 640 and kind == "btn" and pics[0] == 22:
+                xy = SAFE_KEYS_640.get(pics[1], xy)
+            struct.pack_into(fmt, data, at, *xy, *pics, *ids)
             used[at:at + size] = b"\1" * size
 
     # Hover help: the help and tooltip ids of each record, written only into its own id fields. A text record's

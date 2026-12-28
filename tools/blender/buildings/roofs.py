@@ -409,31 +409,3 @@ def tar(m, glazed=True):
         coop(m, 30, 37, 3)
         bulkhead(m, 57, 11, 3)
         stack(m, 70, 42, 3, 20)
-
-
-def cutaway(m, ground=False):
-    # The upper cut shows an open floor, not a roof. Keep the dividing walls
-    # low so that each cut fits both the tall and the street-level masks.
-    deck(m)
-    # The ground-level cut crops most of the two far walls. Inset their
-    # inside faces to leave an unbroken course even in the shallowest cut.
-    m.box('granite', 0, 0, 3, 96, 96, 1)
-    for i in range(0, 90, 5):
-        m.box('ochre' if i % 15 else 'oak', i+4, 3, 4, 4.6, 89, .8)
-    rim = 20 if ground else 11
-    for x, y, w, d in ((0, 0, rim, 96), (rim, 96-rim, 96-rim, rim), (rim, 44, 39-rim, 4),
-                       (53, 44, 43, 4), (57, 48, 4, 15), (57, 73, 4, 23-rim)):
-        m.box('slate', x, y, 4, w, d, 7)
-        m.box('zinc', x, y, 11, w, d, 1)
-    # A flight across the back room. Contrast each tread with the riser;
-    # an uninterrupted stringer used to read as a triangular wall.
-    for i in range(7):
-        x, y, z = 22+5*i, 72-rim, 14-i*1.5
-        m.box('iron', x, y, 4, 5, 19, z-4)
-        m.box('wheat', x, y, z, 5.5, 19, 1)
-        if i % 2 == 0:
-            m.box('iron', x, y, z+1, 1.5, 1.5, 6)
-            m.box('brass', x, y, z+7, 1.5, 1.5, 1)
-    for face in (m.front, m.side):
-        face('slate', 0, 3, 96, 6, 1)
-        face('zinc', 0, 9, 96, 1, 1.4)

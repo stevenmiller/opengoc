@@ -591,7 +591,11 @@ mod game_dir_tests {
         #[cfg(unix)]
         {
             std::fs::write(root.join("Alpha.TXT"), b"alpha").unwrap();
-            std::fs::write(root.join("alpha.txt"), b"lower").unwrap();
+            // Default macOS volumes ignore case. Only create a tie when both
+            // names can coexist; otherwise this would overwrite the first file.
+            if !root.join("alpha.txt").exists() {
+                std::fs::write(root.join("alpha.txt"), b"lower").unwrap();
+            }
         }
 
         assert_eq!(game.read("Upper.bmp").unwrap(), b"bitmap");

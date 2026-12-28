@@ -108,6 +108,7 @@ pub fn destination_threshold(r10: i32) -> (u8, bool) {
 
 /// A position: tile and sub-tile (0..0x5F) coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Pos {
     pub x: i16,
     pub y: i16,

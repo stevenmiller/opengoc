@@ -14,7 +14,8 @@ POINTERS = {
     12: (21, 9, -10, -4), 13: (9, 21, -4, -10),
     14: (15, 15, -7, -7), 15: (15, 15, -7, -7),
     19: (21, 17, -10, -8), 20: (22, 21, 0, 0),
-    **dict.fromkeys(range(21, 25), (26, 26, 0, 0)),
+    21: (26, 26, 0, 0), 22: (26, 26, 0, 0),
+    23: (34, 24, -4, 0), 24: (26, 26, 0, 0),
     **dict.fromkeys(range(25, 37), (39, 47, 0, 0)),
 }
 DOTS = [(6, 6)] * 7 + [(4, 4)] * 16
@@ -25,6 +26,9 @@ def replace(graphics, source, framed_bank):
     def load(name, size):
         path = Path(source) / f'{name}.png'
         with Image.open(path) as im:
+            if name == 'pointer-23' and im.size == (26, 26):
+                # Older kits have a square trail with the tip in its first column.
+                return im.convert('RGBA')
             if im.size != size:
                 raise ValueError(f'{path}: expected {size}, got {im.size}')
             return im.convert('RGBA')
@@ -39,7 +43,10 @@ def replace(graphics, source, framed_bank):
     path = graphics / 'Sprites.spr'
     frames = read_bank(path.read_bytes())
     for i, image in pointers.items():
-        frames[i] = sprite(image, *POINTERS[i][2:])
+        x, y = POINTERS[i][2:]
+        if i == 23 and image.width == 26:
+            x = 0
+        frames[i] = sprite(image, x, y)
     path.write_bytes(framed_bank(frames))
     (graphics / 'Dots.spr').write_bytes(framed_bank([sprite(image) for image in markers]))
     for subject in ('Loading', 'Prison'):

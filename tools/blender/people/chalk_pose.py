@@ -8,15 +8,12 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from people import layout, render as people
+from people import clothes, layout, render as people
 from vehicles import render as studio
 
 # A chalk figure is drawn a little larger than the body, or its head and hands close up at street size.
-SCALE = 1.15
-LEGS = 12  # each leg out from the middle, degrees
-# One arm thrown out, one bent beside the body: shoulder and elbow, degrees out from the side.
-BACK = {-1: (94, 40), 1: (56, -26)}
-FRONT = people.SPRAWL  # as the body before it lies
+SCALE = 1.04 * people.STATURE
+LEGS = 13  # a little wider than the body's, so the line can run up between them
 
 
 def lay(figure, front):
@@ -29,8 +26,9 @@ def lay(figure, front):
         leg.rotation_euler.x = radians(s * LEGS)
         # The toes lie along the ground instead of pointing up.
         foot.rotation_euler.y = radians(70)
-        shoulder, bend = (FRONT if front else BACK)[s]
+        shoulder, bend = (people.SPRAWL if front else people.THROWN)[s]
         arm.rotation_euler.x, elbow.rotation_euler.x = radians(s * shoulder), radians(s * bend)
+    figure.plant()
 
 
 def main(output):
@@ -40,7 +38,7 @@ def main(output):
     scene.world = bpy.data.worlds.new('Sky')
     studio.rig(scene)
     # Anybody: a bare head and a short jacket hide no limb.
-    look = people.outfit('suit', 0) | {'style': 'bare', 'hem': -.06}
+    look = clothes.outfit('suit', 0) | {'style': 'bare', 'hem': -.06}
     paints = people.wardrobe(look)
     for d in range(layout.DIRECTIONS):
         # Falling back leaves the head away from where the person faced, falling forward towards it.

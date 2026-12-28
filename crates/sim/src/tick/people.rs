@@ -58,6 +58,7 @@ pub fn virtual_call_stub(slot: u16) -> &'static str {
 /// `PeopleSprites.dat` with the original's own loader) changes tiles on the original's tick, which a wrong step
 /// would move (tile changes draw), so the byte is the step.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct PeopleAnims {
     pub anims: Vec<Vec<Vec<i8>>>,
 }
@@ -1449,6 +1450,7 @@ pub fn pick_destination(map: &Map, rng: &mut GameRng, from: Pos, max: u32) -> Op
 
 /// Options of the people tick (original bugs reproduced by default).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct PeopleOptions {
     /// BUGS.md GK1: a fourth used way-point is kept instead of replaced by a random destination.
     pub fix_gk1: bool,
@@ -1472,6 +1474,8 @@ pub struct PeopleOptions {
     pub fix_go5: bool,
     /// BUGS.md GP6: a dead FBI leader's car goes to his successor and also into the FBI car pool `+0x118`.
     pub fix_gp6: bool,
+    /// BUGS.md GP10: the kill act already registered the shopkeeper's murder.
+    pub fix_gp10: bool,
     /// BUGS.md GP4: the police re-acquire a lone plain hood with the FBI's test (`OfficerOptions::fix_gp4`).
     pub fix_gp4: bool,
     /// BUGS.md OD1: a finished protection / raid order adds the lieutenant's own `+0x134` to the gang's week
@@ -1640,21 +1644,32 @@ pub fn civilian_behave(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     let _ = has;
 }
 
-/// Slot `+0xA0` of a person, by class: plain hoods 0x6F9A20 (empty); gangsters / lieutenants
+/// Slot `+0xA0` of a person, by class: plain hoods 0x6F9A20, police officers 0x51B280 and FBI agents
+/// 0x429870 (empty); gangsters / lieutenants
 /// `Gangster_check_release` 0x4DCC30; detectives / FBI leaders their done-marker cleanup (0x74A960 / 0x587400);
-/// every other class 0x5DD790 (drop the held object `+0x68` when it is done:
-/// `+0x68` = 0 and the goals cleared). The held objects are chunk-20 objects (none in the shipped files), so
-/// 0x5DD790 never acts on a loaded game (a held object is counted as a stub).
+/// every other class [`drop_done_marker`]. The markers are not on the saved links (a held object of a save is counted
+/// as a stub).
 fn slot_a0(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     match w.obj(p.id).class {
-        Class::Hood => {}
+        Class::Hood | Class::T11 | Class::T13 => {}
         Class::T1C | Class::T1F => gangster_check_release(p, w, r),
         Class::T12 | Class::T14 => crate::patrol::squad::drop_done_marker(p, w, r),
         _ => {
             if w.obj(p.id).link("+0x68").and_then(Ref::obj).is_some() {
                 r.stubs.hit("0x5DD790 held object +0x68 (chunk-20 object)");
             }
+            drop_done_marker(p, r);
         }
+    }
+}
+
+/// 0x5DD790: when his marker `+0x68` is done (`+0x1C`), `+0x68` = 0 and his goals are cleared: someone who stands
+/// watching a body, or still walks up to it, gives up. He stays on the marker's own people list (no slot `+4` call).
+/// No random numbers; the idle machine sends him on from the next tick.
+fn drop_done_marker(p: &mut Person, r: &mut PeopleRun) {
+    if r.markers.at_68.get(&p.id).is_some_and(|&k| r.markers.list.get(k).is_some_and(|m| m.done)) {
+        r.markers.at_68.remove(&p.id);
+        p.goals.clear();
     }
 }
 
@@ -1674,6 +1689,20 @@ fn marker_lets_go(done: bool, on_list: Option<bool>) -> bool {
 
 fn gangster_check_release(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     if p.body.f_84 & 0x80 == 0 {
+        // 0x4DCF15: even a gangster who is not captive stops following a finished scene.
+        // Keep the marker reference. The street-order state (+0x150 bits 2..3) decides
+        // whether the order itself goes too. Neither branch advances the queue.
+        if let Some(order) = &p.order {
+            if r.markers.at_68.get(&p.id).is_some_and(|&k| r.markers.list.get(k).is_some_and(|m| m.done)) {
+                super::goal_pool::free_list(p.id, &p.goals);
+                p.goals.clear();
+                if crate::street_order::b150(&mut w.obj_mut(p.id).data).is_some_and(|b| *b & 0xC != 0) {
+                    r.markers.set_planned(p.id, order, false);
+                    p.order = None;
+                    crate::actions::clear_links(w, p.id, &["route.+0x1C"]);
+                }
+            }
+        }
         return;
     }
     if let Some(k) = r.markers.at_68.get(&p.id).copied() {
@@ -1728,6 +1757,87 @@ mod release_tests {
         assert!(marker_lets_go(false, Some(false)));
         assert!(!marker_lets_go(false, Some(true)));
         assert!(!marker_lets_go(false, None));
+    }
+
+    // #255, 0x4DCF15. The lieutenant still points at the scene after taking someone captive.
+    #[test]
+    fn a_finished_scene_stops_a_free_lieutenants_walk() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped: needs the game's files");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = w.obj(w.gangs[0].boss).child_list("t1f_a")[0];
+        for (done, state, keep_steps, keep_order) in [
+            (false, 0, true, true),
+            (false, 1, true, true),
+            (true, 0, false, true),
+            (true, 1, false, false),
+            (true, 2, false, false),
+            (true, 3, false, false),
+        ] {
+            let mut p = Person::load(&w, id).unwrap();
+            p.body.f_84 &= !0x80;
+            *crate::street_order::b150(&mut w.obj_mut(id).data).unwrap() = state << 2;
+            let order = new_order(&mut 73);
+            p.order = Some(order.clone());
+            p.goals.clear();
+            p.goals.push_back(Goal::new(2));
+            let mut st = super::super::TickState::new(&w);
+            st.markers.list.push(super::super::arrest_marker::Marker { done, ..Default::default() });
+            st.markers.at_68.insert(id, 0);
+            st.markers.set_planned(id, &order, true);
+            let super::super::TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, opts, unsaved, markers, .. } = &mut st;
+            let d = TickData { map, anims, actions, sin, vehicle_anims };
+            let mut r = PeopleRun { d: &d, opts: opts.people, stubs, next_order_id, g_16f0: false, unsaved, markers };
+            slot_a0(&mut p, &mut w, &mut r);
+            assert_eq!(!p.goals.is_empty(), keep_steps, "done {done}, street state {state}");
+            assert_eq!(p.order.is_some(), keep_order);
+            assert_eq!(r.markers.planned(id, &order), keep_order);
+            assert_eq!(r.markers.at_68.get(&id), Some(&0));
+        }
+    }
+
+    /// 0x5DD790, every 16th count of a passer-by who joined the onlookers of a body: nothing while its marker goes on;
+    /// when the marker is done he drops his way there and his marker, but stays on the marker's list. Found in a
+    /// recorded campaign (week 26), where he walked on in the port and stood still in the original.
+    #[test]
+    fn an_onlooker_gives_up_when_the_marker_is_done() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let id = w.lists.residents.iter().copied().find(|&o| w.obj(o).class == Class::Civilian).unwrap();
+        for done in [false, true] {
+            let mut p = Person::load(&w, id).unwrap();
+            p.order = Some(new_order(&mut 73));
+            p.goals.clear();
+            crate::patrol::officer::push_watch(&mut p, 0, 200, id);
+            let mut st = super::super::TickState::new(&w);
+            st.markers.list.push(super::super::arrest_marker::Marker { done, people: vec![id], ..Default::default() });
+            st.markers.at_68.insert(id, 0);
+            let seed = w.rng.seed;
+            let super::super::TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, opts, unsaved, markers, .. } = &mut st;
+            let d = TickData { map, anims, actions, sin, vehicle_anims };
+            let mut r = PeopleRun { d: &d, opts: opts.people, stubs, next_order_id, g_16f0: false, unsaved, markers };
+            if done {
+                // Isolate virtual dispatch on the same synthetic marker. Neither squad member slot does anything.
+                for class in [Class::T11, Class::T13] {
+                    w.obj_mut(id).class = class;
+                    slot_a0(&mut p, &mut w, &mut r);
+                    assert!(!p.goals.is_empty() && r.markers.at_68.contains_key(&id), "{class:?}");
+                }
+                w.obj_mut(id).class = Class::Civilian;
+            }
+            p.body.counter = 15;
+            civilian_behave(&mut p, &mut w, &mut r);
+            assert_eq!((p.goals.is_empty(), r.markers.at_68.contains_key(&id)), (done, !done));
+            assert_eq!(r.markers.list[0].people, [id]);
+            assert!(p.order.is_some());
+            if done {
+                assert_eq!(w.rng.seed, seed, "no random numbers");
+            }
+        }
     }
 
     #[test]
@@ -2211,7 +2321,9 @@ fn new_walk(p: &mut Person, ctx: &mut WorldCtx) {
     for _ in 0..rep.gs2 {
         ctx.stubs.hit("bug GS2 in GoalList_merge_walks 0x5633F0 (list corrupted in the original)");
     }
-    goals::start_goal(&mut p.body, &mut p.goals, true, ctx);
+    // A hood for hire can pick the door he already stands at. His +0x80 (0x6F65C0)
+    // stops on the empty route before the random draw in 0x5D7110.
+    slot_80(p, ctx);
 }
 
 /// The person's order after `Civilian_new_walk` 0x5D25A0: the walk fills its local head (`fresh`, just made by
@@ -2366,6 +2478,10 @@ fn has_owner(w: &World, id: ObjId) -> bool {
     ["+0x74", "+0xBC", "+0xC0"].iter().any(|f| o.link(f).and_then(Ref::obj).is_some())
 }
 
+fn stop_head_keeps_tick(has_order: bool, head: Option<u8>, reused: bool) -> bool {
+    head == Some(1) || has_order && reused && head.is_some()
+}
+
 /// `Hood_tick` 0x6F22D0 (plain hoods 0x1D; the base of the gangster's tick).
 pub fn hood_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     wrap_frames(&mut p.body, r.d);
@@ -2461,12 +2577,12 @@ pub fn hood_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
                 slot_58(p, w, r);
             }
             let reused = super::goal_pool::finish(before);
-            let head = p.goals.front().map(|g| g.b);
+            let head = p.goals.front().map(Goal::kind);
             // run 40 E: kind 1 compares the head goal pointer read before slot +0x58 (0x6F2400..: an order and the
             // same block -> HoodBase_tick); a flight in slot +0x58 whose flee goal got the old head's freed block
             // (tick::goal_pool) passes, and he walks off in the same tick (busy week Week 25.011 tick 21244,
-            // gangster 0x1A74 of lieutenant 0x1470: `Gangster_fight_officers` -> `Gangster_flee_group`)
-            let same_block = reused && p.goals.front().is_some_and(|g| g.kind() == 5);
+            // gangster 0x1A74 of lieutenant 0x1470: `Gangster_fight_officers` -> `Gangster_flee_group`).
+            // The compare is identity, not kind: a shooting goal can reuse that block too.
             if kind == 2 {
                 // 0x6F2560..0x6F2597: HoodBase_tick, then on a tile change slot +0x88(1, 1, 9, 0) =
                 // Person_alarm_area 0x5DD630 (code 9 on the 3 x 3 tiles round him)
@@ -2475,7 +2591,7 @@ pub fn hood_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
                 if (p.body.pos.x, p.body.pos.y) != before {
                     super::squad_enter::alarm_area(w, r, p.id, p.body.pos, 1, 1, 9);
                 }
-            } else if same_block && p.order.is_some() || head.is_some_and(|b| b[5] == 1) {
+            } else if stop_head_keeps_tick(p.order.is_some(), head, reused) {
                 hoodbase_tick(p, w, r);
             }
         }
@@ -3191,6 +3307,62 @@ pub fn actor_tick(w: &mut World, id: ObjId, r: &mut PeopleRun) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A free hood and a civilian can both pick the door they are already standing at.
+    /// Only the civilian starts an empty route (0x5D25A0, 0x6F65C0).
+    #[test]
+    fn a_hood_at_the_chosen_door_skips_the_empty_walk() {
+        use crate::tick::TickState;
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let hood = w.lists.hoods.iter().copied().find(|&id| w.obj(id).class == Class::Hood).unwrap();
+        let resident = w.lists.residents.iter().copied().find(|&id| w.obj(id).class == Class::Civilian).unwrap();
+
+        // One shop, one door. Find the exact spot with a copy of the random state.
+        let mut map = Map::from_spec("size 1 1");
+        for t in &mut map.tiles {
+            t.kind = 0;
+        }
+        map.blocks[0].density = 255;
+        map.quarters[0] = 1;
+        map.doors = vec![[32, -1, -1, -1]];
+        map.tile_mut(1, 1).unwrap().kind = 3;
+        map.tile_mut(1, 1).unwrap().building_type = 0;
+        map.tile_mut(0, 1).unwrap().flags28 = 1;
+        let start = GameRng::new(1);
+        let mut expected = start;
+        let mut door = pick_destination(&map, &mut expected, Pos { x: 0, y: 1, sx: 0, sy: 0 }, 20000).unwrap();
+        behaviour::walks_run(&mut expected);
+        assert!(crate::path::street_door(&map, &mut expected, &mut door));
+
+        let mut st = TickState::new(&w);
+        let TickState { anims, actions, sin, vehicle_anims, stubs, next_order_id, opts, unsaved, markers, .. } = &mut st;
+        let d = TickData { map: &map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &d, opts: opts.people, stubs, next_order_id, g_16f0: false, unsaved, markers };
+        for id in [hood, resident] {
+            let mut p = Person::load(&w, id).unwrap();
+            p.order = Some(new_order(r.next_order_id));
+            p.body.pos = door;
+            w.rng = start;
+            new_walk(&mut p, &mut r.ctx(&mut w));
+            assert!(p.goals.is_empty());
+            if id == resident {
+                expected.next();
+            }
+            assert_eq!(w.rng.seed, expected.seed, "{:?}", w.obj(id).class);
+        }
+    }
+
+    #[test]
+    fn reused_shooting_head_keeps_the_stop_tick() {
+        assert!(stop_head_keeps_tick(true, Some(3), true));
+        assert!(stop_head_keeps_tick(true, Some(5), true));
+        assert!(stop_head_keeps_tick(true, Some(1), false));
+        assert!(!stop_head_keeps_tick(true, Some(3), false));
+        assert!(!stop_head_keeps_tick(true, None, true));
+        assert!(!stop_head_keeps_tick(false, Some(3), true));
+    }
 
     /// `Pos_random_destination` calls the tile virtuals, so a linked kind-3 / 9 part tests its anchor's flags and
     /// busy count. The part's own flags pass, but its anchor has rejected flag 0x40; the first candidate must be

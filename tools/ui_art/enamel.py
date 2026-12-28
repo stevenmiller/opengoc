@@ -14,10 +14,19 @@ import tempfile
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+from blender.portraits import convert  # noqa: E402
+
 # The order columns and the toolbar share subjects, including the map fist.
 ALIASES = {24: 'fist', 25: 'bomb', 28: 'fire', 'bust_hat': 'hat', 'bust': 'bare', 'shop': 'house', 'crowd': 'trio'}
 SOLIDS = {'fire', 'bomb', 'fist', 'pistol', 'dollar', 'zoom', 'zoom_in', 'scales', 'blank', 'watch', 'bottle', 'ingots', 'vase'}
 PORTRAITS = {'hat', 'bust_hat', 'bare', 'bust', 'uniform', 'trio', 'crowd'}
+# The portrait keys: a face ID from the card studio, then its clothes in layout.CELLS' words.
+SITTINGS = {
+    'hat': (9, 'tie garnet', 'jacket pinstripe', 'fedora black'), 'bare': (21, 'tie royal', 'jacket navy'), 'uniform': (5, 'patrol'),
+    'clerk': (16, 'tie garnet', 'jacket brown'), 'counsel': (17, 'tie black', 'jacket pinstripe'),
+    'west': (0, 'tie royal', 'jacket navy', 'fedora tan'), 'east': (12, 'tie black', 'jacket black', 'fedora brown'),
+}
 TRANSFERS = {'give_weapon', 'return_weapon'}
 OFFICE_CREDIT = None
 ART = {}
@@ -82,20 +91,6 @@ def stamps():
         yield str(name), key.astype(np.uint8)
 
 
-def sitting(portraits, model, suit, hat=None, uniform=False):
-    result = Image.new('RGBA', (240, 240))
-    layers = [(f'face-{model}', model)]
-    layers.extend([('uniform', suit)] if uniform else [('suit', suit), ('tie', suit)])
-    if hat is not None:
-        layers.append(('hat', hat))
-    for name, index in layers:
-        with Image.open(portraits / (name + '.png')) as layer:
-            n = layer.height
-            x = index % (layer.width // n) * n
-            result.alpha_composite(layer.crop((x, 0, x+n, n)).convert('RGBA').resize(result.size, Image.Resampling.LANCZOS))
-    return result
-
-
 def studio(blender, out, script, cache, step, extra=(), scripts=()):
     """Run one Blender script into `out`, or take its earlier output from the cache."""
     flags = ['-b', '--factory-startup', '-t', '2', '--python-exit-code', '1']
@@ -156,9 +151,8 @@ def generate(blender, portraits, out, cache=None):
     for script in ('portraits/miniatures.py', 'vehicles/showroom.py', 'office/render.py', 'office/interiors.py',
                    'office/extension.py', 'office/inserts.py', 'gunshop.py'):
         studio(blender, out, kits / script, cache, script[:-3].replace('/', '-'))
-    for name, params in [('hat',(9,0,0)), ('bare',(21,3)), ('uniform',(5,1,None,True)),
-                         ('clerk',(16,0)), ('counsel',(17,0)), ('west',(0,3,3)), ('east',(12,5,4))]:
-        sitting(portraits, *params).save(out / (name + '.png'))
+    for name, (face, *garments) in SITTINGS.items():
+        convert.sitter(portraits, face, 0, garments).save(out / (name + '.png'))
 
 
 def load(folder):
@@ -194,7 +188,7 @@ def load(folder):
     if cars & ART.keys():
         if cars - ART.keys():
             raise ValueError('Incomplete showroom set')
-        for key in cars | (ART.keys() & {'showroom-badge'}):
+        for key in cars | (ART.keys() & {'showroom-badge', 'showroom-saloon'}):
             shot = ART[key]
             bounds = shot.getbbox()
             if bounds is None or shot.getchannel('A').getextrema() != (0, 255):
@@ -328,7 +322,9 @@ def motor_badge(width):
 
 def vehicle(name, state, w, h, market=False):
     """Keep both states on the same silhouette: dragging uses the unlit mask."""
-    image = ART.get('showroom-' + name)
+    # The list row shows the saloon from the side, the sale from its front corner.
+    side = name == 'sedan' and not market and 'showroom-saloon' in ART
+    image = ART.get('showroom-saloon' if side else 'showroom-' + name)
     if image is None:
         return None
     if state == 'dim':

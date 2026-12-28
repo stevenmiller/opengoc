@@ -9,6 +9,7 @@ use crate::rng::GameRng;
 
 /// One record of the look table (game `+0x7B8`, records `+0x04`, stride 0x14; `formats::locations::NamedRecord`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct LookRecord {
     /// The sequence indices to choose from (record `+0` count, `+4` bytes).
     pub seqs: Vec<u8>,
@@ -18,6 +19,7 @@ pub struct LookRecord {
 
 /// One piece sequence (game `+0x7B8 +0x0C`, stride 0x18; `formats::locations` `sequences`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct LookSequence {
     /// Middle pieces (`+0` count, `+4` u16s), one per floor.
     pub mid: Vec<u16>,

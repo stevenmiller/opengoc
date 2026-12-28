@@ -9,7 +9,7 @@
 //! 3. the captive list `+0x17C` (0x4A79C0 / 0x4A7A10, saved as the gang's `paths`): `sim::captive_week` (run 29).
 //! 4. [`hq_check`]: the HQ tile `+0x2D0` must be a kind-2 tile with state (vt `+0xC8`) 0, else the HQ moves to the
 //!    first such tile of the list `+0x1FC` (`Gang_move_hq` 0x6DBC70) or, with none, the gang's virtual `+0x30`
-//!    runs and the update ends (not ported: [`Hq::Lost`]).
+//!    runs ([`gang_die`]) and the update ends.
 //! 5. [`vehicles_week`]: each vehicle of `+0x19C` gets its weekly (vt `+0x34`, `sim::vehicle_week`) and its
 //!    passenger list `+0x28` is emptied.
 //! 6. hostility decay; [`lawyer_weeks`] (`+0x4E8` with `Lawyer_can_go_straight` 0x761B00).
@@ -177,7 +177,7 @@ pub enum Hq {
     Kept,
     /// Moved to entry `n` of the list `+0x1FC` (`Gang_move_hq` 0x6DBC70).
     Moved(usize),
-    /// No usable tile: the original calls the gang's virtual `+0x30` and ends the update (not ported).
+    /// No usable tile. The weekly update calls [`gang_die`] and returns.
     Lost,
 }
 
@@ -879,12 +879,18 @@ pub fn accountant_week(w: &mut World, i: usize, a: ObjId, out: &mut StaffWeek) {
         };
         report_list(w, a, heads, pick, out);
     }
+    accountant_week_end(w, a);
+}
+
+/// The end of `Accountant_week` 0x4BEF30, from 0x4BF0F6: the `+0x74` test at the start (0x4BEF43) jumps here, so an
+/// accountant without a gang gets it too. His order queue `+0x88` and his finished orders `+0xFC` are emptied and
+/// `+0x10C` = 0. Nobody else is changed.
+pub(crate) fn accountant_week_end(w: &mut World, a: ObjId) {
     let o = w.obj_mut(a);
-    if let ObjData::T1A(p) = &mut o.data {
-        p.base.routes.clear();
-        p.routes.clear();
-        p.f_10c = 0;
-    }
+    let ObjData::T1A(p) = &mut o.data else { return };
+    p.base.routes.clear();
+    p.routes.clear();
+    p.f_10c = 0;
     o.links.retain(|l| !l.field.starts_with("routes_88.") && !l.field.starts_with("routes_fc."));
 }
 
@@ -998,6 +1004,65 @@ pub fn new_recruit(w: &mut World, i: usize) -> Option<ObjId> {
 mod tests {
     use super::*;
     use formats::GameDir;
+
+    /// 0x6D05E6 and 0x6DBC70. Give the player two backup offices and set their condition
+    /// directly so the choice of office can be tested independently of a fight or a succession.
+    #[test]
+    fn a_damaged_headquarters_moves_the_same_boss_and_crew_to_the_first_usable_office() {
+        use crate::tick::building_attack::save_tile;
+        use crate::week::gang_data;
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load();
+        let boss = w.gangs[0].boss;
+        let lt = w.obj(boss).child_list("t1f_a")[0];
+        let hq = |w: &World| {
+            let p = &gang_data(w, 0).pos_2d0;
+            (p.x, p.y)
+        };
+        let hideaway = |w: &World| {
+            let p = &gang_data(w, 0).pos_2d6;
+            (p.x, p.y)
+        };
+        let original = hq(&w);
+        let hide = hideaway(&w);
+        for i in [1, 2] {
+            let p = &gang_data(&w, i).pos_2d0;
+            let (b, k) = save_tile(&w, p.x, p.y).unwrap();
+            assert!(crate::tile_controller::set_controller(&mut w, b, k, Some(boss)));
+        }
+        let sites = w.gangs[0].tiles.tiles_1fc.clone();
+        assert_eq!(sites.len(), 3);
+        let set_state = |w: &mut World, i: usize, state: u8| {
+            let [x, y] = sites[i];
+            let (b, k) = save_tile(w, x as i16, y as i16).unwrap();
+            let formats::save::city::TileBody::Kind2 { building, .. } = &mut w.game.city.blocks[b].tiles[k].body else {
+                panic!("expected an office");
+            };
+            building.bits_38_a = (building.bits_38_a & !7) | state;
+        };
+        let index = sites.iter().position(|&[x, y]| (x as i16, y as i16) == original).unwrap();
+        let backups: Vec<_> = (0..sites.len()).filter(|&i| i != index).collect();
+        assert_eq!(hq_check(&mut w, 0), Hq::Kept);
+        set_state(&mut w, index, 1);
+        for i in backups {
+            let [x, y] = sites[i];
+            assert_eq!(hq_check(&mut w, 0), Hq::Moved(i));
+            assert_eq!(w.gangs[0].boss, boss);
+            assert_eq!(hq(&w), (x as i16, y as i16));
+            assert_eq!(hideaway(&w), hide);
+            for id in [boss, lt] {
+                assert_eq!(w.tile_people.tile_of(id), Some(hq(&w)));
+            }
+            let home = w.obj(lt).data.actor().unwrap();
+            assert_eq!([home.f_3e.0, home.f_3f.0], [x, y]);
+            assert_eq!(hq_check(&mut w, 0), Hq::Kept);
+            set_state(&mut w, i, 1);
+        }
+        let last = hq(&w);
+        assert_eq!(hq_check(&mut w, 0), Hq::Lost);
+        assert_eq!(hq(&w), last);
+    }
 
     fn load(name: &str) -> Option<World> {
         let g = GameDir::locate(&[]).unwrap_or_else(|_| GameDir::new(std::path::PathBuf::new()));

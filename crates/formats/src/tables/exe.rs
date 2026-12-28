@@ -47,6 +47,7 @@ use super::exe_news::{directives, format_with, News, NEWS_TABLE};
 /// The exe strings the simulation shows, one per distinct original string it needs. `Default` is the fallback set
 /// (plain wording) used when the install has no readable exe.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct ExeTexts {
     /// `0x7BC94C`: nothing runs the business yet.
     pub no_controller: String,

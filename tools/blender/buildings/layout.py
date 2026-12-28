@@ -101,8 +101,12 @@ runs('mansard', HIGH, 2181, 2217, 2300, 2318)
 runs('pitched', HIGH, 2199, 2235)
 runs('tar', LOW, 2253)
 runs('tar', '- 0124 012345 1', 2268)
-runs('cutaway', HIGH, 2947, 2965, 2983)
-runs('cutbase', '2 01234 012345 12345 3', 3001, 3019, 3037)
+# The camera cut picks one of three open upper floors and one of three basements for each lot.
+CUTS = {'cutaway': (HIGH, 2947), 'cutaway_boards': (HIGH, 2965), 'cutaway_rooms': (HIGH, 2983),
+        'cutbase': ('2 01234 012345 12345 3', 3001), 'cutbase_cellar': ('2 01234 012345 12345 3', 3019),
+        'cutbase_boiler': ('2 01234 012345 12345 3', 3037)}
+for name, (columns, start) in CUTS.items():
+    runs(name, columns, start)
 
 
 runs('depot', STEPS, 1466)

@@ -393,6 +393,7 @@ impl Organiser {
                 let mut card = oi::card_in(s.world.rule_size(), kind, target, self.ord.radius, self.ord.money, self.ord.men, self.ord.flags & super::jobcard::allowed_flags(kind));
                 card.person = self.ord.person;
                 let edit_of = self.ord.edit_of.take();
+                crate::organiser::net(crate::multiplayer::commands::Org::Issue { lt: lt.0, card: crate::multiplayer::commands::Card::of(&card) });
                 self.ord.msg = match s.with_serial(|w, n| oi::issue(w, g, lt, &card, n)) {
                     Given::Added { .. } => {
                         // Edit Order: the edited plan already left the list when Edit was pressed (jobcard.rs
@@ -450,6 +451,10 @@ impl Organiser {
     /// the shown rolodex entry's flag bit 0 (0x5B9C00's tail), also after the repeat box's Yes.
     pub(super) fn card_give_bomb(&mut self, s: &mut Session, g: ObjId, lt: ObjId, card: sim::plans::world::OrderCard, bomb: Option<bool>, retry: Option<usize>) {
         let edit_of = self.ord.edit_of.take();
+        // (a Retry Order is one command of its own, reports.rs)
+        if retry.is_none() {
+            crate::organiser::net(crate::multiplayer::commands::Org::Give { lt: lt.0, card: crate::multiplayer::commands::Card::of(&card), bomb });
+        }
         match s.with_serial(|w, n| sim::plans::world::give_order_with(w, g, lt, &card, n, bomb)) {
             Given::Added { id, .. } => self.card_added(s, g, lt, id, edit_of, retry),
             // 0x5B9C00 mode 1 (single player): the plan equals a queued one (0x48F860's flag): it stays queued and
@@ -523,6 +528,7 @@ impl Organiser {
         self.release_plan_tiles(&s.world, p, head);
         let area = head.grid_28.clone();
         let g = super::player_gang(s);
+        crate::organiser::net(crate::multiplayer::commands::Org::Cancel { lt: lt.0, plan: p.id, bomb: None });
         s.with_serial(|w, n| oi::cancel(w, g, lt, p.id, n));
         Some(area)
     }
@@ -555,6 +561,9 @@ impl Organiser {
     /// Yes on the repeat confirmation (0x5BC030: `+0x3174` = 1, Confirm again without a second add): the
     /// queued plan is checked and kept.
     pub(super) fn card_again_yes(&mut self, s: &mut Session, g: ObjId, lt: ObjId, id: i32, edit_of: Option<i32>, bomb: Option<bool>, retry: Option<usize>) {
+        if retry.is_none() {
+            crate::organiser::net(crate::multiplayer::commands::Org::Again { lt: lt.0, plan: id, bomb });
+        }
         match s.with_serial(|w, n| sim::plans::world::confirm_plan_with(w, g, lt, id, n, bomb)) {
             Given::Added { id, .. } => self.card_added(s, g, lt, id, edit_of, retry),
             Given::Refused(e) => self.ord.msg = error_text(&e).into(),

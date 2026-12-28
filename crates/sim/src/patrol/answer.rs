@@ -238,6 +238,9 @@ fn hoodbase_arrest(arr: ObjId, w: &mut World, r: &mut PeopleRun, h: ObjId) -> bo
     if q.body.f_84 & 0x80 != 0 {
         return false;
     }
+    if w.surveys.status == Some(crate::block_survey::Status::Pending) && crate::block_survey::available(w,h) {
+        w.surveys.status = Some(crate::block_survey::Status::Arrested);
+    }
     officer::set_link(w, h, "+0xA4", Some(arr));
     q.body.f_84 |= 0x80;
     if q.body.f_84 & 0x1F != 0xF {

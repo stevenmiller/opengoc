@@ -95,6 +95,7 @@ pub(crate) fn with_format<T>(fmt: Format, f: impl FnOnce() -> T) -> T {
 
 /// A field stored only by the saved-game load methods (`None` in scenarios).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct SaveOnly<T>(pub Option<T>);
 impl<T: Rd> Rd for SaveOnly<T> {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -113,6 +114,7 @@ impl<T: Rd> Rd for ScenOnly<T> {
 
 /// A field stored as `u32` in saved games and as `u16` in scenarios.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Wide(pub u32);
 impl Rd for Wide {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -132,6 +134,7 @@ pub const MIN_GANGS: usize = 2;
 /// [`MAX_GANGS`] wide in memory. The original layouts store the first four bytes; the bytes of gangs 4..7 are
 /// always 0 in a game of four gangs (the writer debug-checks it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(canonical::Encode)]
 pub struct GangBytes(pub [u8; MAX_GANGS]);
 impl GangBytes {
     pub const ZERO: GangBytes = GangBytes([0; MAX_GANGS]);
@@ -245,6 +248,7 @@ impl Rd for GangBytes {
 /// (`N` = the 8-gang size). Dereferences to the whole `[u8; N]`, so `t[4 * g..4 * g + 4]` reaches every gang. Saved
 /// [`crate::save::gang_width`] entries: the original's first half in every file of up to four gangs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(canonical::Encode)]
 pub struct GangTable<const N: usize>(pub [u8; N]);
 impl<const N: usize> GangTable<N> {
     /// Bytes per gang.
@@ -298,6 +302,7 @@ impl<const N: usize> Rd for GangTable<N> {
 /// One `i32` per gang (run 82 y): gang `+0x594` (`Gang_ai_power`), four in the original layouts, [`MAX_GANGS`] wide
 /// in memory and in a Fan V2 file of more gangs ([`crate::save::gang_width`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(canonical::Encode)]
 pub struct GangWords(pub [i32; MAX_GANGS]);
 impl GangWords {
     /// The original's 16 bytes (gangs 0..3, little-endian i32 each).
@@ -322,6 +327,7 @@ impl Rd for GangWords {
 /// A tile coordinate of a saved record (run 82 b, Fan large city step 4): a byte in the original layouts, u16 in the
 /// Fan V2 layout ([`crate::save::wide`]). The value in memory is the u16 (a large city's tiles go past 255).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(canonical::Encode)]
 pub struct Coord(pub u16);
 impl Rd for Coord {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -363,6 +369,7 @@ impl From<Coord> for i16 {
 /// [`Coord`] of a field whose byte 0xFF means "none" (the vehicle tile slots): [`crate::save::POS_NONE`] (0xFFFF) in
 /// memory, so a large city's column 255 is a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(canonical::Encode)]
 pub struct CoordOr(pub u16);
 impl Default for CoordOr {
     fn default() -> CoordOr {
@@ -409,6 +416,7 @@ pub(crate) fn nested<T>(c: &mut Cur, f: impl FnOnce(&mut Cur) -> Result<T>) -> R
 
 /// `N` values of `T` stored one after another (a fixed-size array in the object).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Fixed<T, const N: usize>(pub Vec<T>);
 impl<T: Rd, const N: usize> Rd for Fixed<T, N> {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -442,6 +450,7 @@ pub(crate) fn bad(c: &Cur, what: &str, v: u32) -> Error {
 
 record! {
     /// A map position, loader `0x6062F0` (6 bytes). Used for every object's own position and for targets.
+    #[derive(canonical::Encode)]
     pub struct Pos {
         /// Tile column (`-1` = not on the map).
         x: i16,
@@ -457,6 +466,7 @@ record! {
 /// `u32 w; u32 h; u32 n; u8 data[n]`, loader `0x4120B0` (a 2-D bit array; the same function stores the
 /// used-name bitmaps of chunk 4). Object layout: `+0` data pointer, `+4` w, `+8` h, `+C` n.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct BitGrid {
     pub w: u32,
     pub h: u32,
@@ -476,6 +486,7 @@ impl Rd for BitGrid {
 /// an unchanged grid compares by its pointer). Reads go through `Deref` to the `Vec`; a write (`DerefMut`) copies the
 /// bytes first when another clone still holds them (`Arc::make_mut`), so every clone keeps its own value as before.
 #[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(canonical::Encode)]
 pub struct GridBytes(std::sync::Arc<Vec<u8>>);
 
 impl GridBytes {
@@ -570,6 +581,7 @@ impl PartialEq<Vec<u8>> for GridBytes {
 
 /// `u32 n; u8 data[n]` (a raw buffer; `n == 0` = no buffer).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Blob(pub Vec<u8>);
 impl Rd for Blob {
     fn rd(c: &mut Cur) -> Result<Self> {
@@ -580,6 +592,7 @@ impl Rd for Blob {
 
 record! {
     /// Root of all map objects (class ctor `0x712580`, vtable `0x7815A8`), load `0x7126D0`.
+    #[derive(canonical::Encode)]
     pub struct Entity {
         /// `+0x0E` facing direction (e.g. the rubble piles' 0..3, `sim::damage_looks`; set to 0 for a new police chief, `sim::chief_die`).
         f_0e: u8,
@@ -606,7 +619,7 @@ record! {
 mod tests {
     use super::chunks::*;
 
-    /// Every object chunk of all 28 shipped state files parses exactly (all failures listed at once).
+    /// Every installed object chunk parses exactly (all failures listed at once).
     #[test]
     fn object_chunks_parse() {
         let Some(g) = crate::test_game_dir() else { return };
@@ -640,10 +653,7 @@ mod tests {
                 check(22, super::with_format(fmt, || whole::<Chunk22>(get(22), "save chunk 22", 22).map(|_| ())));
             }
         }
-        if n != 28 {
-            eprintln!("skipped: the install has {n} state files, the test is measured on 28");
-            return;
-        }
+        eprintln!("checked object chunks in {n} state files");
         assert!(errors.is_empty(), "{} failures:\n{}", errors.len(), errors.join("\n"));
     }
 

@@ -809,6 +809,35 @@ pub(super) fn investigating(w: &World, id: ObjId, me: u8, fix: bool) -> bool {
         && sim::gang_ai_handlers2::event_has_gang(w, e, usize::from(me))
 }
 
+/// GU44: a dismissal can close a trial before the officials' case counts are
+/// reduced. Check the live cases, not just those counts, on both agencies.
+fn case_officials(w: &World, me: usize) -> std::collections::HashSet<ObjId> {
+    let mut officials = std::collections::HashSet::new();
+    for (case, _) in sim::court_week::court_cases(w) {
+        if case.state == 3 {
+            continue;
+        }
+        let Some(e) = sim::court_week::find_event(w, case.police, case.event) else { continue };
+        if matches!(&w.obj(e).data, ObjData::CrimeEvent(d) if d.bits_14a & 0x1F == sim::crime_events::state::IN_COURT)
+            && sim::gang_ai_handlers2::event_has_gang(w, e, me)
+        {
+            for field in ["+0x30", "+0x34"] {
+                officials.extend(w.obj(e).link(field).and_then(Ref::obj));
+            }
+        }
+    }
+    officials
+}
+
+// Judges and DAs on our cases, including their bribed counterparts.
+const ON_CASE: [usize; 4] = [4, 6, 35, 37];
+
+fn retain_case_officials(lists: &mut [Vec<Target>], officials: &std::collections::HashSet<ObjId>) {
+    for k in ON_CASE {
+        lists[k].retain(|t| matches!(t, Target::Person(id) if officials.contains(id)));
+    }
+}
+
 /// The people lists' passes over the game's person lists (every list but the building owners' 23..26 / 31 and
 /// 53..56, [`people_lists_owners`]; run 79 o: split so the accountant's tab test can stop before the tile scan).
 fn people_lists_people(c: &Ctx, l: &mut [Vec<Target>]) {
@@ -987,6 +1016,9 @@ fn people_lists_people(c: &Ctx, l: &mut [Vec<Target>]) {
         if matches!(&w.obj(id).data, ObjData::T16(d) if case(&d.f_74[..])) {
             both(l, 6, 37, id);
         }
+    }
+    if crate::fixes::global().has("GU44") {
+        retain_case_officials(l, &case_officials(w, me));
     }
 }
 
@@ -1247,6 +1279,10 @@ pub fn card_template(w: &World, me: u8, n: usize) -> Option<[u8; 16]> {
     let own = if wide(w) { crate::gang_colour::slot(w, usize::from(me)) as u8 } else { w.values.g_214[u32::from(me & 3) as usize] };
     let others = (0..4u8).filter(|&i| i != own).fold(0u8, |a, i| a | (4 << i));
     let mut t = T[k];
+    if n == 0xC && w.city_rules.civic_donations {
+        // Buildings > Municipal > All, narrowed to the donation grid.
+        t[12] = 1;
+    }
     for b in t.iter_mut() {
         *b = match *b {
             G => others | 3,
@@ -1381,7 +1417,6 @@ fn build_with(s: &Session, raw: &[Vec<Target>], ok: impl Fn(&Target) -> bool) ->
     [mk(0), mk(1), mk(2), mk(3)]
 }
 
-#[cfg(test)]
 fn empty_lists() -> [Lists; 4] {
     let e = |tabs: &[&[usize]]| -> Lists { tabs.iter().map(|subs| vec![Vec::new(); subs.len()]).collect() };
     [e(&PEOPLE_LISTS), e(&BUILDING_LISTS), e(&MODE2_LISTS), e(&MODE3_LISTS)]
@@ -1524,6 +1559,32 @@ impl ClipUi {
         tests(raw)
     }
 
+    /// GU44: a sack can happen with the clipboard still open. Keep its filter
+    /// and any unrelated lists, including the full lists of city officials.
+    pub(super) fn refresh_case_officials(&mut self, w: &World, me: usize) {
+        let officials = case_officials(w, me);
+        if let Some(v) = &mut self.visit {
+            retain_case_officials(std::rc::Rc::make_mut(v).as_mut_slice(), &officials);
+        }
+        let mut reset = false;
+        for mode in [0, 3] {
+            let Some(subs) = self.lists[mode].first_mut() else { continue };
+            for (sub, (rows, k)) in subs.iter_mut().zip(tabs_of(mode as u8)[0]).enumerate() {
+                if ON_CASE.contains(k) {
+                    let before = rows.len();
+                    rows.retain(|it| matches!(it.target, Target::Person(id) if officials.contains(&id)));
+                    if before != rows.len() && self.mode as usize == mode && self.tab == 0 && self.sub == sub {
+                        reset = true;
+                    }
+                }
+            }
+        }
+        if reset {
+            self.reset_view();
+            self.hover = None;
+        }
+    }
+
     /// 0x50F510(id), run by the team actions that take a person out of the gang (sack / kill of a lieutenant, a pool
     /// hood, the accountant or the lawyer, Sack Hood of a squad hood and of the building window, the old accountant /
     /// lawyer a hire replaces; not Kill Hood of a squad hood 0x67CED0): the first entry of `id` leaves the visit's
@@ -1534,6 +1595,9 @@ impl ClipUi {
     /// selection off, edit box emptied; rows refilled 0x50E000), or the clipboard closes (0x50ED00(0)) when that
     /// builder list is now empty; any other shown list keeps its old copy until another list is chosen.
     pub(super) fn remove_person(&mut self, w: &World, me: usize, id: ObjId) {
+        if crate::fixes::global().has("GU44") {
+            self.refresh_case_officials(w, me);
+        }
         let colour = crate::plan::gang_colour(w, me);
         // (Fan, colour slots 4..7: their Fan list, run 82 ao; `13 + colour` named Unattached 17.. before)
         let ks = [12, colour_list(colour), 23, 30, 31];
@@ -1686,6 +1750,16 @@ impl ClipUi {
                     }
                 }
             }
+        }
+        if kind == 8 && s.world.city_rules.civic_donations {
+            // The raw building lists contain a row per tile. Offer one row per entrance.
+            l[1][3][0].retain(|i| match i.target {
+                Target::Building { x, y, .. } => {
+                    let at = (i32::from(x), i32::from(y));
+                    super::cardsel::anchor(&s.world, at.0, at.1) == at
+                }
+                _ => false,
+            });
         }
         let was_open = self.open;
         self.open_lists(l, Some(kind), mode);
@@ -1958,6 +2032,43 @@ impl Organiser {
         self.buttons.push((bx.0, bx.1, bx.2, bx.3, Btn::Clip(ClipBtn::Open)));
     }
 
+    /// 0x751140 selects one existing clipboard list directly. The gang tabs replace the two
+    /// filter strips; an empty list stays empty rather than falling through to another gang.
+    pub(super) fn gang_clipboard(&mut self, s: &Session) {
+        let tab = self.ui_tab(&s.world);
+        let buildings = self.clip.open && self.clip.mode == 1;
+        let unattached = tab == super::TAB_UNATTACHED;
+        // The tabs follow gang order, but both clipboard tables use display colours.
+        let slot = crate::gang_colour::slot(&s.world, super::gang_of_tab(tab));
+        let raw = self.clip.raw(s);
+        let c = Ctx::new(&s.world, s.player());
+        let rows = |index: usize, mode: u8| -> Vec<Item> {
+            raw.get(index).into_iter().flatten()
+                .filter(|&&t| !matches!(t, Target::Person(p) if s.world.is_removed(p)))
+                .map(|t| row_item(&c, t, mode)).collect()
+        };
+        let mut lists = empty_lists();
+        let sub = if unattached { 6 } else if slot < 4 { slot + 2 } else { slot + 3 };
+        lists[0][3].resize_with(sub + 1, Vec::new);
+        lists[0][3][sub] = rows(if unattached { 17 } else { colour_list(slot) }, 0);
+        // 0x508FD0's extra Buildings tab is not part of the ordinary picker.
+        let mut sites = vec![Vec::new(); slot + 1];
+        if !unattached && slot < 4 {
+            sites[slot] = rows(111 + slot, 1);
+        }
+        lists[1].push(sites);
+        self.clip.lists = lists;
+        self.clip.open = true;
+        self.clip.card_pending = false;
+        self.clip.filter = None;
+        self.clip.focus = false;
+        self.clip.hover = None;
+        self.clip.reset_view();
+        self.clip.mode = u8::from(buildings);
+        (self.clip.tab, self.clip.sub) = if buildings { (7, slot) } else { (3, sub) };
+        self.acc.marks.clear();
+    }
+
     /// Draws the open clipboard (0x473150) and registers its buttons.
     pub(super) fn clip_draw(&mut self, f: &mut Frame, art: &Art) {
         if !self.clip.open {
@@ -1972,7 +2083,7 @@ impl Organiser {
         // `Org_hit_clipboard` 0x5903D0 ends with the background (0x62A670, zone 9, no tooltip): nothing under the open
         // clipboard (the squad rows) shows its tooltip
         org_rec::tip_block(bg);
-        org_rec::draw_spr(f, oa, r.clip, 0, ox, oy);
+        let gangs = self.page == super::Page::Gangs;
         let group = |me: &mut Self, f: &mut Frame, g: &Group, st: &[u8], what: fn(u8) -> ClipBtn| {
             let boxes = org_rec::draw_group(f, oa, g, st, ox, oy);
             for (i, &(x, y, w, h)) in boxes.iter().enumerate() {
@@ -1987,19 +2098,26 @@ impl Organiser {
         // People / Buildings only in modes 0 / 1; mode 2 has no sub-tabs.
         // (the top of the People / Buildings buttons: GU33's count stays above them)
         let mut kinds_top = None;
-        if m < 2 {
-            kinds_top = group(self, f, &r.kinds, &ms, ClipBtn::Mode).iter().map(|b| b.1).min();
-        }
-        group(self, f, &r.tabs[m], &ts, ClipBtn::Tab);
-        if let Some(g) = r.subs[m].get(self.clip.tab) {
-            if self.clip.fan_cols != 0 && ss.len() > g.items.r800.len() {
-                self.clip_split_cells(f, oa, g, &ss, m as u8);
-            } else {
-                group(self, f, g, &ss, ClipBtn::Sub);
+        if gangs {
+            // 0x47346C and 0x590836: only the switch, arrows and rows, no clasp, close or filters.
+            let states = [u8::from(m == 0), u8::from(m == 1)];
+            kinds_top = group(self, f, &r.kinds, &states, ClipBtn::Mode).iter().map(|b| b.1).min();
+        } else {
+            org_rec::draw_spr(f, oa, r.clip, 0, ox, oy);
+            if m < 2 {
+                kinds_top = group(self, f, &r.kinds, &ms, ClipBtn::Mode).iter().map(|b| b.1).min();
             }
+            group(self, f, &r.tabs[m], &ts, ClipBtn::Tab);
+            if let Some(g) = r.subs[m].get(self.clip.tab) {
+                if self.clip.fan_cols != 0 && ss.len() > g.items.r800.len() {
+                    self.clip_split_cells(f, oa, g, &ss, m as u8);
+                } else {
+                    group(self, f, g, &ss, ClipBtn::Sub);
+                }
+            }
+            let bx = org_rec::draw_btn_b4(f, oa, r.close, 0, ox, oy);
+            self.buttons.push((bx.0, bx.1, bx.2, bx.3, Btn::Clip(ClipBtn::Close)));
         }
-        let bx = org_rec::draw_btn_b4(f, oa, r.close, 0, ox, oy);
-        self.buttons.push((bx.0, bx.1, bx.2, bx.3, Btn::Clip(ClipBtn::Close)));
         let (up, down) = self.clip.page_states();
         let mut arrows = [None; 2];
         for (k, (b, st, what)) in [(r.up, up, ClipBtn::Up), (r.down, down, ClipBtn::Down)].into_iter().enumerate() {
@@ -2228,16 +2346,33 @@ impl Organiser {
 
     pub(super) fn clip_click(&mut self, s: &mut Session, b: ClipBtn) {
         match b {
+            ClipBtn::Mode(m) if self.page == super::Page::Gangs => {
+                if m != self.clip.mode && m < 2 {
+                    self.clip.mode = m;
+                    // 0x5ECE6C / 0x5ECEB7: changing lists on the unattached tab returns to gang zero.
+                    if self.ui_tab(&s.world) == super::TAB_UNATTACHED {
+                        self.gang_tab = Some(0);
+                        self.gang_cards(s);
+                    }
+                    self.gang_clipboard(s);
+                }
+            }
             // 0x5ED8F0 with the payroll filter left behind: People / Buildings disabled, no mode bit: stays closed
             ClipBtn::Open if self.clip.payroll_stale || self.clip.open => {}
-            ClipBtn::Open if self.clip.card_pending => {
-                self.clip_hold();
-                self.clip.open_pending();
-            }
             ClipBtn::Open => {
-                let s2: &Session = s;
                 self.clip_hold();
-                self.clip.open(s2, None, 0);
+                // 0x50ED00 hides the clipboard, not the Audit filter. 0x5ED8F0
+                // still finds mode 2 on reopening, but not after cancelling the card.
+                if self.clip.mode == 2 {
+                    self.clip.card_pending = self.page == super::Page::Accountant && self.acc.card.as_ref().is_some_and(|c| c.view.is_none());
+                }
+                if self.clip.open_pending() {
+                    if self.clip.open && self.clip.mode == 2 {
+                        self.acc.marks.clear(); // 0x5EDA34: 0x50F3C0(-1)
+                    }
+                    return;
+                }
+                self.clip.open(s, None, 0);
                 if self.clip.open {
                     // 0x50F3C0(-1) / 0x50F050(-1): the marks cleared
                     self.acc.marks.clear();
@@ -2273,10 +2408,25 @@ impl Organiser {
         // 0x50F3C0 / 0x50F050: the row's map marks and the map page centred (accountant.rs)
         let list: Vec<Target> = self.clip.list().iter().map(|it| it.target).collect();
         self.clip_mark(s, t, &list);
+        if self.page == super::Page::Gangs {
+            // 0x50F3C0 calls 0x7511C0 only with the right-hand cards, not the map. Find the
+            // person in skill order, not the clipboard's surname order, and refill from that index.
+            if let Target::Person(p) = t {
+                if !self.gangs_map {
+                    self.sel = None;
+                    if let Some(index) = self.gangs_ids(s).iter().position(|&id| id == p) {
+                        self.gang_scroll = index;
+                        self.sel = Some(p);
+                        self.gang_cards(s);
+                    }
+                }
+            }
+            return;
+        }
         // the accountant page: the officer card (Police on Payroll) or the Audit card's target (audit_card.rs);
         // the lawyer page: the bribe card's target (law_card.rs)
         if let Target::Person(p) = t {
-            if self.law_row_pick(s, p) || self.acc_row_pick(p) {
+            if self.law_row_pick(s, p) || self.acc_row_pick(s, p) {
                 return;
             }
             // GL11: a detective on a case of the gang, clicked on the lawyer page with no card open: the Bribe
@@ -2293,6 +2443,13 @@ impl Organiser {
         if self.card_sel_active() {
             if let Target::Person(p) = t {
                 self.card_person(s, p);
+            } else if let Target::Building { x, y, .. } = t {
+                let (x, y) = (i32::from(x), i32::from(y));
+                if self.ord.order == Some(8) && super::targets::civic_donation(&s.world, x, y)
+                    && self.ord.sel.as_ref().is_some_and(|c| !sim::plans::gbit(&c.sel, x, y))
+                {
+                    self.card_roof_press(s, x, y);
+                }
             }
             return;
         }
@@ -2915,6 +3072,43 @@ mod render_tests {
 
     fn find(o: &Organiser, b: Btn) -> Option<(i32, i32)> {
         o.buttons.iter().rev().find(|x| x.4 == b).map(|&(x, y, w, h, _)| (x + w / 2, y + h / 2))
+    }
+
+    #[test]
+    fn gangs_clipboard_pages_and_finds_the_selected_card() {
+        let Some(g) = formats::test_game_dir() else { return };
+        if !g.has_executable() {
+            return;
+        }
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let (Ok(art), Some(mut s)) = (Art::load(&g), crate::testdata::session(&g, "Week 11.011")) else { return };
+        let mut o = Organiser::new();
+        o.page = crate::organiser::Page::Gangs;
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        assert!(find(&o, Btn::Clip(ClipBtn::Close)).is_none());
+        let (x, y) = find(&o, Btn::Clip(ClipBtn::Down)).expect("live page arrow");
+        o.click(&mut s, x, y);
+        assert!(o.clip.top > 0);
+        o.draw(&mut f, &art, &s);
+        // The boss has a clipboard entry but no hood card.
+        let cards = o.gangs_ids(&s);
+        let (i, person) = o.clip.list().iter().enumerate().skip(o.clip.top).find_map(|(i, row)| {
+            match row.target {
+                Target::Person(id) if cards.contains(&id) => Some((i, id)),
+                _ => None,
+            }
+        }).expect("a hood from the selected gang");
+        let (x, y) = find(&o, Btn::Clip(ClipBtn::Row(i))).unwrap();
+        o.click(&mut s, x, y);
+        assert_eq!(o.clip.selected(), Some(i));
+        assert_eq!(o.sel, Some(person));
+        assert_eq!(o.gangs_shown(&s).first(), Some(&person));
+        let (x, y) = find(&o, Btn::Clip(ClipBtn::Mode(1))).unwrap();
+        o.click(&mut s, x, y);
+        assert_eq!((o.clip.mode, o.clip.tab, o.clip.top), (1, 7, 0));
     }
 
     /// GU33 on the drawn clipboard (needs the install's executable and its `Week 11.011`: `OPENGOC_GAME_EXE` /

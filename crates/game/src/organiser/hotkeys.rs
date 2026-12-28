@@ -211,6 +211,10 @@ impl Organiser {
         if covered {
             return Some(Click::None);
         }
+        // rival_view.rs: no saving, loading, leaving or new orders
+        if self.watch && matches!(k, HotKey::Quit | HotKey::Load | HotKey::Save | HotKey::Verb(..)) {
+            return Some(Click::None);
+        }
         let panel = match k {
             // 0x1A4: `+0x4298` = 4 and the quit flag; the update saves (the saving box, the autosave) and leaves
             HotKey::Quit => {
@@ -412,7 +416,7 @@ mod tests {
         assert!(o.clip.open);
         o.hot_key(&mut s, 0x71, false, false);
         assert_eq!(o.page, Page::Accountant, "F2 with the box unfocused");
-        assert!(!o.clip.open, "another page closes the clipboard");
+        assert!(o.clip.open && !o.clip.focus, "F2 leaves the unfocused clipboard open");
         o.draw(&mut f, &art, &s);
         assert_eq!(o.hot_key_btn(HotKey::Pool), None, "no H on the Accountant page");
         assert_eq!(o.hot_key_btn(HotKey::Weapons), None, "no W on the Accountant page");

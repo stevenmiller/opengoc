@@ -213,7 +213,8 @@ Rec6 +0x46`.
 
 ## Chunk 20 (`misc::parse_chunk20`)
 `u32 n; n × {u8 kind; object}` → list `G+0x2A8` (the arrest / body markers, `sim::tick::arrest_marker`). Kind = the
-object's byte `+0x24` (the marker mode: 0, 3 body marker); the loader (below) makes kind 1 a 0x94-byte 0x521F90, 2 a
+object's byte `+0x24` (the marker mode: 0, 1 street order, 3 body marker; 1 seen in saves the original wrote while a
+street order ran); the loader (below) makes kind 1 a 0x94-byte 0x521F90, 2 a
 0x68-byte 0x5231B0, any other a 0x68-byte 0x5212C0. `Game_save` 0x65D320 calls the base writer 0x521530 directly for
 every kind: the spot iterator (0x60BFA0: `i16 +0, i16 +2, u8 +4, u8 +5, u32 +8, +0xC, +0x10, +0x14`), `u32 +0x1C`
 (done), `u32 +0x20` (serial), `u32` global 0x79D000 (the serial counter, the same in every entry); 35 bytes per
@@ -228,7 +229,7 @@ class: 0 and 3 a 0x68-byte `ArrestMarker_ctor` 0x5212C0 (mode `+0x24` = 0), 1 a 
 `+0x20` and sets the counter 0x79D000. The mode is **not** read, so a saved body marker (kind 3) comes back as an
 arrest marker (mode 0). The object is appended to the game list `+0x2A8` unless already in it, and the list's cursor
 `+0x2B0` / flag `+0x2C4` are set once on the first entry. The port's `Markers::from_saved` does this (kinds 1 / 2 as
-plain markers with that mode; their own tick is not ported, only a hand-made file has them).
+plain markers with that mode; their own tick is not ported for a loaded one).
 
 ## Chunk 3 (`misc::BlockMaps`)
 Four byte maps of `blocks_w × blocks_h` (one byte per block, row by row) into the buffers at `G+0x988`, `G+0x98C`,

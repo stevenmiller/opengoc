@@ -393,6 +393,7 @@ pub fn world_succession_with_clock(w: &mut World, gi: usize, clock: Option<fn() 
     }
     let hoods: Vec<ObjId> = w.obj(g).child_list("hoods_a").to_vec();
     run.hoods = hoods.len() as i32;
+    let hoods_before = gang_split::share_base(hoods_before, run.hoods, FIX_GX16.load(std::sync::atomic::Ordering::Relaxed));
     let (mut a, mut b) = (Vec::new(), Vec::new());
     let (mut a_ids, mut b_ids) = (Vec::new(), Vec::new());
     for &h in &hoods {
@@ -488,7 +489,7 @@ pub fn world_succession_with_clock(w: &mut World, gi: usize, clock: Option<fn() 
             // each tile handed over gets the successor as controller (virtual `+0xAC`), those of the owner list
             // `+0x21C` as owner (virtual `+0xB4(gang, 0)`). Run 44 E: `Gang_end` below then clears the owner of every
             // tile owned by gang index `+0xF8` = the successor's too, so its `+0x21C` ends empty (emulator succ case)
-            share_tiles(w, &moved, ng);
+            share_tiles(w, moved, ng);
             run.vehicles_moved = gang_split::moved_count(vehicles.len() as i32, pct);
             for _ in 0..run.vehicles_moved.max(0) {
                 if vehicles.is_empty() {
@@ -509,30 +510,10 @@ pub fn world_succession_with_clock(w: &mut World, gi: usize, clock: Option<fn() 
             set_money(w, g, left_money, false);
         }
     }
-    if let (Some(ng), Some(s)) = (brk, slot) {
+    if let Some(ng) = brk {
         let pct = gang_split::share_pct(w.obj(ng).child_list("hoods_a").len() as i32, hoods_before);
         if pct != 0 {
-            let t = std::mem::take(&mut old_tiles);
-            // slot 4 (see above): the lists go to a gang that sits in no slot (not saved)
-            // the breakaway: every tile left gets it as controller (virtual `+0xAC`), also those of the owner list
-            // `+0x21C` (an original slip: not `+0xB4`; decompile of 0x6D1410 l.1140-1155)
-            let moved: Vec<([u16; 2], bool)> = [&t.tiles_1dc, &t.tiles_21c, &t.tiles_1fc, &t.tiles_23c, &t.tiles_25c]
-                .into_iter()
-                .flat_map(|l| l.iter().map(|&xy| (xy, false)))
-                .collect();
-            if let Some(slot) = w.gangs.get_mut(s) {
-                let st = &mut slot.tiles;
-                st.tiles_1dc.extend(t.tiles_1dc);
-                st.tiles_21c.extend(t.tiles_21c);
-                st.tiles_1fc.extend(t.tiles_1fc);
-                st.tiles_23c.extend(t.tiles_23c);
-                st.tiles_25c.extend(t.tiles_25c);
-            }
-            // run 45 E (emulator case `brk`, breakaway with 22 hoods: 0 differences): `+0xAC(breakaway)` on every tile
-            // left, the owner list's too: `Tile_set_controller` retires their Actor controllers and, the owner's gang
-            // index (2) not being the breakaway's (4), makes it the owner as well (case 0x1E: `+0x60` / `+0xB4`).
-            // Run 42 E had left it out (its case had no breakaway share).
-            share_tiles(w, &moved, ng);
+            share_breakaway_tiles(w, ng, std::mem::take(&mut old_tiles));
             // Bug GX1: the original loop stops after one vehicle by using the property-list cursor.
             for v in breakaway_vehicles(&mut vehicles, FIX_GX1.load(std::sync::atomic::Ordering::Relaxed)) {
                 crate::actions::attach(w, v, ng, "vehicles");
@@ -561,6 +542,10 @@ pub fn world_succession_with_clock(w: &mut World, gi: usize, clock: Option<fn() 
         // succ case, the old gang saved in chunk 15)
         w.unlink_from_map(g);
         retire_gang(w, g);
+    } else {
+        // 0x6D3785: the full split also reaches Gang_delete when no leader gets an office.
+        // Keep the old gang in its slot, but clear the tree owner at +0x348 (0x6E0853).
+        set_link(w, g, "tree.+0x4", None);
     }
     w.reindex();
     run.draws = draws_since(seed0, w.rng.seed);
@@ -590,6 +575,22 @@ static FIX_GX9: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// (`false`, the default: the original's first free slot + 1, so slot 3 free gives the slot-less "slot 4").
 pub fn set_fix_gx9(on: bool) {
     FIX_GX9.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+static FIX_GX17: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the GX17 fix (docs/BUGS.md): the hoods of a new gang made by 0x6D1410 get its slot in their gang bits
+/// (default off: the original's, they keep the old gang's).
+pub fn set_fix_gx17(on: bool) {
+    FIX_GX17.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+static FIX_GX16: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the GX16 fix (docs/BUGS.md): the shares are taken of all the hoods that are split
+/// ([`gang_split::share_base`]).
+pub fn set_fix_gx16(on: bool) {
+    FIX_GX16.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// `GangTree_clear` 0x677B10 on gang `g`'s tree `+0x344`: the root deleted (each node's dtor 0x674840 takes one off
@@ -664,10 +665,18 @@ fn node_kinds(n: &formats::save::objects::person::TreeNode, out: &mut Vec<u32>) 
     n.children.iter().for_each(|c| node_kinds(c, out));
 }
 
+// The slot stores a pointer, not ownership. GX9 can displace a living gang, not just a successor.
+fn install_gang_slot(w: &mut World, slot: usize, gang: ObjId) {
+    let previous = w.gangs[slot].boss;
+    let tiles = std::mem::take(&mut w.gangs[slot].tiles);
+    w.gangs[slot].boss = gang;
+    w.store_gang_tile_lists(previous, tiles);
+}
+
 /// One new gang of 0x6D1410 (successor or breakaway) in slot `slot`: the group's leader ([`pick_leader`]) and an
 /// office ([`pick_office`]) are needed; `Gang_ctor` + `Gang_init`(0) (draws), the leader's person copied (0x461300)
 /// and deleted, the office leaves the list and goes to the new gang with its tile as HQ `+0x2D0` / `+0x2D6`, the
-/// slot's previous (dead) gang object replaced, alive byte 1, the group's hoods join it (`+0x74`, gang bits).
+/// slot's previous gang pointer overwritten without deletion, alive byte 1, the group's hoods join it (`+0x74`, gang bits).
 /// `TODO`: the office's linked kind-3 tile (`+0x1DC`), the tiles' controllers (virtual `+0xAC`), 0x6E6F30 /
 /// 0x6E7310 / 0x677B40, the hostility virtual `+0x68`.
 #[allow(clippy::too_many_arguments)]
@@ -726,15 +735,9 @@ fn new_gang(w: &mut World, g: ObjId, difficulty: u8, explosives: u32, ids: &mut 
     set_link(w, ng, "tree.+0x4", Some(ng));
     // (`slot < 4` in a 4-gang game; any slot of a Fan game of 2..3 / 5..8 gangs, run 82 ab)
     if slot < w.gangs.len() {
-        let prev = w.gangs[slot].boss;
-        w.gangs[slot].boss = ng;
-        // run 45 E (emulator case `slot1`: slot 1 free, the breakaway takes slot 1 + 1 = 2, the successor's, bug
-        // GX9): the successor is not deleted, only its slot pointer overwritten; its hoods keep it and the save keeps
-        // the references to them (e.g. the events' `+0x10` ids), the gang itself is not saved (no slot)
-        let lost_successor = office_ctrl.flatten() == Some(prev);
-        if prev != g && !lost_successor {
-            w.remove_object(prev);
-        }
+        // 0x6D1410 overwrites the slot without destroying its old gang, whoever occupied it. Its people can
+        // remain referenced although that gang is no longer a save root (GX9; also run 45 E `slot1`).
+        install_gang_slot(w, slot, ng);
         // the slot's property lists are the new gang object's: empty before its office joins (run 45 E `slot1`:
         // the successor's lists are not the breakaway's)
         w.gangs[slot].tiles = Default::default();
@@ -784,14 +787,27 @@ fn new_gang(w: &mut World, g: ObjId, difficulty: u8, explosives: u32, ids: &mut 
             }
         }
     }
+    // The successor (0x6D25BC..0x6D263C) and breakaway (0x6D2BD9..0x6D2C6E) loops change the gang link
+    // but not the gang bits. For the breakaway these can now disagree (GX17; sweep 430, seeds 437 and 458).
+    let fix = FIX_GX17.load(std::sync::atomic::Ordering::Relaxed);
     for &h in ids.iter() {
         crate::actions::attach(w, h, ng, "hoods_a");
         set_link(w, h, "+0x74", Some(ng));
         if let Some(hb) = crate::actions::hb_mut(&mut w.obj_mut(h).data) {
-            hb.flags = (hb.flags & !0x1F) | slot as u32;
+            hb.flags = member_gang_bits(hb.flags, slot, fix);
         }
     }
     Some(ng)
+}
+
+/// A split gang member's flag word `+0x84` after 0x6D1410 put him into the new gang in `slot`: unchanged in the
+/// original (GX17), the slot's index in the gang bits with the fix.
+fn member_gang_bits(flags: u32, slot: usize, fix_gx17: bool) -> u32 {
+    if fix_gx17 {
+        (flags & !0x1F) | (slot as u32 & 0x1F)
+    } else {
+        flags
+    }
 }
 
 /// The split loop deletes the current order (+0x54), not the queued orders (+0x88).
@@ -807,11 +823,34 @@ fn temporary_queue_copy(w: &mut World, leader: ObjId) {
     w.order_serial = w.order_serial.wrapping_add(queued as i16);
 }
 
+/// The breakaway takes each list in turn (0x6D1410), using the controller setter even for the owner list
+/// (run 45 E, case `brk`). A controller change can also transfer ownership. In particular, the old +0x1DC
+/// tiles then lead the remaining +0x21C tiles in the new owner's list (sweep 430, seeds 437 and 458).
+fn share_breakaway_tiles(w: &mut World, ng: ObjId, mut old: crate::world::GangTiles) {
+    use crate::world::GangTiles;
+    let give = |w: &mut World, list: Vec<[u16; 2]>, pick: fn(&mut GangTiles) -> &mut Vec<[u16; 2]>| {
+        // No saved property lists for GX9's out-of-range gang, but still change the controllers.
+        if let Some(dst) = w.gang_tile_lists_mut(ng) {
+            pick(dst).extend_from_slice(&list);
+        }
+        share_tiles(w, list.into_iter().map(|xy| (xy, false)), ng);
+    };
+    give(w, old.tiles_1dc, |t| &mut t.tiles_1dc);
+    // The old lists are local during succession, so set_owner cannot remove these entries itself.
+    if let Some(dst) = w.gang_tile_lists(ng) {
+        old.tiles_21c.retain(|xy| !dst.tiles_21c.contains(xy));
+    }
+    give(w, old.tiles_21c, |t| &mut t.tiles_21c);
+    give(w, old.tiles_1fc, |t| &mut t.tiles_1fc);
+    give(w, old.tiles_23c, |t| &mut t.tiles_23c);
+    give(w, old.tiles_25c, |t| &mut t.tiles_25c);
+}
+
 /// The tiles handed to a new gang by 0x6D1410: `(list position, owner list)`: owner list -> `+0xB4(gang, 0)`
 /// ([`crate::tile_controller::set_owner`]), else `+0xAC(gang)` ([`crate::tile_controller::set_controller_on`]).
-fn share_tiles(w: &mut World, tiles: &[([u16; 2], bool)], ng: ObjId) {
+fn share_tiles(w: &mut World, tiles: impl IntoIterator<Item = ([u16; 2], bool)>, ng: ObjId) {
     let map = w.place_map_shared();
-    for &(xy, owner) in tiles {
+    for (xy, owner) in tiles {
         let Some((bi, k)) = crate::tick::building_attack::save_tile(w, (xy[0] as i16), (xy[1] as i16)) else { continue };
         if owner {
             crate::tile_controller::set_owner(w, bi, k, Some(ng));
@@ -1391,6 +1430,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn slot_overwrite_keeps_the_displaced_gang_and_its_people() {
+        let Ok(game) = formats::GameDir::locate(&[]) else {
+            eprintln!("SKIP: installed scenario templates required");
+            return;
+        };
+        let save = formats::save::parse(&game.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&game).unwrap());
+        let (slot, child) = w.gangs.iter().enumerate().skip(1).find_map(|(i, gang)| {
+            w.obj(gang.boss).child_list("t1f_a").iter().copied()
+                .find(|&p| w.obj(p).data.life_state() == Some(0)).map(|p| (i, p))
+        }).expect("live template subordinate");
+        let previous = w.gangs[slot].boss;
+        let previous_tiles = w.gangs[slot].tiles.clone();
+        let mut data = w.obj(previous).data.clone();
+        data.actor_mut().unwrap().game_id = w.new_game_id();
+        let replacement = w.add_object(Class::Gang, data, None);
+        install_gang_slot(&mut w, slot, replacement);
+        assert_eq!(w.gangs[slot].boss, replacement);
+        assert!(!w.is_removed(previous), "slot assignment is not a destructor");
+        assert!(!w.is_removed(child), "the displaced gang's people remain allocated");
+        assert_eq!(w.obj(child).data.life_state(), Some(0));
+        assert_eq!(w.gang_tile_lists(previous).unwrap().tiles_21c, previous_tiles.tiles_21c);
+        assert!(w.gangs[slot].tiles.tiles_21c.is_empty());
+        assert!(!w.id_search_order().contains(&child), "the old gang is no longer a lookup root");
+    }
+
+    #[test]
     fn split_keeps_the_queue_and_counts_its_discarded_copy() {
         let Some(dir) = formats::test_game_dir() else {
             eprintln!("skip: installed scenario needed for the synthetic order check");
@@ -1527,6 +1593,38 @@ mod tests {
     }
 
     #[test]
+    fn breakaway_gets_controlled_tiles_before_the_rest_of_the_owner_list() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load();
+        let old = w.gangs[0].boss;
+        let ng = w.gangs[1].boss;
+        let [a, b, c] = std::array::from_fn(|i| w.gangs[0].tiles.tiles_21c[i]);
+        for [x, y] in [a, b, c] {
+            let (bi, k) = crate::tick::building_attack::save_tile(&w, x as i16, y as i16).unwrap();
+            crate::tile_controller::set_owner(&mut w, bi, k, Some(old));
+        }
+        w.gangs[1].tiles = Default::default();
+        let mut tiles = crate::world::GangTiles::default();
+        tiles.tiles_1dc = vec![c, a];
+        tiles.tiles_21c = vec![a, b, c];
+        share_breakaway_tiles(&mut w, ng, tiles);
+        assert_eq!(w.gangs[1].tiles.tiles_21c, [c, a, b]);
+    }
+
+    /// GX17 (sweep 430, seed 437 week 14, native save): 0x6D1410's member loops do not write the gang bits, so a
+    /// breakaway hood of gang 2 put into slot 1 keeps 2; the fix gives him the slot. Other flag bits are untouched.
+    #[test]
+    fn gx17_breakaway_hoods_keep_the_old_gang_bits_unless_fixed() {
+        let other_bits = 0xAAAA_AAA0;
+        let flags = other_bits | 2;
+        assert_eq!(member_gang_bits(flags, 1, false), flags);
+        assert_eq!(member_gang_bits(flags, 1, true), other_bits | 1);
+        // the successor stays in the old slot: the same bits either way
+        assert_eq!(member_gang_bits(flags, 2, true), flags);
+    }
+
+    #[test]
     fn gx1_original_transfers_one_breakaway_vehicle_fixed_transfers_all_remaining() {
         let mut original = vec![ObjId(1), ObjId(2), ObjId(3)];
         assert_eq!(breakaway_vehicles(&mut original, false), vec![ObjId(1)]);
@@ -1535,6 +1633,43 @@ mod tests {
         let mut fixed = vec![ObjId(1), ObjId(2), ObjId(3)];
         assert_eq!(breakaway_vehicles(&mut fixed, true), vec![ObjId(1), ObjId(2), ObjId(3)]);
         assert!(fixed.is_empty());
+    }
+
+    /// In the full succession path a group can qualify but have nowhere to go.
+    /// Its old slot survives. The tree owner's link should not survive with it.
+    #[test]
+    fn no_office_after_the_split_clears_the_old_tree_owner() {
+        use formats::save::city::TileBody;
+
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load();
+        let slot = 3;
+        let old = w.gangs[slot].boss;
+        let owner = |w: &World| w.obj(old).link("tree.+0x4").and_then(|r| r.obj());
+        assert_eq!(owner(&w), Some(old));
+
+        // Make every possible office unusable. Leave this gang's crew in place.
+        for [x, y] in w.gangs[slot].tiles.tiles_1fc.clone() {
+            let (bi, k) = crate::tick::building_attack::save_tile(&w, x as i16, y as i16).unwrap();
+            if let TileBody::Kind2 { building, .. } = &mut w.game.city.blocks[bi].tiles[k].body {
+                building.bits_38_a = (building.bits_38_a & !7) | 2;
+            }
+        }
+        crate::gang_week_update::gang_die(&mut w, slot);
+
+        // A gang that fails the initial comparison exits before this cleanup.
+        let mut early = w.clone();
+        crate::week::gang_data_mut(&mut early, slot).cash = 0;
+        assert!(!world_succession(&mut early, slot).unwrap().qualified);
+        assert_eq!(owner(&early), Some(old));
+
+        let result = world_succession(&mut w, slot).unwrap();
+        assert!(result.qualified && !result.too_small);
+        assert!(!result.successor_gang && !result.breakaway_gang);
+        assert_eq!(w.gangs[slot].boss, old);
+        assert!(crate::week::gang_data(&w, slot).tree.root.is_none());
+        assert_eq!(owner(&w), None);
     }
 
     /// Golden values: the original 0x4FA550 and 0x6E7FD0 (identical results) run in the emulator on a

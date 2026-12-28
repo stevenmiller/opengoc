@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The Game Rules save record (`sim::city_rules::CityRules`, 76528cfb: Fan records 0x25 detectives / expansion and
-//! 0x26 witnesses) through the editor (health check, docs/map_editor.md section 21): an edited saved game keeps the
+//! 0x26 witnesses, 0x27 hood mix, 0x28 skill/raid choices and 0x29 collection reach) through the editor (health check, docs/map_editor.md section 21): an edited saved game keeps the
 //! record it had (or none), through file-model edits (rename, split) and World edits (remove, New HQ with a
 //! lieutenant), and undo gives the file back; an exported scenario carries no Game Rules record (the scenario's rules
 //! come from the Game Rules page when it is started; the 1998 game cannot read them), also when a scenario-layout
@@ -45,7 +45,8 @@ fn edits_keep_the_game_rules_record_and_exports_drop_it() {
     let base_bytes = std::fs::read(&base).unwrap();
     assert!(fan(&base_bytes).is_none(), "a generated city's save has no Fan block");
     // no record, the 1998 witnesses only (written under original behaviour), the Harder preset (both records)
-    let cases = [("none", None), ("classic", Some((CityRules::CLASSIC, true))), ("harder", Some((CityRules::HARDER, false)))];
+    let cases = [("none", None), ("classic", Some((CityRules::CLASSIC, true))), ("harder", Some((CityRules::HARDER, false))),
+        ("mix", Some((CityRules::STANDARD.with_hood_mix(1, 2).with_collection(1), false)))];
     // file-model edits and World edits (the places the health survey finds in new:7)
     let edits: [&[&str]; 4] = [&["--rename", "v:2:RULES CHECK"], &["--split-lot", "47,7:47,2"], &["--remove", "176,2"], &["--new-hq", "0:176,2:lt"]];
     for (name, rules) in cases {
@@ -86,7 +87,7 @@ fn edits_keep_the_game_rules_record_and_exports_drop_it() {
     // a scenario-layout file with a Game Rules record: exported without it, otherwise as it is
     let scene = g.join("Scenarios/Scene1.dat");
     if let Ok(shipped) = std::fs::read(&scene) {
-        let rules = CityRules { witnesses: Witnesses::Common, ..CityRules::HARDER };
+        let rules = CityRules { g1: true, ga16: true, witnesses: Witnesses::Common, ..CityRules::HARDER.with_hood_mix(2, 1).with_collection(2) };
         let file = dir.join("Rules scene.dat");
         std::fs::write(&file, with_rules(&shipped, rules, false)).unwrap();
         let exp = dir.join("export-scene");

@@ -11,7 +11,10 @@ use winit::event::{ElementState, Event as WinitEvent, MouseButton, MouseScrollDe
 use winit::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::platform::pump_events::EventLoopExtPumpEvents;
+#[cfg(not(target_os = "macos"))]
 use winit::platform::x11::EventLoopBuilderExtX11;
+#[cfg(target_os = "macos")]
+use winit::platform::macos::EventLoopBuilderExtMacOS;
 use winit::window::{Fullscreen, WindowBuilder};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +27,8 @@ pub enum Event {
 thread_local! {
     static LOOP: RefCell<Option<EventLoop<()>>> = const { RefCell::new(None) };
     static SETTINGS: Cell<Settings> = Cell::new(Settings::default());
+    #[cfg(target_os = "macos")]
+    static DISPLAY_KEY: Cell<Option<&'static str>> = const { Cell::new(None) };
     /// The keys down now, by virtual-key code (the game polls Ctrl, Space and others, as `GetKeyState`).
     static HELD: RefCell<[bool; 256]> = const { RefCell::new([false; 256]) };
 }
@@ -36,18 +41,21 @@ pub fn key_held(vk: u32) -> bool {
 /// The X11 libraries the window loads at run time, with their Ubuntu/Debian package. winit opens them itself and
 /// panics without a readable message when an xkbcommon one is missing (seen on a minimal Ubuntu 24.04 image), so the
 /// window checks them first.
+#[cfg(not(target_os = "macos"))]
 const WINDOW_LIBRARIES: &[(&str, &str)] = &[
     ("libX11.so.6", "libx11-6"),
     ("libxkbcommon.so.0", "libxkbcommon0"),
     ("libxkbcommon-x11.so.0", "libxkbcommon-x11-0"),
 ];
 
+#[cfg(not(target_os = "macos"))]
 #[link(name = "dl")]
 unsafe extern "C" {
     fn dlopen(name: *const std::ffi::c_char, flags: std::ffi::c_int) -> *mut std::ffi::c_void;
     fn dlclose(handle: *mut std::ffi::c_void) -> std::ffi::c_int;
 }
 
+#[cfg(not(target_os = "macos"))]
 fn library_present(name: &str) -> bool {
     let Ok(name) = std::ffi::CString::new(name) else { return false };
     // SAFETY: a NUL-terminated name; RTLD_LAZY (1). The handle is closed again at once.
@@ -60,6 +68,7 @@ fn library_present(name: &str) -> bool {
 }
 
 /// The message for the window libraries `present` does not find, or `None` when all are there.
+#[cfg(not(target_os = "macos"))]
 fn missing_window_libraries(present: impl Fn(&str) -> bool) -> Option<String> {
     let missing: Vec<_> = WINDOW_LIBRARIES.iter().filter(|(lib, _)| !present(lib)).collect();
     if missing.is_empty() {
@@ -114,11 +123,16 @@ impl Window {
     fn create_inner(title: &str, frame_w: u32, frame_h: u32, client_w: u32, client_h: u32, fullscreen: bool, settings: Settings) -> Result<Self, String> {
         LOOP.with(|cell| {
             if cell.borrow().is_none() {
+                #[cfg(not(target_os = "macos"))]
                 if let Some(message) = missing_window_libraries(library_present) {
                     return Err(message);
                 }
                 let mut builder = EventLoopBuilder::<()>::with_user_event();
+                #[cfg(not(target_os = "macos"))]
                 builder.with_x11();
+                // Handle Cmd+Q through the same confirmation as a window close, not immediate termination.
+                #[cfg(target_os = "macos")]
+                builder.with_default_menu(false);
                 let event_loop = builder.build().map_err(|e| format!("event loop: {e}"))?;
                 *cell.borrow_mut() = Some(event_loop);
             }
@@ -132,7 +146,13 @@ impl Window {
                 if let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) {
                     let reported = monitor.size();
                     let m = sane_monitor_size(reported.width, reported.height);
-                    let (w, h) = display::initial_client(frame_w as i32, frame_h as i32, 192,
+                    // Size the initial window in points on macOS. The presenter, mouse
+                    // and resize events all stay in physical pixels, including after a move.
+                    #[cfg(target_os = "macos")]
+                    let dpi = initial_dpi(window.scale_factor());
+                    #[cfg(not(target_os = "macos"))]
+                    let dpi = 192;
+                    let (w, h) = display::initial_client(frame_w as i32, frame_h as i32, dpi,
                         (m.0 * 9 / 10) as i32, (m.1 * 9 / 10) as i32, settings.mode);
                     let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(w as u32, h as u32));
                 }
@@ -184,6 +204,13 @@ impl Window {
     }
     pub fn trace_transition(&self, _name: &str) {}
     pub fn to_frame(&self, x: i32, y: i32) -> (i32, i32) { self.state.borrow().to_frame(x, y) }
+    /// Frame coordinates → the first client pixel that shows them (the game's `--drive` test aid).
+    pub fn frame_to_client(&self, fx: i32, fy: i32) -> (i32, i32) {
+        let (layout, ox, oy, vw, vh) = self.state.borrow().client_layout();
+        display::frame_to_client(layout, vw, vh, fx - ox, fy - oy)
+    }
+    /// Events for the next [`Window::poll_events`] to return (the game's `--drive` test aid).
+    pub fn inject(&self, events: impl IntoIterator<Item = Event>) { self.state.borrow_mut().events.extend(events); }
     pub fn cursor_frame_pos(&self) -> Option<(i32, i32)> { Some(self.state.borrow().to_frame(self.state.borrow().mouse.0, self.state.borrow().mouse.1)) }
     pub fn enable_wheel(&self) { self.state.borrow_mut().wheel = true; }
     pub fn ask_before_close(&self) { self.state.borrow_mut().ask_close = true; }
@@ -256,10 +283,7 @@ impl State {
     }
     fn handle(&mut self, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => {
-                if self.ask_close { self.events.push(Event::CloseRequested); }
-                else { self.open = false; self.events.push(Event::Closed); }
-            }
+            WindowEvent::CloseRequested => self.request_close(),
             WindowEvent::Resized(size) => self.events.push(Event::Resized(size.width, size.height)),
             WindowEvent::Focused(on) => { if !on { HELD.with(|h| h.borrow_mut().fill(false)); } if self.focused != on { self.focused = on; self.events.push(Event::Focus(on)); } }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
@@ -274,6 +298,18 @@ impl State {
                 self.events.push(Event::Wheel(self.mouse.0, self.mouse.1, d));
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                #[cfg(target_os = "macos")]
+                if event.state == ElementState::Pressed && self.mods.super_key() {
+                    if let Some(action) = command_key(&event.logical_key) {
+                        if !event.repeat {
+                            match action {
+                                Event::CloseRequested => self.request_close(),
+                                other => self.events.push(other),
+                            }
+                        }
+                        return;
+                    }
+                }
                 let code = physical_key(event.physical_key);
                 if code != 0 {
                     HELD.with(|h| if let Some(k) = h.borrow_mut().get_mut(code as usize) { *k = event.state == ElementState::Pressed });
@@ -292,6 +328,10 @@ impl State {
             WindowEvent::RedrawRequested => {}
             _ => {}
         }
+    }
+    fn request_close(&mut self) {
+        if self.ask_close { self.events.push(Event::CloseRequested); }
+        else { self.open = false; self.events.push(Event::Closed); }
     }
     fn mouse_button(&mut self, state: ElementState, button: MouseButton) {
         let (bit, right, middle) = match button { MouseButton::Left => (1, false, false), MouseButton::Right => (2, true, false), MouseButton::Middle => (4, false, true), _ => return };
@@ -327,6 +367,53 @@ impl State {
             self.window.set_fullscreen(if current { None } else { Some(Fullscreen::Borderless(None)) });
             self.settings.fullscreen = !current;
             set_display_settings(self.settings);
+        } else {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        DISPLAY_KEY.with(|key| {
+            if let Some(key) = key.get() {
+                crate::registry::write_dwords(key, &self.settings.values());
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn initial_dpi(scale: f64) -> u32 {
+    (192.0 * scale).round() as u32
+}
+
+// The menu consumes WM_CHAR-style control characters, not the raw letter.
+#[cfg(target_os = "macos")]
+fn command_key(key: &winit::keyboard::Key) -> Option<Event> {
+    let winit::keyboard::Key::Character(c) = key else { return None };
+    match c.as_str() {
+        "q" | "Q" => Some(Event::CloseRequested),
+        "c" | "C" => Some(Event::Char(3)),
+        "v" | "V" => Some(Event::Char(22)),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use super::*;
+    #[test]
+    fn command_keys_are_not_typed_as_letters() {
+        use winit::keyboard::Key;
+        let action = |s: &str| command_key(&Key::Character(s.into()));
+        assert_eq!(action("Q"), Some(Event::CloseRequested));
+        assert_eq!(action("c"), Some(Event::Char(3)));
+        assert_eq!(action("v"), Some(Event::Char(22)));
+        assert_eq!(action("a"), None);
+    }
+    #[test]
+    fn retina_keeps_the_same_point_size_when_there_is_room() {
+        for scale in [1, 2] {
+            let size = display::initial_client(640, 480, initial_dpi(scale as f64),
+                1600 * scale, 1000 * scale, display::ScaleMode::Fit);
+            assert_eq!(size, (1280 * scale, 960 * scale));
         }
     }
 }
@@ -376,7 +463,7 @@ fn sane_monitor_size(width: u32, height: u32) -> (u32, u32) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod window_library_tests {
     use super::{library_present, missing_window_libraries};
 
@@ -417,8 +504,11 @@ pub fn display_settings() -> Settings { SETTINGS.with(Cell::get) }
 pub fn set_display_settings(s: Settings) { SETTINGS.with(|c| c.set(s)); }
 pub fn init_display(key: &'static str, args: &[String]) -> Settings {
     // Linux has no launcher: start fullscreen unless --windowed asks otherwise (F11 / Alt+Enter toggles)
-    let mut s = Settings::from_stored(|name| crate::registry::read_dword(key, name));
-    s.fullscreen = true;
+    let s = Settings::from_stored(|name| crate::registry::read_dword(key, name));
+    #[cfg(not(target_os = "macos"))]
+    let s = Settings { fullscreen: true, ..s };
+    #[cfg(target_os = "macos")]
+    DISPLAY_KEY.with(|k| k.set(Some(key)));
     let s = s.with_args(args);
     set_display_settings(s);
     s

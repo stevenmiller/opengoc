@@ -7,6 +7,7 @@ use crate::Result;
 
 /// All values of `Constants.txt`, in the order the game reads them. Doc comments: global address and file line.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Constants {
     /// `0x902770` (line 4)
     pub civilians: i32,

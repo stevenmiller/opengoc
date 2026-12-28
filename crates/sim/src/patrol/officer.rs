@@ -983,39 +983,10 @@ fn walk(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: &Street, force: Fo
 fn die(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     let speed = w.game.city.g_16d8.max(1);
     p.body.counter = p.body.counter.wrapping_add(1);
-    p.body.frame = p.body.frame.wrapping_add(speed);
-    // run 35 M (Person11_tick 0x516A70 case 4, 0x5176xx; Person13_tick the same): the body moves by the animation's
-    // step x speed along the goal's (dx, dy), as the hoods' die goal (hood_goals::die_slide). Run 36 F: 48 emulator
-    // cases of the whole tick (`melee_golden::officer_die_slide_golden`, 0x11 and 0x13) equal in position, frame,
-    // facing and goals
-    let step = i32::from(r.d.anims.step(p.body.anim, p.body.dir, p.body.frame)) * i32::from(speed);
-    if let Some(g) = p.goals.front() {
-        let (gx, gy) = (i32::from(g.i8(8)), i32::from(g.i8(9)));
-        let np = goals::pos_add(p.body.pos, (gx * step) as i16, (gy * step) as i16);
-        if (np.x, np.y) != (p.body.pos.x, p.body.pos.y) {
-            w.walk_onto_tile(p.id);
-        }
-        p.body.pos = np;
+    // The police and FBI copies also skip the position write for a missing tile (0x51773C / 0x42671C).
+    if crate::tick::hood_goals::die_slide(p, w, r, speed) {
+        killed(p, w, r);
     }
-    let n = r.d.anims.frames(p.body.anim, p.body.dir);
-    if i32::from(p.body.frame) < i32::from(n) - 1 {
-        return;
-    }
-    p.body.frame = n.wrapping_sub(1);
-    let fallen = p.goals.front().is_some_and(|g| g.b[0xA] != 0);
-    if !fallen && p.body.body != 0xC {
-        let (d, d2) = engine::fall_facing(p.body.dir, p.body.action);
-        if let Some(g) = p.goals.front_mut() {
-            g.b[0xA] = 1;
-        }
-        p.body.dir = d;
-        p.body.dir2 = d2;
-        p.body.action = 0xD;
-        p.body.anim = people::anim_index(r.d.actions, p.body.body, 0xD);
-        p.body.frame = 0;
-        return;
-    }
-    killed(p, w, r);
 }
 
 /// An officer is killed (end of the die goal): life state 2, seen count 0, off the police / FBI lists and his
@@ -1140,7 +1111,8 @@ fn set_phase(p: &mut Person, w: &World, r: &PeopleRun, ph: u8) {
     let ctx = AnimView(r.d);
     let is_shoot = p.order.is_some() && p.goals.front().is_some_and(|g| g.kind() == 3);
     let g = if is_shoot { p.goals.front_mut() } else { None };
-    engine::set_shoot_phase(&mut p.body, g, ph, weapon, &ctx);
+    let force = if matches!(p.body.class, 0x13 | 0x14) { Force::Fbi } else { Force::Police };
+    engine::set_shoot_phase(&mut p.body, g, ph, weapon, force, &ctx);
 }
 
 /// The animation part of a goal context (the phase setter needs nothing else).

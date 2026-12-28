@@ -36,6 +36,12 @@ Not affordable: a Gain Money (1) child with `+0x08` = the dearer price, kept on 
 result 1), else 0. Rust: `buy_vehicles_world` + `police_car::new_gang_car` (new `new_car` variant without
 destination).
 
+**OpenGOC choice GRCARS (off by default).** With the rule on, an AI gang's bought car is placed at a spot chosen
+by turns instead of the HQ: the HQ, then the gang's other kind-2 tiles (`+0x1FC`) and legal businesses
+(`+0x1DC`), each position once; spot = (cars in `+0x19C`) modulo (spots). No extra draw; the placement still looks
+for a free stop near the spot. Start cars and cars already owned are unchanged. Rust `spread_car_spot`; saved in
+record 0x34 (bit 2).
+
 Verified: tools/buyvehiclecase.py (EmuCases; car constructor, set_model, place and Gain Money stubbed), 11 cases
 (not wanted, both draws, cheap only / exact, Gain Money 1 / 2 / 0, negative budget): result, `+0x44`, draws, model,
 allowance, cash, child (test `buy_vehicle_golden`). `TODO(verify)`: the price table is not in the World

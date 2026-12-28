@@ -158,6 +158,46 @@ fn talks(w: &World, v: ObjId, g: u8) -> bool {
     i32::from(best) + a_own > loy4 + a_cap
 }
 
+/// GZ16: a squad hood can still carry both Kidnap bits (0x4E1790) in his gang's held list
+/// after the escort has ended, with no prisoner record to release him. Only repair that list,
+/// never a squad in transit. As for Release (0x4A7CD0), the normal weekly pass moves him back.
+pub fn release_orphaned_hoods(w: &mut World) {
+    let mut orphaned = Vec::new();
+    for gang in &w.gangs {
+        for &id in w.obj(gang.boss).child_list("hoods_b") {
+            let o = w.obj(id);
+            let ObjData::Hood(h) = &o.data else { continue };
+            if h.base.flags & 0x8_0080 == 0x8_0080 && o.data.life_state() == Some(0)
+                && o.owner == Some((gang.boss, "hoods_b")) && o.link("+0xA4").and_then(Ref::obj).is_none()
+                && h.base.base.base.route.is_none()
+            {
+                orphaned.push(id);
+            }
+        }
+    }
+    if orphaned.is_empty() {
+        return;
+    }
+    for gang in &w.gangs {
+        for link in &w.obj(gang.boss).links {
+            if link.field == "paths.+0x4" {
+                orphaned.retain(|&id| Some(id) != link.target.obj());
+            }
+        }
+    }
+    for (agency, fbi) in [(w.lists.t21, false), (w.lists.t22, true)] {
+        if let Some(agency) = agency {
+            let held = crate::police_week::custody_list(w, agency, fbi);
+            orphaned.retain(|id| !held.contains(id));
+        }
+    }
+    for id in orphaned {
+        if let ObjData::Hood(h) = &mut w.obj_mut(id).data {
+            h.base.flags &= !0x8_0080;
+        }
+    }
+}
+
 /// `Captive_release` 0x4A7CD0, the Prisoners report's Release (0x682F60, single player) on record `k` of gang
 /// object `gang`'s captive list `+0x17C`: the record's `+0x55` = 1 ("(Released)"; the human turn's step 2 drops it,
 /// [`crate::human_turn::drop_released_captives`]) and the victim's `+0x84` bits 0x80 and 0x80000 cleared. False when
@@ -408,6 +448,42 @@ pub fn assault(w: &mut World, gang: ObjId, k: usize, fists: u8, intel: u8) -> Op
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gz16_only_releases_a_hood_without_a_holder() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene2.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let gang = w.gangs[0].boss;
+        let lt = w.obj(gang).child_list("t1f_a")[0];
+        let id = w.obj(lt).child_list("hoods_a")[0];
+        let ObjData::Hood(h) = &mut w.obj_mut(id).data else { panic!() };
+        h.base.base.base.route = None;
+        h.base.flags |= 0x8_0080;
+        let before = h.base.flags;
+        let flags = |w: &World| w.obj(id).data.hood_base().unwrap().flags;
+        release_orphaned_hoods(&mut w);
+        assert_eq!(flags(&w), before, "still in a squad");
+        crate::actions::attach(&mut w, id, gang, "hoods_b");
+        let mut held = w.clone();
+        let record = crate::tick::captive::fill(&mut held, id, 1);
+        let captor = held.gangs[1].boss;
+        crate::tick::captive::push(&mut held, captor, record);
+        release_orphaned_hoods(&mut held);
+        assert_eq!(flags(&held), before, "another gang holds him");
+        let mut jailed = w.clone();
+        let police = jailed.lists.t21.unwrap();
+        crate::police_week::custody_add(&mut jailed, police, false, id);
+        release_orphaned_hoods(&mut jailed);
+        assert_eq!(flags(&jailed), before, "in police custody");
+        release_orphaned_hoods(&mut w);
+        assert_eq!(flags(&w), before & !0x8_0080);
+    }
 }
 
 #[cfg(test)]

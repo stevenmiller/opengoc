@@ -376,6 +376,12 @@ impl Organiser {
         let n = oi::plan_lines(&s.world, lt).len();
         self.lt = Some(lt);
         if n == 0 {
+            // 0x5B3440 without a plan: 0x5B1B60(0), which does nothing without a card up (`+0x2DCC`) and closes the
+            // clipboard with it (0x50ED00(0))
+            if self.ord.open {
+                self.clip.open = false;
+                self.clip.card_pending = false;
+            }
             self.ord.open = false;
             self.ord.view = None;
             self.ord.msg = "No orders this week.".into();
@@ -408,7 +414,9 @@ impl Organiser {
         self.ord.sel = None;
         self.ord.edit_of = None;
         self.ord.msg.clear();
-        self.clip.open = false;
+        // An open clipboard stays, its search box keeping the keys: with a plan to show 0x5B3440 runs 0x5B1B60(1),
+        // which only sets `+0x2DCC`. So after a confirmed order the clipboard is still there on another lieutenant
+        // with orders, and Space does not swap the map pages.
         // 0x5B3440: the plan's places as the selection `+0x2DF8`, layer 4 of the map windows
         let t = self.targets_for(s);
         self.ord.view_sel = super::cardsel::plan_head(&s.world, lt, self.card_index)
@@ -763,6 +771,73 @@ mod tests {
         let mut o = Organiser::new();
         o.lt = Some(lt);
         (s, o, lt)
+    }
+
+    /// After a Bribe order given from the clipboard, a lieutenant with orders leaves the clipboard open with the keys in
+    /// its search box (0x5B3440 with a plan runs 0x5B1B60(1)); one without orders closes it (0x5B1B60(0)). Measured in
+    /// the original: Space did not swap the map pages after eight such orders.
+    #[test]
+    fn clipboard_stays_open_on_a_lieutenant_with_orders() {
+        if formats::test_game_dir().is_none() {
+            return;
+        }
+        let (mut s, mut o, lt) = scene2_orders();
+        let g = super::super::player_gang(&s);
+        for p in oi::plan_lines(&s.world, lt) {
+            oi::cancel(&mut s.world, g, lt, p.id, &mut s.tick.next_order_id);
+        }
+        let card = sim::plans::world::OrderCard::new(7);
+        let (index, ..) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+        o.clip.open(&s, None, 0);
+        assert!(o.clip.open && o.edit_focus(), "the clipboard opens with the keys");
+        o.view_open(&s, lt, index);
+        assert!(o.ord.open && o.ord.view == Some(index));
+        assert!(o.clip.open && o.edit_focus(), "his order leaves the clipboard and its search box");
+        assert!(o.keys_box_open() && o.clip_char(' '), "Space goes to the clipboard, not the map");
+        let id = oi::plan_lines(&s.world, lt)[index].id;
+        oi::cancel(&mut s.world, g, lt, id, &mut s.tick.next_order_id);
+        o.view_open(&s, lt, 0);
+        assert!(!o.ord.open && !o.clip.open && !o.edit_focus(), "without orders both close");
+        // without a card up the close does nothing
+        o.clip.open(&s, None, 0);
+        o.view_open(&s, lt, 0);
+        assert!(o.clip.open);
+    }
+
+    /// The page tabs and an open clipboard, as measured in the original from every page to every page: it stays open
+    /// with the keys in its search box, on the shown page's own tab too; leaving the Gangs page closes it.
+    #[test]
+    fn page_tabs_leave_the_clipboard_open() {
+        use super::super::{Btn, Page, NAV};
+        if formats::test_game_dir().is_none() {
+            return;
+        }
+        let (mut s, mut o, _) = scene2_orders();
+        let tab = |p: Page| Btn::Nav(NAV.iter().position(|n| *n == Some(p)).unwrap() as u8);
+        o.fire(&mut s, tab(Page::Accountant), None, 0, 0);
+        o.fire(&mut s, tab(Page::Lieutenants), None, 0, 0);
+        o.clip.open(&s, None, 0);
+        for p in [Page::Lieutenants, Page::Accountant, Page::Accountant, Page::News, Page::Graphs, Page::Lawyer, Page::Lawyer, Page::Lieutenants] {
+            o.fire(&mut s, tab(p), None, 0, 0);
+            assert_eq!(o.page, p);
+            assert!(o.clip.open && o.edit_focus(), "{p:?}");
+        }
+        assert!(o.clip_drop_focus());
+        o.hot_key(&mut s, 0x71, false, false);
+        assert_eq!(o.page, Page::Accountant, "F2");
+        assert!(o.clip.open && !o.edit_focus(), "the tab does not restore dropped focus");
+        o.fire(&mut s, tab(Page::Lieutenants), None, 0, 0);
+        o.ord_open_kind(&s, 7);
+        o.clip.open(&s, None, 0);
+        assert!(o.ord.open && o.clip.open);
+        o.fire(&mut s, tab(Page::Accountant), None, 0, 0);
+        assert!(!o.ord.open && !o.clip.open, "the clipboard closes with the card");
+        o.fire(&mut s, tab(Page::Gangs), None, 0, 0);
+        o.clip.open(&s, None, 0);
+        o.fire(&mut s, tab(Page::Gangs), None, 0, 0);
+        assert!(o.clip.open, "the current Gangs tab is not a departure");
+        o.fire(&mut s, tab(Page::Lieutenants), None, 0, 0);
+        assert!(!o.clip.open && !o.edit_focus(), "leaving the Gangs page");
     }
 
     #[test]

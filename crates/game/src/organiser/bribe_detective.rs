@@ -113,6 +113,57 @@ fn investigating_list_ignores_an_old_assignment_bit() {
     assert!(!clipboard::investigating(w, c.d, me, true));
 }
 
+/// GU44: stage one trial on a copied investigation. Sacking its only
+/// defendant closes the trial immediately but leaves both counters nonzero.
+#[test]
+fn sacking_defendant_removes_only_on_case_officials() {
+    let Some(mut o) = open("gu44_sack") else { return };
+    let me = o.s.player();
+    let w = &mut o.s.world;
+    let g = w.gangs[me].boss;
+    let lt = w.obj(g).child_list("t1f_a")[0];
+    let c = pick_case(w, me as u8).expect("an active investigation");
+    let (judge, da) = (w.lists.t15[0], w.lists.t16[0]);
+    let ObjData::T15(j) = &mut w.obj_mut(judge).data else { unreachable!() };
+    j.f_70[4 * me..4 * me + 4].copy_from_slice(&1i32.to_le_bytes());
+    let ObjData::T16(d) = &mut w.obj_mut(da).data else { unreachable!() };
+    d.f_74[4 * me..4 * me + 4].copy_from_slice(&1i32.to_le_bytes());
+    for id in [judge, da] {
+        w.obj_mut(id).data.actor_mut().unwrap().bits_24.0[7] |= 1 << me;
+    }
+    *sim::court_week::hood_flags_mut(&mut w.obj_mut(lt).data).unwrap() |= 0x80;
+    let event = w.obj_mut(c.e);
+    let ObjData::CrimeEvent(ev) = &mut event.data else { unreachable!() };
+    ev.bits_14a = sim::crime_events::state::IN_COURT;
+    event.links.retain(|l| !matches!(l.field, "+0x10" | "+0x30" | "+0x34"));
+    for (field, id) in [("+0x10", lt), ("+0x30", judge), ("+0x34", da)] {
+        event.links.push(Link { field, at: [0; 3], target: Ref::To(id) });
+    }
+    w.game.chunk16.push(formats::save::misc::Chunk16Entry { b: [1, 2, 1, 0], v4: c.id, b8: 0 });
+    let mut clip = clipboard::ClipUi::default();
+    clip.visit = Some(std::rc::Rc::new(clipboard::build_raw(&o.s)));
+    clip.open(&o.s, None, 0);
+    clip.tab = 0;
+    clip.sub = 4;
+    let check = |clip: &clipboard::ClipUi, on_case: bool| {
+        let raw = clip.visit.as_ref().unwrap();
+        for (id, all, case, bribed) in [(judge, 3, 4, 35), (da, 5, 6, 37)] {
+            let target = oi::Target::Person(id);
+            assert!(raw[all].contains(&target));
+            assert_eq!(raw[case].contains(&target), on_case);
+            assert_eq!(raw[bribed].contains(&target), on_case);
+        }
+        assert_eq!(clip.list().iter().any(|it| it.target == oi::Target::Person(judge)), on_case);
+    };
+    clip.refresh_case_officials(&o.s.world, me);
+    check(&clip, true);
+    assert!(sim::actions::sack(&mut o.s.world, g, lt));
+    assert_eq!(o.s.world.game.chunk16.last().unwrap().b[0], 3);
+    check(&clip, true); // original cached lists
+    clip.refresh_case_officials(&o.s.world, me);
+    check(&clip, false);
+}
+
 /// A civilian who hates the gang becomes a witness of the event: hostility far above fear (so the GL9 threshold 16
 /// and the detective's own withdrawal test both pass), the event's `+0x1C` link, evidence + evidence / 4 and the
 /// witness flag `+0x64` bit 16 (`CrimeEvent_add_witness` 0x723AC0). The evidence is set high first so that the

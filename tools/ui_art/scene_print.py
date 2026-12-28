@@ -12,6 +12,7 @@ from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageEnhance, ImageFil
 
 import catalog
 import key_print
+import staff_keys
 import layout
 import order_print
 import scene_plan
@@ -61,6 +62,9 @@ def load(folder):
                 raise ValueError(f'Invalid scene sheet: {path}')
             shots.update({key: page.crop(_cell(i, side)) for i, key in enumerate(sitting.MASTERS)})
     return shots
+
+
+SLIP = {'800': 1, '640': 3}     # printed pixels to the right
 
 
 def tab_wells(res, form, bank, strip, count):
@@ -135,6 +139,11 @@ def seats(res):
                 rect = (x+3, y+3, x+side-3, y+side-3)
             elif isinstance(rim, tuple):
                 rect = rim
+            elif rim == 'medal':
+                w, h = layout.SIZES[res, bank, index][:2]
+                side = min(w, h)
+                x, y = (w-side)//2, (h-side)//2
+                rect = (x, y, x+side, y+side)
             else:
                 w, h = layout.SIZES[res, bank, index][:2]
                 rect = (rim, rim, w-rim, h-rim)
@@ -268,20 +277,50 @@ def stock(shots, name, form, tone, old):
 # Banks outside the book, as scene_plan names them.
 BANKS = {layout.TOOLBAR: 'icons', layout.SHOP: 'shop', layout.LOG: 'log', layout.TAGS: 'tags'}
 # The two pixels round a street key: outer line, then upper left and lower right of the bevel.
-STREET_RIMS = (('#38281d', '#f4dfae', '#94703f'), ('#8f1a12', '#c42a1c', '#f0482c'), ('#5a4c3c', '#b9ab8c', '#8f8268'),
-               ('#7a4c10', '#ffe07a', '#f0b428'), ('#38281d', '#f4dfae', '#94703f'))
+STREET_RIMS = (('#7a1a14', '#fbf2cc', '#8a7a4c'), ('#c41a10', '#ff2a18', '#ff2a18'), ('#5a4c3c', '#b9ab8c', '#8f8268'),
+               ('#a87838', '#e0a860', '#c88c40'), ('#c41a10', '#ff2a18', '#ff2a18'))
+PLAIN = ('#38281d', '#f4dfae', '#94703f')  # a resting key outside the toolbars
 
 
-def street_key(shots, name, size, state, form):
+def medal(shots, name, side, state, tone=None, res='800'):
+    """A round picture sunk in a steel ring; the ring turns red when pressed. `tone` 'quiet' drains the colour."""
+    n, rim = 4*side, 3
+    page = picture(shots, res, name, (side-2*rim,)*2, 2 if state == 2 else 0, False).convert('RGB')
+    if tone == 'quiet':
+        page = Image.blend(page, ImageOps.colorize(page.convert('L'), '#5a5148', '#e6dcc6'), .72)
+    edge, light, dark, line = (('#2c2824', '#e4ddca', '#968e7a', '#2c2824'), ('#c41a10', '#f43a22', '#d8200f', '#2a1210'),
+                               ('#8d806a', '#e4dcc4', '#b9ae94', '#8d806a'))[state]
+    key = Image.new('RGB', (n, n), edge)
+    pen = ImageDraw.Draw(key)
+    pen.ellipse((4, 4, n-5, n-5), dark)
+    pen.pieslice((4, 4, n-5, n-5), 135, 315, light)
+    pen.ellipse((4*rim-4, 4*rim-4, n-4*rim+3, n-4*rim+3), line)
+    key = key.resize((side, side), Image.Resampling.BOX)
+    well_ = Image.new('L', (n, n))
+    ImageDraw.Draw(well_).ellipse((4*rim, 4*rim, n-4*rim-1, n-4*rim-1), 255)
+    cover = well_.resize((side, side), Image.Resampling.BOX).crop((rim, rim, side-rim, side-rim))
+    key.paste(page, (rim, rim), cover)
+    return key
+
+
+def has_thumbs(shots):
+    return all((name, cut) in shots for name in ('thumb_up', 'thumb_down') for cut in ('large', 'small'))
+
+
+def round_mask(side):
+    disc = Image.new('L', (4*side,)*2)
+    ImageDraw.Draw(disc).ellipse((0, 0, 4*side-1, 4*side-1), 255)
+    return disc.resize((side, side), Image.Resampling.BOX).point(lambda v: 255 if v > 127 else 0)
+
+
+def street_key(shots, name, size, state, form, plain=False):
     """One key of a toolbar or popup, rim and all."""
     w, h = size
     rim = 0 if form == 'full' else 2
     page = picture(shots, '640', name, (h-4, h-4) if form == 'coin' else (w-2*rim, h-2*rim), 2 if state == 2 else 0, False).convert('RGB')
-    if form == 'mirror':
-        page = ImageOps.mirror(page)
     if not rim:
         return page
-    line, light, dark = STREET_RIMS[state]
+    line, light, dark = PLAIN if plain and not state else STREET_RIMS[state]
     key = Image.new('RGB', size, '#cdb98f')
     pen = ImageDraw.Draw(key)
     if form == 'disc':
@@ -290,18 +329,37 @@ def street_key(shots, name, size, state, form):
         key.paste(line, (0, 0, w, h))
         key.paste(page, (rim, rim), disc.resize(size, Image.Resampling.BOX).crop((rim, rim, w-rim, h-rim)))
         return key
+    if state == 2:
+        page = ImageOps.autocontrast(page.convert('L'), cutoff=1)
+        page = ImageOps.colorize(page, '#4e4430', '#ece2c4', mid='#b4a684')
     key.paste(page, ((w-page.width)//2, rim))
     if state == 4:
-        for a, b in (((3, 3), (w-4, h-4)), ((3, h-4), (w-4, 3))):
-            pen.line((*a, *b), '#fff2dc', 4)
-        for a, b in (((3, 3), (w-4, h-4)), ((3, h-4), (w-4, 3))):
-            pen.line((*a, *b), '#d8241a', 2)
-    if state == 3:
-        pen.ellipse((w-9, 2, w-3, 8), '#eb301c', outline='#fff9c9')
+        # Struck out, but still to be recognised under two thin strokes.
+        dull = ImageOps.colorize(key.convert('L'), '#2a201a', '#e8d8bc', mid='#94806a')
+        key.paste(Image.blend(key, dull, .7))
+        pen.line((2, 2, w-3, h-3), '#e8200f', 2)
+        pen.line((2, h-3, w-3, 2), '#e8200f', 2)
     pen.rectangle((0, 0, w-1, h-1), outline=line)
     pen.line((1, h-2, 1, 1, w-2, 1), light)
     pen.line((w-2, 1, w-2, h-2, 1, h-2), dark)
     return key
+
+
+def shop_key(shots, name, size, state):
+    """A key of the building window: the personnel page's field and sign, before its square cream rim."""
+    if name == 'wage':
+        page = key_print.money(size, 'shop', (13, 12))
+    else:
+        w, h = size
+        page = staff_keys.field(name, 'shop', size)
+        well = w-4, h-4
+        page.paste(key_print.proof(shots[name, 'small'], _plans()[name].cuts(name)['small'][0], well, rest=_native(name, 'small', well),
+                                   stock=page.crop((2, 2, w-2, h-2))), (2, 2))
+        if name == 'homeward':      # its own sky is brighter than the field of the other keys
+            page = ImageChops.multiply(page, Image.new('RGB', size, '#dfd3bc'))
+    if state == 2:
+        page = ImageOps.colorize(ImageOps.autocontrast(page.convert('L'), cutoff=1), '#4a4030', '#ddd3b8', mid='#a3967a')
+    return page
 
 
 def stamp_street(shots, bank, frame, size, pixels, colours):
@@ -319,8 +377,17 @@ def stamp_street(shots, bank, frame, size, pixels, colours):
                                            target.crop(box).point(lambda v: 255 if v else 0))
                 target.paste(Image.frombytes('L', layer.size, key_print.etch(plate, colours)), box[:2], mask)
                 continue
-            key = street_key(shots, name, (box[2]-box[0], box[3]-box[1]), state, form)
             mask = target.crop(box).point(lambda v: 255 if v else 0)
+            if bank == 'shop' and form == 'key':
+                key = shop_key(shots, name, (box[2]-box[0], box[3]-box[1]), state)
+                target.paste(key_print.engrave(key, 'shop', state, colours)[0], box[:2], mask)
+                continue
+            if form.startswith('medal'):
+                side = box[2]-box[0]
+                key = medal(shots, name, side, state, form.partition(':')[2])
+                mask = ImageChops.multiply(mask, round_mask(side))
+            else:
+                key = street_key(shots, name, (box[2]-box[0], box[3]-box[1]), state, form, bank != 'icons' or frame == 4)
             target.paste(Image.frombytes('L', key.size, key_print.etch(key, colours)), box[:2], mask)
     return target.tobytes()
 
@@ -381,7 +448,7 @@ def stamp(shots, res, bank, frame, pixels, colours):
             clean_top(target, rect)
         # A transparent pixel stays transparent, whatever the shape of the well.
         mask = target.crop(rect).point(lambda v: 255 if v else 0)
-        if circular:
+        if circular and circular != 'medal':
             disc = Image.new('L', inside)
             pen, (w, h) = ImageDraw.Draw(disc), inside
             if circular is True:
@@ -389,7 +456,12 @@ def stamp(shots, res, bank, frame, pixels, colours):
             else:  # 'booth' is closed, the other tabs run off the right edge
                 pen.rounded_rectangle((0, 0, w-1 if circular == 'booth' else w+20, h-1), 3 if circular == 'booth' else w//5, 255)
             mask = ImageChops.multiply(mask, disc)
-        page = picture(shots, res, name, inside, state, circular, baize=bank == 4)
+        if circular == 'medal':
+            page, mask = medal(shots, name, inside[0], state, res=res), ImageChops.multiply(mask, round_mask(inside[0]))
+        else:
+            # A chosen roster tab is cut off-centre: slip the picture back to where the resting one has it.
+            slip = SLIP[res] if circular == 'face' and state == 1 else 0
+            page = picture(shots, res, name, (inside[0]+2*slip, inside[1]), state, circular, baize=bank == 4).crop((0, 0, *inside))
         target.paste(Image.frombytes('L', inside, key_print.etch(page, colours)), rect[:2], mask)
     return target.tobytes()
 

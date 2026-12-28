@@ -655,7 +655,8 @@ def rail(w, h, seed, slots=0):
     end = w
     body = p.rect(0, 0, end, h, min(w, 12) * 0.5)
     p.paint(body, kit.RULE)
-    p.paint(p.rect(1, 1, end-1, h-1, 5), kit.paper(w, h, seed, kit.SECTION, (163, 150, 128)))
+    # Fibres, not a bare wash: the few printed creams would turn that into bands.
+    p.paint(p.rect(1, 1, end-1, h-1, 5), kit.stock(w, h, seed, kit.SECTION, (163, 150, 128)))
     p.bevel(body, max(1.5, w * 0.06), 0.5)
     if seed == 22033:
         for x in (.33,.63):
@@ -681,7 +682,8 @@ def rail(w, h, seed, slots=0):
             image.alpha_composite(thumb, (w-tw if gap else 0, gap + i*(th+gap)))
         return image
     if seed in (30,24000):
-        image = p.image(threshold=.5)
+        # Show the binding in the gaps between separate rounded tabs.
+        image = Image.new('RGBA', (w, h))
         for i, (x, y, tw, th) in enumerate(rail_slots(w, h, seed)):
             thumb = side_tab(tw, th, seed+1+i, True, selected=False)
             image.alpha_composite(thumb, (x, y))
@@ -717,7 +719,7 @@ def side_tab(w, h, seed, active, selected=True):
     p = _pic(w, h)
     r = min(w, h) * 0.35
     body = p.rect(0, 0, w + r, h, r)
-    colors = ((194, 35, 18), (98, 16, 14)) if active and selected else ((150, 140, 120), (110, 100, 84))
+    colors = ((209, 37, 18), (131, 11, 10)) if active and selected else ((216, 203, 173), (108, 104, 88))
     p.paint(body, kit.leather(w, h, seed, *colors))
     p.bevel(body, max(1, w * 0.06), 0.5)
     rim, left, n = side_socket(w, h)
@@ -767,7 +769,7 @@ def paper(w, h, seed, lines=False, clip=None, tone=kit.SECTION):
     if seed == 22026:
         p.paint(sheet,kit.stock(w,h,seed,(233,214,150)))
         step = 26 if w > 280 else 22
-        top = 52 if w > 280 else 35
+        top = 54 if w > 280 else 37
         for j in range(13):
             y = top + j*step
             if j < 12 and j % 2:
@@ -775,7 +777,7 @@ def paper(w, h, seed, lines=False, clip=None, tone=kit.SECTION):
             p.paint(p.rect(6,y,w-5,y+1),kit.INK_SOFT)
             if j < 12:
                 text(p,str(j+1),w*.07,y+5,w*.08,step-10,kit.INK,None)
-        for x in (6,w*.2,w*.715,w-3):
+        for x in ((12, 74, 230, w-16) if w > 280 else (2, 62, 199, w-3)):
             p.paint(p.rect(x,top,x+1,top+step*12),kit.INK_SOFT)
         for a, b in ((9, w*.38), (w*.62, w-9)):
             for y in (top*.53, top*.61):
@@ -783,22 +785,23 @@ def paper(w, h, seed, lines=False, clip=None, tone=kit.SECTION):
         icon(p,'ledger',(w-top)/2,1,top-2)
         return p.image(threshold=.5)
     if seed in (7046,8003,8025):
-        # Rounded ruled job slip. The button row sits below the writing area.
-        p.paint(p.rect(0,1,w,h,10), kit.brushed(w,h,seed,kit.CARD,kit.INK_SOFT,kit.INK))
-        slip = p.rect(4,4,w-4,h-5,8)
-        p.paint(slip,kit.stock(w,h,seed,(252,235,184)))
-        p.bevel(slip,3,.3)
-        p.paint(p.rect(5, h*.70, w-5, h-7, 4), (200, 149, 83), .24)
-        p.paint(p.rect(w*.062, 5, w*.062+1, h*.7), kit.LACQUER_RED, .38)
-        for y in (.26,.4,.54,.68):
-            p.paint(p.rect(8,h*y,w-8,h*y+1),(76,100,128),.43)
+        # Thin rolled edge around the order slip, with clear paper
+        # below the last line for the different runs of live keys.
+        body = p.rect(0, 1, w, h, 9)
+        p.paint(body, kit.brushed(w, h, seed, kit.IVORY, kit.SECTION, (112, 101, 80)))
+        p.bevel(body, 2, .42)
+        slip = p.rect(4, 4, w-4, h-5, 6)
+        p.paint(slip, kit.stock(w, h, seed, (249, 240, 204)))
+        p.bevel(1-slip, 2, .32, inside=slip)
+        for y in (.26, .4, .54, .68):
+            p.paint(p.rect(8, h*y, w-8, h*y+1), (104, 112, 107), .31)
         return p.image(threshold=.5)
     if seed == 1002:
         # The squad card paints this sheet last. Leave room for both pay
         # lines and the keys, then follow the eleven rating rows (0x417390).
         top, first, pitch = (14, 33, 16) if w > 230 else (11, 28, 13)
-        sheet = p.rect(0, top, w, h, 5)
-        tone = (217,216,208)
+        sheet = p.rect(top, top, w, h-2, 2)
+        tone = (225, 218, 202)
     p.paint(sheet, kit.stock(w, h, seed, tone))
     if lines:
         step = max(6, min(18, h / 12))
@@ -907,6 +910,110 @@ def outline(w, h, seed, colour=kit.BRASS, width=2):
     return p.image(threshold=0.5)
 
 
+def small_dollar(height):
+    """A gold dollar in a dark outline, a few pixels tall, for the priced rows of a card."""
+    wide = round(height*.72)
+    big = Image.new('RGBA', (wide*8, height*8))
+    d, x, y, ry = ImageDraw.Draw(big), wide*4, height*4, height*8*.255
+    path, stroke = dollar.bowls(x, y, wide*8*.27, -ry), dollar.bar(x, y, ry, 1.75)
+    for ink, extra in (('#3a2c14', 13), ('#e2b13a', 0)):
+        d.line(stroke, ink, 6+extra)
+        d.line(path, ink, 11+extra, 'curve')
+    return big.resize((wide, height), Image.Resampling.LANCZOS)
+
+
+def counter_hat(side):
+    """A dark felt hat for the men's counter: tall crown, wide brim."""
+    big = Image.new('RGBA', (side*8, side*8))
+    d, u = ImageDraw.Draw(big), side*8/20
+    at = lambda *points: [(x*u, y*u) for x, y in points]  # noqa: E731
+    d.polygon(at((4.6, 13.6), (5.2, 6.2), (7.4, 3.6), (9.8, 4.8), (12.4, 3.4), (14.8, 6.0), (15.6, 13.6)), '#6b5a42', '#241c14', round(u*.8))
+    d.polygon(at((5.0, 13.4), (5.2, 10.6), (15.2, 10.6), (15.4, 13.4)), '#2a2018')
+    d.line(at((7.2, 5.4), (6.8, 9.6)), '#a08c6c', round(u*1.3))
+    d.ellipse([v*u for v in (.8, 12.0, 19.2, 17.0)], '#59482f', '#241c14', round(u*.8))
+    d.arc([v*u for v in (2.4, 12.6, 17.6, 15.8)], 180, 330, '#a08c6c', round(u*.8))
+    return big.resize((side, side), Image.Resampling.LANCZOS)
+
+
+def counter_car(width):
+    """A red saloon seen square from the side, for the cars' counter."""
+    height = round(width*.62)
+    big = Image.new('RGBA', (width*8, height*8))
+    d, u = ImageDraw.Draw(big), width*8/32
+    at = lambda *points: [(x*u, y*u) for x, y in points]  # noqa: E731
+    red, dark = '#c8281c', '#2a1210'
+    d.polygon(at((1.5, 14.5), (1.8, 9.4), (11, 8.2), (12.2, 1.6), (26.6, 1.4), (28.4, 8.6), (30.6, 10), (30.8, 14.5)), red, dark, round(u))
+    for a, b in ((13.8, 18.8), (20.4, 26.0)):
+        d.polygon(at((a, 7.6), (a+.5, 3.4), (b-.3, 3.4), (b, 7.6)), '#e6e2cc', dark, round(u*.6))
+    d.line(at((3, 10.6), (28.8, 10.2)), '#f07a5c', round(u*.9))
+    for x in (7.4, 24.6):
+        d.pieslice([v*u for v in (x-5.4, 8.6, x+5.4, 19)], 180, 360, '#8c1812', dark, round(u*.6))
+        d.ellipse([v*u for v in (x-3.9, 10.8, x+3.9, 18.6)], '#1c1816')
+        d.ellipse([v*u for v in (x-1.6, 13.1, x+1.6, 16.3)], '#c8bfa8')
+    return big.resize((width, height), Image.Resampling.LANCZOS)
+
+
+# The spare staff cards of the person bank, in pixels of the 800 set: name rows, counter band,
+# lower field, where the gauge lies, whether a paper roll heads the card, and the two priced rows.
+SPARE_CARDS = {
+    1025: dict(size=(260, 140), names=(89, 12, 208, 66, 3), band=(89, 70, 238, 92), foot=(6, 97, 242, 134), gauge=(233, 38)),
+    1026: dict(size=(248, 81), slots=((88, 11, 237, 28), (88, 30, 237, 47), (88, 50, 237, 67))),
+    1062: dict(size=(248, 140), names=(89, 12, 204, 47, 2), band=(204, 12, 238, 47), foot=(6, 97, 242, 134),
+               prices=((89, 49, 236, 66, 1), (89, 68, 236, 85, 4))),
+    1064: dict(size=(260, 158), names=(89, 30, 207, 84, 3), band=(89, 89, 238, 111), foot=(6, 116, 242, 153), gauge=(234, 57), roll=True),
+}
+
+
+def spare_card(p, w, h, seed):
+    """Fields for the cards nobody fills in yet. Returns the small dollar signs to lay on the finished picture."""
+    spec, marks = SPARE_CARDS[seed], []
+    kx, ky = w/spec['size'][0], h/spec['size'][1]
+    olive = (182, 175, 152)
+    p.paint(p.rect(3*kx, 3*ky, w-3*kx, h-3*ky, 2), olive, .55)
+
+    def field(box, tone):
+        x0, y0, x1, y1 = (round(v*k) for v, k in zip(box, (kx, ky, kx, ky)))
+        p.paint(p.rect(x0, y0, x1, y1, 2), kit.RULE)
+        inset = p.rect(x0+1, y0+1, x1-1, y1-1, 1)
+        p.paint(inset, tone)
+        p.bevel(1-inset, 2, .24, inside=inset)
+        return x0, y0, x1, y1
+
+    if 'band' in spec:
+        field(spec['band'], (172, 164, 141))
+    if 'names' in spec:
+        *box, rows = spec['names']
+        x0, y0, x1, y1 = field(box, kit.IVORY)
+        for i in range(1, rows):
+            y = round(y0+(y1-y0)*i/rows)
+            p.paint(p.rect(x0+1, y, x1-1, y+1), kit.RULE, .7)
+    for box in spec.get('slots', ()):
+        field(box, kit.IVORY)
+    for *box, count in spec.get('prices', ()):
+        x0, y0, x1, y1 = field(box, (226, 217, 188))
+        split = round(x0+30*kx)
+        p.paint(p.rect(x0+1, y0+1, split, y1-1), kit.IVORY)
+        marks += [((x0+split)/2+(i-(count-1)/2)*6*kx, (y0+y1)/2, y1-y0-3) for i in range(count)]
+    if 'foot' in spec:
+        field(spec['foot'], kit.IVORY)
+    if 'gauge' in spec:
+        x, y, r = spec['gauge'][0]*kx, spec['gauge'][1]*ky, 24.5*ky
+        cup = p.circle(x, y, r)
+        p.shadow(cup, .6, 1.2, 2, .45)
+        p.paint(cup, kit.brushed(w, h, seed+7, *kit.NICKEL))
+        p.bevel(cup, 2, .6)
+        hollow = p.circle(x, y, r*.80)
+        p.paint(hollow, kit.IVORY)
+        p.bevel(1-hollow, 2, .5, inside=hollow)
+    if spec.get('roll'):
+        title = p.rect(5, 3, 238*kx, 27*ky, 3)
+        p.shadow(title, .5, 2, 2, .55)
+        p.paint(title, kit.IVORY)
+        p.tone(p.rect(5, 22*ky, 238*kx, 27*ky)*title, -.18)
+        p.bevel(title, 1.5, .29)
+    return marks
+
+
 def card(w, h, seed, header=True, window=False):
     p = _pic(w, h)
     # The next member's rating starts inside the preceding card cell.
@@ -919,8 +1026,11 @@ def card(w, h, seed, header=True, window=False):
     p.paint(face - p.shrink(face, 1), kit.RULE)
     p.bevel(body, 1.5, 0.45)
     p.bevel(1 - face, 1.5, 0.3, inside=face)
-    car_centre = None
-    if seed == 22046:
+    counters = []
+    if seed in SPARE_CARDS:
+        for x, y, tall in spare_card(p, w, h, seed):
+            counters.append((small_dollar(tall), x, y))
+    elif seed == 22046:
         p.paint(p.rect(w*.05,h*.26,w*.94,h*.74), (255,249,232))
     elif seed in (1029, 1085):
         # Frame the name, gauge strip and action band as a unit.
@@ -929,16 +1039,37 @@ def card(w, h, seed, header=True, window=False):
             x, y = round(x0*w/260), round(top*h/158)
             right, end = round(x1*w/260), round(bottom*h/158)
             p.paint(p.rect(x,y,right,end,3), kit.RULE)
-            p.paint(p.rect(x+1,y+1,right-1,end-1,2), tone)
+            inset = p.rect(x+1, y+1, right-1, end-1, 2)
+            p.paint(inset, tone)
+            p.bevel(1-inset, 2, .24, inside=inset)
+        # Tall caps and descenders leave no room for rules between names.
+        field(85, 25, 236, 86, kit.IVORY)
+        field(85, 86, 246, 114, (180, 170, 147))
+        field(4, 113, 249, 154, kit.IVORY)
+        # Lift the header off the darker counter strip. Keep the live
+        # name box clear of rules, including the long compact surnames.
+        if seed == 1029:
+            # The gauge is live; this is the nickel cup that it lies in.
+            x, y, r = w*232/260, h*55/158, h*.165
+            cup = p.circle(x, y, r)
+            p.shadow(cup, .6, 1.2, 2, .45)
+            p.paint(cup, kit.brushed(w, h, seed+7, *kit.NICKEL))
+            p.bevel(cup, 2, .6)
+            hollow = p.circle(x, y, r*.80)
+            p.paint(hollow, (214, 207, 188))
+            p.bevel(1-hollow, 2, .5, inside=hollow)
+        # The heading is written on a narrow roll of paper that throws a shadow on the card.
+        title = p.rect(5, 3, w*.90, h*.15, 3)
+        p.shadow(title, .5, 2, 2, .55)
+        p.paint(title, kit.IVORY)
+        for low, high, tone in ((.112, .15, -.16), (.13, .15, -.18)):
+            p.tone(p.rect(5, h*low, w*.90, h*high)*title, tone)
+        p.bevel(title, 1.5, .29)
         if seed == 1029:
             # The separate plate is wider than the portrait and crosses the card
             # edge. Rule the card itself, flush with the live square on each bank.
             x, y, side = (2, 24, 64) if w < 240 else (3, 25, 80)
             p.paint(p.rect(x-1, y-1, x+side+1, y+side+1), kit.RULE)
-        # Tall caps and descenders leave no room for rules between names.
-        field(85, 25, 236, 86, kit.CARD)
-        field(85, 86, 246, 114, (180, 170, 147))
-        field(4, 113, 249, 154, kit.CARD)
         for j, name in enumerate(('fedora','pistol','car')):
             if seed == 1085 and j != 2:
                 continue
@@ -947,16 +1078,13 @@ def card(w, h, seed, header=True, window=False):
                 # The staff card shares this band with five rating slots, unlike the lieutenant card.
                 x += 6 if w < 240 else 4
             r = h*.083
-            p.paint(p.rect(x-r,y-r,x+2.45*r,y+r,3),(114,107,89))
+            p.paint(p.rect(x-r,y-r,x+2.45*r,y+r,3),(132,121,99))
             p.paint(p.circle(x,y,r),kit.INK)
             p.paint(p.circle(x,y,r-1),kit.CARD)
             if name == 'car':
-                car_centre = x, y
+                counters.append((counter_car(17 if w < 240 else 22), x, y))
             elif name == 'fedora':
-                # The crown and brim occupy the lower part of the stamp.
-                # Centre that silhouette, with clearance from the circle.
-                side = 1.7*r
-                icon(p, name, x-.5*side, y-.62*side, side)
+                counters.append((counter_hat(round(1.7*r)), x, y))
             else:
                 icon(p,name,x-r,y-r,r*2,kit.INK,kit.LACQUER_RED)
     elif seed == 25000:
@@ -979,20 +1107,19 @@ def card(w, h, seed, header=True, window=False):
         # Draw only inside the bottom band, not over the outer frame.
         p = _pic(w, h)
         # Equal native-pixel interiors; card_text anchors to the same slip, not the label records.
-        row = 14 if w < 50 else 18
-        p.paint(p.rect(1,1,w-1,2*row+4), kit.RULE)
-        p.paint(p.rect(2,2,w-2,2+row), (220, 192, 162))
-        p.paint(p.rect(2,3+row,w-2,3+2*row), kit.CARD)
+        # On the large card the money key reaches under the sprite's edge: leave its rim in sight.
+        row, left = (14, 1) if w < 50 else (18, 4)
+        p.paint(p.rect(left,1,w-1,2*row+4), kit.RULE)
+        p.paint(p.rect(left+1,2,w-2,2+row), (220, 192, 162))
+        p.paint(p.rect(left+1,3+row,w-2,3+2*row), kit.CARD)
     elif header and h > 40:
         p.paint(p.rect(rim + 4, rim + h * 0.16, w - rim - 4, rim + h * 0.16 + 1.2), kit.LACQUER_RED, 0.7)
     if window:
         s = min(h - 2 * rim - 8, w * 0.35)
         p.paint(p.rect(rim + 4, rim + 4, rim + 4 + s, rim + 4 + s, 2), (200, 190, 166))
     image = p.image(threshold=0.5)
-    if car_centre:
-        x, y = car_centre
-        car = enamel.motor_badge(17 if w < 240 else 22) or paintings.office('bonnet', w < 240)
-        image.alpha_composite(car, (round(x-car.width/2), round(y-car.height/2)))
+    for mark, x, y in counters:
+        image.alpha_composite(mark, (round(x-mark.width/2), round(y-mark.height/2)))
     return image
 
 
@@ -1104,21 +1231,14 @@ def arrow(w, h, seed, d, state='n'):
 def clipboard(w, h, seed):
     p = _pic(w,h)
     board = p.rect(0,h*.105,w,h,10)
-    p.paint(board,kit.wood(w,h,seed,(152,100,51),(73,45,24)))
+    p.paint(board,kit.wood(w,h,seed,(191,117,52),(110,58,23)))
     p.bevel(board,3,.5)
-    for i, c in enumerate((kit.PAPER_SHADE, kit.IVORY)):
+    for i, c in enumerate((kit.PAPER_SHADE, (247, 237, 212))):
         sheet = p.rect(w*(.09+i*.09),h*(.14+i*.01),w-6,h-5)
         p.shadow(sheet,1,2,2,.45)
         p.paint(sheet,kit.stock(w,h,seed+i,c))
-    for y in range(round(.32*h), h-8, 18 if w > 300 else 14):
-        p.paint(p.rect(.25*w, y, .95*w, y+1), kit.INK_SOFT, .052)
-    # Perforated left edge and a faint writing margin. Names are drawn live, not part of the stock.
-    for j in range(11):
-        cy = h*(.21 + j*.071)
-        p.paint(p.circle(w*.189, cy, 1.7), (124, 105, 80), .52)
-        p.paint(p.circle(w*.189, cy+.5, 1.1), kit.PAPER_SHADE)
-    p.paint(p.rect(.20*w, .16*h, .20*w+1, h-6), kit.LACQUER_RED, .29)
-    p.paint(p.rect(.25*w, .244*h, .89*w, .244*h+1), kit.INK_SOFT, .35)
+    # Plain writing surface: the live list and search box have
+    # different row pitches. Let the shadow of the jaw fall across both.
     jaw = p.rect(.45*w,.10*h,.66*w,.18*h,2)
     p.shadow(jaw,2,4,4,.6)
     p.paint(jaw,kit.brushed(w,h,seed,(128,142,151),(23,25,34),(55,59,62)))
@@ -1158,19 +1278,28 @@ def filters(w,h,seed,names):
 
 
 def graph_panel(p, w, h):
-    """One ruled mount: a title row above the plot, both inside the same keyline."""
-    left, top = round(w*.037), round(h*.022)
-    right, bottom = w-left, round(h*.785)
-    divider = round(h*.094)
-    for inset, ink in ((0, kit.BRASS_DARK), (1, kit.PAPER), (3, kit.BRASS), (4, kit.IVORY)):
-        p.paint(p.rect(left+inset, top+inset, right-inset, bottom-inset, max(0, 5-inset)), ink)
-    p.paint(p.rect(left+4, top+4, right-4, divider), kit.BRASS_LIGHT, .46)
-    p.paint(p.rect(left+3, divider, right-3, divider+1), kit.BRASS)
-    # Small printer's diamonds on the two ends of the title rule.
-    y = (top+4+divider)/2
-    for x, end in ((left+19, w*.27), (right-19, w*.73)):
-        p.paint(p.stroke([(x,y), (end,y)], 1), kit.BRASS)
-        p.paint(p.poly([(x-4,y), (x,y-4), (x+4,y), (x,y+4)]), kit.BRASS_DARK)
+    """Recess the plot inside the mount. The shorter title overlaps its top edge."""
+    mount = p.rect(w*.012, h*.026, w*.988, h*.805, 4)
+    p.paint(mount, (212, 208, 172), .97)
+    p.bevel(1-mount, 2, .4, inside=mount)
+    for step in (0, 4):         # the mount's upper corners are cut in two small steps
+        for x in (w*.012+step, w*.988-6-step):
+            p.tone(p.rect(x, h*.026+4-step, x+6, h*.026+5-step), -.22)
+    for left, top, bottom, raised in ((.062, .06, .752, False), (.105, .008, .089, True)):
+        x, y = round(w*left), round(h*top)
+        face = p.rect(x, y, w-x, round(h*bottom), 2)
+        p.paint(face, kit.IVORY if raised else kit.stock(w, h, 1928, (247, 239, 217), (222, 211, 184)))
+        p.paint(face-p.shrink(face, 1), kit.RULE)
+        if raised:
+            p.bevel(face, 4, .44)
+            for side in (x+6, w-x-7):
+                p.paint(p.rect(side, y, side+1, h*bottom), kit.BRASS)
+        else:
+            p.bevel(1-face, 2, .25, inside=face)
+            # The spread folds down the middle, softly: the chart is drawn over it.
+            xs = (np.arange(w*p.ss, dtype=np.float32)/p.ss)[None, :]*np.ones((h*p.ss, 1), np.float32)
+            p.tone(np.exp(-((xs-w/2)/(w*.02))**2)*face, -.034)
+            p.tone(np.exp(-((xs-w/2-w*.03)/(w*.016))**2)*face, .05)
 
 
 def spread(w, h, seed, legend=False, sample=False):

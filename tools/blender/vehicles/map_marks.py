@@ -9,8 +9,8 @@ from math import cos, pi, sin
 
 from buildings import mapkit
 
-# A badge field runs from the first colour at the upper left to the second at the lower right.
-FIELDS = {'red': ('f2402c', 'a80f22'), 'green': ('7ede2e', '0f8a2c'), 'blue': ('58aef0', '35b078'), 'gold': ('ffc04a', 'dd6a10')}
+# A badge field runs from the first colour at the lower left to the second, paler one at the upper right.
+FIELDS = {'red': ('c40c16', 'f4604e'), 'green': ('0c9a24', 'c4ee3c'), 'blue': ('3f78bc', '96dcea'), 'gold': ('ec7006', 'fdc070')}
 STEPS = 12
 
 
@@ -21,8 +21,8 @@ def between(first, last, f):
 PAINTS = {
     **{f'{gang}{i}': between(*ends, i/(STEPS-1)) for gang, ends in FIELDS.items() for i in range(STEPS)},
     'black': '000000', 'ink': '060606 0d0b0c', 'white': 'ffffff', 'rim': 'ffffff', 'rim_warm': 'f0ecd6 e6e2c8 ffffff',
-    # headquarters pistol
-    'gun_line': '14100f', 'gun_steel': '8e97a3', 'gun_steel_lit': 'e3e9ee', 'gun_steel_low': '474e5a', 'gun_wood': '8f4f22', 'gun_wood_lit': 'c98242',
+    # headquarters tommy gun
+    'gun_line': '14100f', 'gun_steel': '8e97a3', 'gun_steel_lit': 'e3e9ee', 'gun_steel_low': '474e5a', 'gun_drum': '2b3038', 'gun_wood': '8f4f22', 'gun_wood_lit': 'c98242',
     # stars
     'star_rim': 'a39279 ab9a83', 'star_line': '55533f 5f5c45',
     'red_low': '9c1a16', 'red_mid': 'cb2015', 'red_hot': 'fb0a06', 'red_core': 'ff7a08',
@@ -121,34 +121,42 @@ def strata(m, points, choose, z=0.0, h=1.0):
 # ---------------------------------------------------------------- the gangs
 
 def badge_disc(m, colour):
-    """An enamelled field that darkens towards the lower right, in a white rim."""
+    """An enamelled field that pales towards the upper right, in a white rim."""
     m.disc('rim', 0, 0, 9.8, 0, .5)
     r = 8.5
     for i in range(STEPS):
         lo, hi = -r + 2*r*i/STEPS, -r + 2*r*(i+1)/STEPS
-        a, b = pi/4, 3*pi/4     # along the diagonal, and across it
+        a, b = -pi/4, pi/4     # along the diagonal, and across it
         half = [(d, (max(0, r*r - d*d))**.5) for d in (lo + (hi-lo)*k/6 for k in range(7))]
         outline = half + [(d, -h) for d, h in reversed(half)]
         m.poly(f'{colour}{i}', [(d*cos(a) + h*cos(b), d*sin(a) + h*sin(b)) for d, h in outline], .5, .3)
 
 
 def gun(m):
-    """Side-on pistol to match the centre-on-HQ key. Leave the field visible in the trigger guard."""
-    start = len(m.vertices)
-    m.ring('gun_line', -.2, 1.2, 2.65, 1.35, 1, .4)
-    m.box('gun_line', -.9, -.5, .1, 1.6, 1, .5)
-    m.poly('gun_line', [(-7, -3), (-5, -4.6), (8.6, -4.6), (8.6, -.5),
-                        (.5, -.5), (-1, 1), (-3, 7.8), (-8, 7.2), (-6, .4)], 1.5, .3)
-    m.box('gun_line', 6.1, -5.6, 7.8, -4.5, 1, .5)
-    m.box('gun_steel', -5, -3.7, 7.7, -1.6, 1.8, .3)
-    m.box('gun_steel_lit', -4.6, -3.7, 7.5, -2.8, 2.1, .1)
-    m.poly('gun_wood', [(-5, .1), (-2, .6), (-3.8, 6.6), (-6.8, 6.1)], 1.8, .3)
-    m.poly('gun_wood_lit', [(-3, 1), (-2, 1), (-3.8, 6.6), (-4.8, 6.4)], 2.1, .1)
-    m.box('gun_steel_low', -5.6, -4, .3, .4, 2.2, .2)
-    for y in (-3.6, -1.5):
-        m.box('gun_steel', -5, y, -.3, y+1, 2.4, .1)
-    turn = -.13
-    m.move(start, lambda x, y, z: (x*cos(turn) - y*sin(turn), x*sin(turn) + y*cos(turn), z))
+    """A tommy gun held level across the badge: stock at the left, drum under the middle, muzzle at the right.
+
+    Everything sits on whole printed pixels. The field shows above it and on both sides of the drum.
+    """
+    line = [(-9.6, -1), (-5, -3), (-5, -5), (4, -5), (4, -4), (8, -4), (8, -5), (9, -5), (9, -4), (10, -4), (10, -1), (8, -1),
+            (8, 2), (4, 2), (4, 0), (-2, 0), (-3, 4), (-6, 4), (-5, 0), (-9.6, 4)]
+    m.poly('gun_line', line, 1, .3)
+    m.disc('gun_line', 1, 1.5, 3.3, 1, .4)
+    # Butt, grip and fore-end.
+    m.poly('gun_wood', [(-9, 0), (-5, -2), (-5, -.6), (-9, 2.8)], 1.5, .3)
+    m.poly('gun_wood_lit', [(-9, 0), (-5, -2), (-5, -1), (-9, 1)], 1.8, .2)
+    m.poly('gun_wood', [(-4.4, -1), (-3, -1), (-4, 3), (-5, 3)], 1.5, .3)
+    m.box('gun_wood_lit', 5, -1, 7, 0, 1.6, .3)
+    m.box('gun_wood', 5, 0, 7, 1, 1.6, .3)
+    # Receiver and barrel, bright along the top.
+    m.box('gun_steel_lit', -4, -4, 4, -3, 1.6, .3)
+    m.box('gun_steel', -4, -3, 4, -2, 1.6, .3)
+    m.box('gun_steel_low', -4, -2, 4, -1, 1.6, .3)
+    m.box('gun_steel_lit', 4, -3, 10, -2, 1.6, .3)
+    m.box('gun_steel_low', 4, -2, 10, -1, 1.6, .3)
+    # The drum, with a glint on its rim and the winding key.
+    m.disc('gun_drum', 1, 1.5, 2.4, 1.5, .3)
+    m.box('gun_steel', -1, 1, 0, 2, 1.9, .2)
+    m.box('gun_steel', 0, 0, 1, 1, 1.9, .2)
 
 
 def star_points(r, inner=.40):
@@ -168,14 +176,14 @@ def star(m, colour):
 
 # ---------------------------------------------------------------- events
 
-def dollar(m, main, lit=None, stroke=1.75):
+def dollar(m, main, lit=None, stroke=1.75, stem=.75, bars=1.7):
     path = [(5.6, -5.2), (5.2, -7.2), (2, -8), (-2, -8), (-5.8, -6.8), (-7, -4.4), (-5.6, -2), (-2, -.6),
             (2.2, .6), (6, 2.2), (7, 4.8), (5.6, 7), (2, 8), (-2, 8), (-5.6, 7.2), (-6.4, 5.2)]
     m.tube(main, [(x, y, 1) for x, y in path], stroke, 8)
     for x, y in (path[0], path[-1]):
         m.ball(main, x, y, 1, stroke + .35)
-    for x in (-1.7, 1.7):
-        m.box(main, x-.75, -10, x+.75, 10, .2, 1.2)
+    for x in (-bars, bars):
+        m.box(main, x-stem, -10, x+stem, 10, .2, 1.2)
     if lit:
         m.tube(lit, [(x-.5, y-.6, 2.4) for x, y in path[2:-3]], .6, 6)
 
@@ -490,7 +498,7 @@ GANGS = ('red', 'green', 'blue', 'gold')
 MARKS = {
     **{f'hq-{c}': (lambda m, c=c: (badge_disc(m, c), gun(m))) for c in GANGS},
     **{f'star-{c}': (lambda m, c=c: star(m, c)) for c in (*GANGS, 'dusk')},
-    'cash': lambda m: dollar(m, 'cash'), 'flames': flames, 'bomb': bomb, 'grave': grave,
+    'cash': lambda m: dollar(m, 'cash', stroke=1.15, stem=.5, bars=1.5), 'flames': flames, 'bomb': bomb, 'grave': grave,
     'flag': flag, 'cross': cross, 'badge': badge, 'tools': tools, 'helmet': helmet, 'mailbox': mailbox, 'mask': mask,
     'scales': scales, 'bath': bath, 'handshake': handshake, 'dossier': lambda m: grown(m, dossier, 1.1), 'easel': easel, 'bolt': bolt,
     'question': question,

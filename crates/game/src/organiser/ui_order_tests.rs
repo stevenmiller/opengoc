@@ -804,6 +804,38 @@ fn press(o: &mut Organiser, s: &mut Session, f: &mut Frame, art: &Art, b: Btn) -
     true
 }
 
+/// #73. After confirming an order the player can open the pool beside the plan and select a new lieutenant.
+#[test]
+fn pool_cards_can_be_used_while_viewing_a_plan() {
+    let Some(g) = formats::test_game_dir() else {
+        eprintln!("skipped: needs the game's files");
+        return;
+    };
+    crate::org_art::prepare_layout(&g).unwrap();
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_city(&g, &Default::default(), &Default::default(), 1).unwrap();
+    let mut o = Organiser::new();
+    let mut f = Frame::new(800, 600);
+    let lt = o.card_lt(&s).unwrap();
+    let hood = pool_hoods(&s.world, player_gang(&s), 0)[0];
+    let card = sim::plans::world::OrderCard::new(7);
+    let (index, ..) = s.with_serial(|w, n| sim::plans::world::add_plan(w, lt, &card, n));
+    o.rep.panel = reports::Panel::Orders;
+    o.view_open(&s, lt, index);
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Mode(0)));
+    assert!(o.pool_on && o.ord.view == Some(index));
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Person(hood)), "the pool portrait is clickable");
+    assert_eq!(o.sel, Some(hood));
+    o.draw(&mut f, &art, &s);
+    assert!(o.buttons.iter().any(|b| b.4 == Btn::PromoteHood));
+    assert!(!o.buttons.iter().any(|b| b.4 == Btn::Acc(accountant::AccBtn::MapClick)));
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Mode(0)));
+    assert!(!o.pool_on && o.ord.view == Some(index));
+}
+
 /// 0x5E6C20: an order category locks the pool, not the people in it. Starting a
 /// generated city exercises the independent roster without needing art or a save.
 #[test]
@@ -829,6 +861,349 @@ fn independent_first_week_pool_returns_after_orders() {
     assert!(o.pool_on);
     assert_eq!(pool_hoods(&s.world, gang, 0), roster);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// Run separately per art source: organiser graphics and layout are process-wide.
+#[test]
+fn civic_donation_menu_map_clipboard_and_edit() {
+    use formats::save::city::TileBody;
+    let pack = std::env::var_os("OPENGOC_ASSET_PACK");
+    let mode = std::env::var("OPENGOC_ASSET_MODE").ok();
+    let Ok(dir) = crate::game_directory(&[], mode.as_deref(), pack.as_deref()) else {
+        eprintln!("skipped: donation picker needs game data");
+        return;
+    };
+    let g = crate::asset_source(dir, pack, mode.as_deref(), None).unwrap();
+    crate::org_art::prepare_layout(&g).unwrap();
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    crate::rooftop::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_city(&g, &Default::default(), &Default::default(), 1).unwrap();
+    let player = s.player();
+    sim::week::gang_data_mut(&mut s.world, player).cash = 1_000_000;
+    let off = targets::TargetLists::build(&s.world, player);
+    assert!(!off.lists[12].is_empty());
+    assert!(targets::cells(&off.grids[12]).iter().all(|&(x, y)| {
+        matches!(&clipboard::tile_ref(&s.world, x, y).unwrap().body, TileBody::Kind7 { v_44, .. } if matches!(v_44[0], 1 | 2))
+    }));
+
+    s.world.city_rules.civic_donations = true;
+    let mut o = Organiser::new();
+    let mut f = Frame::new(800, 600);
+    for b in [RepBtn::Orders, RepBtn::Cat(0), RepBtn::Verb(6)] {
+        assert!(press(&mut o, &mut s, &mut f, &art, Btn::Rep(b)), "{b:?}");
+    }
+    assert_eq!(o.ord.order, Some(8));
+    let on = o.targets_for(&s);
+    assert_eq!(on.lists[12], off.lists[12], "no invented people");
+    for (x, y) in targets::cells(&on.grids[12]) {
+        if !sim::plans::gbit(&off.grids[12], x, y) {
+            assert!(matches!(&clipboard::tile_ref(&s.world, x, y).unwrap().body, TileBody::Kind8 { b_44: 5 | 11, .. }));
+        }
+    }
+    let civic = |sub| targets::cells(&on.grids[12]).into_iter().find(|&(x, y)| {
+        matches!(&clipboard::tile_ref(&s.world, x, y).unwrap().body, TileBody::Kind8 { b_44, .. } if *b_44 == sub)
+    }).unwrap();
+    let (school, hospital) = (civic(11), civic(5));
+    assert!(o.card_roof_press(&mut s, hospital.0, hospital.1));
+    let sel = o.ord.sel.as_ref().unwrap();
+    assert!(sel.confirm && sel.person.is_none());
+    assert_eq!(sel.rows[1], Some(sim::news::tile_name(&s.world, hospital.0, hospital.1)));
+
+    if !o.clip.open { o.clip_click(&mut s, ClipBtn::Open); }
+    o.clip_click(&mut s, ClipBtn::Mode(1));
+    let (x, y) = cardsel::anchor(&s.world, school.0, school.1);
+    let i = o.clip.list().iter().position(|item| item.target == oi::Target::Building { x: x as u16, y: y as u16, kind: 8 }).unwrap();
+    o.clip_click(&mut s, ClipBtn::Row(i));
+    o.clip_click(&mut s, ClipBtn::Close);
+    let quote = sim::gang_ai_donate::place_donation(&s.world, x as u16, y as u16);
+    let sel = o.ord.sel.as_ref().unwrap();
+    assert!(sel.confirm && sel.cost && sel.person.is_none());
+    assert_eq!(sel.price, quote);
+    let lt = o.lt.unwrap();
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Ord(OrdBtn::Give)));
+    let plans = oi::plan_lines(&s.world, lt);
+    let i = plans.iter().position(|p| p.kind == 8).expect("donation accepted");
+    assert_eq!((plans[i].target, plans[i].money, plans[i].x, plans[i].y), (None, quote, x as i16, y as i16));
+    let card = reports::this_week(&s.world, player_gang(&s)).into_iter().find(|c| c.view.kind == 8).unwrap();
+    assert_eq!(reports::job_card_rows(&s.world, lt, &card.view, 0)[2], sim::news::tile_name(&s.world, x, y));
+    o.view_open(&s, lt, i);
+    o.ord_click(&mut s, OrdBtn::Edit);
+    let edit = o.ord.sel.as_ref().unwrap();
+    assert!(edit.confirm && edit.sel_cells().contains(&(x, y)));
+    assert_eq!(edit.price, quote);
+}
+
+#[test]
+fn specialist_tabs_show_the_plan_only_with_staff() {
+    let Some(g) = formats::test_game_dir() else { return };
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    let mut f = Frame::new(800, 600);
+    let acc = accountant::accountant(&s).unwrap_or_else(|| hire_specialist(&mut s, Class::T1A));
+    let law = lawyer::lawyer(&s).unwrap_or_else(|| hire_specialist(&mut s, Class::T1B));
+    for hired in [true, false] {
+        if !hired {
+            actions::detach(&mut s.world, acc);
+            actions::detach(&mut s.world, law);
+        }
+        let mut o = Organiser::new();
+        // Cross from one specialist to the other, not just from a lieutenant.
+        for (tab, fallback) in [(1, accountant::RIGHT_FIN), (2, lawyer::RIGHT_LAW), (1, accountant::RIGHT_FIN)] {
+            assert!(press(&mut o, &mut s, &mut f, &art, Btn::Nav(tab)));
+            o.draw(&mut f, &art, &s);
+            assert_eq!(o.right_page(), if hired { 2 } else { fallback });
+            assert_eq!(o.rep.tab, (!hired).then_some(0));
+            assert_eq!(o.buttons.iter().any(|r| r.4 == Btn::Acc(accountant::AccBtn::MapClick)), hired);
+        }
+    }
+}
+
+fn hire_specialist(s: &mut Session, class: Class) -> ObjId {
+    let gang = player_gang(s);
+    let i = s.world.objects.iter().position(|obj| {
+        obj.class == class && obj.owner.is_none() && obj.child_list("vehicle").is_empty()
+    }).expect("an available specialist");
+    let man = ObjId(i as u32);
+    actions::attach(&mut s.world, man, gang, "any");
+    actions::hire(&mut s.world, gang, man, Hire::Pool).unwrap()
+}
+
+/// Issue #31: 0x4766B0 draws the mode switch before the specialist's card.
+#[test]
+fn staff_vehicles_show_the_return_button_and_live_count() {
+    let Some(g) = formats::test_game_dir() else { return };
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let oa = org_art::get().unwrap();
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    let gang = player_gang(&s);
+    let mut f = Frame::new(800, 600);
+    let pixels = |f: &Frame, x: i32, y: i32, w: i32, h: i32| {
+        (y..y + h).flat_map(|j| &f.px[(j * f.w + x) as usize..(j * f.w + x + w) as usize]).copied().collect::<Vec<_>>()
+    };
+    for (class, page, button, card) in [
+        (Class::T1B, Page::Lawyer, Btn::Law(lawyer::LawBtn::Vehicles), crate::org_rec::lawyer_card()),
+        (Class::T1A, Page::Accountant, Btn::Acc(accountant::AccBtn::Vehicles), crate::org_rec::accountant_card()),
+    ] {
+        let card = card.unwrap();
+        let man = hire_specialist(&mut s, class);
+        let mut o = Organiser::new();
+        o.page = page;
+        assert!(press(&mut o, &mut s, &mut f, &art, button));
+        assert_eq!((o.page, o.holder), (Page::Resources, Some(man)));
+        res::buy_vehicle(&mut s.world, gang, man, 0).unwrap();
+        o.draw(&mut f, &art, &s);
+
+        // The hit box survives even if a second sheet of paper hides the button.
+        let &(x, y, w, h, _) = o.buttons.iter().find(|r| r.4 == Btn::Mode(1)).unwrap();
+        let actual = pixels(&f, x, y, w, h);
+        crate::org_rec::draw_group(&mut f, oa, &crate::org_rec::res_top().unwrap().mode, &[2, 1, 2], o.ox, o.oy);
+        assert!(actual == pixels(&f, x, y, w, h), "{page:?}: pressed Vehicles covered");
+
+        let (cx, cy) = card.digit_pos.r800;
+        let (cw, ch) = card.digit_size.r800;
+        let assigned = pixels(&f, cx, cy, cw, ch);
+        assert!(press(&mut o, &mut s, &mut f, &art, Btn::Res(Res::VehicleOut(0))));
+        assert!(res::vehicles(&s.world, man).is_empty());
+        o.draw(&mut f, &art, &s);
+        assert!(assigned != pixels(&f, cx, cy, cw, ch), "{page:?}: count did not change");
+        assert!(press(&mut o, &mut s, &mut f, &art, Btn::Mode(1)));
+        assert_eq!(o.page, page);
+    }
+}
+
+/// A person card's map picks, as measured on the running original with the Donate, Bribe and class-0x16 cards on the
+/// Rooftop View and the City Plan (docs/BUGS.md GU5): the press picks and the release changes nothing; the press on
+/// another person's tile replaces him, on a tile of nobody it keeps him, on his own tile it clears him.
+#[test]
+fn person_picks_replace_and_clear_on_both_maps() {
+    use crate::plan::BLOCK;
+    use crate::rooftop::CELL;
+    let Some(g) = formats::test_game_dir() else { return };
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    crate::rooftop::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    let mut f = Frame::new(800, 600);
+    for (kind, rooftop) in [(8, true), (8, false), (17, true), (17, false)] {
+        let mut o = Organiser::new();
+        o.fan = false;
+        o.page = Page::Lieutenants;
+        o.draw(&mut f, &art, &s);
+        o.ord_open_kind(&s, kind);
+        o.card_open(&s, kind, None);
+        let table = o.ord.sel.as_ref().unwrap().table.clone();
+        // a tile whose whole block leads to the same person: the City Plan then picks him at once
+        let alone = |x: i32, y: i32, p| table.iter().all(|(&(tx, ty), &q)| (tx / 5, ty / 5) != (x / 5, y / 5) || q == p);
+        let mut own: Vec<_> = table.iter().filter(|&(&(x, y), &p)| alone(x, y, p)).map(|(&t, &p)| (t, p)).collect();
+        own.sort();
+        let &(a, first) = own.first().expect("first selectable person");
+        let &(b, second) = own.iter().find(|&&(_, p)| p != first).expect("another selectable person");
+        let layer = o.ord.sel.as_ref().unwrap().layer1.clone();
+        let free = |x: i32, y: i32| (0..25).all(|k| !sim::plans::gbit(&layer, x / 5 * 5 + k % 5, y / 5 * 5 + k / 5));
+        let empty = (0..14).flat_map(|y| (0..14).map(move |x| (x * 10 + 32, y * 6 + 32))).find(|&(x, y)| free(x, y)).unwrap();
+        o.set_right(if rooftop { 4 } else { 2 });
+        o.draw(&mut f, &art, &s);
+        for ((tx, ty), person) in [(a, Some(first)), (empty, Some(first)), (b, Some(second)), (b, None), (a, Some(first))] {
+            let (x, y) = if rooftop {
+                let now = crate::street_balloons::now_ms();
+                o.ltmap.roof.as_mut().unwrap().centre_on(tx * 0x60 + 0x30, ty * 0x60 + 0x30, 3, now);
+                o.draw(&mut f, &art, &s);
+                let v = o.ltmap.roof.as_ref().unwrap();
+                let at = (v.x + tx * CELL - v.sx + 10, v.y + ty * CELL - v.sy + 5);
+                assert_eq!(v.select_tile_at(at.0, at.1), (tx, ty));
+                at
+            } else {
+                let (px, py) = (tx / 5 * BLOCK + BLOCK / 2, ty / 5 * BLOCK + BLOCK / 2);
+                let v = o.acc.view.as_mut().unwrap();
+                v.centre(px, py, &s.world);
+                (v.x + px - v.sx, v.y + py - v.sy)
+            };
+            o.click(&mut s, x, y);
+            assert_eq!(o.ord.sel.as_ref().unwrap().person, person, "order {kind}, rooftop {rooftop}, tile {tx},{ty}: the press");
+            o.release(&mut s, x, y);
+            let c = o.ord.sel.as_ref().unwrap();
+            assert_eq!((c.person, c.confirm), (person, person.is_some()), "order {kind}, rooftop {rooftop}, tile {tx},{ty}: the release");
+        }
+    }
+}
+
+/// Issue #32: 0x5B2F59 highlights our buildings, but only the manager list
+/// supplies map targets. 0x5B3054 does the same for Bribe Officials.
+#[test]
+fn specialist_map_picks_people_and_keeps_the_clipboard() {
+    use super::accountant::AccBtn;
+    use super::lawyer::LawBtn;
+    use crate::plan::BLOCK;
+    let Some(g) = formats::test_game_dir() else { return };
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    crate::rooftop::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    if lawyer::lawyer(&s).is_none() { hire_specialist(&mut s, Class::T1B); }
+    let mut o = Organiser::new();
+    let mut f = Frame::new(800, 600);
+    o.fan = false;
+    let t = o.targets_for(&s);
+    for b in [Btn::Nav(1), Btn::Clip(ClipBtn::AccOrders), Btn::Acc(AccBtn::AuditOrder)] {
+        assert!(press(&mut o, &mut s, &mut f, &art, b));
+    }
+    o.draw(&mut f, &art, &s);
+    assert!(!o.clip.open);
+    let marked = o.map_layers(&s.world).l1;
+    assert_eq!(marked, targets::cells(&t.grids[0x17]));
+    let manager = t.lists[0x17][0];
+    assert_eq!(s.world.obj(manager).class, Class::T1C);
+    let (tx, ty) = targets::obj_pos(&s.world, manager).unwrap();
+    assert!(marked.contains(&(tx, ty)));
+    let other = marked.iter().find(|tile| !o.map_selection().unwrap().table.contains_key(tile)).unwrap();
+    assert!(o.card_roof_press(&mut s, other.0, other.1));
+    assert!(o.acc.card.as_ref().unwrap().target.is_none());
+
+    // A block with several buildings opens the Rooftop View for the precise pick.
+    let (px, py) = (tx / 5 * BLOCK + BLOCK / 2, ty / 5 * BLOCK + BLOCK / 2);
+    let v = o.acc.view.as_mut().unwrap();
+    v.centre(px, py, &s.world);
+    let (x, y) = (v.x + px - v.sx, v.y + py - v.sy);
+    o.click(&mut s, x, y);
+    o.release(&mut s, x, y);
+    if o.right_page() == accountant::RIGHT_CLIP {
+        o.draw(&mut f, &art, &s);
+        let v = o.ltmap.roof.as_ref().unwrap();
+        let (x, y) = (v.x + tx * crate::rooftop::CELL - v.sx + 10, v.y + ty * crate::rooftop::CELL - v.sy + 5);
+        assert_eq!(v.select_tile_at(x, y), (tx, ty));
+        o.click(&mut s, x, y);
+        o.release(&mut s, x, y);
+    }
+    assert_eq!(o.acc.card.as_ref().unwrap().target, Some(manager));
+    assert!(o.map_layers(&s.world).l4.contains(&(tx, ty)));
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Acc(AccBtn::CardConfirm)));
+    let acc = accountant::accountant(&s).unwrap();
+    assert_eq!(oi::accountant_queue(&s.world, acc).last().unwrap().1, Some(manager));
+    assert!(o.map_layers(&s.world).l1.is_empty());
+
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Acc(AccBtn::AuditOrder)));
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Clip(ClipBtn::Open)));
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Clip(ClipBtn::Row(0))));
+    let lt = o.acc.card.as_ref().unwrap().target.unwrap();
+    assert!(reports::lt_slots(&s.world, player_gang(&s)).contains(&lt));
+    assert_eq!(o.map_selection().unwrap().person, Some(lt));
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Acc(AccBtn::CardCancel)));
+    assert!(o.map_layers(&s.world).l1.is_empty());
+
+    for b in [Btn::Nav(2), Btn::Law(LawBtn::Orders), Btn::Law(LawBtn::Cat(0)), Btn::Acc(AccBtn::MapExpand)] {
+        assert!(press(&mut o, &mut s, &mut f, &art, b), "{b:?}");
+    }
+    assert_eq!(o.page, Page::Maps);
+    assert_eq!(o.map_layers(&s.world).l1, targets::cells(&t.grids[0xE]));
+    let (x, y) = targets::obj_pos(&s.world, t.lists[0xE][0]).unwrap();
+    assert_eq!(o.card_plan_press(&mut s, x / 5, y / 5), cardsel::PlanPress::Changed);
+    let card = o.law.card.as_ref().unwrap();
+    let official = card.target.expect("an official from that building");
+    assert!(t.lists[0xE].contains(&official));
+    let (tx, ty) = targets::obj_pos(&s.world, official).unwrap();
+    assert_eq!((tx / 5, ty / 5), (x / 5, y / 5));
+    assert_eq!(card.price, oi::bribe_price(&s.world, official, s.player() as u8));
+}
+
+/// Issue #32: Audit replaces a stale payroll filter and survives closing just the clipboard.
+#[test]
+fn audit_clipboard_keeps_its_targets_until_cancel() {
+    use super::accountant::AccBtn;
+    let Some(g) = formats::test_game_dir() else { return };
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    let gang = player_gang(&s);
+    hire_specialist(&mut s, Class::T1A);
+    let mut o = Organiser::new();
+    let mut f = Frame::new(800, 600);
+    o.page = Page::Accountant;
+    o.fan = false;
+    // The state after closing the payroll list with the clipboard's own close button.
+    o.clip.payroll_stale = true;
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Clip(ClipBtn::AccOrders)));
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Acc(AccBtn::AuditOrder)));
+    assert!(!o.clip.open);
+    for tab in [0, 1] {
+        assert!(press(&mut o, &mut s, &mut f, &art, Btn::Clip(ClipBtn::Open)));
+        assert!(o.clip.open && o.clip.mode == 2 && o.clip.kinds_off);
+        assert!(o.acc.marks.is_empty());
+        assert_eq!(o.clip.tab, 0);
+        if tab == 1 {
+            assert!(press(&mut o, &mut s, &mut f, &art, Btn::Clip(ClipBtn::Tab(1))));
+        }
+        let oi::Target::Person(person) = o.clip.list()[0].target else { panic!("expected a person") };
+        if tab == 0 {
+            assert!(reports::lt_slots(&s.world, gang).contains(&person));
+        } else {
+            assert!(o.clip.raw(&s)[31].contains(&oi::Target::Person(person)));
+        }
+        assert!(press(&mut o, &mut s, &mut f, &art, Btn::Clip(ClipBtn::Row(0))));
+        assert_eq!(o.acc.card.as_ref().unwrap().target, Some(person));
+        assert!(press(&mut o, &mut s, &mut f, &art, Btn::Clip(ClipBtn::Close)));
+    }
+    // The extra Fan target-row hit should also open the list, not merely prepare it.
+    o.fan = true;
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Acc(AccBtn::CardPick)));
+    assert!(o.clip.open && o.clip.mode == 2);
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Acc(AccBtn::CardCancel)));
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Clip(ClipBtn::Open)));
+    assert_eq!(o.clip.mode, 0);
 }
 
 /// Vehicles on the Accountant and the Lawyer page opens the gang's vehicles with the way to the market, as the

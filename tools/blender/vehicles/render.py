@@ -18,12 +18,12 @@ import flock
 # Enamel of every car model: the original five first, then the body styles and the period repaints
 # (black, oxblood, cream, slate, mustard, bottle green...). Linear RGB. Police cars have one look.
 PAINTS = {
-    'sedan': (0.028, 0.285, 0.24), 'pickup': (0.65, 0.20, 0.043), 'police': (0.014, 0.026, 0.092),
+    'sedan': (0.222, 0.196, 0.098), 'pickup': (0.65, 0.20, 0.043), 'police': (0.014, 0.026, 0.092),
     'coupe': (0.61, 0.026, 0.036), 'delivery': (0.115, 0.219, 0.37),
     'taxi': (0.72, 0.43, 0.02), 'crates': (0.045, 0.19, 0.075), 'van': (0.60, 0.52, 0.33),
     'tram': (0.30, 0.050, 0.018),
-    'sedan1': (0.012, 0.012, 0.015), 'sedan2': (0.20, 0.025, 0.035), 'sedan3': (0.62, 0.50, 0.30),
-    'sedan4': (0.10, 0.17, 0.30), 'sedan5': (0.20, 0.19, 0.16),
+    'sedan1': (0.012, 0.012, 0.015), 'sedan2': (0.20, 0.025, 0.035), 'sedan3': (0.44, 0.37, 0.235),
+    'sedan4': (0.095, 0.135, 0.185), 'sedan5': (0.150, 0.155, 0.062),
     'coupe1': (0.70, 0.60, 0.38), 'coupe2': (0.025, 0.055, 0.19), 'coupe3': (0.05, 0.23, 0.08),
     'pickup1': (0.045, 0.19, 0.075), 'pickup2': (0.11, 0.20, 0.30), 'pickup3': (0.55, 0.38, 0.045),
     'crates1': (0.55, 0.38, 0.045), 'crates2': (0.22, 0.03, 0.04), 'crates3': (0.13, 0.19, 0.24),
@@ -652,7 +652,7 @@ def motor_paints():
     zinc = paint('Galvanized steel', (0.28, 0.31, 0.32), 0.55, 0.54)
     rubber = paint('Tyre', (0.015, 0.014, 0.019), 0, 0.72)
     dark = paint('Lacquer', (0.018, 0.025, 0.041), 0.22, 0.26)
-    glass = paint('Smoked glass', (0.055, 0.135, 0.188), 0.38, 0.16)
+    glass = paint('Smoked glass', (0.040, 0.075, 0.098), 0.20, 0.30)
     chrome = paint('Nickel', (0.80, 0.83, 0.87), 0.78, 0.24)
     ivory = paint('Porcelain', (0.89, 0.81, 0.64))
     lamp = paint('Headlight', (1, 0.87, 0.48))

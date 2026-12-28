@@ -177,6 +177,9 @@ const DOOR_AHEAD: i32 = 4;
 const DOOR_REAR: i32 = 10;
 const DOOR_FRAMES: usize = 4;
 
+/// One step of the two-stage pull-in (manoeuvre 8): four of them make one tile of 96 sub-units.
+const PULL_IN_STEP: u16 = 24;
+
 /// The 14 vehicle manoeuvres (`sim::tick::vehicle_move::Maneuvers`): 0 turn right (slow), 1 turn left (slow), 2 park,
 /// 3 pull out, 4 U-turn, 5 drive around, 6 / 7 skid right / left, 8 / 9 pull in / out (two-stage), 10 / 11 change to the
 /// left / right lane, 12 / 13 pull out from / in from parked. A step turns the heading by `a` whole headings (one
@@ -197,7 +200,9 @@ fn maneuvers_v2() -> Vec<Vec<ScriptStep>> {
         steps(&[(-1, 10), (1, 10), (1, 10), (-1, 10)]),
         arc(4, 1, 14),
         arc(4, -1, 34),
-        steps(&[(1, 8), (-1, 8), (1, 8), (-1, 8)]),
+        // the two-stage pull-in runs over a whole tile (4 x 24 = 96 sub-units): shorter, a detective's car stopped one
+        // tile past its kerb stop, on a block corner, and could not plan a drive from there (docs/status/indep-cars.md)
+        steps(&[(1, PULL_IN_STEP), (-1, PULL_IN_STEP), (1, PULL_IN_STEP), (-1, PULL_IN_STEP)]),
         steps(&[(-1, 8), (1, 8), (-1, 8), (1, 8)]),
         steps(&[(-1, 10), (1, 10)]),
         steps(&[(1, 10), (-1, 10)]),
@@ -331,6 +336,8 @@ mod tests {
             assert_eq!(script.iter().map(|s| s.a as i8).sum::<i8>(), 0, "manoeuvre {n} ends on its first heading");
         }
         assert!(d.scripts.iter().flatten().all(|s| s.b > 0 && s.items.is_empty()));
+        // the two-stage pull-in covers one tile (shorter left detectives' cars on block corners, indep-cars)
+        assert_eq!(d.scripts[8].iter().map(|s| u32::from(s.b)).sum::<u32>(), 96);
         assert!(ActorDescription::parse(r#"{"generated":"procedural-v3"}"#).is_err());
     }
 

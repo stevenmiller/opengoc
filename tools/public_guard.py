@@ -90,8 +90,12 @@ SECRET = re.compile(r'\b(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]
 LOCAL_PATH = re.compile(r'\b[A-Za-z]:[\\/]+Users[\\/]+(?!(?:user|<[^>]*>|%[^%]*%|\*|name)(?![\w-]))[^\\/\s"\']+', re.I)  # generic placeholders pass
 # Public-export identifier rules. Split sensitive terms so the guard does not publish their spellings itself.
 # The video-filename exception is deliberate: only that required media resource name is exempt.
+TITLE = re.compile(r'\bGang' + 'sters' + r'\s*[:–—-]\s*Organized' + r' Crime\b', re.I)
+# Owner, 2026-12-24: the README may name the game (as OpenRCT2 names its game). Only the title; the publisher, store,
+# executable and install-folder names stay restricted everywhere.
+TITLE_ALLOW = {'README.md': 'says which game OpenGOC is compatible with (owner, 2026-12-24)'}
 PRIVATE_IDENTIFIERS = [
-    re.compile(r'\bGang' + 'sters' + r'\s*[:–—-]\s*Organized' + r' Crime\b', re.I),
+    TITLE,
     re.compile(r'\bGang' + r'sters Map Editor\b', re.I),
     re.compile(r'\b(?:window(?: title)?|caption|application title)\s*(?:is|[:=])?\s*[\"“]?Gang' + r'sters\b', re.I),
     re.compile(r'\bHot' + r'house(?: Creations)?\b', re.I),
@@ -186,7 +190,8 @@ def check_file(rel, data):
         except UnicodeDecodeError:
             text = ''
         if rel not in IDENTIFIER_ALLOW and public_export_scope(rel):
-            if any(pattern.search(text) for pattern in PRIVATE_IDENTIFIERS):
+            patterns = [p for p in PRIVATE_IDENTIFIERS if not (p is TITLE and rel in TITLE_ALLOW)]
+            if any(pattern.search(text) for pattern in patterns):
                 problems.append('contains a restricted title, publisher, store, executable, or install-folder name')
         if rel not in SELF:
             lines = text.splitlines()

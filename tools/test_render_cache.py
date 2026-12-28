@@ -20,7 +20,9 @@ class CacheTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.tools = self.root/'tools'
         for name, text in {
-            'ui_art/scene.py': 'import bpy\nimport helper\n',
+            'ui_art/scene.py': ("import bpy, sys\nfrom pathlib import Path\n"
+                                "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'blender'))\n"
+                                "import helper\n"),
             'ui_art/helper.py': 'def late():\n    from vehicles import render\n',
             'ui_art/printer.py': 'from PIL import Image\n',
             'blender/vehicles/__init__.py': '',
@@ -52,6 +54,42 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(self.run_step(), (False, 'render 1'))
         self.assertEqual(self.run_step(), (True, 'render 1'))
         self.assertEqual(self.renders, 1)
+
+    def test_unrelated_module_names_do_not_change_the_key(self):
+        self.run_step()
+        self.write('blender/other/helper.py', 'import unrelated')
+        self.write('blender/other/vehicles/render.py', 'import unrelated')
+        self.assertTrue(self.run_step()[0])
+
+    def test_inserted_path_precedes_the_callers_folder(self):
+        self.write('ui_art/scene.py', 'import helper\nimport kit')
+        self.write('ui_art/helper.py', "import sys\nfrom pathlib import Path\n"
+                                       "sys.path[:0] = [str(Path(__file__).resolve().parents[1]/'blender')]")
+        self.write('blender/kit.py', '')
+        self.run_step()
+        self.write('ui_art/kit.py', '')
+        self.assertTrue(self.run_step()[0])
+        self.write('blender/kit.py', '# changed')
+        self.assertFalse(self.run_step()[0])
+
+    def test_relative_import_stays_in_its_package(self):
+        self.write('blender/vehicles/render.py', 'from . import kit')
+        self.write('blender/vehicles/kit.py', '')
+        self.run_step()
+        self.write('blender/kit.py', '')
+        self.write('ui_art/kit.py', '')
+        self.assertTrue(self.run_step()[0])
+        self.write('blender/vehicles/kit.py', '# changed')
+        self.assertFalse(self.run_step()[0])
+
+    def test_unknown_path_is_broad_only_for_its_script(self):
+        self.write('ui_art/helper.py', 'import sys\nsys.path.append(where())\nimport part')
+        self.write('blender/other/part.py', 'import trim')
+        self.run_step()
+        self.write('blender/unrelated/trim.py', '')
+        self.assertTrue(self.run_step()[0])
+        self.write('blender/other/part.py', '# changed')
+        self.assertFalse(self.run_step()[0])
 
     def test_any_changed_input_misses(self):
         self.run_step()
@@ -107,6 +145,16 @@ class CacheTests(unittest.TestCase):
 
 class SourceTests(unittest.TestCase):
     """The real tree: what the import scan must see for a hit to be safe."""
+
+    def test_studios_use_their_own_modules(self):
+        here = render_cache.TOOLS/'blender'
+        opus = render_cache.sources([here/'buildings_opus/render.py'])
+        self.assertEqual({p for p in opus if p.name == 'kit.py'}, {here/'buildings_opus/kit.py'})
+        cursor = render_cache.sources([here/'loading/render.py'])
+        self.assertIn(here/'vehicles/render.py', cursor)
+        self.assertNotIn(here/'buildings_opus/render.py', cursor)
+        # accountant adds the parent path used by a later import in miniatures.
+        self.assertIn(here/'buildings/overhead.py', render_cache.sources([here/'portraits/miniatures.py']))
 
     def test_each_sitting_reads_its_own_module(self):
         here = render_cache.TOOLS/'ui_art'

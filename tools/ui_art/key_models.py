@@ -360,12 +360,12 @@ def boot(small):
     k = .75 if small else 1.1
     line = .8 if small else .55
     root = seat((-1.4, 0, -4.6) if not small else (-1.2, 0, -3.6), k, (0, -22, 0))
-    hide, dark, sole = ink('#b4571f', .42), ink('#7c3114', .45), ink('#2a1c18', .6)
+    hide, dark, sole = ink('#75602f', .5), ink('#463a1c', .5), ink('#2a221a', .6)
     # foot along X: heel at -7, toe at 14
     foot = loft([(-7.0, 0, 1.8, 2.6, 2.6), (-6.2, 0, 2.6, 3.9, 3.6), (-3, 0, 3.6, 4.3, 4.6), (1, 0, 3.6, 4.2, 4.6),
                  (4, 0, 2.7, 4.1, 3.7), (7, 0, 2.0, 4.3, 3.0), (10, 0, 1.8, 4.3, 2.8), (12.2, 0, 1.5, 3.7, 2.4),
                  (13.6, 0, 1.0, 2.2, 1.5)], hide, axis='x', square=.86, line=0)
-    shaft = loft([(1, -2.4, 0, 4.6, 4.2), (6, -2.7, 0, 4.4, 4.1), (10, -3.1, 0, 4.7, 4.3), (14.5, -3.4, 0, 5.0, 4.5)],
+    shaft = loft([(1, -2.4, 0, 4.6, 4.2), (4, -2.6, 0, 4.4, 4.1), (7.5, -3.1, 0, 4.5, 4.2)],
                  hide, square=.9, line=0)
     fuse([foot, shaft], .3, hide, root, line=line, soften=8)
     # sole: a welt of pale stitching over black rubber, with a stepped heel
@@ -378,45 +378,38 @@ def boot(small):
     # toe cap and the shadowed tongue behind the laces
     if not small:
         cord(curve([(8.3, -4.4, .2), (7.6, -4.5, 2.2), (7.8, -3.0, 4.6), (8.0, 0, 5.2)]), .34, dark, root, line=0)
-        cord(curve([(-7.0, -3.4, .4), (-3.2, -4.8, 2.2), (-1.6, -4.7, 7), (-1.8, -4.4, 13.4)]), .30, dark, root, line=0)
-    laces = ink('#f7e7c0', .7, glow=.25)
-    for x, z in ([(1.4, 11.8), (1.4, 8.9), (2.2, 6.0)] if small else [(1.3, 11.9), (1.3, 9.0), (2.4, 6.3)]):
-        w = .95 if small else .75
-        cord([(x-3.0, -3.9, z-.5), (x-.7, -2.9, z), (x+.5, -.6, z+.1)], w, laces, root, line=0)
-    # charcoal trouser leg with a turn-up
-    cloth, cuff = ink('#39424c', .8), ink('#515c66', .8)
-    loft([(13.4, -3.4, 0, 6.6, 5.6), (17.0, -3.6, 0, 6.8, 5.8)], cuff, root, square=.85, line=line)
-    loft([(16, -3.6, 0, 6.0, 5.2), (34, -5.0, 0, 7.4, 6.2)], cloth, root, square=.85, line=line)
-
-
-def cross(x, z, arm, thick, y, material):
-    """An upright X of whole-pixel steps: never let the head's tilt rotate it."""
-    a, t = arm, thick
-    prof = [(0, t), (a-t/2, a+t/2), (a+t/2, a-t/2), (t, 0), (a+t/2, -a+t/2), (a-t/2, -a-t/2), (0, -t),
-            (-a+t/2, -a-t/2), (-a-t/2, -a+t/2), (-t, 0), (-a-t/2, a-t/2), (-a+t/2, a+t/2)]
-    obj = plate([(x+u, z+v) for u, v in prof], y, .3, material, None, 0, line=0)
-    obj.visible_shadow = False
+        cord(curve([(-7.0, -3.4, .4), (-3.2, -4.8, 2.2), (-1.6, -4.7, 5), (-1.8, -4.4, 7)]), .30, dark, root, line=0)
+    # A red sock, then the olive trouser leg coming down from the upper left.
+    cloth = ink('#6a5e34', .8)
+    loft([(6.6, -3.0, 0, 3.9, 3.8), (11.5, -4.6, 0, 4.0, 3.9)], ink('#a3201a', .7), root, square=.9, line=line)
+    leg = seat((-4.4, -.4, 10.2), 1, (0, -34, 0))
+    leg.parent = root
+    loft([(0, 0, 0, 6.2, 5.4), (3, 0, 0, 6.0, 5.2), (26, 1.5, 0, 7.6, 6.2)], cloth, leg, square=.85, line=line)
 
 
 def fallen(small):
-    navy = ink('#33465e', .8)
-    skin = ink('#eac09a', .7, glow=.42)
-    felt = ink('#6d4a30', .85)
-    s = 5.4 if small else 7.9
-    root = seat((-.5, 0, 1.5) if small else (-.5, 0, 1.0), s, (0, -7, 0))
-    man(root, navy, felt, ink('#1d1a1c', .7), skin, tie='#b22a1b', hat=(-16, 8, 0), lift=.12, fine=not small)
-    # crossed out
-    black = ink('#0e0c10', 1, glow=.6)
-    if small:
-        for x, z in ((-3.5, 1.5), (2.5, 1.5)):
-            cross(x, z, 2., 1., -30, black)
-    else:
-        for x, z in ((-4.5, .5), (3.5, 1.5)):
-            cross(x, z, 2.8, 1.4, -30, black)
-    # a slack mouth and the tongue out of its corner
-    cord(curve([(-.42, -1.06, -.84), (0, -1.16, -.76), (.44, -1.06, -.80)]), .09, ink('#4a1c14'), root, line=0)
-    if not small:
-        ball((.24, -1.12, -.98), (.17, .10, .20), ink('#d2301f', .5, glow=.4), root, line=.2)
+    """Slumped on his own shoulder: bare head down to the left, eyes shut, the blue coat at the right."""
+    from lieutenant import Look, head
+    edge = 11.6 if small else 16.6      # past the well, inside the master
+    size = 2/3 if small else 1.
+    line = .7 if small else .5
+    plate([(-edge, -edge), (edge, -edge), (edge, edge), (-edge, edge)], 30, .5, ink('#c08a48', .8, glow=.35), None, 0, line=0)
+    floor = [(-edge, -edge), (4*size, -edge), (-6*size, 0), (-edge, 5*size)]
+    plate(floor, 29, .5, ink('#96502c', .8, glow=.35), None, 0, line=0)
+    page = seat((0, 0, 0), size)
+    navy, facing = ink('#3878b4', .8, glow=.2), ink('#275a8c', .8, glow=.15)
+    # The coat comes up in front of his neck: collar, then the lapel over the shoulder.
+    linen = ink('#f3ead8', .7, glow=.3)
+    ball((16.6, -14, -6.0), (8.6, 8, 15.5), navy, page, line=line)
+    plate([(9.0, 4.8), (11.8, 1.6), (11.0, -7), (8.0, -17), (3.0, -17), (6.8, -8)], -20, 1, linen, page, .3, line=line*.7)
+    plate([(11.2, 4.6), (13.4, 2.0), (13.4, -8), (11.4, -17), (7.8, -17), (10.4, -8)], -23, 1, facing, page, .3, line=line*.6)
+    lean = seat((.2, -4, 0), 1, (0, -34, 0))
+    lean.parent = page
+    look = Look(flesh='#e2a272', lid='#c98a60', locks='#5c3820', hair='parted', shut=True, brow=3.4 if small else 2.8, glow=.22,
+                eyes=1.15 if small else 1.05)
+    top = seat((0, 0, -12.6), .268, (4, 0, -36))
+    top.parent = lean
+    head(top, look)
 
 
 def ladder(small):
@@ -424,10 +417,10 @@ def ladder(small):
     red = ink('#c5281a', .38)
     line = .8
     if small:
-        cx, top, foot, half0, half1, rail, ys = -4.5, 9.4, -8.6, 3.4, 4.4, 1.9, (6, .5, -5)
-        rung = .95
+        cx, top, foot, half0, half1, rail, ys = 0, 9.6, -9.2, 7.6, 4.2, 1.7, (6.6, 1.6, -3.4, -7.4)
+        rung = .8
     else:
-        cx, top, foot, half0, half1, rail, ys = -7.0, 14.0, -13.4, 4.5, 6.6, 2.7, (10, 3.5, -3, -9.5)
+        cx, top, foot, half0, half1, rail, ys = 0, 14.4, -14.0, 11.6, 6.4, 2.3, (11, 5, -1, -6.8, -11.6)
         rung = 1.1
     for z in ys:
         half = half0+(half1-half0)*(top-z)/(top-foot)
@@ -442,26 +435,22 @@ def ladder(small):
                 ball((x, -2.0, z), (.62, .5, .62), ink('#5b3216', .5), line=0)
     # one fat enamel arrow, on the grid
     if small:
-        ax, w, head, t, n, b = 5.5, 1.5, 4.0, 7.4, -1.6, -7.8
+        ax, w, head, t, n, b = 0, 1.4, 3.6, 7.6, -1.6, -7.4
     else:
-        ax, w, head, t, n, b = 8.5, 2.5, 6.4, 11.0, -2.0, -11.6
+        ax, w, head, t, n, b = 0, 2.1, 5.6, 11.6, -2.4, -11.4
     plate([(ax-w, t), (ax+w, t), (ax+w, n), (ax+head, n), (ax, b), (ax-head, n), (ax-w, n)], -5, 2.4, red, None,
           .75 if not small else .5, segments=1, line=.7)
 
 
 def crew(small):
-    # Colours follow the three coats of the big tab; the boss stands in front.
+    # Three men in line, side-on, each half behind the next.
     skin = ink('#e6ba8c', .7, glow=.5)
-    if small:
-        cast_list = [((-7.0, 8, -1.0), 3.2, 5, '#46566a', '#93281a', '#e2cb8c', '#3d2018', '#d8d2c0'),
-                     ((7.0, 8, -1.4), 3.2, -5, '#efe4c8', '#2f5c3e', '#d9c48d', '#a5281b', '#efe4c8'),
-                     ((0, -8, 2.2), 4.2, 0, '#b5633a', '#26364a', '#ead69d', '#a5281b', '#f4ead0')]
-    else:
-        cast_list = [((-10.4, 9, -1.0), 4.5, 6, '#46566a', '#93281a', '#e2cb8c', '#3d2018', '#d8d2c0'),
-                     ((10.4, 9, -1.6), 4.5, -6, '#efe4c8', '#2f5c3e', '#d9c48d', '#a5281b', '#efe4c8'),
-                     ((0, -9, 3.2), 5.9, 0, '#b5633a', '#26364a', '#ead69d', '#a5281b', '#f4ead0')]
-    for at, s, turn, coat, felt, band, tie, shirt in cast_list:
-        root = seat(at, s, (8, 0, turn*3))
+    size, step, low = (3.0, 5.2, 2.6) if small else (4.2, 7.8, 4.2)
+    cast_list = [((-step, -9, low), size, '#a5281b', '#3a2a22', '#a5281b', '#26201e', '#f4ead0'),
+                 ((0, 0, low+.5), size, '#8d8574', '#7a7060', '#2a2522', '#8a241c', '#f6eeda'),
+                 ((step, 9, low+1), size, '#33507c', '#2c3542', '#c9b27c', '#a5281b', '#e6dcc4')]
+    for at, s, coat, felt, band, tie, shirt in cast_list:
+        root = seat(at, s, (6, 0, -52))
         man(root, ink(coat, .8, glow=.25), ink(felt, .8), ink(band, .8), skin, shirt, tie, hat=(-2, 0, 0),
             lift=.08, fine=not small, eyes='#e6ba8c')
 

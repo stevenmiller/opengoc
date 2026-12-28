@@ -24,6 +24,11 @@ RUN = ('run', 'run1', 'run2')
 ACTS = ('burn', 'burnfall', 'kneel', 'lie', 'sit')
 
 
+# Four more after all of those (blood.py): the wounds of three kinds of fall, laid over its four pictures, and the pool
+# under the dead in four sizes. They follow the figure, not the clothes, so one man's and one woman's set does for all.
+BLOOD = ('graze', 'chest', 'head', 'pool')
+
+
 def yaw(direction):
     # goals::facing8 and street_draw::anchor: 0 comes down the screen,
     # 2 goes left, 4 goes up. The figure faces +X before turning.

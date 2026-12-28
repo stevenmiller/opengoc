@@ -17,23 +17,33 @@ PROFILES = {
     'oval': ((.62, .89, 1, .94, .77, .42), .79, 1.03, .04, (.097, .185, .060)),
     'vase': ((.47, .75, .93, 1, .94, .64), .98, .97, -.16, (.112, .166, .040)),
 }
+# The two kerb trees are different shapes: 4 is a broad dome, widest low down, and 30 a round head on a
+# clear stem. Neither tapers to a point. Outline, width, height, drift and tint, as above.
+KERB = {
+    4: {'linden': ((.90, 1, .98, .87, .71, .50), 1, 1, -.06, (.150, .176, .036)),
+        'plane': ((.80, .97, 1, .92, .77, .56), .98, .94, .08, (.112, .146, .042)),
+        'oval': ((.76, .94, 1, .93, .77, .53), .90, 1.02, .03, (.128, .166, .048)),
+        'vase': ((.68, .88, 1, .99, .84, .60), .96, .97, -.10, (.142, .158, .038))},
+    30: {'linden': ((.70, .95, 1, .97, .86, .63), 1, 1, -.05, (.140, .172, .040)),
+         'plane': ((.62, .91, 1, .99, .88, .66), 1.02, .95, .08, (.108, .142, .044)),
+         'oval': ((.66, .92, 1, .95, .82, .58), .92, 1.03, .03, (.122, .162, .050)),
+         'vase': ((.56, .83, .98, 1, .91, .68), .98, .98, -.10, (.138, .154, .040))},
+}
 
 
 def trunk(rig, radius, base, drift, bark, park):
     pipe = rig.piping
-    thick = .135 if park else .079
+    thick = .135 if park else .088
     if not park:
-        # Soil inside a flush slotted iron rim. Narrow vertical pickets are
-        # held by two rolled bands, low enough to leave the fork visible.
-        rig.prop_cylinder((0, 0, .018), .48, .036, rig.cast_iron)
-        rig.prop_cylinder((0, 0, .038), .42, .024, rig.bark)
-        for i in range(12):
-            a = i*tau/12
-            pipe([(r*cos(a), r*sin(a), .061) for r in (.24, .45)], .022, rig.zinc)
-            if i % 2 == 0:
-                pipe([(.25*cos(a), .25*sin(a), z) for z in (.04, .79)], .028, rig.cast_iron)
-        for z in (.20, .70):
-            pipe([(.26*cos(i*tau/16), .26*sin(i*tau/16), z) for i in range(17)], .033, rig.cast_iron)
+        # Soil inside a flush iron rim. The guard is four thin pickets close to the
+        # stem, held by two bands: it must not read as a black block under the tree.
+        rig.prop_cylinder((0, 0, .018), .37, .036, rig.cast_iron)
+        rig.prop_cylinder((0, 0, .038), .32, .024, rig.bark)
+        for i in range(4):
+            a = (i+.5)*tau/4
+            pipe([(.165*cos(a), .165*sin(a), z) for z in (.04, .62)], .017, rig.zinc)
+        for z in (.18, .56):
+            pipe([(.17*cos(i*tau/16), .17*sin(i*tau/16), z) for i in range(17)], .017, rig.cast_iron)
     pipe([(0, 0, 0), (.02, 0, .85), (-.02, .02, base*.77),
           (drift*radius*.4, 0, base+.82)], thick, bark)
     for i in range(4):
@@ -65,6 +75,7 @@ def crown(rig, rng, profile, radius, base, top, drift, colour, kind, bark):
     # Make the leaf sprays a single mesh. Broad, smooth inner masses take
     # the light; rings of smaller, uneven tufts break up their silhouettes.
     vertices, faces, shades = [], [], []
+    park = kind in furniture.PARK_TINTS
 
     def tuft(x, y, z, r, shade):
         p = len(vertices)
@@ -84,8 +95,14 @@ def crown(rig, rng, profile, radius, base, top, drift, colour, kind, bark):
             b, c = j*2.4, rng.uniform(-1.26, 1.26)
             span = r*rng.uniform(.68, .92)
             u, v, w = x+span*cos(b)*cos(c), y+span*sin(b)*cos(c), z+span*sin(c)
-            tuft(u, v, w, r*rng.uniform(.20, .31), shade)
-            for _ in range(4):
+            if not park:
+                # Kerb crowns end in small loose sprays with daylight between them, thinnest underneath.
+                if rng.random() < (.34 if c < -.4 else .14):
+                    continue
+                far = rng.uniform(1, 1.24)
+                u, v, w = x+(u-x)*far, y+(v-y)*far, z+(w-z)*far
+            tuft(u, v, w, r*(rng.uniform(.20, .31) if park else rng.uniform(.13, .25)), shade)
+            for _ in range(4 if park else 5):
                 tuft(u+rng.uniform(-.36, .36)*r, v+rng.uniform(-.36, .36)*r,
                      w+rng.uniform(-.36, .36)*r, r*rng.uniform(.08, .16), shade)
 
@@ -108,10 +125,12 @@ def crown(rig, rng, profile, radius, base, top, drift, colour, kind, bark):
             z = base+r+(top-base-2*r)*t+r*rng.uniform(-.25, .24)
             shade = rng.choice((0, 1, 1, 2)) + int(t > .55)
             tuft(x*.60, y*.60, z, r*.90, shade)
+            if not park and not level:
+                # Let light into the lowest whorl, or it prints as one dark clump.
+                shade = min(3, shade + (i % 3 == 0))
             spray(x, y, z, r, shade)
     mesh = bpy.data.meshes.new('Summer foliage')
     mesh.from_pydata(vertices, [], faces)
-    park = kind in furniture.PARK_TINTS
     for factor in ((.40, .68, .98, 1.34) if park else (.61, .84, 1.03, 1.24)):
         mat = rig.paint('Leaf', tuple(c*factor for c in colour), 0, 1)
         shader = mat.node_tree.nodes.get('Principled BSDF')
@@ -161,7 +180,7 @@ def render(output, rig):
             name = f'{kind}-{form}'
             rig.chassis = bpy.data.objects.new(name, None)
             bpy.context.collection.objects.link(rig.chassis)
-            profile, width, height, drift, colour = PROFILES[form]
+            profile, width, height, drift, colour = KERB.get(kind, PROFILES)[form]
             if park:
                 tint = furniture.PARK_TINTS[kind][index]
                 colour = {'copper': (.252, .075, .020), 'rust': (.200, .052, .016),

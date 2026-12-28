@@ -9,6 +9,7 @@ use crate::Result;
 /// A bitmap over `first × last` name pairs (bit set = combination used): bit `i = surname · firsts + first`, byte
 /// `i >> 3`, most significant bit first (`BitGrid` get / set 0x411D30 / 0x411E80, `sim::new_business::BitGrid`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct PairBitmap {
     pub firsts: u32,
     pub lasts: u32,
@@ -17,6 +18,7 @@ pub struct PairBitmap {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct NamesUsed {
     /// Per Names.dat group: two bitmaps, `[0]` for sex bit 0 (men: Names.dat first-name list 0) and `[1]` for sex
     /// bit 1 (women: list 1); `Name_get` 0x58DEC0 picks the first-name list by the sex bit (name pool game

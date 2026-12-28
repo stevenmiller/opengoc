@@ -6,7 +6,8 @@
 //!
 //! 1. Start at frame top-left (`w3`, `h2 + 0x1A`) with the kind's client size: person `w3 + 0x78` x
 //!    (`h4 + 0x4C + h2 + 0x1A`), location `w3 + 0xDC` x (`h4 + 0xB4 + h2 + 0x1A`), where `w3` = width of
-//!    `Sprites.spr` frame 3, `h2` / `h4` = heights of frames 2 / 4 (4, 21, 32: 124 x 155 and 224 x 259).
+//!    `Sprites.spr` frame 3, `h2` = height of its frame 2 and `h4` = height of `WindowIcons.spr` frame 4, the button
+//!    strip.
 //! 2. Walk the open windows (own kind first, then the other kind); a window that no longer exists (0x62EE40)
 //!    has left = 9999 and never overlaps. Each one's rectangle is the frame from virtual `+0x70` 0x737E70: (x, y,
 //!    x + client w + w3 + w4, y + client h + h7 + h2). At the first one that overlaps the candidate (all four
@@ -20,12 +21,13 @@
 //!    stack local that is never written (`local_34` / `local_3c`) decides first whether to give up at once:
 //!    disassembly of 0x752BD0 (run 49 f7): the slot `[ESP+0x24]` is written only on the < 10 path (0x752CE7,
 //!    0x752E2C, 0x752E58), so on the 10-window path (0x752F2A) it is stack residue of earlier calls at that depth,
-//!    not decidable from the code; the port takes it as 0 (reuse the oldest).
+//!    not decidable from the code; the port reuses the oldest building window (TODO(verify)) and declines an eleventh person.
 //!
 //! Before that, a person (`+0x40` id) or tile (anchor of the clicked tile, 0x6B... `Tile_anchor`) that already
 //! has a popup gets none (returns 0).
 
-/// The `Sprites.spr` sizes the placement uses: width of frames 3 and 4, height of frames 2, 4 and 7.
+/// The sprite sizes the placement uses: of `Sprites.spr` the width of frames 3 and 4 and the height of frames 2 and 7;
+/// `h4` is the height of `WindowIcons.spr` frame 4 (the strip).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dims {
     pub w3: i32,
@@ -36,16 +38,16 @@ pub struct Dims {
 }
 
 impl Dims {
-    /// The shipped `Sprites.spr` (checked by `tests::sprite_dims`).
-    pub const SHIPPED: Dims = Dims { w3: 4, w4: 4, h2: 21, h4: 32, h7: 4 };
+    /// Fallback for incomplete art banks.
+    pub const FALLBACK: Dims = Dims { w3: 4, w4: 4, h2: 21, h4: 32, h7: 4 };
 
-    /// From the loaded bank (`Sprite_width` / `Sprite_height` of 0x80C818), else [`Dims::SHIPPED`].
-    pub fn from_sprites(s: &[formats::spr::Sprite]) -> Dims {
+    /// From the loaded banks (`Sprite_width` / `Sprite_height`), else [`Dims::FALLBACK`].
+    pub fn from_sprites(s: &[formats::spr::Sprite], icons: &[formats::spr::Sprite]) -> Dims {
         if s.len() < 8 {
-            return Dims::SHIPPED;
+            return Dims::FALLBACK;
         }
         let (w, h) = (|i: usize| i32::from(s[i].w), |i: usize| i32::from(s[i].h));
-        Dims { w3: w(3), w4: w(4), h2: h(2), h4: h(4), h7: h(7) }
+        Dims { w3: w(3), w4: w(4), h2: h(2), h4: icons.get(4).map_or(Dims::FALLBACK.h4, |s| i32::from(s.h)), h7: h(7) }
     }
 }
 
@@ -108,47 +110,51 @@ pub fn place(kind: Kind, open: &[Option<Place>], screen: (i32, i32), d: Dims) ->
             }
         }
     }
-    (found && b <= screen.1).then_some(Place { x: l, y: t, w: r - l, h: b - t })
+    // the window's frame step 0x736B90 rounds x and the client width down to a multiple of 4
+    (found && b <= screen.1).then_some(Place { x: l & !3, y: t, w: (r - l) & !3, h: b - t })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const D: Dims = Dims::SHIPPED;
+    const D: Dims = Dims { h4: 137, ..Dims::FALLBACK };
 
     #[test]
     fn first_places() {
-        assert_eq!(place(Kind::Location, &[], (800, 600), D), Some(Place { x: 4, y: 47, w: 224, h: 259 }));
-        assert_eq!(place(Kind::Person, &[], (800, 600), D), Some(Place { x: 4, y: 47, w: 124, h: 155 }));
+        assert_eq!(place(Kind::Location, &[], (800, 600), D), Some(Place { x: 4, y: 47, w: 224, h: 364 }));
+        assert_eq!(place(Kind::Person, &[], (800, 600), D), Some(Place { x: 4, y: 47, w: 124, h: 260 }));
         // A dead slot (window gone) never overlaps.
-        assert_eq!(place(Kind::Person, &[None, None], (640, 480), D), Some(Place { x: 4, y: 47, w: 124, h: 155 }));
+        assert_eq!(place(Kind::Person, &[None, None], (640, 480), D), Some(Place { x: 4, y: 47, w: 124, h: 260 }));
     }
 
     #[test]
     fn right_of_the_open_ones_then_down() {
         let first = place(Kind::Location, &[], (800, 600), D).unwrap();
-        // Frame right edge 4 + 224 + 8 = 236: the next one starts at 237, 0xDC wide.
-        assert_eq!(first.frame_rect(D), (4, 47, 236, 331));
+        // Frame right edge 4 + 224 + 8 = 236: the next one starts at 237, rounded down to 236, 0xDC wide.
+        assert_eq!(first.frame_rect(D), (4, 47, 236, 436));
         let second = place(Kind::Location, &[Some(first)], (800, 600), D).unwrap();
-        assert_eq!(second, Place { x: 237, y: 47, w: 220, h: 259 });
+        assert_eq!(second, Place { x: 236, y: 47, w: 220, h: 364 });
         let third = place(Kind::Location, &[Some(first), Some(second)], (800, 600), D).unwrap();
-        assert_eq!(third, Place { x: 466, y: 47, w: 220, h: 259 });
-        // Third frame right 694: the next would end at 694 + 0xDD = 915 > 800, so back to x = 4 and 10 px down;
-        // that row still meets the three frames (bottom 331), so it goes down 10 px per row until the top is
-        // below 331: y = 47 + 290 = 337, bottom 596 <= 600.
-        let fourth = place(Kind::Location, &[Some(first), Some(second), Some(third)], (800, 600), D).unwrap();
-        assert_eq!(fourth, Place { x: 4, y: 337, w: 224, h: 259 });
-        // At 640 x 480 the same bottom (596) does not fit: no place (the oldest window is reused).
+        assert_eq!(third, Place { x: 464, y: 47, w: 220, h: 364 });
+        // Third frame right 692: the next would end at 692 + 0xDD = 913 > 800, so back to x = 4 and 10 px down;
+        // that row still meets the three frames (bottom 436), so it goes down 10 px per row until the top is
+        // below 436: y = 47 + 390 = 437, bottom 801. That fits 1024 x 768 no more than 800 x 600: no place (the
+        // oldest window is reused).
+        let three = [Some(first), Some(second), Some(third)];
+        assert_eq!(place(Kind::Location, &three, (800, 600), D), None);
+        // a person popup is lower and fits below them on a higher screen
+        let below = place(Kind::Person, &three, (800, 768), D).unwrap();
+        assert_eq!(below, Place { x: 4, y: 437, w: 124, h: 260 });
         assert_eq!(place(Kind::Location, &[Some(first), Some(second)], (640, 480), D), None);
         // Person popups walk their own list, then the building windows.
         let p = place(Kind::Person, &[Some(first)], (640, 480), D).unwrap();
-        assert_eq!(p, Place { x: 237, y: 47, w: 120, h: 155 });
+        assert_eq!(p, Place { x: 236, y: 47, w: 120, h: 260 });
     }
 
     #[test]
     fn no_place_on_a_full_small_screen() {
-        // 640 x 480: location windows 259 high can go down to y = 480 - 259 - 47 ... until the bottom passes 480.
+        // 640 x 480: location windows 364 high can go down to y = 480 - 364 ... until the bottom passes 480.
         let mut open = Vec::new();
         while let Some(p) = place(Kind::Location, &open, (640, 480), D) {
             open.push(Some(p));
@@ -159,15 +165,13 @@ mod tests {
         assert!(last.y + last.h <= 480);
     }
 
-    /// The shipped `Sprites.spr` frame sizes used by 0x752820 / 0x752BD0 / 0x737E70 (skips without an install).
+    /// The shipped `Sprites.spr` and `WindowIcons.spr` frame sizes used by 0x752820 / 0x752BD0 / 0x737E70 (skips without an install).
     #[test]
     fn sprite_dims() {
-        let Ok(g) = formats::GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]) else { return };
+        let Some(g) = formats::test_game_dir() else { return };
         let Ok(d) = g.read("Graphics/Sprites.spr") else { return };
-        let s = formats::spr::parse(&d).unwrap();
-        for i in [2usize, 3, 4, 7] {
-            println!("frame {i}: {} x {} (frame {} x {})", s[i].w, s[i].h, s[i].frame_w, s[i].frame_h);
-        }
-        assert_eq!(Dims::from_sprites(&s), Dims::SHIPPED);
+        let Ok(i) = g.read("Graphics/WindowIcons.spr") else { return };
+        let (s, i) = (formats::spr::parse(&d).unwrap(), formats::spr::parse(&i).unwrap());
+        assert_eq!(Dims::from_sprites(&s, &i).h4, i32::from(i[4].h));
     }
 }

@@ -475,6 +475,7 @@ pub enum Investigation {
 
 /// Bug fixes for [`detective_week`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct DetectiveFixes {
     /// GP1: a witness withdraws when `hostility - fear + skill/4 <= 0` (the original removes the others).
     pub gp1: bool,

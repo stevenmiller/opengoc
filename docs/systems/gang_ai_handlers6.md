@@ -152,6 +152,14 @@ Modes 2 / 3 / 9 return `max(p, vt +0xE0(0xF))`. Ported: modes 2 and 3 (`setup_pr
 `+0x49` of the *illegal* record `t`** (game `+0xA2C + 0x84 t + 0x49`; the legal cost formula uses the legal record's
 `+0x42`): a copy of mode 2's code; for `t` ≥ 15 the address is past the illegal records, in other game fields (`illegal_b49`, run 36 b): `t` = 40..49 read `graphicsctions.txt` (game `+0x1E9C..+0x23C7`; emulator save A week 9: type 47 reads 0xFF, price 5658 not 7380); run 36 b2 maps every `t` = 15..154 to the field it hits (quarter / river tables, a personality, the player rank 0xFF, `crime.txt` records with heap string pointers at `t` = 30, 31, 38, 39, actions, position padding 0x30, the price table, `Business Suspicion.txt` up to `t` = 70, then 0), checked against an emulator dump of game `+0x11E8..+0x5A2C` (`run35_chain::illegal_b49_dump`); only the street-name heap pointers `t` = 21 / 22 are not reproduced (0). Counted as bug GA29 in docs/BUGS.md.
 
+### GA29 and the rival's allowance
+
+The earlier check above applies to that memory layout. In original mode the port approximates the address bytes for types 30, 31, 38 and 39. The original can read a different byte in another session. The default GA29 fix uses the running cost of the legal business in both modes 3 and 9.
+
+In [#277](https://github.com/stevenmiller/opengoc-private/issues/277), two campaigns from the same save first differed at the start of replay weeks 16 and 22. At each point a trace showed one call to 0x5271C0, in mode 3 for type 30. Its extra cost came from the second byte of a name pointer. The land price was below both quotes. Substituting the observed byte in the calculation accounted for the entire difference in the rival's allowance. The comparison still records a failure in each case, even though all commands and ticks ran to the end of week 24.
+
+The installed-scenario test in `crates/game/tests/legal_quotes.rs` uses synthetic income and cost bands. It changes the selected shop's running cost and checks both quotes with GA29 on and off. It makes no assumption about a particular address.
+
 ### Save A facts
 
 - Record 150 is "Empty Land" with set-up `+0x6C` = 0, so `site_cost` is always **0**: kind-2 places (buy an empty

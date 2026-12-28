@@ -3,9 +3,9 @@
 
 
 WALL = {'clay', 'rust', 'tile', 'buff', 'wheat', 'ochre', 'sand', 'cream', 'stone', 'mortar', 'oak',
-        'quay_stone', 'wet_stone', 'coping'}
-GROUND = {'paver', 'chalk', 'granite', 'asphalt', 'repair'}
-ROOF = {'slate', 'lead', 'zinc'}
+        'quay_stone', 'wet_stone', 'coping', 'timber', 'timber_pale', 'timber_dark'}
+GROUND = {'paver', 'chalk', 'granite', 'asphalt', 'repair', 'flag', 'flag_worn', 'kerbstone'}
+ROOF = {'slate', 'lead', 'zinc', 'rubble', 'bluestone', 'bluestone_dark'}
 
 
 def weather(material, distant=False):
@@ -77,11 +77,13 @@ def weather(material, distant=False):
         link(wash, ramp.inputs['Fac'])
         link(ramp.outputs['Color'], base)
         return
-    broad = noise(1.8, 0, 'Grime')
+    # The big flags have no pattern of their own: a coarse stone grain, a few pixels across, gives them one.
+    flag = name in ('flag', 'flag_worn')
+    broad = noise(7 if flag else 1.8, 0, 'Grime')
     if wall:
         fine = noise(11, -440, 'Rain streaks', 0.12)
     else:
-        fine = noise(15, -440, 'Worn surface')
+        fine = noise(24 if flag else 15, -440, 'Worn surface')
     mix = node('Math', -690, 0, 'Combined wear')
     mix.operation = 'ADD'
     link(broad, mix.inputs[0])

@@ -157,8 +157,8 @@ news_table! {
     VictimsHead = 0x7A_36A8, "A BLOODY WEEK!";
     VictimsSub = 0x7A_36BC, "THE LATEST COUNT OF DEAD IN THE GANG WAR";
     // the default headlines: week 0, then the eight of the draw
-    Default0Head = 0x7A_36E4, "GANGS ARRIVE IN TOWN!";
-    Default0Sub = 0x7A_3700, "CITY SHAKEN BY SCANDAL AS THE DRY LAWS BEGIN";
+    Default0Head = 0x7A_36E4, "RIVAL GANGS MOVE INTO TOWN!";
+    Default0Sub = 0x7A_3700, "CITY HALL SHAKEN BY BRIBERY SCANDAL AS DRY LAWS BEGIN";
     Default1Head = 0x7A_3738, "GANG WAR LOOMS!";
     Default1Sub = 0x7A_3754, "OFFICIALS WARN OF TROUBLE AHEAD";
     Default2Head = 0x7A_3780, "CRIME SPREADS NATIONWIDE!";

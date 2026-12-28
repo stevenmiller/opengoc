@@ -91,25 +91,63 @@ def vacant():
     return 320, 320
 
 
+def leaf(corners, z, paint, turn=7, thick=1.2):
+    """A sheet of card from its corners in order round it, each turned through a small arc."""
+    ring, n = [], len(corners)
+    for i, (x, y) in enumerate(corners):
+        ends = []
+        for u, v in (corners[i-1], corners[(i+1) % n]):
+            far = ((u-x)**2+(v-y)**2)**.5
+            ends.append((x+(u-x)*turn/far, y+(v-y)*turn/far))
+        (ax, ay), (bx, by) = ends
+        for k in range(9):
+            t_ = k/8
+            ring.append(((1-t_)**2*ax+2*t_*(1-t_)*x+t_*t_*bx, (1-t_)**2*ay+2*t_*(1-t_)*y+t_*t_*by))
+    n = len(ring)
+    points = [(x, y, z+h) for h in (0, thick) for x, y in ring]
+    sides = [(i, i+n, (i+1) % n+n, (i+1) % n) for i in range(n)]
+    ob = t.mesh(None, points, [list(range(n)), list(reversed(range(n, 2*n)))]+sides, M(paint, .85))
+    ob.data.validate()
+    return ob
+
+
 def deck():
+    """A desk-top card wheel: one card stands open behind the rod, the rest hang below it in dark steps.
+
+    One unit is a pixel of the large frame, with y down from its middle.
+    """
     kit.camera((0, 0, 6), (0, 0, 0), 55)
     cam = bpy.context.scene.camera.data
     cam.type, cam.ortho_scale = 'ORTHO', 2.93
     bpy.context.scene.render.film_transparent = True
+
+    def card(top, wide, foot, broad, z, edge, face, inset=2.2, turn=8):
+        leaf([(-wide, top), (wide, top), (broad, foot), (-broad, foot)], z, edge, turn)
+        leaf([(-wide+inset, top+inset), (wide-inset, top+inset), (broad-inset, foot-inset), (-broad+inset, foot-inset)], z+1.5, face, turn-1)
+
+    # The hanging cards, the front one foreshortened towards the rod.
+    for j, (foot, broad) in enumerate(((124.5, 131.5), (115.5, 133.5), (106.5, 135.5), (89.5, 137.5))):
+        card(20, 126, foot, broad, 1+4*j, 'cfc09a', ('574c36', '65593f', '706549', '776c50')[j])
+    card(5.5, 124.5, 66.5, 139.5, 18, 'c0b18a', '4b4331')
     for j in range(5):
-        B(None, -5, 6-j*3, 1+j*1.6, 270, 192, 1.5, ('846a46', 'ccad75')[j%2], .5)
-    B(None, -5, 0, 10, 272, 172, 3, 'b78d56', 1)
-    B(None, -5, 21, 13, 255, 117, 2, 'e8d8b3', 1)
-    for j in range(5):
-        B(None, -12, 24+10*j, 14, 194-17*(j%2), .72, .3, 'ac946d')
-    B(None, 0, -62, 16, 291, 124, 3, 'fff1d5', 1)
-    for j in range(5):
-        B(None, 0, -95+17.5*j, 18, 258, .56, .25, 'b3a188')
-    for x in (-89, 89):
-        P(None, [(x, -10, 17), (x, -9, 26), (x, 9, 26), (x, 11, 12)], 3.6, t.bronze)
-        P(None, [(x, -9, 29), (x, 8, 29)], 1, t.gold)
-    area((-1.2, 1.1, 3), (0, 0, 0), 171, (1, .91, .82), 1.4)
-    area((1.1, -.9, 2), (0, 0, 0), 76, (.73, .87, 1), 1.4)
+        B(None, 0, 16+9.8*j, 21, 226+7*j, .8, .3, '4d452f')
+    # The card that lies open, with its paler panel.
+    card(-124.5, 125.5, -7.5, 125.5, 16, 'e6d8b4', 'd3c39c', 1.5)
+    leaf([(-117, -116), (117, -116), (117, -16), (-117, -16)], 19, 'f3e4a8', 6)
+    for j in range(6):
+        B(None, 0, -110+17.3*j, 20.5, 218, .8, .3, 'b0a377')
+    # The rod, its end discs and two pairs of rings.
+    B(None, 0, -1, .8, 250, 16, 1, '2c2516')
+    brass = M('5f5029', .45, .55)
+    P(None, [(-128, 0, 20), (128, 0, 20)], 6, brass)
+    for s in (-1, 1):
+        for x, wide, z, tone in ((137, 9, 24, '3d331b'), (134.5, 6, 30, '645529')):
+            leaf([(s*x-wide, -39), (s*x+wide, -39), (s*x+wide, 39), (s*x-wide, 39)], z, tone, wide*.9, 4)
+    for x in (-74, -57, 58, 75):
+        P(None, [(x, -19, 19), (x, -16, 28), (x, -4, 34), (x, 6, 28), (x, 9, 19)], 2.4, brass)
+        P(None, [(x-.8, -14, 31), (x-.8, -3, 36.5), (x-.8, 4, 32)], .7, 'd2bf7c')
+    area((-1.2, 1.1, 3), (0, 0, 0), 171, (1, .93, .82), 1.4)
+    area((1.1, -.9, 2), (0, 0, 0), 60, (.80, .88, 1), 1.4)
     return 586, 502
 
 

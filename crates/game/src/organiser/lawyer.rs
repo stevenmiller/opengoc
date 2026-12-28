@@ -523,12 +523,8 @@ impl Organiser {
             self.rep.gang = live_gang;
         } else {
             self.law = LawUi { states: law_states(s), ..Default::default() };
-            // `Organiser_set_pages` 0x414BA0's entry (0x6011B0, the states) forces right page 8 for left page 8
-            // ([`docs/systems/ui.md`](../docs/systems/ui.md) "Lawyer": "(8, 8) (0x414BA0 forces 8)"; measured on the
-            // original's own organiser: entering left page 8 from page 0xB leaves `+0x118` = 8 whether the call
-            // passed 8 or 2, docs/ui-parity.md fourth round). The map page is the *spread* (2 / 4) the tabs open, not
-            // the entry state: with a lawyer the right page here is plain paper (`wanted` off), without one Most Wanted.
-            self.law.right = RIGHT_LAW;
+            // Even from the accountant (0x5E8864) the tab requests (8, 2). Only a vacant post forces 8 (0x414C46).
+            self.law.right = if has { RIGHT_MAP } else { RIGHT_LAW };
             self.acc.officer = None;
             self.acc.marks.clear();
         }
@@ -1069,7 +1065,7 @@ mod tests {
         o.page = Page::Lawyer;
         let mut f = Frame::new(800, 600);
         draw(&mut o, &art, &s, &mut f, "enter");
-        assert_eq!(o.law.right, RIGHT_LAW);
+        assert_eq!(o.law.right, RIGHT_MAP);
         assert_eq!(o.rep.tab, None);
         let st = o.law.states;
         assert_eq!(st[0], 0);

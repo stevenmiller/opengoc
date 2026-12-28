@@ -3,7 +3,9 @@
 //! maths behind it ([`display`]); sound output ([`audio`]: software mixer, waveOut, MCI music); per-user settings ([`registry`]). Adapted from the sibling colonization-rs project.
 
 pub mod audio;
+pub mod clipboard;
 pub mod display;
+pub mod os_random;
 pub mod pixel_filter;
 pub mod png;
 pub mod registry;

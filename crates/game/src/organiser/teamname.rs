@@ -98,9 +98,13 @@ impl TeamEdit {
         if !is_lt {
             return;
         }
+        let mut b = self.text.clone();
+        b.push(0);
+        // a multiplayer view sends a changed name to the host (multiplayer::commands)
+        if matches!(&w.obj(self.lt).data, ObjData::T1F(p) if p.blob.0 != b) {
+            super::net(crate::multiplayer::commands::Org::TeamName { lt: self.lt.0, name: self.text.clone() });
+        }
         if let ObjData::T1F(p) = &mut w.obj_mut(self.lt).data {
-            let mut b = self.text.clone();
-            b.push(0);
             p.blob.0 = b;
         }
     }

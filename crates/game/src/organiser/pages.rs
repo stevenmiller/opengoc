@@ -206,6 +206,8 @@ pub(super) enum PgBtn {
     CdMode(usize),
     CdAmbient(u8),
     CdTrack(usize),
+    /// GU48: a row of the Screen size list (screen_size.rs).
+    Screen(i32, i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +222,8 @@ pub(super) enum OptPanel {
     /// `+0x428C`, open `+0x428D`): toggles the objectives window (handle `+0x4290`), a message box with the text
     /// of 0x704E30 (confirm.rs `objectives_text`) and OK. Disabled in a tutorial.
     Info,
+    /// GU48: the Screen size list (screen_size.rs), not in the original.
+    Screen,
 }
 
 /// The newspaper of the week (`sim::news::build`) and its pages per section button.
@@ -255,6 +259,8 @@ pub(super) struct Options {
     pub snd: super::soundopts::SndUi,
     /// The slot under the mouse (zone 0x6D + k of the last frame): its texts in draw mode 1 (0x5EC440's tail).
     pub hover: Option<usize>,
+    /// GU48: the size just picked, for the window loop.
+    pub screen: Option<(i32, i32)>,
 }
 
 pub(super) struct MapPage {
@@ -273,7 +279,7 @@ impl Default for Graph {
 
 impl Default for Options {
     fn default() -> Options {
-        Options { panel: OptPanel::None, slot: None, edit: None, name: None, pressed: [false; 3], snd: Default::default(), hover: None }
+        Options { panel: OptPanel::None, slot: None, edit: None, name: None, pressed: [false; 3], snd: Default::default(), hover: None, screen: None }
     }
 }
 
@@ -852,7 +858,11 @@ pub(crate) fn autosave(s: &mut Session) -> Result<Option<PathBuf>, String> {
     }
     let week = s.world.week();
     let slot = if week & 1 == 0 { 11 } else { 12 };
-    let dir = crate::session::user_data_path("Saved Games");
+    let dir = crate::session::save_dir();
+    if crate::session::custom_saves() {
+        let out = dir.join(format!("Week {}.0{slot}", week + 1));
+        return save_custom_slot(s, &dir, slot, out).map(Some);
+    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let own = dir.canonicalize().ok();
     let install = org_art::game_dir().and_then(|g| g.path("Saved Games").canonicalize().ok());
@@ -876,6 +886,38 @@ fn files_in(d: &std::path::Path, slot: usize) -> Vec<PathBuf> {
     rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(&ext))).collect()
 }
 
+/// A hand-picked folder may also contain unrelated files with numeric extensions. Never
+/// treat one of those as a disposable slot just because its name happens to match.
+fn save_custom_slot(s: &mut Session, dir: &std::path::Path, slot: usize, out: PathBuf) -> Result<PathBuf, String> {
+    if out.parent() != Some(dir) || dir.canonicalize().as_deref().ok() != Some(dir) {
+        return Err("Save folder unavailable or filename outside the selected folder.".into());
+    }
+    let mut files = files_in(dir, slot).into_iter();
+    let previous = files.next();
+    if files.next().is_some() {
+        return Err(format!("Multiple files use slot {slot}. Choose a different folder."));
+    }
+    if let Some(path) = &previous {
+        let regular = path.symlink_metadata().is_ok_and(|m| m.is_file());
+        if !regular || std::fs::read(path).ok().and_then(|bytes| formats::chunks::load_packed(&bytes).ok())
+            .is_none_or(|chunks| !chunks.iter().any(|c| c.id == 25))
+        {
+            return Err(format!("Not replacing an unrecognised file: {}", path.display()));
+        }
+    }
+    // Preserve the existing slot if the new write fails. For a case-only rename on
+    // Windows the old and new names can refer to the very same file.
+    let replaced = previous.filter(|path| path != &out && !out.exists());
+    if let Some(path) = &replaced {
+        crate::save_out::backup_before_removal(path)?;
+    }
+    save_to(s, &out)?;
+    if let Some(path) = replaced {
+        std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(out)
+}
+
 /// The save files of a slot (`<name>.0<slot>`, the original's `%s\*.0%i`): the front end's own `Saved Games`
 /// folder in the current directory first, then the install's.
 fn slot_files_in(slot: usize, own: &std::path::Path, install: Option<&std::path::Path>) -> Vec<PathBuf> {
@@ -895,8 +937,12 @@ fn load_button_state(own: &std::path::Path, install: Option<&std::path::Path>, s
 }
 
 pub(super) fn slot_files(slot: usize) -> Vec<PathBuf> {
-    let install = org_art::game_dir().filter(|g| !g.is_independent()).map(|g| g.path("Saved Games"));
-    slot_files_in(slot, &crate::session::user_data_path("Saved Games"), install.as_deref())
+    // a multiplayer game: the slots list the host's multiplayer checkpoints (never a save slot)
+    if crate::multiplayer::window::active() {
+        return crate::multiplayer::window::slot_files(slot);
+    }
+    let install = org_art::game_dir().and_then(crate::session::install_saves);
+    slot_files_in(slot, &crate::session::save_dir(), install.as_deref())
 }
 
 /// 0x703F80's cut of trailing spaces from the name `+0x4240`: from the last character back while it is a space,
@@ -915,9 +961,12 @@ pub(super) fn trim_save_name(name: &str) -> String {
 /// 0x703F80: the slot's old file deleted (only in the front end's own `Saved Games`, not the install's), the game
 /// written as `Saved Games\<name>.0<slot>` (`name`: the Save panel's name, trailing spaces cut).
 pub(super) fn save_slot(s: &mut Session, k: usize, name: &str) -> Result<PathBuf, String> {
-    let dir = crate::session::user_data_path("Saved Games");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = crate::session::save_dir();
     let out = dir.join(format!("{name}.0{}", k + 1));
+    if crate::session::custom_saves() {
+        return save_custom_slot(s, &dir, k + 1, out);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let own = dir.canonicalize().ok();
     let install = org_art::game_dir().and_then(|g| g.path("Saved Games").canonicalize().ok());
     if own.is_some() && own != install {
@@ -1002,6 +1051,7 @@ impl Organiser {
             // 0x5E52D0 zone 0xAC: `Organiser_set_pages(1, 2)`, the previous left page `+0x11C` with the City Plan
             // on its right page (ltmap.rs `maps_close`)
             PgBtn::ClosePage => self.maps_close(s, 2),
+            PgBtn::Screen(w, h) => self.opts.screen = Some((w, h)),
             PgBtn::OptPanel(p) => {
                 // 0x5EC440: opening a panel resets the panel block first (0x703A20, which also closes the objectives
                 // window); pressing the open one closes it
@@ -1017,7 +1067,11 @@ impl Organiser {
                 // draggable (`+0x2C` = 0)
                 if open && p == OptPanel::Info {
                     self.graph_for(s);
-                    let text = confirm::objectives_text(s, &self.graph_mem);
+                    let mut text = confirm::objectives_text(s, &self.graph_mem);
+                    if org_art::game_dir().is_some_and(|g| g.is_independent()) {
+                        let size = if s.world.map_size().is_large() { "Huge 80x64" } else { "Standard 40x32" };
+                        text = format!("City seed: {} ({size})\n{text}", s.world.game.city.g_86d4);
+                    }
                     self.open_box(confirm::Ask::Objectives, text, confirm::W_OBJ, 0, None);
                 }
             }
@@ -1050,7 +1104,7 @@ impl Organiser {
                 match self.opts.panel {
                     // Accept is off (`+0x41AF` = 2) on an empty slot until a name was typed
                     OptPanel::Save if self.opts.name.is_none() => {}
-                    OptPanel::Save => match slot_files(k + 1).first() {
+                    OptPanel::Save => match slot_files(k + 1).first().filter(|_| !crate::multiplayer::window::active()) {
                         Some(p) => {
                             let name = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             let text = format!("Do you really want to overwrite '{name}' with this game?");
@@ -1491,8 +1545,8 @@ impl Organiser {
         // record's sprite bytes and its position): the 640 set numbers the faces differently from the 800 set
         // (`rec_btn_rec`).
         let load_state = load_button_state(
-            &crate::session::user_data_path("Saved Games"),
-            org_art::game_dir().filter(|g| !g.is_independent()).map(|g| g.path("Saved Games")).as_deref(),
+            &crate::session::save_dir(),
+            org_art::game_dir().and_then(crate::session::install_saves).as_deref(),
             p == OptPanel::Load,
         );
         self.rec_btn_rec(f, oa, SAVE, [19, 20, 21], 655, 287, load_state, Some(PgBtn::OptPanel(OptPanel::Load)));
@@ -1503,6 +1557,12 @@ impl Organiser {
         // in a game started from a tutorial (game `+0x2EC2`), else 0 / 1 while its window is open
         let info = if s.world.tutorial { 2 } else { st(p == OptPanel::Info) };
         self.rec_btn(f, oa, SAVE, [64, 65, 66], 105, 96, info, Some(PgBtn::OptPanel(OptPanel::Info)));
+        if self.screen_size {
+            for (r, size) in crate::screen_size::draw(f, art, oa, (ox, oy), p == OptPanel::Screen) {
+                let b = size.map_or(PgBtn::OptPanel(OptPanel::Screen), |(w, h)| PgBtn::Screen(w, h));
+                self.buttons.push((r.0, r.1, r.2, r.3, Btn::Pg(b)));
+            }
+        }
         match p {
             OptPanel::Save | OptPanel::Load => {
                 // The slot list (`Org_draw_options` 0x4780F0, records of `+0x1410`): the panel sprite `+0x136`, per slot
@@ -1600,8 +1660,7 @@ impl Organiser {
             // Random / Continuous / Repeat Play, Ambient in City / in Gang Organizer, the four track rows): soundopts.rs
             OptPanel::Volume => self.snd_draw_volume(f, oa),
             OptPanel::Cd => self.snd_draw_cd(f, art, oa),
-            OptPanel::Info => {}
-            OptPanel::None => {}
+            OptPanel::Info | OptPanel::Screen | OptPanel::None => {}
         }
     }
 }
@@ -1609,6 +1668,95 @@ impl Organiser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The compact (640 x 480) streets button answers where the original's `Organiser_hit_button` 0x62A6C0 does: the
+    /// mouse inside the box of the 640 record's first face (record position + sprite offset, sprite size) and on one of
+    /// its opaque pixels (0x6A1420). Positions are read from the install at run time. Skipped without the install.
+    #[test]
+    fn compact_streets_button_hits_like_the_original() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let Ok(art) = Art::load(&g) else { return };
+        let Ok(s) = crate::session::Session::new_game(&g, "Scene1.dat") else { return };
+        let mut f = Frame::new(640, 480);
+        let mut o = Organiser::new();
+        o.draw(&mut f, &art, &s);
+        o.draw(&mut f, &art, &s);
+        let (Some(c), Some(oa)) = (crate::org_rec::common(), org_art::get()) else { return };
+        if !o.small {
+            eprintln!("skipped: no 640 organiser art");
+            return;
+        }
+        let r = c.streets.r640;
+        let sp = oa.sprite(r.b4, u16::from(r.sprite[0])).expect("the streets face");
+        let (x0, y0, w, h) = (r.x + i32::from(sp.x), r.y + i32::from(sp.y), i32::from(sp.w), i32::from(sp.h));
+        // `Organiser_hit_regions` 0x58F100 tests this button before the page's records: the lieutenant map's overlay
+        // group overlaps its top at 640 and must not take those pixels
+        let (mut hits, mut rows) = (0, std::collections::BTreeSet::new());
+        for y in y0 - 8..480 {
+            for x in x0 - 8..640 {
+                let inside = x >= x0 && y >= y0 && x < x0 + w && y < y0 + h;
+                let opaque = inside && sp.pixels[((y - y0) * w + x - x0) as usize] != 0;
+                let hit = o.hit(x, y);
+                assert_eq!(hit == Some(Btn::HitStreets), opaque, "({x}, {y}): {hit:?}");
+                if opaque {
+                    hits += 1;
+                    rows.insert(y);
+                }
+            }
+        }
+        assert!(hits > 0);
+        println!("compact streets button: box y {y0}..{}, answering rows {:?}..{:?}", y0 + h - 1, rows.first(), rows.last());
+    }
+
+    #[test]
+    fn save_folder_isolates_manual_weekly_and_hall_files() {
+        // The directory is a process-wide launch setting. Run the round trip in its own
+        // test process so the other tests never see it, even with multiple test threads.
+        let Some(g) = formats::test_game_dir() else { return };
+        if std::env::var_os("OPENGOC_TEST_SAVE_CHILD").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("save_folder_isolates_manual_weekly_and_hall_files")
+                .env("OPENGOC_TEST_SAVE_CHILD", "1")
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("opengoc save round trip {}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        crate::session::configure_save_dir(&g, root.to_str().unwrap()).unwrap();
+        let dir = root.canonicalize().unwrap();
+        assert!(crate::mainmenu::scan_saves(&g).is_empty());
+        assert_eq!(crate::hof::own_path().parent(), Some(dir.as_path()));
+        crate::hof::Table::defaults(&g).save().unwrap();
+        assert!(crate::hof::own_path().is_file());
+        let table = formats::tables::Tables::load(&g).unwrap();
+        let mut s = Session::new_game(&g, &table.scenarios[0].file).unwrap();
+        let manual = save_slot(&mut s, 0, "test").unwrap();
+        assert_eq!(manual, dir.join("test.01"));
+        assert_eq!(slot_files(1), [manual.clone()]);
+        assert_eq!(crate::session::find_save(&g, "test.01"), Some(manual));
+        let mut s = Session::load(&g, "test.01").unwrap();
+        let weekly = autosave(&mut s).unwrap().unwrap();
+        assert_eq!(weekly.parent(), Some(dir.as_path()));
+        assert_eq!(crate::mainmenu::scan_saves(&g).len(), 2);
+        let part = dir.join(".new.01.opengoc-part");
+        std::fs::write(&part, b"keep").unwrap();
+        assert!(save_slot(&mut s, 0, "new").is_err());
+        assert_eq!(std::fs::read(&part).unwrap(), b"keep");
+        assert!(dir.join("test.01").exists());
+        std::fs::remove_file(part).unwrap();
+        assert!(save_slot(&mut s, 0, "../outside").is_err());
+        let new = save_slot(&mut s, 0, "new").unwrap();
+        assert_eq!(slot_files(1), [new]);
+        let other = dir.join("notes.03");
+        std::fs::write(&other, b"not a save").unwrap();
+        assert!(save_slot(&mut s, 2, "test").is_err());
+        assert_eq!(std::fs::read(other).unwrap(), b"not a save");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn load_panel_uses_install_and_user_saves_and_disables_only_when_both_are_empty() {

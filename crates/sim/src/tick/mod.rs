@@ -83,6 +83,7 @@ pub const TIME_PER_TICK_AND_SPEED: u32 = 30;
 
 /// The game clock and tick counters kept in the game object (and two globals).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Clock {
     /// Game time, game `+0x16DC` (starts at `GetTickCount()` when a week is set up; wraps as `u32`).
     pub time: u32,
@@ -314,6 +315,7 @@ pub fn bird_wobble(frame: &mut u8, wobble: &mut i32, wobble_v: &mut i32, count: 
 /// ctor 0x672540 has one caller (through its thunk 0x40654B), 0x6669A4 in `Squad_enter` 0x665A90 (ported:
 /// [`squad_enter::enter`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct SoundBurst {
     /// `+0x00`: finished; `Game_tick` then unlinks and frees the object.
     pub done: bool,

@@ -268,15 +268,15 @@ def dollar(at, height, root=None, small=False, tilt=0):
 def trio(small):
     # Three hats against a doorway of light: the one behind stands tallest.
     key(3.9, (-1.0, -.95, .55), .4, .5)
-    sun((1.3, .75, .5), 3.2, (1, .72, .42), 10)
-    sun((-1.2, .9, .8), 2.0, (.62, .82, 1), 10)
-    backdrop([(0, '#fff3cf'), (.30, '#f0c98a'), (.62, '#a8683c'), (1, '#4a2a22')], (3, 8), (52, 34))
+    sun((1.3, .75, .5), 1.7, (1, .84, .64), 10)
+    sun((-1.2, .9, .8), 1.8, (.70, .84, 1), 10)
+    backdrop([(0, '#ffeccc'), (.34, '#ead0ae'), (.62, '#a39a88'), (1, '#56544e')], (9, 9), (50, 32))
     F = classic.Features
-    sitter((-.5, 16, 10.2), .49, .10, 'd39468', '2a1712', F(-.2, .8, .2, smile=-.2), 0, hat=('7d1f1d', '2a0f12'), age=True,
-           slant=.05, body=lambda m: dress(m, '2b2f3c', '1c1f2b', 'fff6e2', '17161c', bow=True))
-    sitter((-23, -6, 6.2), .52, .26, 'e0a077', '3a2016', F(.6, 1.4, .5, smile=-.3), 3, hat=('9a7146', '3b1f16'), age=True, beard=.35,
-           slant=-.10, broad=True, body=lambda m: dress(m, 'c08748', 'd7a261', 'f7ead0', 'a01f1c'))
-    sitter((23, -8, 5.4), .52, -.28, 'e6b08a', '2c1a15', F(-.5, .2, -.1, smile=-.4), 1, hat=('46535c', '14181f'), age=True, beard=.8,
+    sitter((-.5, 16, 10.8), .50, .10, 'e6b08c', '2a1712', F(-.2, .8, .2, smile=-.2), 0, hat=('7d1f1d', '2a0f12'), age=True,
+           slant=.05, body=lambda m: dress(m, '6a1618', '9c2020', 'fff6e2', '17161c', bow=True))
+    sitter((-23, -6, 6.2), .52, .26, 'e0a077', '3a2016', F(.6, 1.4, .5, smile=-.3), 3, hat=('94785a', '3b1f16'), age=True, beard=.35,
+           slant=-.10, broad=True, body=lambda m: dress(m, 'a5825c', 'bb9a72', 'f7ead0', 'a01f1c'))
+    sitter((23, -8, 5.4), .52, -.28, 'e6b08a', '2c1a15', F(-.5, .2, -.1, smile=-.4), 1, hat=('6e5a40', '241a14'), age=True, beard=.8,
            slant=.09, body=lambda m: dress(m, '3b4c3a', '2b3a2d', 'f3e6cb', 'd08a2c', vest='6d4630'))
 
 
@@ -290,15 +290,15 @@ def spectacles(m, front, eye):
 
 
 def tufts(m, front, eye):
-    """Bald on top, with short grey hair combed back over the ears."""
-    grey = 'hair:c9c4b8'
+    """Bald on top, with white hair standing out over the ears."""
+    grey = 'hair:e4e0d6'
     m.loft(grey, classic.smooth([(35, 6, 6, 9), (40, 12, 10, 8), (46, 16, 14, 6.4), (52, 17.6, 16.4, 4.6), (57, 17.7, 16.2, 5),
                                  (60, 16.4, 14.8, 5.6)]),
            lambda x, y, z, t: (x*(1+.02*sin(23*t)), y*(1+.02*sin(19*t)), z), 128)
     for s in (-1, 1):
         for i in range(6):
-            m.cord(('d9d5ca', 'b5afa2')[i % 2], [(s*(15.2+.2*i), -5.5+i*.5, 57.5-i*1.8), (s*17.8, -1+i, 57-i*1.9),
-                                                 (s*17.6, 6, 55-i*2)], [.15, .7, .3])
+            m.cord(('f4f1e8', 'd2cdc0')[i % 2], [(s*(15.2+.2*i), -5.5+i*.5, 57.5-i*1.8), (s*(20.4-.2*i), -1+i, 56.4-i*2),
+                                                 (s*(20-.3*i), 6, 53-i*2)], [.3, 1.5, .5])
     spectacles(m, front, eye)
 
 
@@ -328,16 +328,32 @@ def audit(small):
     for i in range(int(44/step)+1):
         block(-41, 41, -20+i*step-.2, -20+i*step+.2, 66, .1, rule, line=0, bevel=0)
     # The takings, climbing off the page.
-    path = [(-12, 3), (-6, 6), (4, 1), (13, 11), (17, 4), (22, 9), (27, 3.5), (37, 16.5)]
+    path = [(-41, 5), (-10, 4), (-4, 5), (3, 1), (13, 14), (17, 2), (22, 9), (26, 4), (30, 6), (33, -1), (40, 15.5)]
     red = ink('#cf2318', .4, glow=.35)
-    cord([(x, 40, z) for x, z in path], 1. if small else .85, red, line=.35, n=10)
+    cord([(x, 40, z) for x, z in path], .7 if small else .55, red, line=0, n=10)
     sitter((-21.5, 0, 6), .60, .34, 'e8ab82', 'f1ecdf', classic.Features(.9, -.1, 1., smile=.7), 1, age=True, broad=True, beard=.25,
            brow='c9c4b8', extra=tufts, nod=.10, body=lambda m: dress(m, '5a4630', '6d5639', 'fffaf0', '1f4f3c', bow=True, vest='8c5a2c'))
-    right = seat((15.5, -14, -11.5), 1, (0, -13, 0))
+    right = seat((14.5, -14, -13.5), 1, (0, 12, 0))
     sheet(right, 19, 25, 0, 4, small)
-    front = seat((29.5, -20, -10.5), 1, (0, 15, 0))
+    front = seat((29, -20, -13.5), 1, (0, 24, 0))
     sheet(front, 20, 27, 0, 9, small, '#24563f')
-    dollar((5.4, -10, 9.2), 16, small=small, tilt=10)
+    dollar((-1.6, -10, 10.2), 13, small=small, tilt=22)
+
+
+def pan(root, small):
+    """The loaded pan of a balance: a beam above, three chains and a heap of coin."""
+    brass, gold = foil(*BRASS), foil(*GOLD)
+    cord([(-24, 4, 21.5), (-8, 4, 19.6), (0, 4, 18.4), (3, 4, 18.0)], lambda t: 1.9-.7*t, brass, root, line=.45)
+    ball((0, 2, 16.2), (1.5, 1.5, 1.7), brass, root, line=.4)
+    wire = foil((.0, '#6b4a1e'), (.5, '#d0a04e'), (.9, '#fff0bd'))
+    for x, y in ((-13.4, 0), (13.4, 0), (-2.2, 5)):
+        cord([(0, 2, 15.4), (x, y, -10.4)], .62 if small else .5, wire, root, line=.3, n=8)
+    loft([(-17.2, 0, 0, 4.4, 3), (-16.2, 0, 0, 8.6, 5), (-14, 0, 0, 12, 7), (-11.2, 0, 0, 14, 8), (-10.4, 0, 0, 14.2, 8)], brass, root, line=.5)
+    pick = Random(8)
+    for x, count in ((-8.4, 2), (-4.2, 3), (4.6, 3), (8.8, 2)):
+        for i in range(count):
+            z = -10.2+i*1.5
+            loft([(z, x+pick.uniform(-.4, .4), -5, 2.7, 2.2), (z+1.25, x, -5, 2.7, 2.2)], gold, root, line=.3)
 
 
 def balance(root, small):
@@ -381,14 +397,14 @@ def lawyer(small):
         x += w
 
     def lapels(m):
-        dress(m, '3c4a63', '4d5d79', 'fdf3dc', 'b01d1a', vest='57402f')
-        m.cord('f0c35a', [(-9, -29, -6), (-3, -31, -10), (5, -30, -7)], .7)
+        dress(m, '4a4530', '5d573d', 'fdf3dc', 'b01d1a')
 
-    sitter((-20, 0, 7.7), .57, .30, 'e0a47a', 'aaa498', classic.Features(1.1, 1.5, .4, smile=-.1, hairline=1.6), 2, age=True,
+    sitter((-22, 0, 7.8), .57, .30, 'e0a47a', 'aaa498', classic.Features(1.1, 1.5, .4, smile=-.1, hairline=1.6), 2, age=True,
            broad=True, hairdo=1, brow='6f665c', body=lapels)
-    root = seat((20.6, -4, 2.4), 1.)
-    x, z = balance(root, small)
-    dollar((20.6+x, -11, 2.4+z+4.9), 11.5, small=small, tilt=8)
+    # Only the near pan shows, hanging from a beam out of the picture.
+    root = seat((21, -4, 0), 1.)
+    pan(root, small)
+    dollar((21, -13, -7.2), 13, small=small, tilt=14)
 
 
 def dove(root, small):
@@ -634,20 +650,21 @@ def stats(small):
 
 
 def city(small):
-    """A folding street plan with its blocks in relief, one corner of the table showing."""
+    """A street plan seen close and slantwise: four or five blocks of small roofs, each with a pale kerb, and dark lanes between."""
     key(3.4, (-1.0, -.55, .95), .45, .5)
     backdrop([(0, '#5a4038'), (.5, '#35252a'), (1, '#17131a')], (24, 18), (56, 36))
-    tilt = seat((-9.5, 0, -10.6), 1, (54, 0, 0))
-    spin = seat((0, 0, 0), 1, (0, 0, 16))
+    tilt = seat((-6, 0, -17), 1, (52, 0, 0))
+    spin = seat((0, 0, 0), 1, (0, 0, 31))
     spin.parent = tilt
     pick = Random(27)
-    paper, grass, water = ink('#f8eed4', .85), ink('#1f6a38', .9), ink('#4c86a0', .3)
-    roofs = [ink(c, .75) for c in ('#8f8a80', '#b0a78f', '#6d6a68', '#8f8a80', '#a4532f', '#c3b190', '#54616a')]
-    pitch, columns, lines = 14., 6, 4
+    lane, kerb, yard = ink('#4a4446', .9), ink('#f4ead2', .8, glow=.1), ink('#35302c', .9)
+    lawn = ink('#4c4a1e', .9)
+    roofs = [ink(c, .75) for c in ('#8f8a80', '#b0a78f', '#6d6a68', '#77706a', '#94694c', '#c3b190', '#54687a')]
+    pitch, lines = 19., 4
     leaf = pitch*2
     for i in range(3):
         # Folded leaves: alternate slopes catch the light differently.
-        fold = seat(((i-1)*leaf, 0, .8 if i == 1 else 0), 1, (0, (-4, 5, -4)[i], 0))
+        fold = seat(((i-1)*leaf, 0, .8 if i == 1 else 0), 1, (0, (-1.5, 2, -1.5)[i], 0))
         fold.parent = spin
         half, deep = leaf/2-.12, pitch*lines/2
 
@@ -655,29 +672,23 @@ def city(small):
             points = [(x, y, z) for z in (z0, z1) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
             return mesh(points, [(0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], mat,
                         fold, line=line, bevel=bevel)
-        slab(-half, half, -deep, deep, -1, 0, paper, line=.6)
+        slab(-half, half, -deep, deep, -1, 0, lane, line=0)
         for a in range(2):
             for b in range(lines):
                 x, y = (a-.5)*pitch, (b-(lines-1)/2)*pitch
-                s = pitch/2-(1.6 if small else 1.35)
-                kind = i*2+a, b
-                if kind[0] == 1:  # the river, under a bridge on every street
-                    slab(x-s, x+s, y-pitch/2+(1.6 if b == 2 else 0), y+pitch/2-(1.6 if b == 1 else 0), 0, .1, water, line=.3)
+                s = pitch/2-(2.6 if small else 2.3)
+                slab(x-s, x+s, y-s, y+s, 0, .5, kerb)
+                s -= .95 if small else .7
+                if (i*2+a, b) in ((3, 2), (1, 1), (4, 0)):
+                    slab(x-s, x+s, y-s, y+s, .4, .7, lawn)
                     continue
-                if kind in ((3, 2), (4, 0), (0, 1)):
-                    slab(x-s, x+s, y-s, y+s, 0, .5, grass, line=.3)
-                    for u, v in ((-3, -2.6), (2.8, -3), (.2, .4), (-2.8, 3), (3, 2.8)):
-                        ball((x+u, y+v, 1.7), (1.6, 1.6, 1.7), ink('#35a052', .8), fold, line=.25)
-                    continue
-                g = s/2
-                for u in (-g, g):
-                    for v in (-g, g):
-                        slab(x+u-g+.15, x+u+g-.15, y+v-g+.15, y+v+g-.15, 0, pick.uniform(1.2, 4.2), pick.choice(roofs),
-                             line=.3, bevel=.18)
-    # You are here.
-    at = Vector((7.5, -30, 1.8))
-    cord([(at.x, at.y, at.z), (at.x+1.2, at.y, at.z+8)], .55, foil(*STEEL), line=.35)
-    ball((at.x+1.5, at.y, at.z+10), (3.2, 3.2, 3.2), ink('#d3201a', .2), line=.55)
+                slab(x-s, x+s, y-s, y+s, .4, .6, yard)
+                n = 3 if small else 4
+                g = s/n
+                for u in range(n):
+                    for v in range(n):
+                        cx, cy = x-s+(2*u+1)*g, y-s+(2*v+1)*g
+                        slab(cx-g+.25, cx+g-.25, cy-g+.25, cy+g-.25, .5, pick.uniform(1.4, 3.8), pick.choice(roofs), line=.25, bevel=.15)
 
 
 def safe(small):

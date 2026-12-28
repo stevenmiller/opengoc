@@ -204,7 +204,8 @@ fn open_case_text(name: &str, who: &str, crime: &str, state: u8, held: bool, fix
     use sim::crime_events::state;
     let custody = if held { " (held)" } else { "" };
     match state {
-        state::PENDING if fix => format!("{name}{custody}: {crime} reported to {who}"),
+        // A case can come from a routine check, with no informant.
+        state::PENDING if fix => format!("{name}{custody}: {crime} pending with {who}"),
         state::INVESTIGATING if fix => format!("{name}{custody}: {crime} under investigation by {who}"),
         _ if held => format!("{name} arrested by {who} for {crime}"),
         _ => format!("{name} wanted by {who} for {crime}"),
@@ -440,7 +441,9 @@ mod tests {
         assert_eq!(row(state::INVESTIGATING, false), wanted);
         assert_eq!(row(state::PENDING, false), wanted);
         assert_eq!(row(state::INVESTIGATING, true), "A: C under investigation by B");
-        assert_eq!(row(state::PENDING, true), "A: C reported to B");
+        assert_eq!(row(state::PENDING, true), "A: C pending with B");
+        assert_eq!(held(state::PENDING, true), "A (held): C pending with B");
+        assert_eq!(held(state::PENDING, false), held(state::SOLVED, false));
         assert_eq!(held(state::INVESTIGATING, false), held(state::SOLVED, true));
         assert_eq!(held(state::INVESTIGATING, true), "A (held): C under investigation by B");
     }

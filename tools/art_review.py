@@ -122,6 +122,7 @@ def render(work, blender, jobs, opus_tabs=False, opus_buildings=False, cache=Non
             blend('street-sundries', script.with_name('sundries.py'), target)
         if name == 'people':
             blend('people-chalk', script.with_name('chalk_pose.py'), target)
+            blend('people-blood', script.with_name('blood.py'), target)
         if name == 'cursor':
             run(work/'pointers.log', [sys.executable, ROOT/'tools/ui_art/cursors.py', target])
         if name == 'portrait':

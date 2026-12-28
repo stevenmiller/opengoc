@@ -26,6 +26,8 @@ def coping(k, height=8, ink=None):
 def deck(k, ink):
     m = k.m
     m.block(ink, 2, 2, -3, 92, 92, 4)
+    if ink in ('flags', 'pale_gravel'):
+        return
     # Felt laps, run to an outlet at the back.
     for u in range(16, 92, 13):
         m.block('lead' if ink != 'lead' else 'tar', u, 4, 1, .8, 88, .25)
@@ -112,44 +114,266 @@ def washing(k, u, v0, v1):
             v += w+1.4
 
 
-def flat(k, plan):
-    """Eight arrangements of a flat roof behind its parapet."""
-    deck(k, ('gravel', 'tar', 'gravel', 'lead')[plan % 4])
-    coping(k)
-    if plan == 0:
-        skylight(k, 34, 30, 40, 22)
-        chimney(k, 70, 66, 9, 15, 20, 2)
-        vent(k, 26, 22, 11)
-    elif plan == 1:
-        tank(k, 60, 42)
-        bulkhead(k, 26, 18)
-        vent(k, 78, 74, 12)
-    elif plan == 2:
-        bulkhead(k, 52, 48)
-        chimney(k, 30, 24, 15, 8, 20, 3)
-        vent(k, 40, 60, 14)
-        vent(k, 82, 26, 12)
-    elif plan == 3:
-        skylight(k, 26, 20, 26, 18)
-        skylight(k, 58, 46, 26, 18)
-        chimney(k, 66, 20, 8, 14, 22, 2)
-    elif plan == 4:
-        washing(k, 60, 22, 62)
-        bulkhead(k, 26, 40)
-        chimney(k, 76, 66, 9, 13, 16, 2)
-    elif plan == 5:
-        chimney(k, 34, 20, 9, 16, 24, 2)
-        chimney(k, 72, 20, 9, 16, 30, 2)
-        skylight(k, 40, 54, 36, 18)
-    elif plan == 6:
-        tank(k, 48, 34)
-        skylight(k, 66, 58, 20, 16)
-        chimney(k, 76, 20, 9, 14, 24, 2)
-    else:
-        bulkhead(k, 60, 24, 22, 20, 20)
-        skylight(k, 26, 44, 26, 20)
-        vent(k, 64, 62, 13)
-        vent(k, 74, 62, 13)
+def furnish(k, turned, build, *args):
+    """Stand the furniture on the deck; `turned` shows it from the far side of the lot."""
+    k.m.turned = turned
+    build(k, *args)
+    k.m.turned = False
+
+
+def hut(k, u, v, w, d, h, cap='whitewash', wall=None):
+    """A low brick box under a limewashed slab, as over stairs and tanks."""
+    m, L = k.m, k.look
+    wall = wall or ('brick_tan' if L.wall[:5] in ('board', 'ashla') else L.wall)
+    m.block('lead', u-1, v-1, 0, w+2, d+2, 1.8)
+    m.block(wall, u, v, 0, w, d, h)
+    m.block('limestone', u-.8, v-.8, h-1.6, w+1.6, d+1.6, 1.4)
+    m.block(cap, u-.4, v-.4, h-.2, w+.8, d+.8, 1.8, top=.8)
+
+
+def pots(k, u, v, n, along='u', h=11):
+    """A row of bent iron cowls."""
+    for i in range(n):
+        a, b = (u+7*i, v) if along == 'u' else (u, v+7*i)
+        k.m.tube('zinc', a, b, 2.4, 2.4, 0, 1.6, 10)
+        k.m.tube('lead', a, b, 1.7, 1.7, 1.6, h, 10)
+        k.m.tube('zinc', a, b, 2.5, 2.1, h, h+3.4, 10)
+        k.m.block('gloom', a+.4, b-2.7, h+.6, 1.6, .5, 1.8)
+
+
+def terrace(k, ink, height=6):
+    """A deck behind a low, broad stone kerb."""
+    m = k.m
+    deck(k, ink)
+    stone = 'limestone' if k.column % 3 else 'pilaster'
+    for u, v, w, d in ((0, 0, SIDE, 5), (SIDE-5, 5, 5, SIDE-5), (0, 5, 5, SIDE-5), (5, SIDE-5, SIDE-10, 5)):
+        rear = u == 0 and v == 5 or v == SIDE-5
+        m.block(stone, u, v, -3, w, d, 3.4 if rear else 3+height)
+    # The far kerbs keep to the skyline of the lot, so their inner faces are laid as shade on the deck.
+    m.block('lead', 5, 5, 1, 7, SIDE-10, .3)
+    m.block('gravel', 12, SIDE-10, 1, SIDE-17, 5, .3)
+    band(k, -3, 3+height, .8, stone)
+    band(k, height-1.6, 1.8, 1.5, stone)
+    band(k, -3, 1.6, 1.6, k.look.metal if k.look.metal not in ('cream', 'white') else 'bronze')
+
+
+def paved(k, plan):
+    """Blue-grey flags, with squat white-capped boxes and clay cowls by the walls."""
+    terrace(k, 'flags', 5)
+    a = 3*(plan % 3)
+    hut(k, 13, 9+a, 17, 24, 13)
+    hut(k, 72, 66-a, 15, 14, 12)
+    chimney(k, 26, 40+a, 8, 8, 13, 1)
+    pots(k, 68, 56-a, 2, 'v', 7)
+    if plan % 4 == 1:
+        bulkhead(k, 50, 26, 18, 16, 15)
+    elif plan % 4 == 2:
+        skylight(k, 44, 38, 24, 16, 3, 8)
+    elif plan == 7:
+        tank(k, 56, 34)
+    elif plan % 4 == 3:
+        washing(k, 52, 24, 60)
+
+
+def shed(k, plan, turned=False):
+    """A long top-lit workshop on the deck: a glazed ridge beside a gravelled slab, and rows of cowls."""
+    terrace(k, 'pale_gravel' if plan % 2 == 0 else 'flags', 7)
+
+    def build(k):
+        m, L = k.m, k.look
+        wall = L.wall if L.wall.startswith('brick') else 'brick_red'
+        u, v, d, h = 27, 9, 78, 14
+        # The slab half of the shed.
+        m.block('lead', u-1, v-1, 0, 32, d+2, 1.6)
+        m.block(wall, u, v, 0, 30, d, h)
+        m.block('limestone', u-1, v-1, h, 32, d+2, 2)
+        m.block('pale_gravel', u+1, v+1, h+2, 28, d-2, .5)
+        # The glazed half: two panes of roof meeting in a raised ridge.
+        g = 8
+        m.block(wall, g, v, 0, u-g, d, 7)
+        mid, top = g+11, 21
+        for a, za, b, zb in ((g-1, 7, mid, top), (u, h+1, mid, top)):
+            near, far = sorted((a, b))
+            zn, zf = (za, zb) if a < b else (zb, za)
+            m.poly('blue_light', ((near, v, zn), (far, v, zf), (far, v+d, zf), (near, v+d, zn)),
+                   ((near, v), (far, v), (far, v+d), (near, v+d)))
+            for i in range(12 if a < b else 10):
+                y = v+i*(d-.8)/(11 if a < b else 9)
+                m.poly('zinc', ((near, y, zn+.4), (far, y, zf+.4), (far, y+.8, zf+.4), (near, y+.8, zn+.4)), ((0, 0),)*4)
+        m.poly(wall, ((g, v, 7), (u, v, 7), (u, v, h+1), (mid, v, top)), ((g, 7), (u, 7), (u, h+1), (mid, top)))
+        m.poly(wall, ((u, v+d, 7), (g, v+d, 7), (mid, v+d, top), (u, v+d, h+1)), ((u, 7), (g, 7), (mid, top), (u, h+1)))
+        for y in (v-.4, v+d*.5, v+d-.8):
+            for a, za, b, zb in ((g-1, 7, mid, top), (u, h+1, mid, top)):
+                near, far = sorted((a, b))
+                zn, zf = (za, zb) if a < b else (zb, za)
+                m.poly('limestone', ((near, y, zn+.8), (far, y, zf+.8), (far, y+1.6, zf+.8), (near, y+1.6, zn+.8)), ((0, 0),)*4)
+        m.block('limestone', mid-.9, v-.6, top-.2, 1.8, d+1.2, 1.4)
+        pots(k, 66, 14+4*(plan % 3), 3, 'v')
+        pots(k, 80, 58+3*(plan % 2), 3, 'v')
+        if plan % 4 == 3:
+            hut(k, 70, 40, 14, 12, 12)
+    furnish(k, turned, build)
+
+
+def blocks(k, plan, turned=False):
+    """Two brick huts on a slab: a long one under shingles, a short one with a wing under limewash."""
+    terrace(k, 'flags' if plan % 3 else 'pale_gravel', 4)
+
+    def build(k):
+        m, L = k.m, k.look
+        wall = L.wall if L.wall.startswith('brick') else 'brick_tan'
+        s = LIGHT[L.slate]
+        u, v, w, d, h = 10+3*(plan % 2), 9, 68, 25, 15
+        m.block('lead', u-1, v-1, 0, w+2, d+2, 1.6)
+        m.block(wall, u, v, 0, w, d, h)
+        e, peak = 1.6, h+11
+        a, b = (u+d*.45, v+d/2, peak), (u+w-d*.45, v+d/2, peak)
+        c = [(u-e, v-e, h), (u+w+e, v-e, h), (u+w+e, v+d+e, h), (u-e, v+d+e, h)]
+        m.slope(s, (c[0], c[1], b, a))
+        m.slope(s+'_shade', (c[1], c[2], b))
+        m.slope(s, (c[2], c[3], a, b))
+        m.slope(s, (c[3], c[0], a))
+        for p, q in ((c[0], a), (c[1], b), (c[2], b), (a, b)):
+            rail(m, s, p, q, 1.2)
+        x, y = 22+3*(plan % 2), 56
+        hut(k, x, y, 15, 32, 14, 'whitewash', wall)
+        hut(k, x+15, y+17, 30, 15, 14, 'whitewash', wall)
+        pots(k, 84, 18+3*(plan % 4), 3, 'v', 9)
+        if plan % 4 == 2:
+            vent(k, 56, 50, 12)
+        elif plan % 4 == 1:
+            skylight(k, 52, 44, 24, 16, 3, 7)
+        elif plan == 7:
+            vent(k, 78, 66, 12)
+    furnish(k, turned, build)
+
+
+def gravel(k, plan, turned=False):
+    """A pale gravelled roof with one low blue skylight in a timber frame and white-capped boxes."""
+    terrace(k, 'pale_gravel', 5)
+
+    def build(k):
+        m = k.m
+        u, v, w, d = 54+2*(plan % 2), 14+3*(plan % 3), 30, 34
+        m.block('timber_dark', u-1.5, v-1.5, 0, w+3, d+3, 4)
+        m.block('timber', u-1.5, v-1.5, 4, w+3, d+3, 1)
+        m.block('blue_deep', u, v, 4.8, w, d, .6)
+        for i in range(4):
+            m.block('timber', u+(w-1)*i/3, v, 5.4, 1, d, .8)
+        for i in range(5):
+            m.block('timber', u, v+(d-1)*i/4, 5.4, w, 1, .8)
+        hut(k, 66, 62, 20, 20, 12)
+        hut(k, 14, 74, 14, 13, 12)
+        if plan % 3:
+            chimney(k, 60, 78, 6, 8, 12, 1)
+        pots(k, 12, 20+4*(plan % 2), 3, 'v', 8)
+        if plan % 4 == 1:
+            hut(k, 30, 14, 14, 18, 11)
+        elif plan % 4 == 2:
+            vent(k, 34, 44, 13)
+            vent(k, 42, 44, 13)
+        elif plan == 7:
+            tank(k, 34, 46)
+    furnish(k, turned, build)
+
+
+# The original skyline is pale: weathered shingles, not black slates.
+LIGHT = {'slate': 'shingle', 'slate_blue': 'shingle_grey', 'tile': 'shingle_brown', 'copper': 'shingle_grey'}
+
+
+def low(k, plan):
+    """A shallow shingled hip over the whole lot, with a pair of clay pots by the far hips."""
+    L, m = k.look, k.m
+    eaves(k)
+    s = LIGHT[L.slate]
+    # Both ends of the ridge: a plain pyramid, or a ridge running back from the street or along it.
+    a, b, z = (((48, 48), (48, 48), 34), ((48, 25), (48, 71), 22), ((48, 34), (48, 62), 28),
+               ((36, 48), (60, 48), 33))[plan % 4]
+    a, b = (*a, z), (*b, z)
+    c = ((-1.5, -1.5, 1.4), (97.5, -1.5, 1.4), (97.5, 96, 1.4), (-.5, 96, 1.4))
+    along = a[1] == b[1]
+    m.slope(s, (c[0], c[1], b, a) if along and a != b else (c[0], c[1], a))
+    m.slope(s+'_shade', (c[1], c[2], b) if along else (c[1], c[2], b, a))
+    m.slope(s, (c[2], c[3], a, b) if along and a != b else (c[2], c[3], b))
+    m.slope(s, (c[3], c[0], a) if along else (c[3], c[0], a, b))
+    for p, q in ((c[0], a), (c[1], b if along else a), (a, b)):
+        if p != q:
+            rail(m, s, p, q, 2)
+    if plan % 4 == 3:
+        chimney_on(k, 66, 24, 9, 9, 28)
+    # The same places at every address: the first picture bounds the skyline of the others.
+    for u, v in ((2, 20), (3, 84), (3, 90)):
+        m.tube('lead', u, v, 2.8, 2.2, 0, 3, 10)
+        m.tube('oak_dark', u, v, 1.9, 1.7, 3, 9, 10)
+        m.tube('bronze', u, v, 2.6, 2, 9, 11, 10)
+
+
+def cheek_dormer(k, side, a, depth, wide, top):
+    """A tall round-headed window standing in the slope, between brick cheeks under a small shingled gable."""
+    L = k.look
+    w = k.s if side else k.f
+    wall = L.wall if L.wall.startswith('brick') else 'brick_red'
+    s = LIGHT[L.slate]
+    out = -.6
+    back = -depth
+    for p in (a, a+wide):
+        w.quad(wall, ((p, out, 1), (p, back, 1), (p, back, top), (p, out, top)),
+               ((0, 1), (depth, 1), (depth, top), (0, top)))
+    for p, q in ((a, a+2.2), (a+wide-2.2, a+wide)):
+        w.quad('timber', ((p, out, 1), (q, out, 1), (q, out, top), (p, out, top)))
+    w.quad('timber_dark', ((a, -3.4, 1), (a+wide, -3.4, 1), (a+wide, -3.4, top+4), (a, -3.4, top+4)))
+    x, g = a+3.4, wide-6.8
+    w.quad('lamp', ((x, -3.3, 4), (x+g, -3.3, 4), (x+g, -3.3, top-4), (x, -3.3, top-4)))
+    w.quad('glass', ((x, -3.2, 13), (x+g, -3.2, 13), (x+g, -3.2, top-1), (x, -3.2, top-1)))
+    w.box('timber', x+g/2-.5, 3, 1, top-3, -2.4, -3.3)
+    w.box('timber', a, 11.5, wide, 1.2, -2.4, -3.3)
+    w.box('timber', a-.6, .4, wide+1.2, 2.4, 1.4, -3.3)
+    arc = w.arc(a, top-3, wide, wide*.36, 8)
+    peak = top+wide*.42
+    for (p, y), (q, t) in zip(arc, arc[1:]):
+        w.quad('timber', ((p, out, y), (q, out, t), (q, out, top+1+(peak-top)*(1-abs((q-a)/wide*2-1))),
+                          (p, out, top+1+(peak-top)*(1-abs((p-a)/wide*2-1)))))
+    for p, q in ((a-1.6, a+wide/2), (a+wide+1.6, a+wide/2)):
+        w.quad(s, ((p, 1, top), (q, 1, peak+1.6), (q, back-9, peak+1.6), (p, back, top)),
+               ((0, 0), (0, 9), (depth, 9), (depth, 0)))
+        w.quad('timber_dark', ((p, 1, top-1.2), (q, 1, peak+.4), (q, 1, peak+1.6), (p, 1, top)))
+
+
+def steep(k, plan):
+    """A tall pale hip on sloping brick skirts, with round-headed dormers cut into the street side."""
+    L, m = k.look, k.m
+    wall = L.wall if L.wall.startswith('brick') else 'brick_red'
+    s = LIGHT[L.slate]
+    m.block('gloom', 6, 6, -3, 84, 84, 20)
+    band(k, -3, 3, 2, L.trim)
+    h, inset = 25, 9
+    c = ((0, 0), (SIDE, 0), (SIDE, SIDE), (0, SIDE))
+    i = ((inset, inset), (SIDE-inset, inset), (SIDE-inset, SIDE-inset), (inset, SIDE-inset))
+    for n in range(4):
+        j = (n+1) % 4
+        length = SIDE
+        m.poly(wall, ((*c[n], 0), (*c[j], 0), (*i[j], h), (*i[n], h)),
+               ((0, 0), (length, 0), (length-inset, h+4), (inset, h+4)))
+    lip = inset-2.4
+    e = ((lip, lip), (SIDE-lip, lip), (SIDE-lip, SIDE-lip), (lip, SIDE-lip))
+    peak = (48, 48, 64)
+    for n in range(4):
+        j = (n+1) % 4
+        m.slope(s+'_shade' if n == 1 else s, ((*e[n], h-1.4), (*e[j], h-1.4), peak))
+        if n < 3:
+            rail(m, s, (*e[n], h-1.4), peak, 2)
+    m.tube('zinc', 48, 48, 1.8, .5, 63, 67, 8)
+    for a in ((20, 57), (17, 53), (24, 60), (38,))[plan % 4]:
+        cheek_dormer(k, False, a, 14, 19, 24)
+    if plan % 4 == 3:
+        cheek_dormer(k, True, 38, 14, 19, 24)
+    # The far side repeats the street side, so its gables stand up behind the eaves.
+    m.turned = True
+    for a in (20, 57):
+        cheek_dormer(k, False, a, 14, 19, 24)
+    m.turned = False
+    if plan % 2:
+        chimney(k, 70, 40, 8, 8, 50, 2)
 
 
 def eaves(k):
@@ -181,62 +405,6 @@ def dormer(k, side, a, d, z, wide=12, h=12):
                          (a+wide/2, back-6, peak+1), (p+(1.4 if p > a else -1.4), back-6, z+h-1)),
                ((0, 0), (0, 7), (18, 7), (18, 0)))
     w.box(L.trim, a-1, z+h-1.2, wide+2, 1.4, -d+1.2, -d)
-
-
-def hip(k, plan):
-    """Slate over the whole lot: hips, a mansard or a ridge, with stacks and dormers."""
-    L, m = k.look, k.m
-    eaves(k)
-    s = L.slate
-    if plan % 4 in (0, 2):
-        # Hipped, with a short ridge parallel to the front.
-        ridge = 12 if plan % 4 == 0 else 0
-        z = 41
-        a, b = (48-ridge, 50, z), (48+ridge, 50, z)
-        c = ((-1.5, -1.5, 1.4), (97.5, -1.5, 1.4), (97.5, 96, 1.4), (-.5, 96, 1.4))
-        m.slope(s, (c[0], c[1], b, a))
-        m.slope(s, (c[1], c[2], b))
-        m.slope(s, (c[2], c[3], a, b))
-        m.slope(s, (c[3], c[0], a))
-        for p, q in ((c[0], a), (c[1], b), (a, b)):
-            rail(m, 'lead' if s != 'copper' else 'verdigris', p, q)
-        if plan == 0:
-            chimney_on(k, 30, 16, 8, 13, 25)
-            chimney_on(k, 68, 26, 12, 8, 34)
-        elif plan == 2:
-            dormer(k, False, 34, 10, 11)
-            dormer(k, True, 38, 10, 11)
-            chimney_on(k, 72, 40, 8, 12, 40)
-        elif plan == 4:
-            chimney_on(k, 34, 24, 13, 8, 30)
-            dormer(k, True, 40, 10, 11)
-        else:
-            dormer(k, False, 22, 9, 10)
-            dormer(k, False, 56, 9, 10)
-            chimney_on(k, 74, 34, 8, 13, 36)
-        return
-    # Mansard: a steep lower slope with dormers and a flat lead top.
-    top, inset = 24, 11
-    c = ((-1.5, -1.5), (97.5, -1.5), (97.5, 95.5), (.5, 95.5))
-    i = ((inset, inset), (SIDE-inset, inset), (SIDE-inset, SIDE-inset), (inset, SIDE-inset))
-    for n in range(4):
-        j = (n+1) % 4
-        m.slope(s, ((*c[n], 1.4), (*c[j], 1.4), (*i[j], top), (*i[n], top)))
-        rail(m, 'lead', (*c[n], 1.4), (*i[n], top))
-    m.block('lead', inset-1.4, inset-1.4, top, SIDE-2*inset+2.8, SIDE-2*inset+2.8, 1.8)
-    m.block('tar' if plan % 8 == 1 else 'gravel', inset+1, inset+1, top+1.4, SIDE-2*inset-2, SIDE-2*inset-2, .7)
-    for a in ((18, 42, 66) if plan % 8 in (1, 5) else (26, 58)):
-        dormer(k, False, a, 1.5, 6.6, 12, 11)
-    for a in (18, 48):
-        dormer(k, True, a, 1.5, 6.6, 12, 11)
-    if plan % 8 in (1, 3):
-        m.lift += top
-        skylight(k, 46, 34, 24, 16, 4, 10)
-        m.lift -= top
-        chimney_on(k, 40, 56, 9, 13, 36)
-    else:
-        chimney_on(k, 40, 26, 9, 14, 37)
-        chimney_on(k, 72, 40, 8, 14, 46)
 
 
 def chimney_on(k, u, v, w, d, top):

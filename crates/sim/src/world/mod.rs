@@ -71,6 +71,7 @@ use std::collections::HashMap;
 /// The game's object lists (game object offsets), each in its original order: the order the loader appended
 /// the objects, which is the order the game iterates them (and draws random numbers for them).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct GameLists {
     /// `+0x04`: civilians and type 0x18 (chunk 5).
     pub residents: Vec<ObjId>,
@@ -118,6 +119,7 @@ pub struct GameLists {
 
 /// One goods delivery of a gang's statistics block / goods ledger (`0x419530`): the vehicle and its bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Delivery {
     pub vehicle: ObjId,
     /// Bit field `+4`.
@@ -131,6 +133,7 @@ pub struct Delivery {
 
 /// One of the four gang slots (game `+0x1FC + 4i`, chunks 6–9).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct GangSlot {
     /// The gang object (type 0x1E, its boss).
     pub boss: ObjId,
@@ -148,6 +151,7 @@ pub struct GangSlot {
 
 /// A building tile of the city map with its two references (chunk 12, `0x524500`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TileLink {
     /// Index in `game.city.blocks`.
     pub block: u32,
@@ -163,12 +167,16 @@ pub struct TileLink {
 /// first [`TileLinks::find`] after a change. Every mutable access (`DerefMut`, `&mut` iteration) drops the index, so
 /// it always answers as the linear search of the list would. Compares, clones and prints as the list.
 #[derive(Default)]
+#[derive(canonical::Encode)]
 pub struct TileLinks {
     list: Vec<TileLink>,
+    #[canonical(skip)]
     index: std::sync::OnceLock<std::collections::HashMap<(u32, u8), usize>>,
     /// Run 82 r: [`TileLinks::link_map`]'s answer, kept until the next write (every write drops it).
+    #[canonical(skip)]
     map: std::sync::OnceLock<std::sync::Arc<fast_hash::LinkMap>>,
     /// Run 82 t: the objects some entry's `+0x2C` names ([`TileLinks::names_2c`]), kept until the next write.
+    #[canonical(skip)]
     named_2c: std::sync::OnceLock<id_set::IdSet>,
 }
 
@@ -400,8 +408,10 @@ impl std::fmt::Debug for TileLinks {
 /// first entry of its key). So the lookups answer as the linear `link_obj` / `set_link` of the list would.
 /// Compares, clones and prints as the list. `GX_GLINKS_VERIFY=1`: every lookup is checked against the linear search.
 #[derive(Default)]
+#[derive(canonical::Encode)]
 pub struct GameLinks {
     list: Vec<Link>,
+    #[canonical(skip)]
     index: std::sync::OnceLock<fast_hash::FastMap<u32, [u32; 2]>>,
 }
 
@@ -567,6 +577,7 @@ impl std::fmt::Debug for GameLinks {
 
 /// Loose values of the object chunks that are not objects.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct ObjectChunkValues {
     /// Chunk 6: game `+0x505`: the local player's gang index (decided run 48 b: compared with a person's gang bits
     /// `+0x84 & 0x1F` in 0x4386E0 / 0x438900, passed as the gang to vt `+0x90` in 0x438580).
@@ -599,6 +610,7 @@ struct Index {
 
 /// A weekly-report entry with a payload that is not saved (docs/systems/newspaper.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum WeekNews {
     /// Kind 0x14, 0x439920: a gang (its boss object) went bankrupt.
     Bankrupt(ObjId),
@@ -616,62 +628,86 @@ pub const PROTOTYPE_STATION: (i16, i16) = (96, 52);
 
 /// A loaded game.
 #[derive(Debug, Clone)]
+#[derive(canonical::Encode)]
+#[canonical(finish = World::decoded)]
 pub struct World {
+    /// Shared control uses the explicit per_player mask, never the viewer or a client-local +505.
+    pub shared: bool,
     pub city_rules: crate::city_rules::CityRules,
+    pub surveys: crate::block_survey::Book,
     /// Saved-game or scenario layout of the source file.
     pub layout: Layout,
     /// Every object, in the order the original loader constructs them (owners before the objects they own).
     /// Run 67 f: writes only through its guarded methods ([`ObjectStore`]: per-object versions).
+    #[canonical(Objects)]
     pub objects: ObjectStore,
+    #[canonical(Objects)]
     pub lists: GameLists,
     /// Gangs 0–3.
+    #[canonical(Gangs)]
     pub gangs: Vec<GangSlot>,
     /// Property lists of gang objects no longer occupying a player slot (0x6CF840).
+    #[canonical(Objects)]
     pub(crate) detached_gang_tiles: std::collections::HashMap<ObjId, GangTiles>,
     /// The game-object chunks (0–3, 11, 13, 16, 18–21, 23–25): economy (`game.economy`), city map
     /// (`game.city`), settings, last-week report …
+    #[canonical(City)]
     pub game: GameState,
     /// Chunk 4.
     pub names_used: NamesUsed,
+    #[canonical(Gangs)]
     pub values: ObjectChunkValues,
     /// References held by the game object itself (chunk 12 walk steps 6–12): report entries, `+0x1E4`,
     /// `+0x2554`, the city slots, the per-player id lists. Field names: docs/systems/world.md.
+    #[canonical(Objects)]
     pub game_links: GameLinks,
     /// The building tiles of the map with their references.
+    #[canonical(Objects)]
     pub tile_links: TileLinks,
     /// The game's random generator: [`World::from_save`] seeds it with chunk 2's stored value; the original's
     /// loader constructors then draw [`crate::load_draws::loader_draws`] numbers, which [`World::after_game_load`]
     /// makes (docs/systems/rng.md "Loading").
+    #[canonical(Random)]
     pub rng: GameRng,
     /// The C runtime `rand` (0x76B160, used ~144× in the game, e.g. the jailed-boss ending). Never saved: it
     /// starts at 1 here. Decided run 48 b, not reproducible: the state is per thread and not saved; after a load
     /// it holds what the session left (1 in a fresh process; every portrait build 0x53D690 / 0x53DB80 / 0x53E090
     /// reseeds it with `srand(game +0x16E0 + id)` / `srand(id)`, the network lobby 0x7215B0 with a tick count).
+    #[canonical(Random)]
     pub crt: CrtRng,
     /// The people's shot counters (`+0x74` of the officers 0x11 / 0x13, `+0x7B` of 0x19, `+0xC5` of the hoods):
     /// `Shot_frame` 0x6AC6D0 on a firing frame adds 1 ([`World::count_shot`]), the street view's ambient scan takes 1
     /// for each shot sound it starts (it keeps what it took: game::ambient). Not saved (run 50 f6).
     pub shots: std::collections::HashMap<ObjId, u8>,
     /// The rules tables of the install.
+    #[canonical(Data)]
     pub tables: Tables,
     /// The tables built from the data files (look, people, sprite tables; docs/systems/world.md "Runtime tables
     /// built from the data files"). `None` after [`World::from_save`]; add them with [`World::with_assets`].
+    #[canonical(Data)]
     pub assets: Option<GameAssets>,
     /// Objects removed by the simulation (their slots stay; see `World::remove_object`).
+    #[canonical(Objects)]
     pub removed: IdSet,
     /// The tiles' entity lists (tile `+0x20`; not saved, rebuilt after a load): `tile_people.rs`.
+    #[canonical(Objects)]
     pub tile_people: TilePeople,
     /// The tick state's vehicle drive parts while the people tick runs (`tick::vehicle_run::DriveKit`: `run_tick`
     /// lends them for the export step's vt `+0x38` calls); `None` otherwise. Not saved.
+    #[canonical(skip)]
     pub drive_kit: Option<crate::tick::vehicle_run::DriveKit>,
     /// Run 61 b: spare people of `tick::people::tick_object` (allocations reused between person ticks). Not saved;
     /// a clone starts empty.
+    #[canonical(skip)]
     pub person_pool: crate::tick::people::PersonPool,
     /// Run 73 d: the residents' tick form (experiment).
+    #[canonical(skip)]
     pub live: crate::tick::people::LiveTable,
     /// Run 63 b: [`crate::tick::vehicle_run::drive_with`]'s reused buffers. Not saved; a clone starts empty.
+    #[canonical(skip)]
     pub drive_spare: crate::tick::vehicle_run::DriveSpare,
     /// Run 65 a: the map of the last [`World::place_map`] (`map::MapCache`). Not saved; a clone starts empty.
+    #[canonical(skip)]
     pub map_cache: crate::map::MapCache,
     /// Tile-flag changes queued by code that has no `&mut Map` (new police cars: `police_car.rs`); `run_tick` applies them.
     pub tile_marks: Vec<crate::police_car::TileMark>,
@@ -699,9 +735,11 @@ pub struct World {
     pub dying_hoods: Vec<ObjId>,
     /// The one-shot sounds (`Sound_play_kind` 0x6ABCA0) queued by the ticks (only while [`World::sound_on`]; not
     /// saved): the front end drains them. `tick::sounds`.
+    #[canonical(skip)]
     pub sound_events: Vec<crate::tick::sounds::SoundEvent>,
     /// The speeches (`Speech_say` 0x6ABEA0) queued by the ticks (only while [`World::sound_on`]; not saved): the
     /// front end drains them. The CRT draws for the phrase choice happen in the callers either way. `tick::sounds`.
+    #[canonical(skip)]
     pub speech_events: Vec<crate::tick::sounds::SpeechEvent>,
     /// `g_sound +0x27DC` (sound system initialised): when set, 0x6ABCA0 draws its CRT `rand` numbers and queues
     /// [`World::sound_events`]. False by default (as the emulator goldens); the front end sets it. Not saved.
@@ -804,6 +842,7 @@ pub struct World {
     /// load). The Prisoners report's Assault (0x4A7D00) runs the talk test only on a record with `+0x58` = 0
     /// (`captive_week`, run 35 N).
     pub captive_talked: std::collections::BTreeMap<ObjId, std::collections::BTreeSet<ObjId>>,
+    #[canonical(skip)]
     index: Index,
 }
 
@@ -815,6 +854,15 @@ fn opt_ref(v: Option<u32>, lookup: Lookup) -> Ref {
 }
 
 impl World {
+    /// The offline control path must still honour +505 even in unusual save files.
+    pub fn human_actor(&self, gang: u8) -> bool {
+        if self.shared {
+            usize::from(gang) < self.gang_bytes() && self.values.per_player[usize::from(gang)] == 0
+        } else {
+            self.values.g_505 == gang
+        }
+    }
+
     /// `Shot_frame` 0x6AC6D0 found a firing frame: the person's shot counter goes up ([`World::shots`]).
     pub fn count_shot(&mut self, id: ObjId) {
         let c = self.shots.entry(id).or_insert(0);
@@ -973,6 +1021,7 @@ impl World {
             detached_gang_tiles.remove(&slot.boss);
         }
         let mut w = World {
+            shared: false,
             layout: game.layout,
             objects: b.into_objects().into(),
             lists,
@@ -1021,6 +1070,7 @@ impl World {
             gang_week_takings: [[0; 2]; crate::gang_slots::MAX_GANGS],
             gang_week_crimes: [0; crate::gang_slots::MAX_GANGS],
             city_rules: Default::default(),
+            surveys: Default::default(),
             gang_difficulty: Vec::new(),
             gang_intel_node: [[56; crate::gang_slots::MAX_GANGS]; crate::gang_slots::MAX_GANGS],
             block_trouble: Vec::new(),

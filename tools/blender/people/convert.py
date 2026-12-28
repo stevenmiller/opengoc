@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Four pose blocks of four-slot rounds, each slot indexed like the generated people bank."""
+from collections import Counter
 from string import digits
 
 from PIL import Image, ImageDraw
@@ -10,15 +11,44 @@ from ..vehicles import convert as street
 # Leave map, furniture, shadow, font, fan and vehicle colours intact.
 INKS = [i for i in range(2, 116) if i not in (7, 24, 48, 62, 92, 94)
         and not 32 <= i <= 43 and i not in range(45, 116, 5)]
+# The last four of those are kept for blood (people/blood.py), from fresh to dried.
+RED = dict(zip(INKS[-4:], ((204, 34, 28), (152, 22, 26), (110, 11, 19), (72, 8, 12))))
+
+
+def learn(pictures, colours):
+    """Choose the people's inks from their own cloth, hair and skin.
+
+    Most of a street crowd is dark wool. Counting every pixel would give a quarter of the inks to near-black and leave
+    none for blond hair, a gold waistcoat or a white shirt, so each shade votes with the square root of its area.
+    Pixels outside the figures do not count.
+    """
+    votes = Counter()
+    for path in pictures:
+        with Image.open(path) as raw:
+            image = raw.resize(street.FRAME, Image.Resampling.LANCZOS)
+        for count, (r, g, b, a) in image.getcolors(image.width * image.height):
+            if a >= 112:
+                votes[r & ~7 | 4, g & ~7 | 4, b & ~7 | 4] += count
+    ballot = [shade for shade, count in sorted(votes.items()) for _ in range(max(1, round(count**.5)))]
+    card = Image.new('RGB', (len(ballot), 1))
+    card.putdata(ballot)
+    palette = card.quantize(colors=len(INKS) - len(RED), method=Image.Quantize.MEDIANCUT, kmeans=3).getpalette()
+    for n, slot in enumerate(INKS[:-len(RED)][:len(palette) // 3]):
+        colours[slot] = tuple(palette[3*n:3*n + 3])
+    for slot, ink in RED.items():
+        colours[slot] = ink
 
 
 def bodies(source, colours, variants, directions, frames):
     if (variants, directions, frames) != (len(layout.MODELS), layout.DIRECTIONS, layout.FRAMES):
         raise ValueError('people layout differs from procedural description')
+    from ..extras import sprite
     paths = [source / layout.filename(model, pose, d, f)
              for pose in layout.POSES for model in layout.OUTFITS
              for d in range(directions) for f in range(frames)]
-    return list(street.indexed_sprites(paths, directions * frames, colours, INKS))
+    # Everybody walking and standing, every other picture, shows each outfit from all sides.
+    learn(paths[:len(paths) // 2][::2], colours)
+    return [sprite(path, colours, INKS, street.FRAME, street.FRAME) for path in paths]
 
 
 def runners(source, colours, pose='run'):
@@ -91,6 +121,29 @@ def outlines(source):
     for _ in layout.OUTFITS:
         for picture in drawn:
             yield from [picture] * layout.FRAMES
+
+
+def blood(source, colours, kind):
+    """One block of layout.BLOOD, in bank order. A wound the body hides is a single see-through pixel."""
+    from ..extras import indexed_sprite
+    drawn = {}
+    for model in ('suit', 'dress'):
+        for d in range(layout.DIRECTIONS):
+            for f in range(layout.FRAMES):
+                name = f'pool-{d}-{f}.png' if kind == 'pool' else layout.filename(model, kind, d, f)
+                with Image.open(source / name) as raw:
+                    if raw.mode != 'RGBA' or raw.size != tuple(3*n for n in street.FRAME):
+                        raise ValueError(f'expected supersampled RGBA sprite: {name}')
+                    small = raw.resize(street.FRAME, Image.Resampling.LANCZOS)
+                if small.getchannel('A').getextrema()[1] < 112:
+                    drawn[model, d, f] = (1, 1, street.FRAME[0]//2, street.layout.GROUND, *street.FRAME), bytes(1)
+                else:
+                    drawn[model, d, f] = indexed_sprite(small, colours, list(RED), street.FRAME, name=name)
+    for outfit in layout.OUTFITS:
+        model = 'dress' if outfit.startswith('dress') else 'suit'
+        for d in range(layout.DIRECTIONS):
+            for f in range(layout.FRAMES):
+                yield drawn[model, d, f]
 
 
 def shadow():

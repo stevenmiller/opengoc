@@ -4,7 +4,7 @@
 //! `include_str!` of one would fail to build this crate's tests. This script stages each file under
 //! `OUT_DIR/fixtures/<path relative to the crate root>`: the real file when it is there, an empty stub otherwise.
 //! The test sources include from `OUT_DIR` and print "skipped: ..." when a staged file is empty.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[path = "../../tools/windows_icon.rs"]
 mod windows_icon;
 
@@ -60,10 +60,36 @@ fn feedback_commit() {
     }
 }
 
+/// The sections of the Little Black Book that have a drawing.
+const DRAWINGS: [&str; 5] = ["fronts", "raids", "jobs", "choosing", "leaders"];
+
+/// The book's pencil sketches (tools/make_black_book_art.py) go into the program when they have been made. A build
+/// without them has a book without drawings.
+fn drawings(out: &Path) {
+    println!("cargo:rerun-if-env-changed=OPENGOC_BLACK_BOOK_ART");
+    let folder = std::env::var_os("OPENGOC_BLACK_BOOK_ART").map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("../../target/black-book-art")
+    });
+    // Watch the folder itself, so drawings made later are picked up without rebuilding on every run.
+    if std::fs::create_dir_all(&folder).is_ok() {
+        println!("cargo:rerun-if-changed={}", folder.display());
+    }
+    let mut code = format!("const DRAWINGS: [(&str, Option<&[u8]>); {}] = [\n", DRAWINGS.len());
+    for name in DRAWINGS {
+        let sheet = match folder.join(format!("{name}.lead")).canonicalize() {
+            Ok(path) => format!("Some(include_bytes!({path:?}))"),
+            Err(_) => "None".into(),
+        };
+        code += &format!("    ({name:?}, {sheet}),\n");
+    }
+    std::fs::write(out.join("black_book_drawings.rs"), code + "];\n").expect("the list of drawings");
+}
+
 fn main() {
     feedback_commit();
     windows_icon::embed("opengoc.ico");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    drawings(&out);
     for rel in FIXTURES {
         let dst = out.join("fixtures").join(rel);
         if let Some(dir) = dst.parent() {

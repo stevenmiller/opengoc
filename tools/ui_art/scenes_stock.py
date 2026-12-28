@@ -31,16 +31,17 @@ def _gun(name, exposure=.55):
     return build
 
 
-def _car(model, colour, view, exposure=.25):
+def _car(name, colour, exposure=.25):
     def build():
-        _square(showroom.stage(model, colour, view), exposure)
+        _square(showroom.stage(name, colour), exposure)
     return build
 
 
 BUILDERS = {
-    'sedan': _car('sedan', (.135, .140, .105), (4.4, -10, 2.2), .45),
-    'truck': _car('van', (.42, .19, .035), (6.2, -10, 3.4)),
-    'coupe': _car('coupe', (.56, .012, .022), (9, -8, 4)),
+    'saloon': _car('saloon', (.100, .095, .060), .5),
+    'sedan': _car('sedan', (.100, .095, .060), .5),
+    'truck': _car('van', (.27, .115, .020), .1),
+    'coupe': _car('coupe', (.56, .012, .022), .1),
     **{name: _gun(name, exposure) for name, exposure in (('twins', .75), ('tommy', .6), ('rifle', .5), ('shotgun', .5), ('revolver', .6))},
     'bundle': _gun('dynamite', .4),
 }

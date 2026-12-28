@@ -259,6 +259,17 @@ impl Prefs {
         v.push(("DETECTIVES", st.rules.detectives as u32));
         v.push(("AI_EXPANSION", st.rules.expansion as u32));
         v.push(("WITNESSES", st.rules.witnesses as u32));
+        v.push(("TOP_HOODS", st.rules.top_hoods as u32));
+        v.push(("BUSINESSMEN", st.rules.businessmen as u32));
+        v.push(("SKILL_LABELS", st.rules.g1 as u32));
+        v.push(("RIVAL_RAIDS", st.rules.ga16 as u32));
+        v.push(("COLLECTION_REACH", st.rules.collection as u32));
+        v.push(("EVALUATE_BLOCK", st.rules.evaluate_block as u32));
+        v.push(("CIVIC_DONATIONS", st.rules.civic_donations as u32));
+        v.push(("RIVAL_DONATIONS", st.rules.rival_donations as u32));
+        v.push(("RIVAL_BRIBES", st.rules.rival_bribes as u32));
+        v.push(("RIVAL_CARS", st.rules.rival_cars as u32));
+        v.push(("NO_SQUEALER_TIPS", st.rules.no_tips as u32));
         v
     }
 
@@ -306,6 +317,7 @@ impl Prefs {
         let ds = d.setup;
         let int = |n: &str, d: i32, lo: i32, hi: i32| get(n).map(|v| v as i32).filter(|v| (lo..=hi).contains(v)).unwrap_or(d);
         let small = |n: &str, d: u8, hi: u8| get(n).map(|v| v as u8).filter(|&v| v <= hi).unwrap_or(d);
+        let switches = crate::fixes::rule_switches();
         let setup = crate::setup::Setup {
             objective: small("DEFAULT_GAMETYPE", ds.objective, 3),
             power: int("DEFAULT_SGPOWER", ds.power, 20, 100),
@@ -317,7 +329,19 @@ impl Prefs {
             money: int("DEFAULT_MONEY", ds.money, 3000, 10_000),
             hoods: int("DEFAULT_HOODS", ds.hoods, 6, 10),
             businesses: int("DEFAULT_TERRITORY", ds.businesses, 1, 10),
-            rules: sim::city_rules::CityRules::from_all_codes(small("DETECTIVES", 0, 2), small("AI_EXPANSION", 0, 2), small("WITNESSES", 0, 2)),
+            rules: sim::city_rules::CityRules {
+                evaluate_block: small("EVALUATE_BLOCK", 0, 1) == 1,
+                civic_donations: small("CIVIC_DONATIONS", 0, 1) == 1,
+                rival_donations: small("RIVAL_DONATIONS", 0, 1) == 1,
+                rival_bribes: small("RIVAL_BRIBES", 0, 1) == 1,
+                rival_cars: small("RIVAL_CARS", 0, 1) == 1,
+                no_tips: small("NO_SQUEALER_TIPS", 0, 1) == 1,
+                g1: flag("SKILL_LABELS", switches.legacy_g1),
+                ga16: flag("RIVAL_RAIDS", switches.legacy_ga16),
+                ..sim::city_rules::CityRules::from_all_codes(small("DETECTIVES", 0, 2), small("AI_EXPANSION", 0, 2), small("WITNESSES", 0, 2))
+                    .with_hood_mix(small("TOP_HOODS", 0, 2), small("BUSINESSMEN", 0, 2))
+                    .with_collection(small("COLLECTION_REACH", 0, 2))
+            },
         };
         let dl = d.leader;
         let dw = |n: &str, d: u32| get(n).unwrap_or(d);
@@ -470,9 +494,9 @@ mod tests {
         let d = Prefs::default();
         assert_eq!(Prefs::from_values(|_| None), d);
         let v = d.values();
-        assert_eq!(v.len(), 37);
+        assert_eq!(v.len(), 48);
         // the Game Rules page's choices (Standard: codes 0)
-        assert_eq!(&v[34..], &[("DETECTIVES", 0), ("AI_EXPANSION", 0), ("WITNESSES", 0)]);
+        assert_eq!(&v[34..], &[("DETECTIVES", 0), ("AI_EXPANSION", 0), ("WITNESSES", 0), ("TOP_HOODS", 0), ("BUSINESSMEN", 0), ("SKILL_LABELS", 0), ("RIVAL_RAIDS", 0), ("COLLECTION_REACH", 0), ("EVALUATE_BLOCK", 0), ("CIVIC_DONATIONS", 0), ("RIVAL_DONATIONS", 0), ("RIVAL_BRIBES", 0), ("RIVAL_CARS", 0), ("NO_SQUEALER_TIPS", 0)]);
         assert_eq!(&v[..4], &[("MIXER_SFX_VOLUME", 200), ("MIXER_CD_VOLUME", 100), ("MIXER_SFX_MUTE", 0), ("MIXER_CD_MUTE", 0)]);
         assert_eq!(v[9], ("CurrentTrack", 2));
         assert_eq!(&v[11..16], &[("SP_SOUND", 1), ("SP_CD", 1), ("SP_VSYNC", 1), ("SP_MMX", 1), ("SP_MOUSE", 0)]);
@@ -495,7 +519,15 @@ mod tests {
         p.setup.res = 800;
         p.setup.objective = 2;
         p.setup.money = 9000;
-        p.setup.rules = sim::city_rules::CityRules::from_all_codes(2, 1, 2);
+        p.setup.rules = sim::city_rules::CityRules::from_all_codes(2, 1, 2).with_hood_mix(1, 2).with_collection(2);
+        p.setup.rules.g1 = true;
+        p.setup.rules.ga16 = true;
+        p.setup.rules.evaluate_block = true;
+        p.setup.rules.civic_donations = true;
+        p.setup.rules.rival_donations = true;
+        p.setup.rules.rival_bribes = true;
+        p.setup.rules.rival_cars = true;
+        p.setup.rules.no_tips = true;
         p.colour = 3;
         p.leader = LeaderPrefs { gender: 1, ethnic: 5, head: 0x21, hair: 2, eyes: 6, nose: 1, mouth: 3, first: name14("Bonnie"), second: name14("Parker"), nick: name14("Gun Moll") };
         let vals = p.values();

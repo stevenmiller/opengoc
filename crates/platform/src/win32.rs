@@ -1148,6 +1148,29 @@ impl Window {
         crate::display::view_to_frame(current_layout(client), fw, fh, ox, oy, x, y)
     }
 
+    /// Frame coordinates → the first client pixel that shows them (the inverse of [`Window::to_frame`]): where a
+    /// scripted press must land to reach a frame point (the game's `--drive` test aid).
+    pub fn frame_to_client(&self, fx: i32, fy: i32) -> (i32, i32) {
+        let mut client = RECT::default();
+        if self.is_open() {
+            // SAFETY: live window handle, writable RECT.
+            unsafe { GetClientRect(self.hwnd, &mut client) };
+        }
+        let (fw, fh, ox, oy) = FRAME.with(|f| {
+            let f = f.borrow();
+            if f.w > 0 { (f.w as i32, f.h as i32, f.ox, f.oy) } else { let u = UNIT.with(|u| u.get()); (u.0, u.1, 0, 0) }
+        });
+        crate::display::frame_to_client(current_layout(client), fw, fh, fx - ox, fy - oy)
+    }
+
+    /// Events for the next [`Window::poll_events`] to return before the window's own (the game's `--drive` test aid:
+    /// scripted presses and keys take the same path as the player's).
+    pub fn inject(&self, events: impl IntoIterator<Item = Event>) {
+        for e in events {
+            push(e);
+        }
+    }
+
     /// The mouse position in frame coordinates while this window is the foreground window, else `None`
     /// (for polled input such as edge scrolling; the position may lie outside the frame).
     pub fn cursor_frame_pos(&self) -> Option<(i32, i32)> {

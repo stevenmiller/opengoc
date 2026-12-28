@@ -56,6 +56,10 @@ First run `python tools/make_launcher_art.py --blender <blender 5.2>` (about ten
 from. It leaves the launcher's two desk pictures in `target/launcher-art/`, and the launcher build embeds them. They
 are not committed. Without them the scripts warn, and the launcher shows a plain drawn desk.
 
+Then run `python tools/make_black_book_art.py --blender <blender 5.2>` (about a minute). It leaves the Little Black
+Book's pencil sketches in `target/black-book-art/`, and the game build embeds them. They are not committed either.
+Without them the package script warns, and the book has no drawings.
+
 `tools/make_player_package.ps1 -Out <new folder outside every Git worktree>` builds and stages a minimal Windows
 player folder without copying from the player's install. It copies only an allowlisted set:
 
@@ -71,6 +75,7 @@ AUTHORS.md
 NOTICE
 LICENSES/MIT-original-source.txt
 LICENSES/OFL-1.1-fonts.txt
+LICENSES/BSD-3-Clause-crypto.txt
 ```
 
 The script builds the plain game and launcher, optionally builds the mod-enabled game into a separate target folder,
@@ -142,7 +147,7 @@ python tools/sound_catalog.py <pack folder> <build folder>/sounds --install "<pa
 
 It writes `sounds/index.html` and `sounds/media/`: one row per sound (every slot of the street bank, the interface
 and loading sounds, the music, the voices), with a player for the pack's own sound, the file or slot, what plays it
-and where (from [the sound inventory](status/sound-inventory.md) and the code), the pack's source and licence (from
+and where (from the sound inventory and the code), the pack's source and licence (from
 `tools/sound_samples/third_party/ATTRIBUTION.md` and the pack manifest) and which sounds still use the original
 game's recording (the pack has no file there). Nothing from the install is copied: the install is only asked which
 files exist. The page holds the pack's sounds, so it goes with the build, never into the repository. Add one line

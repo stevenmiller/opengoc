@@ -37,7 +37,7 @@ Turn help on, then click any button, window or map to read about it. The `/` key
 Under the game's own line you get OpenGOC's notes, like this one. Drag the window by its title bar. Clicking another
 control in help mode replaces the text. If a text is taller than the screen, the mouse wheel scrolls it.
 
-To see only the game's own line, start with `--keep-bug GU36` (or tick Use original behavior in the launcher).
+To see only the game's own line, untick GU36 under Advanced → Extras or start with `--keep-bug GU36`.
 
 ## 3, 22, 41, 217 | City Plan
 
@@ -45,7 +45,7 @@ The whole city at once. This is where the map overlays (territory, land value, s
 useful, because you can compare blocks across the city.
 
 With OpenGOC the mouse wheel steps between the street view, the Rooftop view and the City Plan, centred on the
-pointer. You can turn this off under Mouse wheel zoom in the launcher's Advanced window.
+pointer. To turn this off, open Advanced → Extras in the launcher and untick Mouse wheel zoom.
 
 ## 4, 23, 42, 218 | Rooftop view
 
@@ -140,7 +140,7 @@ accepted bribe also softens the dislike.
 ## 15, 226 | Business types
 
 Colours every building by its type, so you can find targets: empty lots for new businesses, warehouses for goods,
-banks and shops to raid, churches and the orphanage for donations.
+banks and shops to raid, churches and the orphanage for donations. With the extra donation rule, look for schools and hospitals too.
 
 Only buildings your gang knows are shown in detail. Explore orders reveal more of them.
 
@@ -461,8 +461,8 @@ Fear is not all bad: a person's attitude is his dislike minus his fear, and fear
 
 ## 120 | Team and ratings
 
-Switches between the lieutenant's team and his own ratings. His Intelligence and Organisation matter most: they
-weigh in when he picks who does each job.
+Switches between the lieutenant's team and his own ratings. They count when he goes on a job himself. They hardly
+change who he picks for the others.
 
 ## 121 | Demote lieutenant
 
@@ -499,8 +499,8 @@ another lieutenant.
 
 ## 129 | Promote hood
 
-He becomes a lieutenant with his own tab. A lieutenant's wage demand starts from a higher base. Good choices have
-high Intelligence and Organisation, because those help him pick his men well.
+He becomes a lieutenant with his own tab. A lieutenant's wage demand starts from a higher base. Pick a loyal man
+you can spare: you can't choose a lieutenant to lead a job, and his own skills hardly change who he picks.
 
 ## 132-139, 372-383 | Lieutenant tab
 
@@ -739,8 +739,10 @@ The more crates you sell in one week, the lower the price per crate, so steady e
 
 ## 390, order 8 | Donate
 
-Choose the amount on the money clip. Your men have to reach the church or orphanage and get in; the donation is
-then reported.
+Pick a church or orphanage. The card quotes a price based on local land value. Your team has to reach the building
+and get inside. At week end a donation lowers hostility among local owners and some officials, without raising fear.
+
+If you enable donations to schools and hospitals in Game Rules, pick one on the map or under Buildings > Municipal.
 
 ## 391-392, order 1 | Guard business
 
@@ -849,7 +851,9 @@ F.B.I. case less likely.
 
 ## 194, 195 | Accept or reject a front
 
-An illegal business works behind a legal one, its front. 
+An illegal business works behind a legal one, its front. Which shop you choose matters: a good match cuts the
+business's suspicion the most, a fair one cuts it less, and a poor one is no better than having no front. The front
+only helps while it's open and in working order. Its profit makes no difference to the cover.
 
 Each week the F.B.I. may open a case on a racket. It weighs the business's own suspicion level and how fast your
 gang's suspicion grew against the Business and Organisation of the man who runs it, so a strong manager is the best
@@ -875,13 +879,13 @@ The most widely used rating:
 - bribes (with Intimidation for a hood's bribe);
 - your lawyer: bribing officials, hiring police and the defence at a trial;
 - your accountant: how much tax he hides, how fast he launders it and how long the F.B.I. leaves him alone;
-- a lieutenant's choice of men for each job.
+- being picked: a lieutenant adds it to the skills he wants for the job.
 
 Intelligent members also ask for more pay.
 
 ## 207, rating 1 | Organisation
 
-Helps a lieutenant choose the right man for each job. A business manager's Organisation, together with his
+A lieutenant looks for it when he picks men for quiet jobs. A business manager's Organisation, together with his
 Business, decides much of the weekly takings, and makes an F.B.I. case against the business less likely.
 
 ## 208, rating 2 | Business
@@ -973,7 +977,7 @@ from the weekly Most Wanted list.
 
 ## 239, 259-262, 289 | Charity and religion
 
-Church leaders, the orphanage and soup kitchens. They are the targets for donations.
+Church leaders, the orphanage and soup kitchens. Donate accepts churches and orphanages, not soup kitchens.
 
 ## 240, 263, 290 | Reporters
 

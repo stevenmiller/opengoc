@@ -117,6 +117,8 @@ pub struct PersonPopup {
     /// The strip buttons' states `+0x15C..+0x15E` (Cancel Order, Wait / Continue, Get out of Vehicle; 0 up, 1 lit,
     /// 2 disabled), refreshed by [`strip_states`] at each draw (the update 0x4A97F0 calls 0x4A9DA0).
     pub states: [u8; 3],
+    /// The place in the order of opening: the lowest is the one 0x752B2B reuses.
+    born: u32,
 }
 
 /// What a click on the popups did.
@@ -132,10 +134,12 @@ pub enum Hit {
     Centre(i32, i32),
 }
 
-/// The open person popups, oldest first (the popup manager's slots `+0x08 + 12 i`).
+/// The open person popups, the front one last. The popup manager's slots `+0x08 + 12 i` keep the opening order
+/// ([`PersonPopup::born`]) whatever window a press brings to the front.
 #[derive(Default)]
 pub struct Popups {
     pub list: Vec<PersonPopup>,
+    opened: u32,
 }
 
 fn kind(w: &World, id: ObjId) -> u8 {
@@ -593,6 +597,7 @@ impl PersonPopup {
 
     /// After a drag / resize step (slot 9): the new place.
     pub fn set_geom(&mut self, g: crate::windrag::Geom) {
+        self.lim = g.lim;
         self.place = Place { x: g.x, y: g.y, w: g.w, h: g.h };
     }
 
@@ -623,7 +628,7 @@ impl PersonPopup {
     }
 
     fn frame_rect(&self, art: &Art) -> (i32, i32, i32, i32) {
-        let (x0, y0, x1, y1) = self.place.frame_rect(Dims::from_sprites(&art.sprites));
+        let (x0, y0, x1, y1) = self.place.frame_rect(Dims::from_sprites(&art.sprites, &art.icons));
         (x0, y0, x1 - x0, y1 - y0)
     }
 
@@ -801,7 +806,8 @@ impl Popups {
     }
 
     /// `Popups_add_person` 0x752820: no second popup for the same person; a free place (popups.rs, walking these
-    /// popups then `others`, the location popups), else the oldest popup is reused for him (moved to the end).
+    /// popups then `others`, the location popups), else the popup opened first is reused for him (its slot moves to the
+    /// end). With [`MAX`] open there is none for him.
     /// Returns whether a popup now shows him (only printed headless; the original returns 1 for a new popup and 0
     /// on the reuse path and when refused, and none of its callers reads it: 0x708497 x2, `UI_enter_city`
     /// 0x738C50 x4 in self-running mode `[0x7C0084]`, Tagged Characters 0x68E7C0; run 76 c).
@@ -817,21 +823,24 @@ impl Popups {
         if kind(&s.world, id) <= 0xE || s.world.is_removed(id) {
             return false;
         }
-        let d = Dims::from_sprites(&art.sprites);
-        if self.list.len() < MAX {
-            let open: Vec<Option<Place>> = self.list.iter().map(|p| Some(p.place)).chain(others.iter().copied().map(Some)).collect();
-            if let Some(place) = popups::place(Kind::Person, &open, screen, d) {
-                let lim = crate::windrag::Limits::new(place.w, place.h, screen);
-                self.list.push(PersonPopup { id, place, flip: false, roof: false, stats: false, canvas: Canvas::new(place.w, place.h), lim, states: [2; 3] });
-                let gang = player_gang(s) as u8;
-                tag(&mut s.world, id, gang);
-                return true;
-            }
-        }
-        if self.list.is_empty() {
+        let d = Dims::from_sprites(&art.sprites, &art.icons);
+        // with ten open 0x752B1F tests a local that only the search for a place sets. It is never 0 after a click on
+        // the street (42 of 42 in the original), so nothing opens; TODO(verify) the row click of Tagged Characters
+        if self.list.len() >= MAX {
             return false;
         }
-        let mut p = self.list.remove(0);
+        self.opened += 1;
+        let open: Vec<Option<Place>> = self.places().into_iter().chain(others.iter().copied()).map(Some).collect();
+        if let Some(place) = popups::place(Kind::Person, &open, screen, d) {
+            let lim = crate::windrag::Limits::new(place.w, place.h, screen);
+            self.list.push(PersonPopup { id, place, flip: false, roof: false, stats: false, canvas: Canvas::new(place.w, place.h), lim, states: [2; 3], born: self.opened });
+            let gang = player_gang(s) as u8;
+            tag(&mut s.world, id, gang);
+            return true;
+        }
+        let Some(oldest) = (0..self.list.len()).min_by_key(|&i| self.list[i].born) else { return false };
+        let mut p = self.list.remove(oldest);
+        p.born = self.opened;
         // the rooftop mode `+0x14C` stays (written only by the ctor 0x4A89E0 and the toggle 0x4A97F0; run 72 e)
         (p.id, p.flip, p.stats) = (id, false, false);
         self.list.push(p);
@@ -891,9 +900,29 @@ impl Popups {
         })
     }
 
-    /// A left press: the close box closes the popup, the client centres the main view on the followed person.
-    pub fn click(&mut self, art: &Art, s: &mut Session, fx: i32, fy: i32) -> Hit {
-        let Some(i) = self.at(art, fx, fy) else { return Hit::Miss };
+    /// The popup under a press comes to the front (`Window_update`, either button); its place in the list.
+    fn raise(&mut self, art: &Art, fx: i32, fy: i32) -> Option<usize> {
+        let i = self.at(art, fx, fy)?;
+        Some(self.to_front(i))
+    }
+
+    /// Where the popups are, in the order they opened.
+    pub fn places(&self) -> Vec<Place> {
+        let mut l: Vec<_> = self.list.iter().collect();
+        l.sort_by_key(|p| p.born);
+        l.iter().map(|p| p.place).collect()
+    }
+
+    /// Brings popup `i` to the front; its new place in the list.
+    pub fn to_front(&mut self, i: usize) -> usize {
+        self.list[i..].rotate_left(1);
+        self.list.len() - 1
+    }
+
+    /// A left press: the close box closes the popup; a double click on the client centres the main view on the
+    /// followed person (0x4A9B2C: zone 9 with `DAT_007B3B78`), a single one does nothing there.
+    pub fn click(&mut self, art: &Art, s: &mut Session, fx: i32, fy: i32, double: bool) -> Hit {
+        let Some(i) = self.raise(art, fx, fy) else { return Hit::Miss };
         let p = &self.list[i];
         let (bx, by, bw, bh) = p.close_box(art);
         if fx >= bx && fy >= by && fx < bx + bw && fy < by + bh {
@@ -922,7 +951,7 @@ impl Popups {
             return Hit::Inside;
         }
         let (cx, cy) = p.client();
-        if fx >= cx && fy >= cy && fx < cx + p.place.w && fy < cy + p.content_h() {
+        if double && fx >= cx && fy >= cy && fx < cx + p.place.w && fy < cy + p.content_h() {
             if let Some((tx, ty, _, _)) = followed(&s.world, p.id) {
                 // vt +0x74 of the front window with tile · 0x60 + sub (0x4A97F0).
                 let (_, _, mx, my) = map_point(&s.world, p.id).unwrap_or((tx, ty, i32::from(tx) * 0x60, i32::from(ty) * 0x60));
@@ -934,7 +963,7 @@ impl Popups {
 
     /// A right press: on a client (zone 9) it toggles the abilities panel (only people that have one).
     pub fn right_click(&mut self, art: &Art, s: &Session, fx: i32, fy: i32) -> bool {
-        let Some(i) = self.at(art, fx, fy) else { return false };
+        let Some(i) = self.raise(art, fx, fy) else { return false };
         let p = &mut self.list[i];
         let (cx, cy) = p.client();
         if fx >= cx && fy >= cy && fx < cx + p.place.w && fy < cy + p.content_h() && (p.stats || !stats_rows(s, p.id).is_empty()) {
@@ -1120,7 +1149,7 @@ mod tests {
         assert!(pp.open(&art, &mut s, lt, &[], (800, 600)));
         assert!(!pp.open(&art, &mut s, lt, &[], (800, 600)), "one popup per person");
         let p = &pp.list[0];
-        assert_eq!((p.place.x, p.place.y, p.place.w, p.place.h), (4, 47, 124, 155));
+        assert_eq!((p.place.x, p.place.y, p.place.w, p.place.h), (4, 47, 124, 47 + 0x4C + i32::from(art.icons[4].h)));
         let mut f = Frame::new(800, 600);
         pp.list[0].stats = false;
         pp.draw(&mut f, &art, &s, &st);
@@ -1182,14 +1211,16 @@ mod tests {
         // a second person goes right of the first (popups.rs walk)
         if let Some(&other) = lts.get(1) {
             assert!(pp.open(&art, &mut s, other, &[], (800, 600)));
-            assert_eq!(pp.list[1].place.x, 4 + 132 + 1);
+            // its frame starts one pixel past the first one's, rounded down to a multiple of 4
+            assert_eq!((pp.list[1].place.x, pp.list[1].place.w), (4 + 132, 120));
         }
         // the client centres, the close box closes
-        assert!(matches!(pp.click(&art, &mut s, cx + 60, cy + 80), Hit::Centre(..)));
+        assert!(matches!(pp.click(&art, &mut s, cx + 60, cy + 80, true), Hit::Centre(..)));
+        assert_eq!(pp.click(&art, &mut s, cx + 60, cy + 80, false), Hit::Inside);
         let (bx, by, _, _) = pp.list[0].close_box(&art);
-        assert_eq!(pp.click(&art, &mut s, bx + 2, by + 2), Hit::Closed);
+        assert_eq!(pp.click(&art, &mut s, bx + 2, by + 2, false), Hit::Closed);
         assert_eq!(pp.list.len(), lts.len().min(2) - 1);
-        assert_eq!(pp.click(&art, &mut s, 700, 500), Hit::Miss);
+        assert_eq!(pp.click(&art, &mut s, 700, 500, false), Hit::Miss);
         // the tag bit: an own lieutenant is not tagged, a rival hood is while his popup is open (0x4A91C0 /
         // 0x4A8C90 / Popups_close_all)
         assert_eq!(f84(&s.world, lt) & 0x80_0000, 0);
@@ -1270,7 +1301,7 @@ mod tests {
             if n == 1 {
                 pp.list[0].roof = true;
             }
-            assert!(pp.open(&art, &mut s, id, &[], (800, 600)));
+            assert!(pp.open(&art, &mut s, id, &[], (640, 480)), "a small screen is full before the tenth popup");
             if pp.list.len() == n {
                 reused = Some(id);
                 break;
@@ -1281,6 +1312,45 @@ mod tests {
         assert_eq!(p.id, id);
         assert!(p.roof, "the reused popup keeps its rooftop mode");
         assert!(!pp.list[..pp.list.len() - 1].iter().any(|p| p.roof));
+    }
+
+    /// `Popups_add_person` 0x752820: a press brings a popup to the front, but the one opened first is still the next to
+    /// be reused; with [`MAX`] open the next person gets none. A single click on the picture does nothing.
+    #[test]
+    fn pressed_popup_in_front_and_ten_at_most() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let (Ok(art), Ok(mut s)) = (Art::load(&g), Session::new_game(&g, "Scene2.dat")) else { return };
+        let w = &s.world;
+        let people: Vec<ObjId> = (0..w.objects.len())
+            .map(|i| ObjId(i as u32))
+            .filter(|&id| !w.is_removed(id) && kind(w, id) > 0xE && map_point(w, id).is_some())
+            .take(MAX + 2)
+            .collect();
+        assert_eq!(people.len(), MAX + 2);
+        let mut pp = Popups::default();
+        for &id in &people[..3] {
+            assert!(pp.open(&art, &mut s, id, &[], (640, 480)));
+        }
+        let place = pp.list[0].place;
+        assert_eq!(pp.click(&art, &mut s, place.x + 60, place.y + 100, false), Hit::Inside);
+        assert_eq!(pp.list.iter().map(|p| p.id).collect::<Vec<_>>(), [people[1], people[2], people[0]]);
+        assert_eq!(pp.places()[0], place);
+        for &id in &people[3..] {
+            let n = pp.list.len();
+            assert!(pp.open(&art, &mut s, id, &[], (640, 480)));
+            if pp.list.len() == n {
+                assert!(!pp.list.iter().any(|p| p.id == people[0]), "the first one opened is reused");
+                assert_eq!(pp.list.last().unwrap().place, place);
+                break;
+            }
+        }
+        // with ten open the next person gets none
+        let mut pp = Popups::default();
+        let opened = people.iter().filter(|&&id| pp.open(&art, &mut s, id, &[], (1024, 768))).count();
+        assert_eq!((opened, pp.list.len()), (MAX, MAX));
+        assert!(pp.list.iter().zip(&people).all(|(p, &id)| p.id == id));
+        let (cx, cy) = (pp.list[0].place.x + 60, pp.list[0].place.y + 100);
+        assert!(matches!(pp.click(&art, &mut s, cx, cy, true), Hit::Centre(..)), "a double click");
     }
 
     /// Run 71 a: the strip's Change View and Cancel Order on `Week 25.011`. Change View toggles the rooftop mode
@@ -1329,7 +1399,7 @@ mod tests {
         let client: Vec<u32> = (cx..cx + 124).flat_map(|x| (cy + 20..cy + 131).map(move |y| (x, y))).map(|(x, y)| f.px[(y * 800 + x) as usize]).collect();
         // Change View: rooftop mode
         let (x, y) = at(1);
-        assert_eq!(pp.click(&art, &mut s, x, y), Hit::Inside);
+        assert_eq!(pp.click(&art, &mut s, x, y, false), Hit::Inside);
         assert!(pp.list[0].roof);
         let mut f2 = Frame::new(800, 600);
         pp.draw(&mut f2, &art, &s, &st);
@@ -1356,12 +1426,12 @@ mod tests {
         }).count();
         assert!(same(&f) > same(&f2) + 50, "lit {} / rooftop {}", same(&f), same(&f2));
         let _ = std::fs::write(std::env::temp_dir().join("person_popup_roof.png"), platform::png::encode(&f2.px, 800, 600));
-        assert_eq!(pp.click(&art, &mut s, x, y), Hit::Inside);
+        assert_eq!(pp.click(&art, &mut s, x, y, false), Hit::Inside);
         assert!(!pp.list[0].roof);
         // the order-cancel row
         let msgs = s.world.message_log.next_id;
         let (x, y) = at(2);
-        assert_eq!(pp.click(&art, &mut s, x, y), Hit::Inside);
+        assert_eq!(pp.click(&art, &mut s, x, y, false), Hit::Inside);
         let p = sim::tick::people::Person::load(&s.world, lt).unwrap();
         assert!(p.order.is_none(), "the order is cancelled");
         assert_eq!(s.world.message_log.next_id, msgs + 1, "the done report");

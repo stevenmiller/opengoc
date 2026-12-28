@@ -42,53 +42,31 @@ BINDING = ((125, 27, 26), (47, 9, 13))
 
 # The organiser ------------------------------------------------------------------------------------------------------
 
-def corner_guard(k, right, bottom):
-    """Folded brass with stepped wings, a stamped crease and three domed studs."""
-    side = round(52*k)
-    p = kit.Pic(side, side)
-
-    def at(x, y):
-        return (side-x*k if right else x*k, side-y*k if bottom else y*k)
-
-    outline = [(2, 10), (10, 2), (48, 2), (48, 8), (43, 11), (32, 11),
-               (27, 16), (24, 16), (16, 24), (16, 27), (11, 32), (11, 43), (8, 48), (2, 48)]
-    body = p.poly([at(*pt) for pt in outline])
-    p.paint(body, kit.brushed(side, side, 12, (255, 228, 153), (189, 128, 50), (126, 77, 28)))
-    p.bevel(body, 2*k, .7)
-    crease = [(7, 40), (7, 29), (29, 7), (40, 7)]
-    p.paint(p.line([at(*pt) for pt in crease], k), (112, 66, 24))
-    p.paint(p.line([at(x+1, y+1) for x, y in crease], k), kit.BRASS_LIGHT)
-    for x, y in ((11, 11), (44, 6), (6, 44)):
-        stud = p.circle(*at(x, y), 2.2*k)
-        p.paint(stud, (224, 171, 77))
-        p.bevel(stud, 2*k, .9)
-    return p.image()
-
-
 def book(res):
-    """Red morocco binding, brass guards and a block of cream pages."""
+    """Inset oxblood cover on a shaded leather surround, with fanned page edges."""
     w, h = layout.BOOK[res]
     k = layout.SCALE[res]
-    p = kit.Pic(w, h, (39, 17, 13))
-    # Carry the turned leather all the way round the leaves. The tabs
-    # overlap the cover, so the tooling must be close to the outside edge.
-    edge = p.rect(2*k, 2*k, w-2*k, h-2*k, 10*k)
-    p.paint(edge, kit.leather(w, h, 12, (200, 42, 33), (77, 8, 12)))
-    p.bevel(edge, 4*k, .55)
-    for inset, colour in ((7, (85, 15, 14)), (8, kit.BRASS), (11, (98, 14, 15))):
-        d = inset*k
-        rule = p.rect(d, d, w-d, h-d, 6*k)
-        p.paint(rule - p.shrink(rule, k), colour, .85)
+    p = kit.Pic(w, h, kit.leather(w, h, 11, (108, 84, 48), (32, 23, 14)))
     x0, y0, x1, y1 = (v * k for v in layout.PAGES)
     xr = layout.RIGHT_PAGE * k
-    block = p.rect(x0 - 2 * k, y0 - 2 * k, x1 + 9 * k, y1 + 8 * k, 3 * k)
-    p.shadow(block, 4 * k, 5 * k, 7 * k, 0.6)
-    # The first leaves peek out from under the book on both sides of the spread.
-    for j in range(4):
-        dx = (19-4*j)*k
-        leaf = p.rect(x0-dx, y0+dx/3, x1+dx, y1-dx/3, 3*k)
-        p.paint(leaf, (123+22*j, 112+22*j, 93+21*j))
-        p.bevel(leaf, 2*k, .38)
+    # Keep the cover below the index. A narrow turn-in should show
+    # around the paper, not a bright frame around the screen.
+    edge = p.rect(5*k, 18*k, w-5*k, h-12*k, 7*k)
+    p.shadow(edge, 0, 3*k, 6*k, .8)
+    p.paint(edge, kit.leather(w, h, 12, (158, 26, 20), (48, 6, 13)))
+    p.bevel(edge, 5*k, .56)
+    seam = p.rect(10*k, 24*k, w-10*k, h-17*k, 6*k)
+    p.paint(seam - p.shrink(seam, k), (202, 118, 61), .5)
+    block = p.rect(x0 - 2*k, y0, x1 + 6*k, y1 + 4*k, 2*k)
+    p.shadow(block, -5*k, 4*k, 13*k, .66)
+    for j in range(6):
+        dx = (23-4*j)*k
+        leaf = p.rect(x0-dx, y0+dx/6, x1+dx, y1-dx/6, 2*k)
+        p.paint(leaf, (132+17*j, 119+17*j, 91+16*j))
+        p.bevel(leaf, 1.4*k, .34)
+    # Light falls from the right, leaving the roster edge in shade.
+    shade = np.linspace(1, 0, w*p.ss, dtype=np.float32)[None, :]
+    p.tone(p.full() * shade**3, -.67)
     # stacked page edges
     p.paint(block, kit.paper(w, h, 13, kit.PAPER_SHADE, (186, 172, 140)))
     for j in range(6):
@@ -102,10 +80,6 @@ def book(res):
     gut = np.exp(-((xs - (xr - 6 * k)) / (10 * k)) ** 2) * np.ones((h * p.ss, 1), np.float32)
     p.tone(gut * pages, -0.06)
     image = p.image()
-    for right in (False, True):
-        for bottom in (False, True):
-            guard = corner_guard(k, right, bottom)
-            image.alpha_composite(guard, (w-guard.width if right else 0, h-guard.height if bottom else 0))
     broadsheet.book_columns(image, k)
     return image
 
@@ -127,7 +101,7 @@ def desk(surface, book_image):
 
 
 def ring_rows(k):
-    return [round(37*k) + j*round(226*k) for j in range(3)]
+    return [round(y*k) for y in (30, 262, 495)]
 
 
 def rings(p, x, k):
@@ -147,24 +121,26 @@ def ring_pair(k):
     """Look straight down on two half-tori. Light the wire across its section
     and along the arch, so the window reflection rolls away towards the holes.
     """
-    w, h = round(32*k), round(16*k)
+    w, h = round(36*k), round(16*k)
     p = kit.Pic(2*w, 2*h)
-    x = (np.arange(2*w*p.ss) + .5 - w*p.ss) / (p.ss*k) + 2
+    # The large binding leans into the left leaf. The compact arch
+    # straddles its join instead; its gutter is already offset to the left.
+    x = (np.arange(2*w*p.ss) + .5 - w*p.ss) / (p.ss*k) + (6 if k == 1 else 0)
     y = (np.arange(2*h*p.ss)[:, None] + .5 - h*p.ss) / (p.ss*k)
     for cy in (-7, 7):
         # Set the punch just outside the bend. The lower cut edge catches
         # the light; a crescent of the dark hole stays visible beyond the wire.
-        edge = abs(x) - 20
+        edge = abs(x) - 23
         d = np.hypot(edge, y-cy)
         p.paint(d < 6.1, kit.IVORY)
         p.paint(np.hypot(edge, y-cy+.6) < 5.65, (116, 88, 53))
         p.paint(d < 5.15, (34, 19, 14))
         # The crown projects a little towards the top of the sheet.
-        bend = 18
+        bend = 21
         arch = np.maximum(0, 1-(x/bend)**2)
-        v = (y-cy + 1.2*arch) / 3.65
-        p.paint((abs(x) < bend) & (abs(y-cy) <= 4), (41, 29, 19), .94)
-        radius = bend + 3.65*np.sqrt(np.maximum(0, 1-v*v))
+        v = (y-cy + 1.2*arch) / 3.4
+        p.paint((abs(x) < bend) & (abs(v) <= 1.12), (58, 44, 22), .9)
+        radius = bend + 3.4*np.sqrt(np.maximum(0, 1-v*v))
         u = x/radius
         nz = np.sqrt(np.maximum(0, (1-u*u)*(1-v*v)))
         # Reflections from the tall window, a side light and the warm paper below.
@@ -172,10 +148,10 @@ def ring_pair(k):
         side = np.exp(-((u-.6)/.13)**2 - ((v+.26)/.55)**2)
         shine = np.exp(-((v+.44)/.22)**2) * nz
         bounce = np.exp(-((v-.71)/.14)**2) * nz
-        tone = .11 + .48*nz - .09*v + .21*shine + .76*window + .54*side + .49*bounce
-        tone -= .32*np.exp(-((v-.31)/.24)**2)
+        tone = .12 + .42*nz - .12*v + .36*shine + .48*window + .66*side + .31*bounce
+        tone -= .20*np.exp(-((v-.34)/.20)**2)
         tone -= .38*(abs(x) < .54)*nz
-        ramp = [(44, 30, 16), (106, 78, 39), (190, 149, 82), (239, 213, 155), (255, 254, 236)]
+        ramp = [(56, 43, 18), (116, 92, 36), (194, 160, 74), (243, 222, 148), (255, 254, 232)]
         metal = np.stack([np.interp(tone, [0, .28, .54, .85, 1.14], c) for c in zip(*ramp)], axis=-1)
         p.paint((abs(v) < 1) & (abs(u) < 1), metal/255)
     return p.image()
@@ -201,12 +177,13 @@ def page_left(res):
     g = layout.GUTTER[res]
     p = kit.Pic(w, h)
     sheet = p.rect(0, 0, g - 6 * k, h)
-    p.paint(sheet, kit.stock(w, h, 41))
+    p.paint(sheet, kit.stock(w, h, 41, (239, 232, 208)))
     xs = (np.arange(w * p.ss, dtype=np.float32) / p.ss)[None, :]
-    p.tone(sheet * np.clip(1 - (g - 6 * k - xs) / (26 * k), 0, 1) ** 2 * np.ones((h * p.ss, 1), np.float32), -0.32)
-    spine = p.rect(g - 6 * k, 0, g + 4 * k, h)
-    p.paint(spine, kit.leather(w, h, 42, *BINDING))
-    p.bevel(spine, 2 * k, 0.4)
+    p.tone(sheet * np.clip(1 - (g - 6 * k - xs) / (40 * k), 0, 1) ** 2 * np.ones((h * p.ss, 1), np.float32), -0.34)
+    spine = p.rect(g - 16*k, 0, g + 4*k, h)
+    p.paint(spine, kit.leather(w, h, 42, (171, 35, 24), (66, 9, 14)))
+    p.bevel(spine, 4*k, .58)
+    p.paint(p.rect(g-10*k, 0, g-9*k, h), (222, 113, 58), .56)
     rings(p, g, k)
     # the sheet's top edge catches the light
     p.paint(p.rect(0, 0, g - 6 * k, 1), kit.IVORY, 0.8)
@@ -220,15 +197,10 @@ def page_right(res):
     sheet = p.rect(0, 0, w, h)
     p.paint(sheet, kit.stock(w, h, 51, (227,221,194)))
     xs = (np.arange(w * p.ss, dtype=np.float32) / p.ss)[None, :]
-    p.tone(np.clip(1 - xs / (30 * k), 0, 1) ** 2 * np.ones((h * p.ss, 1), np.float32), -0.3)
-    p.paint(p.rect(0, 0, 4 * k, h), BINDING[1], 0.9)
+    p.tone(np.clip(1 - xs / (44 * k), 0, 1) ** 2 * np.ones((h * p.ss, 1), np.float32), -0.3)
+    p.paint(p.rect(0, 0, 2*k, h), BINDING[1], .85)
     rings(p, 0, k)
-    # a turned-down corner at the top right
-    c = 18 * k
-    p.paint(p.poly([(w - c, 0), (w, 0), (w, c)]), kit.LEATHER_DARK)
-    fold = p.poly([(w - c, 0), (w, c), (w - c, c)])
-    p.shadow(fold, -1 * k, 1 * k, 2 * k, 0.4)
-    p.paint(fold, kit.paper(w, h, 52, kit.PAPER_SHADE))
+    # Close Page supplies the fold on pages which can be turned.
     return p.image(threshold=0.5)
 
 
@@ -310,15 +282,22 @@ def streets_button(res, pressed, size=None):
     w, h = size or layout.SPRITES[res][2, 124 if pressed else 123][:2]
     if 'insert-corner_office' in enamel.ART:
         source = enamel.ART['insert-corner_lit' if pressed else 'insert-corner_office']
-        # The bottom of the compact socket falls outside the desk. Leave the
-        # plinth above that cut and keep the same silhouette when the lights come on.
-        visible = h - (8 if res == '640' else 0)
-        shot = ImageOps.contain(source.crop(source.getbbox()), (w-4, visible-4), Image.Resampling.LANCZOS)
+        # Keep the same silhouette when the lights come on.
         button = Image.new('RGBA', (w, h))
-        button.paste(shot, ((w-shot.width)//2, (visible-shot.height)//2))
+        if res == '640':
+            # The compact building stands on the foot of its cell, 37 rows tall, where the original's does on its
+            # screens (rows 12..49 of a 41 x 53 cell). Higher up it met the last key of the map strip above it.
+            shot = ImageOps.contain(source.crop(source.getbbox()), (w-4, 37), Image.Resampling.LANCZOS)
+            button.paste(shot, ((w-shot.width)//2, h-4-shot.height))
+            return button
+        shot = ImageOps.contain(source.crop(source.getbbox()), (w-4, h-4), Image.Resampling.LANCZOS)
+        button.paste(shot, ((w-shot.width)//2, (h-shot.height)//2))
         return button
     # The common record at +0x15E reuses the up sprite for its third state.
     image = paintings.cell('buttons', res, 2 + int(pressed))
+    if image.size[0] == w and image.size[1] > h:
+        # the compact streets frame keeps only the cell's foot, where the building stands
+        image = image.crop((0, image.height - h, w, image.height))
     if image.size != (w, h):
         raise ValueError('Wrong size for the start-of-week button')
     return mixed.action(7, image, dim=pressed)
@@ -484,9 +463,18 @@ def _page_sprite(res, file, index, w, h, portraits=None):
         return face
     if kind == 'maprail':
         # Centres from the spread's tool groups (pages.rs); the pressed sprite covers its own socket.
-        row = Image.new('RGBA', (w,h))
+        # Each key sits on a stone tab of the cover; the tabs meet, and the red binding shows along their outer edge.
+        lips, scale = kit.Pic(w, h), layout.SCALE[res]
+        seats = [layout.map_socket(res, w, j) for j in range(len(args[0]))]
+        for x, y, side in seats:
+            top, foot = y-3.6*scale, y+side+3.6*scale
+            lips.paint(lips.rect(-9, top, w, foot+.6, 8*scale), kit.flat(w, h, (112, 24, 20)))
+            lip = lips.rect(-9, top, w-1.8*scale, foot, 8*scale)
+            lips.paint(lip, kit.stock(w, h, seed, (188, 177, 156), (150, 139, 120)))
+            lips.bevel(lip, 2.4*scale, .6)
+        row = lips.image(threshold=.5)
         for j, name in enumerate(args[0]):
-            x, y, side = layout.map_socket(res, w, j)
+            x, y, side = seats[j]
             mark = key(side,side,seed+j,name)
             row.paste(mark, (x,y),mark)
         return row
@@ -510,7 +498,7 @@ def _page_sprite(res, file, index, w, h, portraits=None):
             return deck
         return stationery.pad(w, h, seed, *args)
     if kind == 'clipping':
-        return clippings.page(args[0], w, h, seed)
+        return clippings.page(args[0], w, h, seed, res)
     if kind == 'merchandise':
         return stationery.merchandise(w, h, *args)
     if kind == 'photo':
@@ -749,7 +737,11 @@ def menu_face(i):
         (235,226,198), (211,204,184), (184,175,154))
     p = kit.Pic(w, h, kit.brushed(w, h, 100+i, *silver))
     if recipe in ('check', 'cross'):
-        return decisions.print_on(p.image(), recipe == 'check')
+        # The option itself is a mark, not a small badge inside another key.
+        face = p.image()
+        mark = decisions.stamp(min(w, h) - 2, tick=recipe == 'check')
+        face.alpha_composite(mark, ((w-mark.width)//2, (h-mark.height)//2))
+        return face
     if recipe in ('male', 'female', 'left', 'right'):
         side = h - 2 if recipe not in ('male', 'female') else h - 8
         ink = (178, 22, 16) if recipe in ('left', 'right') else (19, 16, 14)
@@ -868,7 +860,12 @@ def render(out, portraits=None, blender='blender'):
             if 'insert-corner_office' in enamel.ART:
                 for file, frame in ((2, idx), (18, 27 + int(pressed))):
                     key = layout.sprite_name(res, file, frame)
-                    paintings.cell('buttons', res, 2 + int(pressed)).save(out / 'palette' / key)
+                    cell = paintings.cell('buttons', res, 2 + int(pressed))
+                    w, h = layout.size_of(key)
+                    if cell.size != (w, h):
+                        # the compact streets frame keeps only the cell's foot, where the building stands
+                        cell = cell.crop((0, cell.height - h, w, cell.height))
+                    cell.save(out / 'palette' / key)
     surface = enamel.desk_surface(blender)
     pictures[layout.DESK_NAME] = desk(surface, pictures[layout.book_name('800')])
     pictures[layout.MENU_MAIN_NAME] = menu_main()

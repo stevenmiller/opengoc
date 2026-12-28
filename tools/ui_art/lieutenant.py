@@ -8,6 +8,7 @@ has its own (chin 0, crown 100, the face towards negative y), as in tab_profile.
 from dataclasses import dataclass
 from math import cos, exp, pi, sin
 
+import bmesh
 import bpy
 from mathutils import Vector
 import numpy as np
@@ -40,6 +41,7 @@ class Look:
     jaw: float = 1.             # width of the lower face
     eyes: float = 1.            # larger in a face that prints under ten pixels wide
     glow: float = 0.            # evens out the light on a small face
+    shut: bool = False          # both lids down
 
 
 @dataclass(frozen=True)
@@ -202,17 +204,75 @@ def cuff(path, linen, root):
     cord([b-way*.2, b+way*.55], 1.36, linen, root, line=wide(.3), n=28)
 
 
+def bent(shoulder, elbow, wrist, depth, size, taper, material, root, line=.7, tip=.85):
+    """A thick sleeve in two straight lengths, turning at the elbow as round as the sleeve itself.
+
+    `depth` lists how far forward the forearm lies from elbow to wrist; from in front it is a straight line.
+    `tip` is how far the end rounds off, 0 for a flat cuff.
+    """
+    top, corner, end = (Vector(v) for v in (shoulder, elbow, wrist))
+    down, over = (corner-top).normalized(), (end-corner).normalized()
+    seam, point = (down+over).normalized(), (down-over).normalized()
+    n, verts = 48, []
+
+    def ring(p, way, r):
+        side = way.cross(Vector((0, 1, 0))).normalized()
+        up = side.cross(way)
+        return [p+r*(cos(2*pi*i/n)*side+sin(2*pi*i/n)*up) for i in range(n)]
+
+    def cut(points, way, sign):
+        """Nothing inside the bend passes the seam, where the two lengths meet in a fold."""
+        return [p-way*(max(0, sign*(p-corner).dot(seam))*sign/way.dot(seam)) for p in points]
+    for i in range(1, 7):
+        verts += ring(top+down*size*(1-cos(pi*i/12)), down, size*sin(pi*i/12))
+    start = top+down*size
+    for i in range(1, 11):
+        verts += cut(ring(start.lerp(corner, i/10), down, size), down, 1)
+    fold = verts[-n:]
+    for i in range(1, 10):
+        turned = ring(corner, down.lerp(over, i/10).normalized(), size)
+        verts += [q if (q-corner).dot(point) > 0 else f for q, f in zip(turned, fold)]
+    for i in range(25):
+        s = i/24
+        lie = float(np.interp(s, np.linspace(0, 1, len(depth)), depth))
+        verts += cut(ring(corner.lerp(end, s)+Vector((0, lie-corner.y-(end.y-corner.y)*s, 0)), over, size*(1-taper*s)), over, -1)
+    last = Vector((end.x, depth[-1], end.z))
+    for i in range(1, 9):
+        verts += ring(last+over*size*(1-taper)*tip*sin(pi*i/17)**.8, over, size*(1-taper)*cos(pi*i/17)**.75)
+    rows = len(verts)//n
+    faces = [(j*n+i, j*n+(i+1) % n, (j+1)*n+(i+1) % n, (j+1)*n+i) for j in range(rows-1) for i in range(n)]
+    arm = mesh(verts, faces+[tuple(range(n)), tuple(range((rows-1)*n, rows*n))], material, root, smooth=True, line=0)
+    stripe(arm, [7*(1-abs(2*i/n-1)) for _ in range(rows) for i in range(n)])
+    skin_ = bmesh.new()
+    skin_.from_mesh(arm.data)
+    bmesh.ops.remove_doubles(skin_, verts=skin_.verts, dist=.004)
+    crook = corner-point*size/down.dot(seam)
+    soft = [v for v in skin_.verts if (v.co-crook).length < 1.5]
+    for _ in range(12):
+        bmesh.ops.smooth_vert(skin_, verts=soft, factor=.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    skin_.to_mesh(arm.data)
+    skin_.free()
+    k.outline(arm, wide(line))
+    # The dark line would cross itself in the fold, and at the shoulder the sleeve is part of the coat.
+    group = arm.vertex_groups.new(name='line')
+    for v in arm.data.vertices:
+        group.add([v.index], min(1, max(0, (v.co-crook).length-1)/2.4, max(0, (v.co-top).dot(down)-size*.4)/2.6), 'REPLACE')
+    arm.modifiers['Keyline'].vertex_group = group.name
+
+
 def arms(cloth, root):
-    """His right forearm lies over the left. Each hand holds the other sleeve."""
-    linen = ink(Dress.linen, .8, glow=.15)
-    under = [(5.0, 1.0, -3.2), (6.9, .9, -3.1), (8.1, .2, -5.4), (7.9, -2.4, -8.7), (2.6, -4.6, -8.8), (-3.2, -4.8, -6.4)]
-    over = [(-5.0, 1.0, -3.2), (-6.9, .9, -3.1), (-8.1, .2, -5.4), (-7.8, -2.6, -9.2), (-2.0, -7.0, -8.7), (4.0, -7.4, -6.7)]
-    sleeve(under, girth, cloth, None, 1.7)
-    sleeve(over, girth, cloth, None, .4)
-    cuff(over, linen, root)
-    cuff(under, linen, root)
-    o.hand((5.9, -7.6, -5.8), 1.36, (180, -24, 0), skin=Look.palm, curl=(.20, .24, .28, .34), thumb=(40, .3), spread=6, cuff=None, flip=-1, line=.55, parent=root)
-    o.hand((-5.2, -5.4, -5.4), 1.34, (180, 204, 0), skin=Look.palm, curl=(.22, .26, .30, .34), thumb=(40, .3), spread=6, cuff=None, flip=1, line=.55, parent=root)
+    """Arms folded level across the lower chest, set out in the plane of the picture.
+
+    Both upper arms hang straight down. The left forearm lies on top and its cuff goes in behind the right
+    upper arm. The right forearm runs underneath, and its fingers come up to rest on the left upper arm.
+    """
+    bent((-5.9, -2, -2.5), (-6.15, -11.2, -12.6), (4.6, -8.4, -12.0), (-11.2, -10.8, -9.4, -8.5, -8.4, -8.4, -8.4, -8.4, -8.4, -8.4), 2.1, .18, cloth, root, line=.6)
+    bent((6.1, -4, -2.4), (6.4, -12.0, -10.9), (-3.75, -9.9, -10.4), (-12.0, -12.0, -11.8, -11.4, -10.7, -9.9), 2.2, .12, cloth, root, line=.6, tip=0)
+    cord([(-3.2, -10.0, -10.4), (-4.0, -9.2, -10.35)], 1.6, ink(Dress.linen, .7, glow=.2), root, line=wide(.4), n=40)
+    flesh = ink(Look.palm, .62, glow=.4)
+    for x, z in ((4.2, -5.7), (4.9, -6.45), (5.0, -7.25), (4.7, -8.0)):
+        y = -9.6-.55*(-5.7-z)
+        cord(curve([(x-3.4, y+.4, z-1.9), (x-1.7, y-.3, z-.75), (x-.5, y, z-.1), (x, y+.3, z+.05)], 6), lambda t: .56-.08*t, flesh, root, line=wide(.4))
 
 
 def sides(cloth, root, which=(-1, 1)):
@@ -318,9 +378,10 @@ def head(root, look=Look()):
         eye = Vector((s*14.4, -29.6, 52))
         big = look.eyes
         ball(eye, (7.2*big, 6.7*big, 6.5*big), ink('#dccfbc', .3), root, line=0)
-        ball(eye+Vector((look.gaze, -4.9*big, -.2)), (4.3*big, 2.4*big, 4.3*big), ink('#1a0e0a', .2), root, line=0)
+        if not look.shut:
+            ball(eye+Vector((look.gaze, -4.9*big, -.2)), (4.3*big, 2.4*big, 4.3*big), ink('#1a0e0a', .2), root, line=0)
         lid = ink(look.lid, .55)
-        for lo, hi, size in ((.36*big, .98, 1.14), (-.98, -.56, 1.10)):
+        for lo, hi, size in ((-.50 if look.shut else .36*big, .98, 1.14), (-.98, -.56, 1.10)):
             rows, cols, points = 10, 32, []
             for j in range(rows):
                 up = lo+(hi-lo)*j/(rows-1)
@@ -328,7 +389,7 @@ def head(root, look=Look()):
                 points += [eye+Vector((6.6*big*r*cos(t), 6.4*big*r*sin(t), 6.2*big*size*up)) for t in (2*pi*i/cols for i in range(cols))]
             mesh(points, [(j*cols+i, j*cols+(i+1) % cols, (j+1)*cols+(i+1) % cols, (j+1)*cols+i) for j in range(rows-1) for i in range(cols)],
                  lid, root, smooth=True, line=0)
-        cord([eye+Vector((7.3*big*cos(t), -7.1*big*sin(t), 1.9*big)) for t in (pi*i/16 for i in range(1, 16))], .95*big, lash, root, line=0)
+        cord([eye+Vector((7.3*big*cos(t), -7.1*big*sin(t), (-3.4*sin(t) if look.shut else 1.9)*big)) for t in (pi*i/16 for i in range(1, 16))], .95*big, lash, root, line=0)
         cord(curve([(s*5.0, -42.6, 58.4-look.frown), (s*10, -41.8, 60.6-look.frown*.4), (s*17, -38.8, 62.2), (s*25, -30.5, 59.6)], 8),
              lambda t: look.brow*(1-.5*t), dark, root, line=0)
         ball((s*5.0, -48.4, 33.8), (2.1, 2.2, 1.1), ink('#3a1812', .9), root, line=0)
@@ -396,7 +457,7 @@ def light():
     suns[0].rotation_euler = Vector((-.85, -1.1, .62)).to_track_quat('Z', 'Y').to_euler()
 
 
-def figure(where, size, look=Look(), dress=Dress(), felt=None, band=BAND, turn=7, face=-21, nod=3, tilt=(-3, 3, 0)):
+def figure(where, size, look=Look(), dress=Dress(), felt=None, band=BAND, turn=7, face=-21, nod=3, tilt=(-3, 3, 0), skull=1., sunk=0.):
     """Coat, head and hat. Returns the trunk, a seat for the arms, the head and the cloth.
 
     `where` is the pit of the neck. At size 1 the head is about eleven units high.
@@ -404,7 +465,7 @@ def figure(where, size, look=Look(), dress=Dress(), felt=None, band=BAND, turn=7
     x, y, z = where
     trunk = at(x, y, z-1.4*size, size, (0, 0, turn))
     cloth = coat(trunk, dress)
-    top = at(x-.2*size, y-.5*size, z+1.5*size, .106*size, (nod, 0, face))
+    top = at(x-.2*size, y-.5*size, z+(1.5-sunk)*size, .106*size*skull, (nod, 0, face))
     head(top, look)
     if felt:
         hat(at(0, 0, 0, 1, tilt, top), felt, band)
@@ -412,9 +473,12 @@ def figure(where, size, look=Look(), dress=Dress(), felt=None, band=BAND, turn=7
 
 
 def underboss():
-    """Arms folded, hat low, half turned from the light."""
-    wall('#d4d4d0', glow=.2)
-    halo(-4, 8, 16, '#f6f4ee', 15.9, .9)
+    """Arms folded level, hat low, the body a little turned and the face to us."""
+    wall('#b4b6bc', glow=.15)
+    halo(-6, 9, 12, '#eeece8', 15.9, .8)
     light()
-    *_, cloth = figure((0, 0, 0), 1, felt=FELT)
-    arms(cloth, at(0, 0, -1.0))
+    dress = Dress(wool='#4d4a3e', facing='#5a5648', chalk='#8f8a78')
+    # The small book's window is wider for its height, and he fills it.
+    where, size = ((-2.6, 0, 3.2), 1.) if o.small else ((-1.35, 0, 3.1), .95)
+    *_, cloth = figure(where, size, dress=dress, felt=FELT, turn=-24, face=-16, skull=.87, sunk=.9)
+    arms(cloth, at(*where, size))

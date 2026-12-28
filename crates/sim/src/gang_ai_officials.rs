@@ -173,14 +173,87 @@ pub fn buy_vehicles_world(w: &mut World, gi: usize) -> Option<crate::gang_ai_goa
         let map = crate::tick::vehicle_leave::week_map(w);
         // None (no car in the world to copy the unsaved defaults from) is a port guard, not met: a new city makes the
         // start vehicles (step 11) and every gang's start car (step 22), and the saves hold cars (run 49 c3)
-        crate::police_car::new_gang_car(w, &map, boss, hq, model);
+        let at = if w.city_rules.rival_cars && crate::week::gang_is_ai(w, gi) { spread_car_spot(w, gi, hq) } else { hq };
+        crate::police_car::new_gang_car(w, &map, boss, at, model);
     }
     Some(d)
+}
+
+/// OpenGOC rule GRCARS: where an AI gang's bought car is placed instead of the HQ (0x4B79B0 places every bought car
+/// at the HQ `+0x2D0`). The spots are the HQ, then the gang's other kind-2 tiles (`+0x1FC`) and its legal
+/// businesses (`+0x1DC`), each position once; the car goes to spot (cars the gang has) modulo (spots), so the
+/// cars take turns over the buildings. No random draw; the placement still looks for a free stop near the spot.
+pub fn spread_car_spot(w: &World, gi: usize, hq: crate::behaviour::Pos) -> crate::behaviour::Pos {
+    let lists = &w.gangs[gi].tiles;
+    let mut spots = vec![(hq.x, hq.y)];
+    for t in lists.tiles_1fc.iter().chain(&lists.tiles_1dc) {
+        let p = (t[0] as i16, t[1] as i16);
+        if !spots.contains(&p) {
+            spots.push(p);
+        }
+    }
+    let cars = w.obj(w.gangs[gi].boss).child_list("vehicles").len();
+    let (x, y) = spots[cars % spots.len()];
+    crate::behaviour::Pos { x, y, ..hq }
 }
 
 #[cfg(test)]
 mod vehicle_purchase_tests {
     use super::*;
+
+    /// GRCARS on Scene 1: off (or a human gang), every bought car stops near the HQ as in 0x4B79B0; on, the cars
+    /// take turns over the gang's buildings, and the purchase itself (price, draws) is unchanged.
+    #[test]
+    fn rival_cars_take_turns_over_the_gangs_buildings() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped: rival car test needs the scenario");
+            return;
+        };
+        let tables = formats::tables::Tables::load(&dir).unwrap();
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let base = World::from_save(save, tables).after_game_load();
+        let gi = 1;
+        let boss = base.gangs[gi].boss;
+        let g = crate::week::gang_data(&base, gi);
+        let hq = crate::behaviour::Pos { x: g.pos_2d0.x, y: g.pos_2d0.y, sx: g.pos_2d0.f_4 as i8, sy: g.pos_2d0.f_5 as i8 };
+        let far = |p: &formats::save::objects::Pos, x: i16, y: i16| (p.x - x).abs().max((p.y - y).abs());
+        let mut runs = Vec::new();
+        for (enabled, ai) in [(false, true), (true, false), (true, true)] {
+            let mut w = base.clone();
+            w.city_rules.rival_cars = enabled;
+            w.values.per_player[gi] = ai as u8;
+            w.rng = crate::rng::GameRng::new(7);
+            let mut spots = Vec::new();
+            let mut places = Vec::new();
+            for _ in 0..6 {
+                let g = crate::week::gang_data_mut(&mut w, gi);
+                g.ai_wants_car = 1;
+                g.allowance = 1_000_000;
+                g.cash = 1_000_000;
+                let spot = spread_car_spot(&w, gi, hq);
+                assert!(matches!(buy_vehicles_world(&mut w, gi), Some(crate::gang_ai_goals::BuyVehicle::Car { .. })));
+                let car = *w.obj(boss).child_list("vehicles").last().unwrap();
+                let at = w.obj(car).data.vehicle().unwrap().pos.clone();
+                spots.push((spot.x, spot.y));
+                places.push(at);
+            }
+            let money = crate::week::gang_data(&w, gi);
+            runs.push((money.allowance, money.cash, w.rng));
+            if enabled && ai {
+                assert!(spots.iter().collect::<std::collections::BTreeSet<_>>().len() > 1, "Scene 1's gang owns more than its HQ");
+                for (p, s) in places.iter().zip(&spots) {
+                    assert!(far(p, s.0, s.1) <= 12, "a car stops near its spot");
+                }
+                assert!(spots.iter().any(|s| *s != (hq.x, hq.y)));
+            } else {
+                for p in &places {
+                    assert!(far(p, hq.x, hq.y) <= 12, "off: near the HQ");
+                }
+            }
+        }
+        // same prices and draws either way: only the place differs
+        assert!(runs.iter().all(|r| (r.0, r.1) == (runs[0].0, runs[0].1)));
+    }
 
     /// A fabricated pending reservation and budget on a copied world's map and vehicle scaffolding.
     #[test]

@@ -95,6 +95,7 @@ pub enum Tick {
 /// Run 82 s: how [`super::vehicle_run::drive_with`] drives a free vehicle this tick ([`Lod::drive_mode`], set by the
 /// tick's vehicle loop round each vehicle; every other caller drives [`Ghost::Off`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub enum Ghost {
     /// As the original.
     #[default]
@@ -112,6 +113,7 @@ pub enum Ghost {
 
 /// The level-of-detail state of a tick state (not saved: after a load the phase starts at 0 again).
 #[derive(Debug, Clone, Default)]
+#[derive(canonical::Encode)]
 pub struct Lod {
     /// k: 1 = off.
     pub k: u8,
@@ -140,7 +142,9 @@ pub struct Lod {
     /// squad were in a plain stop or walk goal ([`Lod::note_police`]); `u32::MAX` otherwise.
     squad_block: Vec<u32>,
     /// [`Lod::begin`]'s lists of the live events' and the gang people's blocks (kept for their allocations).
+    #[canonical(skip)]
     scratch_ev: Vec<(i32, i32)>,
+    #[canonical(skip)]
     scratch_gp: Vec<(i32, i32)>,
     /// Run 82 s: per object index, whether the vehicle's last drive was a [`Ghost::Drive`] (not saved: after a load a
     /// ghost has no slots and takes them at its next tile change, as any vehicle with an empty slot 0).
@@ -160,6 +164,7 @@ pub struct Lod {
 /// are on (all by default where the level of detail is on; `GX_LOD_FAR_VEHICLES=0`,
 /// `GX_LOD_PARKED=0`, `GX_LOD_FAR_RIVER=0` turn one off).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct LodSwitches {
     /// A far free vehicle (tram, truck or car) drives every [`FAR_VEHICLE_K`]-th tick (instead of every k-th) at that
     /// many times the speed.

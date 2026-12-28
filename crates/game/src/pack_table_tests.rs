@@ -669,13 +669,68 @@ fn the_pack_text_families_reach_the_report_the_log_and_the_default_ranking() {
 pub(crate) fn generated_pack(label: &str) -> Option<std::path::PathBuf> {
     let tool = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/make_data_pack.py");
     let dir = pack_dir(label, None);
-    let ran = ["python", "python3", "py"].iter().any(|py| std::process::Command::new(py).arg(&tool).arg(&dir).output().is_ok_and(|o| o.status.success()));
+    let ran = ["python", "python3", "py"].iter().any(|py| crate::editor_build_tests::hidden_command(py).arg(&tool).arg(&dir).output().is_ok_and(|o| o.status.success()));
     if !ran {
         eprintln!("skipped: missing input: a Python interpreter");
         return None;
     }
     std::fs::write(dir.join("actors.json"), r#"{"generated":"procedural-v2"}"#).unwrap();
     Some(dir)
+}
+
+fn independent_pack(label: &str) -> Option<(formats::GameDir, std::path::PathBuf)> {
+    if let Some(g) = formats::test_game_dir() {
+        crate::names::init(&g);
+    }
+    let dir = generated_pack(label)?;
+    let g = formats::GameDir::without_executable(dir.join("absent")).with_pack(&dir, false).with_independent(vec![]);
+    Some((g, dir))
+}
+
+#[test]
+fn independent_replay_uses_the_saved_seed_and_options() {
+    let Some((g, dir)) = independent_pack("city-replay") else { return };
+    let setup = crate::setup::Setup { economy: 2, opponents: 0, money: 8600, hoods: 8, businesses: 5, ..Default::default() };
+    let launch = crate::mainmenu::Launch::NewCity { setup, leader: Default::default(), seed: Some(3435), huge: true };
+    let first = crate::mainmenu::start(&g, launch.clone(), None, None).unwrap().unwrap();
+    let second = crate::mainmenu::start(&g, launch, None, None).unwrap().unwrap();
+    assert_eq!(first.world.map_size(), sim::map_size::MapSize::HUGE);
+    assert_eq!(first.launch.g25a8, setup.to_g25a8());
+    let bytes = crate::save_out::file_bytes_copy(&first).unwrap();
+    assert!(bytes == crate::save_out::file_bytes_copy(&second).unwrap(), "same seed and options should replay the whole city");
+    let path = dir.join("replay.01");
+    std::fs::write(&path, bytes).unwrap();
+    let back = Session::load(&g, &path.to_string_lossy()).unwrap();
+    assert_eq!(back.world.game.city.g_86d4, 3435);
+    assert_eq!(back.world.map_size(), first.world.map_size());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn independent_scenarios_have_playable_starts() {
+    let Some((g, dir)) = independent_pack("city-list") else { return };
+    let entries = formats::tables::Tables::load(&g).unwrap().scenarios;
+    assert_eq!(entries.len(), 7);
+    let mut seeds = std::collections::HashSet::new();
+    for e in entries {
+        let city = Session::new_game(&g, &e.title).unwrap();
+        let w = &city.world;
+        assert!(seeds.insert(w.game.city.g_86d4));
+        assert_eq!(city.launch.text.as_ref(), Some(&e.description));
+        assert_eq!(e.description.lines().count(), 3);
+        assert_eq!(crate::independent_city::screen(w), Ok(()), "{}", e.title);
+        assert_eq!(w.map_size().is_large(), matches!(e.file.as_str(), "Acre.dat" | "Ashbelt.dat"));
+        if e.file == "Cinder.dat" {
+            assert!(!w.place_map_shared().blocks.iter().any(|b| matches!(b.kind, 9 | 0x25)));
+        }
+        if e.file == "Bend.dat" {
+            assert_eq!(w.place_map_shared().g_2dc, 40);
+        }
+        for i in 0..4 {
+            assert_eq!(sim::week::gang_data(w, i).cash, city.launch.g25a8[6]);
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -721,6 +776,18 @@ fn an_independent_start_takes_timing_actions_doors_and_markers_from_the_generate
         assert!(turn.ran.len() > 1);
     }
     assert!(s.world.game.settings.objective.is_some());
+    // The seed supplies the people cloned into an independent city. Leaders
+    // must tick their squads (0x4C3DD0) or they keep waiting for a stationary team.
+    let mut leaders = 0;
+    for obj in s.world.objects.iter() {
+        if let Some(c) = obj.data.civilian() {
+            if matches!(c.base.base.base.kind, 0x1C | 0x1F) {
+                leaders += 1;
+                assert_ne!(sim::tick::people::flags64_from_saved(&c.bits_64) & (1 << 19), 0);
+            }
+        }
+    }
+    assert!(leaders > 0);
     // the action table is the pack's: every body set's action c plays animation c
     let t = &s.world.tables;
     assert!(t.pack_families.contains(&"ACTIONS") && t.actions.rows.iter().all(|r| r.iter().enumerate().all(|(c, &a)| a == c as i16)));
@@ -729,9 +796,9 @@ fn an_independent_start_takes_timing_actions_doors_and_markers_from_the_generate
     let a = &s.tick.anims;
     assert_eq!((a.frames(0, 0), a.step(0, 0, 5), a.frames(1, 3), a.step(1, 3, 0), a.frames(2, 0), a.frames(13, 4), a.step(13, 4, 0)), (12, 2, 12, 4, 1, 12, -1));
     assert_ne!(plain.tick.anims, *a);
-    // the menu lists are the pack's: one scenario of our own, no multiplayer scenarios, no tutorials
+    // the menu lists are the pack's: our single-player scenarios, no multiplayer scenarios or tutorials
     assert!(t.pack_families.contains(&"SCENARIO"));
-    assert_eq!((t.scenarios.len(), t.scenarios[0].title.as_str(), t.scenarios[0].file.as_str(), t.multiplayer_scenarios.len(), t.tutorials.len()), (1, "Dockside Dues", "Harbour.dat", 0, 0));
+    assert_eq!((t.scenarios.len(), t.scenarios[0].title.as_str(), t.scenarios[0].file.as_str(), t.multiplayer_scenarios.len(), t.tutorials.len()), (7, "Dockside Dues", "Harbour.dat", 0, 0));
     assert_ne!(plain.world.tables.scenarios.len(), 1);
     // the door table is the location set's: doors on every side except category 11 (records 270 to 305)
     let assets = s.world.assets.as_ref().unwrap();

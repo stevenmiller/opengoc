@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The markers of game list `+0x2A8` made by `ArrestMarker_ctor` 0x5212C0 (a 0x68-byte object, vtable 0x77F6B0;
-//! save chunk 20 kinds 0 / 3, empty in every shipped file, so the markers are kept outside the World here, in the tick
+//! save chunk 20 kinds 0 / 3, and 1 for the street order's; empty in every shipped file, so the markers are kept outside the World here, in the tick
 //! state; a mid-week save writes them, [`Markers::to_saved`], run 76 b).
 //!
 //! Layout: `+0x04` a spot iterator (0x18 bytes: position `+0..+5`, `+8`, size `+0xC`, `+0x10`, sign `+0x14`;
@@ -35,6 +35,7 @@ use super::people::Stubs;
 
 /// The spot iterator at marker `+0x04` (0x18 bytes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Spot {
     pub pos: Pos,
     pub f_8: i32,
@@ -91,6 +92,7 @@ impl Spot {
 
 /// One marker.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Marker {
     pub spot: Spot,
     /// `+0x1C`.
@@ -117,6 +119,7 @@ pub struct Marker {
 /// ([`squad_return`]), `+0x10` 0x522EA0 ([`Markers::squad_tick`]). Emulator golden: `tools/markercase.py`,
 /// `crates/sim/tests/run25_marker_golden.rs` (run 25 piece B).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct SquadParts {
     pub orders_6c: Vec<formats::save::objects::person::Route>,
     pub orders_7c: Vec<formats::save::objects::person::Route>,
@@ -137,6 +140,7 @@ pub fn manpower(w: &World, ty: u8) -> i32 {
 
 /// Game list `+0x2A8` (only markers of 0x5212C0 here), the people's `+0x68` and the serial counter 0x79D000.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Markers {
     pub list: Vec<Marker>,
     /// GQ4: corrected squad membership for the generic arrest/body marker.
@@ -308,7 +312,8 @@ impl Markers {
             .iter()
             .filter(|m| !m.unlisted)
             .map(|m| formats::save::misc::Chunk20Entry {
-                kind: m.mode,
+                // the street-order marker 0x521F90 has mode 1
+                kind: if m.squad.is_some() { 1 } else { m.mode },
                 x: m.spot.pos.x,
                 y: m.spot.pos.y,
                 sx: m.spot.pos.sx as u8,
@@ -340,9 +345,9 @@ impl Markers {
     /// the counter 0x79D000 (the mode is not read), so a saved body marker (kind 3) comes back as an arrest marker
     /// (mode 0: no spot re-roll). The people list is empty (not saved; every person's `+0x68` is written as not
     /// present by `Civilian_write_refs` 0x5D2560), the counter = the last entry's. Shipped files and the port's
-    /// week-end saves have none: nothing changes for them. Kinds 1 / 2 are never written (the original does not
-    /// list them), only a hand-made file has them; they load as plain markers with that mode (their own tick,
-    /// vtable 0x77F6D0 / 0x77F6F0, is not ported). The game list's cursor `+0x2B0` / flag `+0x2C4` (set on the
+    /// week-end saves have none: nothing changes for them. Kind 1 is in a save made while a street order runs; kind 2
+    /// was never seen. Both load as plain markers with that mode (the loader gives them no
+    /// people; their own tick, vtable 0x77F6D0 / 0x77F6F0, is not ported for a loaded one). The game list's cursor `+0x2B0` / flag `+0x2C4` (set on the
     /// first entry) is not modelled for this list.
     pub fn from_saved(c: &formats::save::misc::Chunk20) -> Markers {
         let mut m = Markers::default();
@@ -373,6 +378,7 @@ impl Markers {
 }
 
 /// [`Markers::week_before`].
+#[derive(Clone)]
 pub struct WeekMarks {
     at_68: Vec<(ObjId, usize)>,
     objects: usize,
@@ -1072,6 +1078,9 @@ mod tests {
         want.entries[0].kind = 0;
         assert_eq!(back.to_saved(), want);
         assert_eq!((back.list[0].spot, back.list[0].people.len(), back.list[0].mode, back.next_serial), (spot, 0, 0, 7));
+        // a running street order's marker is kind 1
+        let street = Markers { list: vec![Marker { squad: Some(Box::default()), ..Marker::default() }], ..Markers::default() };
+        assert_eq!(street.to_saved().entries[0].kind, 1);
         // kinds 1 / 2 keep their mode
         let mut c12 = c.clone();
         c12.entries[0].kind = 1;

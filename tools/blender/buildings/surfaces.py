@@ -97,7 +97,7 @@ def hairline(m, x, y, length, rng):
 
 
 REACH = {  # kind: half extents (x, y) of the footprint the stain may touch, from the drawing's own sizes
-    'oil': lambda rng: (rng.uniform(3.0, 5.2),) * 2,
+    'oil': lambda rng: (rng.uniform(1.5, 2.6),) * 2,
     'patch': lambda rng: (rng.uniform(6, 10), rng.uniform(4, 7)),
     'crack': lambda rng: (rng.randrange(5, 10), 0),
     'hairline': lambda rng: (rng.randrange(7, 12), 0),
@@ -147,20 +147,26 @@ def stain(m, rng, cell, kind, free, lift, taken):
         return
 
 
-def stains(m, free=lambda x, y: True, kinds=None, lift=0, chance=0.9):
+COVERS = .8, .9  # the rolls that make a manhole cover
+
+
+def stains(m, free=lambda x, y: True, kinds=None, lift=0, chance=0.55):
     """Seeded wear, one street piece at a time: each piece decides for itself.
 
     A piece is a 32-pixel cell. One module supplies it and a neighbouring piece may come from
     another module, so everything here sits wholly inside one cell and away from the footprint's
     edges (and from kerbs and rails): no stain is cut by a join, and no two modules disagree."""
-    kinds = kinds or ('oil', 'oil', 'patch', 'patch', 'crack', 'crack', 'scuff', 'scuff', 'manhole')
+    road = kinds is None
+    kinds = kinds or ('oil', 'patch', 'crack', 'crack', 'crack', 'scuff', 'scuff', 'scuff')
     for piece, cx, cy in getattr(m, 'cells', ()):
         rng = Random(piece * 7919 + 17)
         taken = []
         # The second mark is rarer, so some pieces stay plain and some carry two.
-        for roll in (rng.random(), rng.random() * 2):
-            if roll < chance:
-                kind = kinds[int(roll / chance * len(kinds))]
+        # Covers keep a band of their own and go down first, so other wear can turn rarer without moving them.
+        rolls = [(road and COVERS[0] <= roll < COVERS[1], roll) for roll in (rng.random(), rng.random() * 2)]
+        for cover, roll in sorted(rolls, key=lambda r: not r[0]):
+            if roll < chance or cover:
+                kind = 'manhole' if cover else kinds[int(roll / chance * len(kinds))]
                 if kind == 'manhole' and cx == 96 and m.variant in (2, 3):
                     kind = 'patch' if m.variant == 2 else 'scuff'
                 stain(m, rng, (cx, cy), kind, free, lift, taken)
@@ -168,13 +174,30 @@ def stains(m, free=lambda x, y: True, kinds=None, lift=0, chance=0.9):
 
 def asphalt(m, free=lambda x, y: True):
     m.box('asphalt', -16, -16, -22, 128, 128, 3)
-    # Seeded aggregate and fine tar flecks: tiny, identical in every module, so they cannot
-    # form a seam. Larger wear is chosen per street piece, see `stains`.
+    # Seeded aggregate: tiny grey stones of several shades with a few flecks of tar, identical in
+    # every module, so they cannot form a seam. They carry the road's texture at this scale; larger
+    # wear is chosen per street piece and stays rare, see `stains`.
     rng = Random(41)
-    for _ in range(600):
-        ink = rng.choice(('grit', 'tar'))
-        m.box(ink, rng.uniform(-8, 104), rng.uniform(-8, 104), -19, rng.uniform(0.4, 1.4), 0.7, 0.05)
+    for _ in range(2600):
+        ink = rng.choice(('aggregate', 'aggregate', 'aggregate', 'tar'))
+        m.box(ink, rng.uniform(-8, 104), rng.uniform(-8, 104), -19, rng.uniform(0.6, 1.5), rng.uniform(0.6, 1.1), 0.05)
     stains(m, free)
+
+
+def slabs_between(lo, hi):
+    """Large flags as (x, y, w, d, ink), row by row. The two middle rows of each lot break joint by half
+    a slab. The order 0, 1, 1, 0 is its own mirror image, so a turned kerb meets the same joints."""
+    for row in range(lo[1]//PITCH, -(-hi[1]//PITCH)):
+        shift = PITCH//2 if row % 4 in (1, 2) else 0
+        for column in range(lo[0]//PITCH - 1, -(-hi[0]//PITCH) + 1):
+            x, y = column*PITCH + shift, row*PITCH
+            # Few slabs differ, and never one that crosses the edge of a lot.
+            odd = (column % 4, row % 4)
+            yield x, y, 'flag_worn' if odd in ((1, 1), (3, 3), (2, 0)) else 'flag'
+
+
+# One flag: a quarter of a lot, about the depth of a doorstep to the kerb.
+PITCH = 24
 
 
 def paving(m, u=0, v=0, inside=False, margin=24):
@@ -197,12 +220,16 @@ def paving(m, u=0, v=0, inside=False, margin=24):
         block('joint', 36, -24, 84, 60, 2.55)
     else:
         block('joint', -margin, -24, width+margin, depth+24, 2.55)
-    for x in range(-margin, width, 12):
-        for y in range(-24, depth, 12):
-            if inside and x >= 36 and y >= 36:
-                continue
-            ink = 'paver' if (x//12 + y//6) % 4 else 'chalk'
-            block(ink, x, y, 11.45, 11.45, 3)
+    # The slabs run under the kerb line; cut them to the paved part, which is an L inside a corner.
+    parts = ((-margin, -24, 36, 120), (36, -24, 120, 36)) if inside else ((-margin, -24, width, depth),)
+    for x, y, ink in slabs_between((-margin, -24), (width, depth)):
+        for a, b, c, d in parts:
+            # A soft dirty arris round the slab, then the slab itself.
+            for paint, trim, height in (('grime', 0.3, 2.95), (ink, 0.75, 3)):
+                x0, x1 = max(a, x+trim), min(c, x+PITCH-trim)
+                y0, y1 = max(b, y+trim), min(d, y+PITCH-trim)
+                if x1 > x0 and y1 > y0:
+                    block(paint, x0, y0, x1-x0, y1-y0, height)
 
     if m.cells:
         # Street pieces: hairlines chosen per piece, see `stains`.
@@ -226,20 +253,24 @@ def paving(m, u=0, v=0, inside=False, margin=24):
     for turn, edge, length in ((False, v, width), (True, u, depth)):
         if not edge:
             continue
+        # Long kerb stones: a dirty joint along the flags, a grey top, a pale worn arris and a dark lip
+        # over the gutter. Their butts fall on the same divisor of the lot as the flags.
         for i in range(36 if inside else -24, length, 12):
-            for ink, offset, size, height in (('tar', 36, 7, 0.4), ('granite', 36, 5.9, 3.3),
-                                              ('chalk', 40, 1.5, 3.55)):
+            butt = 11.55 if i % PITCH else 12
+            for ink, offset, size, height in (('tar', 36, 7.4, 0.4), ('kerbstone', 36, 5.9, 3.3),
+                                              ('grime', 36, 0.9, 3.4), ('chalk', 40.1, 0.7, 3.45),
+                                              ('kerb_lip', 40.8, 1.1, 3.4)):
                 # Butt the second kerb against the first, not through it.
                 trim = 5.9 if inside and turn and i == 36 else 0
-                x, y, w, d = i+trim, offset, 11.65-trim, size
+                x, y, w, d = i+trim, offset, butt-trim, size
                 if turn:
                     x, y, w, d = y, x, d, w
                 block(ink, x, y, w, d, height)
     if u and v and not inside:
         for i in range(12):
             d = sqrt(36-(i/2)**2)
-            block('granite', 36+i/2, 36, 0.5, d, 3.3)
-            block('chalk', 36+i/2, 35+d, 0.5, 1, 3.55)
+            block('kerbstone', 36+i/2, 36, 0.5, d, 3.3)
+            block('kerb_lip', 36+i/2, 35+d, 0.5, 1, 3.4)
 
 
 def track(m, axes):

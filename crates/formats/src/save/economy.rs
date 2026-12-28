@@ -14,6 +14,7 @@ use crate::Result;
 
 /// A legal business type (economics.txt record, 0x84 bytes in memory). Offsets are inside the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Business {
     /// `+0x00` business type name (`u8 len; char[len]`; only in [`Layout::Saved`]).
     pub name: Option<Vec<u8>>,
@@ -54,6 +55,7 @@ pub struct Business {
 
 /// An illegal business type (illegal economics.txt record, 0x84 bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct IllegalBusiness {
     /// `+0x00` type name (only in [`Layout::Saved`]).
     pub name: Option<Vec<u8>>,
@@ -76,6 +78,7 @@ pub struct IllegalBusiness {
 
 /// Chunk 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Economy {
     /// `G+0x998` number of business types (= `businesses.len()`).
     pub total: u32,

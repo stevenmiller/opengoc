@@ -2,7 +2,8 @@
 """Six sitters only. Blender -b --factory-startup -t 3 --python-exit-code 1
 -P tools/blender/portraits/options.py -- STUDY [A B C]
 
-Use a fresh scratch directory outside the pack. Follow with options_review.py.
+Use a fresh scratch directory outside the pack. This compared three heads before the cast was modelled;
+the cards now come from bust.py and tailor.py.
 """
 import sys
 from math import exp

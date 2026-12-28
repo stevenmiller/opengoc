@@ -94,6 +94,7 @@ pub struct LauncherState {
     pub message: String,
     pub game_exe: String,
     pub game_program: String,
+    pub save_dir: String,
     pub close_after_start: bool,
     pub check_updates: bool,
     /// The bug-fix choice: **Use original behavior** and the Individual fixes page (Recommended, Original or Custom).
@@ -102,13 +103,18 @@ pub struct LauncherState {
     pub view_size: String,
     /// The hi-res view's UI scale (`""` = Auto, `"1"` = 1x, `"2"` = 2x; `settings::UI_SCALES`).
     pub ui_scale: String,
-    /// The Advanced page's Mouse wheel zoom (on by default; off is passed as `--no-wheel-zoom`).
-    pub wheel_zoom: bool,
+    skill_labels: bool,
+    rival_raids: bool,
+    legacy_rules: Vec<String>,
     /// Sharp text (off by default; the game reads it from its own stored settings).
     pub sharp_text: bool,
+    /// Opt in for one successful launch only. Never saved to the profile.
+    pub debug_info: bool,
     detectives: u8,
     ai_expansion: u8,
     witnesses: u8,
+    top_hoods: u8,
+    businessmen: u8,
     /// What the game program said about its mod layer (the `--mods-supported` probe).
     pub support: ModSupport,
     /// Set when the most recent recorded mod run has a matching game crash report.
@@ -150,16 +156,22 @@ impl LauncherState {
             message: String::new(),
             game_exe: settings.game_exe.clone(),
             game_program: settings.game_program.clone(),
+            save_dir: settings.save_dir.clone(),
             close_after_start: settings.close_after_start,
             check_updates: settings.check_updates,
-            fixes: FixChoice::from_settings(settings.original_bugs, &settings.fixes_off, &settings.fixes_on),
+            fixes: FixChoice::from_settings(settings.original_bugs, &settings.fixes_off, &settings.fixes_on, settings.wheel_zoom),
             view_size: settings.view_size.clone(),
             ui_scale: settings.ui_scale.clone(),
-            wheel_zoom: settings.wheel_zoom,
+            skill_labels: settings.skill_labels,
+            rival_raids: settings.rival_raids,
+            legacy_rules: settings.legacy_rules.clone(),
             sharp_text: settings.sharp_text,
+            debug_info: false,
             detectives: settings.detectives,
             ai_expansion: settings.ai_expansion,
             witnesses: settings.witnesses,
+            top_hoods: settings.top_hoods,
+            businessmen: settings.businessmen,
             support: ModSupport::Unknown("not checked yet".into()),
             safe_mode,
             marker_backup: None,
@@ -284,6 +296,7 @@ impl LauncherState {
         LauncherSettings {
             game_exe: self.game_exe.clone(),
             game_program: self.game_program.clone(),
+            save_dir: self.save_dir.clone(),
             profile: self.profile.name.clone(),
             close_after_start: self.close_after_start,
             check_updates: self.check_updates,
@@ -292,11 +305,16 @@ impl LauncherState {
             fixes_on: self.fixes.on_ids(),
             view_size: self.view_size.clone(),
             ui_scale: self.ui_scale.clone(),
-            wheel_zoom: self.wheel_zoom,
+            wheel_zoom: self.fixes.is_on(crate::fixes::WHEEL.id),
+            skill_labels: self.skill_labels,
+            rival_raids: self.rival_raids,
+            legacy_rules: self.legacy_rules.clone(),
             sharp_text: self.sharp_text,
             detectives: self.detectives,
             ai_expansion: self.ai_expansion,
             witnesses: self.witnesses,
+            top_hoods: self.top_hoods,
+            businessmen: self.businessmen,
         }
     }
 
@@ -550,10 +568,26 @@ impl LauncherState {
             &self.view_size,
             &self.ui_scale,
         );
-        // the bug-fix choice: nothing (Recommended), `--original-bugs`, or `--keep-bug` / `--fix-bug` lists (Custom)
+        if !self.save_dir.is_empty() {
+            let dir = std::path::Path::new(&self.save_dir);
+            if !dir.is_absolute() || !dir.is_dir() {
+                return Err("Select an existing save folder or reset to default.".into());
+            }
+            let resolved = dir.canonicalize().map_err(|e| format!("Save folder: {e}"))?;
+            let install = game_exe.canonicalize().map_err(|e| format!("Game executable: {e}"))?;
+            if install.parent().is_some_and(|root| resolved.starts_with(root)) {
+                return Err("Choose a save folder outside the original game folder.".into());
+            }
+            plan.args.extend(["--save-dir".into(), self.save_dir.clone()]);
+        }
+        if !self.fixes.original_bugs() && !self.legacy_rules.is_empty() {
+            plan.args.extend(["--legacy-rules".to_string(), self.legacy_rules.join(",")]);
+        }
+        plan.args.extend(launch::wheel_zoom_args(self.fixes.is_on(crate::fixes::WHEEL.id)));
         plan.args.extend(self.fixes.args());
-        // a setting, not a fix: the Advanced page's Mouse wheel zoom
-        plan.args.extend(launch::wheel_zoom_args(self.wheel_zoom));
+        if self.debug_info && mode == LaunchMode::Vanilla {
+            plan.args.push("--debug-info".into());
+        }
         Ok(plan)
     }
 
@@ -575,6 +609,7 @@ impl LauncherState {
     }
 
     pub fn launch_succeeded(&mut self, mode: LaunchMode) {
+        self.debug_info = false;
         if mode == LaunchMode::Vanilla || !self.profile.entries.iter().any(|entry| {
             entry.enabled && self.registry.lookup(&entry.id).is_some()
         }) {
@@ -792,6 +827,31 @@ mod tests {
     }
 
     #[test]
+    fn save_folder_is_optional_persistent_and_separate_from_the_install() {
+        let dir = temp_dir();
+        let mut s = state_with(&dir, &dir);
+        let original = dir.join("install");
+        let saves = dir.join("another version");
+        std::fs::create_dir_all(&original).unwrap();
+        std::fs::create_dir_all(&saves).unwrap();
+        let selected = original.join("selected.exe");
+        std::fs::write(&selected, b"x").unwrap();
+        std::fs::write(dir.join("game.exe"), b"x").unwrap();
+        s.game_exe = selected.to_string_lossy().into_owned();
+        let default = s.launch_plan(LaunchMode::Vanilla).unwrap().args;
+        assert!(!default.iter().any(|a| a == "--save-dir"));
+        s.save_dir = original.to_string_lossy().into_owned();
+        assert!(s.launch_plan(LaunchMode::Vanilla).is_err());
+        s.save_dir = saves.to_string_lossy().into_owned();
+        s.save_settings();
+        assert_eq!(LauncherSettings::load(&s.settings_path).save_dir, s.save_dir);
+        assert!(s.launch_plan(LaunchMode::Vanilla).unwrap().args.windows(2).any(|a| a == ["--save-dir", &s.save_dir]));
+        s.save_dir.clear();
+        assert_eq!(s.launch_plan(LaunchMode::Vanilla).unwrap().args, default);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn saved_game_executable_and_last_profile_are_restored_together() {
         let dir = temp_dir();
         let game_exe = dir.join("selected.exe");
@@ -914,6 +974,26 @@ mod tests {
     }
 
     #[test]
+    fn debug_is_an_explicit_one_launch_choice() {
+        let dir = temp_dir();
+        let mut s = state_with(&dir, &dir);
+        let selected = dir.join("selected.exe");
+        std::fs::write(&selected, b"test executable").unwrap();
+        std::fs::write(dir.join("game.exe"), b"test game").unwrap();
+        s.game_exe = selected.to_string_lossy().into_owned();
+        let plain = s.launch_plan(LaunchMode::Vanilla).unwrap().args;
+        assert!(!plain.iter().any(|a| a == "--debug-info"));
+        s.debug_info = true;
+        s.save_settings();
+        let mut debug = s.launch_plan(LaunchMode::Vanilla).unwrap().args;
+        assert_eq!(debug.pop().as_deref(), Some("--debug-info"));
+        assert_eq!(debug, plain);
+        s.launch_succeeded(LaunchMode::Vanilla);
+        assert_eq!(s.launch_plan(LaunchMode::Vanilla).unwrap().args, plain);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn launch_plan_refuses_without_a_selected_executable_or_mod_support() {
         let dir = temp_dir();
         let mut s = state_with(&dir, &dir);
@@ -941,16 +1021,40 @@ mod tests {
         let mods = s.launch_plan(LaunchMode::Mods).unwrap();
         assert_eq!(mods.profile.as_deref(), Some(VANILLA));
         assert!(mods.args.iter().any(|arg| arg == "--original-bugs"));
-        // the Mouse wheel zoom: nothing passed while on (the default), `--no-wheel-zoom` when off, and saved
-        assert!(s.wheel_zoom);
-        assert!(!mods.args.iter().any(|arg| arg == launch::NO_WHEEL_ZOOM));
-        s.wheel_zoom = false;
-        assert!(s.launch_plan(LaunchMode::Vanilla).unwrap().args.iter().any(|arg| arg == launch::NO_WHEEL_ZOOM));
-        s.save_settings();
+        assert!(mods.args.iter().any(|arg| arg == launch::NO_WHEEL_ZOOM));
         assert!(!LauncherSettings::load(&s.settings_path).wheel_zoom);
-        s.wheel_zoom = true;
+        s.fixes.reset();
+        assert!(!s.launch_plan(LaunchMode::Vanilla).unwrap().args.iter().any(|arg| arg == launch::NO_WHEEL_ZOOM));
         s.save_settings();
         assert!(s.can_play());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_launcher_file_separates_extras_from_saved_rule_defaults() {
+        let dir = temp_dir();
+        let path = dir.join("old-settings.txt");
+        std::fs::write(&path, "fixes_on = GU40,G1,GA16\n").unwrap();
+        let mut old = LauncherSettings::load(&path);
+        let mut written = Vec::new();
+        old.sync_city_rules(|_| None, |k, v| written.push((k.to_owned(), v)));
+        assert_eq!(written, [("SKILL_LABELS".into(), 1), ("RIVAL_RAIDS".into(), 1)]);
+        assert_eq!(old.fixes_on, ["GU40"]);
+        let mut s = LauncherState::new(builtin(), dir.clone(), dir.clone(), &old, path.clone());
+        let selected = dir.join("selected.exe");
+        std::fs::write(&selected, b"test executable").unwrap();
+        std::fs::write(dir.join("game.exe"), b"x").unwrap();
+        s.game_exe = selected.to_string_lossy().into_owned();
+        let args = s.launch_plan(LaunchMode::Vanilla).unwrap().args;
+        assert!(args.windows(2).any(|a| a == ["--legacy-rules", "G1,GA16"]));
+        assert!(args.windows(2).any(|a| a == ["--fix-bug", "GU40"]));
+        assert_eq!(s.fixes.changed(), 1);
+        s.save_settings();
+        let mut back = LauncherSettings::load(&path);
+        back.sync_city_rules(|_| Some(0), |_, _| panic!("a menu choice wins"));
+        assert!(!back.skill_labels && !back.rival_raids);
+        assert_eq!(back.legacy_rules, ["G1", "GA16"]);
+        assert_eq!(LauncherSettings::parse(&back.render()), back);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -110,6 +110,7 @@ pub fn lt_die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
         // Actor_copy 0x5A18C0 keeps his life state bits (0 or 4 here); class 0x10
         c.base.base.base.kind = 0x10;
         c.base.base.game_id = w.new_game_id();
+        super::people::actor_copy_bits_24(&mut c.base.base.bits_24.0);
         c.bits_64 = body_flags(&c.bits_64);
         // Actor_copy 0x5A18C0 also copies the seen list +0x2C (with its count, +0x28 bits 5-6) and the pending
         // person +0x48 (run 40 a, emulator: the body of lieutenant 0x12D5 at sadasd.01 tick 8728 has +0x28 = 0x4C

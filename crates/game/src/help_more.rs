@@ -178,7 +178,11 @@ pub fn more(g: &formats::GameDir, id: i32) -> Option<String> {
     if !crate::fixes::global().has("GU36") {
         return None;
     }
-    more_in(&table(g), id)
+    let mut text = more_in(&table(g), id)?;
+    if g.is_independent() && matches!(id, 68 | 496) {
+        text.push_str("\n\nFor a fresh city, leave the seed blank on New Game. To replay one, use the seed and size in Options > Objectives and match your Game Options. For a fixed start, choose Game Options > Scenarios.");
+    }
+    Some(text)
 }
 
 /// The text of `id` in table `t` (no switch test).

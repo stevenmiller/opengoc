@@ -11,7 +11,7 @@
 //! - [`launch`] — the command line, the environment override the game already reads, the `--mods-supported`
 //!   probe and `CreateProcess`;
 //! - [`settings`] — the launcher's own small settings file (game folder, program, last profile);
-//! - [`fixes`] — the bug-fix choice (Use original behavior and the Advanced → Individual fixes page), from the
+//! - [`fixes`] — the Advanced pages (Individual fixes and Extras), from the
 //!   shared `fix_registry` list;
 //! - [`desk`] and [`layout`] — where the desk picture, its sheet of paper and the controls sit (pure, unit tested);
 //! - [`canvas`] — smooth shapes and picture scaling (pure, unit tested);

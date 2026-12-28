@@ -98,6 +98,9 @@ Per slow tick (every second game tick), for a person not killed:
    class: nothing here (its own tick method handles it).
 4. Otherwise `+0x44` += 1 and every 16th call (`+0x44 & 0xF == 0`) slot `+0xA0` and slot `+0x58`
    (`Actor_deliver_pending`); then the head goal by kind:
+   Slot `+0xA0` of the plain classes is 0x5DD790: when his marker `+0x68` (the scene around a body or an arrest) is
+   done (`+0x1C`), `+0x68` = 0 and his goals are cleared; he stays on the marker's own list. No draws.
+   Police and FBI squad members have empty slots here (0x51B280 and 0x429870); their leaders handle markers separately.
 
 **Stop (1)** — verified (`sim::behaviour::stop_goal_tick`). Only when the animation frame `+0x0F` is 0: the goal is
 over when (mode 0 and timer < 1) or (mode 1 and timer == 1) → `Person_stop_finished` 0x5E0670 (drop the goal,
@@ -481,6 +484,8 @@ released; an order if none; fall direction from the head goal - walk `+8/+9`, fl
 **Verified** (60 runs). `Person_begin_dying` 0x5DB7A0 (a dying person without goals): direction from his facing,
 1 draw, die goal pushed, slot `+0x80` - **verified** (8 runs).
 
+Past the map's edge the person leaves the tile's list without changing position. This applies to gang members
+(0x6F304C), civilians (0x5D3338), police officers (0x51773C) and federal agents (0x42671C).
 **Die goal** (kind 4): frame += speed, the body slides by the animation step x speed along (dx, dy); at the last
 frame the first time he lies down (`fall_facing`, action 0xD, `+0xA` = 1), the second time (or when burning) he is
 killed: reports (stubs), seen list told and emptied, life state 2, out of the gang / gangster / lieutenant lists

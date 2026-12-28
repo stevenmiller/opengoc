@@ -2,7 +2,9 @@
 //! The editor's data layer on the shipped state files (read from `re/original` at test time, never copied): loading
 //! and writing back is byte-identical, and the validated edits survive a write / load cycle and touch nothing else.
 
-use std::path::{Path, PathBuf};
+mod support;
+
+use std::path::PathBuf;
 
 use editor_core::{Axis, City};
 
@@ -10,38 +12,20 @@ fn game_dir() -> Option<PathBuf> {
     formats::GameDir::locate(&[]).ok().map(|g| g.root().to_path_buf())
 }
 
-fn state_files(g: &Path) -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    for dir in ["Saved Games", "Scenarios", "Multiplayer Scenarios", "Tutorials"] {
-        for e in std::fs::read_dir(g.join(dir)).unwrap() {
-            let p = e.unwrap().path();
-            let name = p.file_name().unwrap().to_string_lossy().to_lowercase();
-            if p.is_file() && !(dir == "Tutorials" && !name.ends_with(".dat")) {
-                v.push(p);
-            }
-        }
-    }
-    v.sort();
-    v
-}
-
 #[test]
 fn every_state_file_round_trips_unchanged_and_validates() {
     let Some(g) = game_dir() else { return };
-    let files = state_files(&g);
-    if files.len() != 28 {
-        eprintln!("skipped: the install has {} state files, the test is measured on 28", files.len());
-        return;
-    }
+    let files = support::state_files(&g);
     for p in &files {
-        let Ok(orig) = std::fs::read(p) else { eprintln!("skipped: private game data is not in this install"); return; };
-        let city = City::from_bytes(&orig).unwrap();
+        let orig = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let city = City::from_bytes(&orig).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
         assert!(!city.is_dirty());
         assert_eq!(city.size_blocks(), (40, 32));
         assert!(city.validate().is_empty(), "{}: {:?}", p.display(), city.validate());
-        let out = city.to_bytes().unwrap();
+        let out = city.to_bytes().unwrap_or_else(|e| panic!("{}: {e}", p.display()));
         assert!(out == orig, "{}: written {} bytes, file {}", p.display(), out.len(), orig.len());
     }
+    eprintln!("checked {} editor round trips", files.len());
 }
 
 #[test]

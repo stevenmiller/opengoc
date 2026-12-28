@@ -13,4 +13,7 @@ ab_glyph_rasterizer = "0.1"
 [target.'cfg(unix)'.dependencies]
 winit = "0.29.15"
 softbuffer = "0.4.6"
+
+# macOS decodes the music with AudioToolbox; minimp3-sys needs a C toolchain.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 minimp3 = "0.5"

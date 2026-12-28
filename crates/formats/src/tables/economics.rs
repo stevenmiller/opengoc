@@ -10,6 +10,7 @@ use crate::Result;
 
 /// One legal business type (0x84-byte record, reader `0x46DA80`). Offsets are in the game's record.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct Business {
     /// `+0x00` char[32] (no length check in the game: longer names overwrite the pointers at `+0x20`).
     pub name: String,
@@ -142,6 +143,7 @@ impl Business {
 
 /// One group header of `economics.txt`: `count id`, followed by `count` businesses.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct BusinessGroup {
     /// Group id as written in the file (0 commercial, 1 industrial, 2 empty land, 3 residential, 4 warehouse,
     /// 5 charity, 6 municipal, 7 interactive residential).
@@ -165,6 +167,7 @@ impl BusinessGroup {
 
 /// `Data\economics.txt` (loader `0x46E7D0`, object game `+0x998`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Economics {
     /// `+0x00`: total number of records (size of the array allocated at `+0x48`).
     pub total: i32,
@@ -387,6 +390,7 @@ impl Economics {
 /// `0x46EC10`): a byte column count (`+0x4C` / `+0x54` / `+0x5C`), then **16 rows** (land value / 16) of
 /// `columns` shorts each (pointer to 16 row pointers at `+0x50` / `+0x58` / `+0x60`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct LandValueTable {
     /// Read with `read_byte`, so it wraps at 256.
     pub columns: u8,
@@ -473,6 +477,7 @@ impl LandValueTable {
 
 /// `Market Share.txt` (loader `0x46ED10`): byte count at `+0x64`, byte array at `+0x68`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct MarketShare {
     /// `factors[n - 1]` = factor (%) when a player owns `n` businesses of a type. The number-owned column is
     /// read and ignored; entries are stored in file order.
@@ -521,6 +526,7 @@ impl MarketShare {
 
 /// `Land Value Reductions.txt` (loader `0x46EDF0`): 5 bytes at `+0x6D..+0x71`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct LandValueReductions {
     pub fires: u8,
     pub bombs: u8,
@@ -544,6 +550,7 @@ impl LandValueReductions {
 
 /// One illegal business type (0x84-byte record at game `+0xA2C + i * 0x84`, reader `0x4FB0E0`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct IllegalBusiness {
     /// `+0x00` char[0x41] (no length check).
     pub name: String,
@@ -671,6 +678,7 @@ impl IllegalBusiness {
 /// `illegal profit.txt` (loader `0x4FB740`): `rows cols` at `+0x7BC`/`+0x7C0`, then `rows` lines of `cols`
 /// ints stored **transposed** in the array at `+0x7C4`: file value (row, col) goes to `[col * rows + row]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct IllegalProfit {
     /// Row `i` = `i + 1` businesses of the type present.
     pub rows: i32,

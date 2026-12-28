@@ -87,7 +87,7 @@ if (-not $cargo -and $env:USERPROFILE) {
 }
 if (-not $cargo) { Fail 'Cargo was not found; install Rust or put cargo on PATH.' }
 
-$rootFiles = @('README.md', 'LICENSE', 'AUTHORS.md', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt')
+$rootFiles = @('README.md', 'LICENSE', 'AUTHORS.md', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt', 'LICENSES/BSD-3-Clause-crypto.txt')
 foreach ($relative in $rootFiles) { Require-File (Join-Path $repo $relative) $relative }
 $noticeSource = Join-Path $repo 'NOTICE'
 $testNotice = [bool]$TestOnly
@@ -124,6 +124,16 @@ try {
             Write-Warning "No $name in $launcherArt, so this launcher shows a plain drawn desk. Run tools/make_launcher_art.py first for the rendered one."
         }
     }
+    $bookArt = if ($env:OPENGOC_BLACK_BOOK_ART) { $env:OPENGOC_BLACK_BOOK_ART } else { Join-Path $repo 'target/black-book-art' }
+    $bookSections = @('fronts', 'raids', 'jobs', 'choosing', 'leaders')
+    $sheetSide = 296
+    foreach ($section in $bookSections) {
+        $sheet = Get-Item -LiteralPath (Join-Path $bookArt "$section.lead") -ErrorAction SilentlyContinue
+        if ($sheet -isnot [System.IO.FileInfo] -or $sheet.Length -ne $sheetSide * $sheetSide) {
+            Write-Warning "The Little Black Book drawing $section.lead is missing or incomplete in $bookArt. Run tools/make_black_book_art.py first."
+            break
+        }
+    }
     Write-Host 'make_player_package: building plain game and launcher'
     foreach ($args in @(@('build', '--release', '-p', 'game'), @('build', '--release', '-p', 'launcher'))) {
         $result = Invoke-Native $cargo.Source $args $repo
@@ -158,7 +168,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo $relative) -Destination (Join-Path $stage $relative)
     }
     New-Item -ItemType Directory -Path (Join-Path $stage 'LICENSES') | Out-Null
-    foreach ($relative in @('LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt')) {
+    foreach ($relative in @('LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt', 'LICENSES/BSD-3-Clause-crypto.txt')) {
         Copy-Item -LiteralPath (Join-Path $repo $relative) -Destination (Join-Path $stage $relative)
     }
     Copy-Item -LiteralPath $plain -Destination (Join-Path $stage 'game.exe')
@@ -185,6 +195,10 @@ OpenGOC - Quick start
 
 1. Unzip this folder somewhere writable, outside the game install.
 2. Run OpenGOC.exe. Use Browse... to select the original game's 32-bit executable itself, then press Play. If several executables are listed, choose the game's executable, not an installer or store launcher.
+
+Optional: open Advanced for Individual fixes (corrections) or Extras (such as
+mouse wheel zoom). Use original behavior turns both off. For balance choices
+saved with the game, go to New Game > Game Options > Game Rules.
 
 
 '@ + $modsText + @'
@@ -255,7 +269,7 @@ the LICENSES folder contain the accompanying legal and credit texts.
         }
     }
 
-    $allowed = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt')
+    $allowed = @('AUTHORS.md', 'LICENSE', 'NOTICE', 'QUICKSTART.txt', 'README.md', 'game.exe', 'OpenGOC.exe', 'LICENSES/MIT-original-source.txt', 'LICENSES/OFL-1.1-fonts.txt', 'LICENSES/BSD-3-Clause-crypto.txt')
     if ($IncludeMods) { $allowed += @('OpenGOC Mods.exe', 'mods/game.exe') }
     $actual = @(Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object { $_.FullName.Substring($stage.Length + 1).Replace('\', '/') })
     $unexpected = @($actual | Where-Object { $_ -notin $allowed })

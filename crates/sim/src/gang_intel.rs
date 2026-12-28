@@ -138,18 +138,22 @@ pub fn intel_update(m: &dyn IntelMap, me: u8, g: u8, size: (u32, u32)) -> IntelR
 
 /// The World as an [`IntelMap`]. A linked part (kind 3 / 9 with `a != -1`) answers as the tile at in-block offset
 /// (`a`, `b`), its anchor (as `crate::gang_ai_handlers6::WorldScan`): the part's controller / owner slots `+0xA8`
-/// 0x6B7880 / `+0xB0` 0x6B78B0 call the anchor `+0x6C`'s (run 49 a). An owner `+0x30` that is not a gang object is
+/// 0x6B7880 / `+0xB0` 0x6B78B0 call the anchor `+0x6C`'s (run 49 a). A kind-6 / 7 / 8 part forwards only `+0xA8`
+/// to its anchor (0x52D030 / 0x55ED70 / 0x6FDAD0); its owner `+0xB0` 0x526560 and the "known" bits `+0x90` 0x5256A0
+/// are its own. An owner `+0x30` that is not a gang object is
 /// taken as nobody's (the original compares its byte `+0xF8`); not reachable (run 49 c2): `Tile_set_owner`
 /// 0x526570 itself treats the owner as a gang (grid `+0x54C`, list `+0x21C`, presence `+0x6A + g`) and every caller
 /// passes a gang (the acting gangster's `+0x74`, the new-city / succession gang) or 0.
 pub struct WorldIntel<'a> {
     w: &'a World,
     links: std::sync::Arc<crate::world::fast_hash::LinkMap>,
+    /// The place map with the door records, made at the first kind-6 / 7 / 8 tile asked for its controller.
+    map: std::cell::OnceCell<std::sync::Arc<crate::map::Map>>,
 }
 
 impl<'a> WorldIntel<'a> {
     pub fn new(w: &'a World) -> Self {
-        WorldIntel { w, links: crate::world::fast_hash::link_map(&w.tile_links) }
+        WorldIntel { w, links: crate::world::fast_hash::link_map(&w.tile_links), map: std::cell::OnceCell::new() }
     }
 
     fn link(&self, x: i32, y: i32) -> (Ref, Ref) {
@@ -166,6 +170,15 @@ impl<'a> WorldIntel<'a> {
             0x1C..=0x1F => o.data.hood_base().map_or(0xF, |h| (h.flags & 0x1F) as u8),
             _ => 0xF,
         }
+    }
+
+    /// Virtual `+0xA8` of the (already forwarded) tile at (x, y) of `kind`: a kind-6 / 7 / 8 part asks its anchor.
+    fn controller(&self, x: i32, y: i32, kind: u8) -> Ref {
+        if matches!(kind, 6..=8) {
+            let map = self.map.get_or_init(|| self.w.place_map_shared());
+            return crate::tick::tile_virtuals::controller_xy(self.w, map, x as i16, y as i16).map_or(Ref::Null, Ref::To);
+        }
+        self.link(x, y).0
     }
 
     fn owner_gang(&self, o: Ref) -> Option<u8> {
@@ -198,12 +211,12 @@ impl WorldIntel<'_> {
         let (ax, ay) = if linked && (0..5).contains(&t.a) && (0..5).contains(&t.b) { (x / 5 * 5 + t.a, y / 5 * 5 + t.b) } else { (x, y) };
         let Some(at) = tile(ax, ay) else { return none };
         let building = (1..=10).contains(&at.kind);
-        let (c, o) = self.link(ax, ay);
+        let o = self.link(ax, ay).1;
         (
             at.kind,
             crate::gang_ai_handlers7::building_bits_28(&at.body).is_some_and(|b| if me < 4 { b >> me & 1 != 0 } else { crate::gang_bits::knows_at(self.w, ax, ay, me as usize) }),
             linked,
-            if building { self.ctrl_gang(c) } else { 0xF },
+            if building { self.ctrl_gang(self.controller(ax, ay, at.kind)) } else { 0xF },
             if building { self.owner_gang(o).unwrap_or(0xFF) } else { 0xFF },
             building,
         )
@@ -483,5 +496,59 @@ mod tests {
         }
         assert!(people_of(&w, 0, 1).is_empty(), "gang 1's bits do not mark for gang 0");
         assert_eq!(people_of(&w, 1, 1), marked, "gang 1's bits mark for gang 1");
+    }
+
+    /// A kind-6 / 7 / 8 part asks its anchor for the controller (vt `+0xA8`), while its owner (vt `+0xB0`) and its
+    /// known bits (vt `+0x90`) are its own: a gang that knows only a side part of a rival's apartment house counts
+    /// the block (found in a paired replay, week 9: the rival's explore orders started from another block).
+    #[test]
+    fn a_known_part_of_an_apartment_house_counts_for_the_gang_that_controls_its_anchor() {
+        let Ok(dir) = GameDir::locate(&[]) else {
+            eprintln!("skipped: the apartment check needs a scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let locations = formats::locations::parse_locations(&dir.read("Graphics/Map Graphics/locations.dat").unwrap()).unwrap();
+        let doors = locations.records.iter().map(|r| r.b.to_le_bytes().map(|b| b as i8)).collect();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap())
+            .with_assets(crate::world::GameAssets { doors, ..Default::default() });
+        let (bw, bh) = (w.game.city.blocks_w as i32, w.game.city.blocks_h as i32);
+        let set_bits = |w: &mut World, x: i32, y: i32, bits: u8| {
+            let t = &mut w.game.city.blocks[(y / 5 * bw + x / 5) as usize].tiles[(y % 5 * 5 + x % 5) as usize];
+            use formats::save::city::TileBody::*;
+            match &mut t.body {
+                Kind6 { building, .. } | Kind7 { building, .. } | Kind8 { building, .. } => building.bits_28 = bits as _,
+                _ => panic!("an apartment tile"),
+            }
+        };
+        let map = w.place_map_shared();
+        let inner = |v: i32| (1..4).contains(&(v % 5));
+        let kind = |w: &World, x, y| crate::gang_ai_recruit::saved_tile(w, x, y).map_or(0, |t| t.kind);
+        let ((x, y), (ax, ay)) = (0..bh * 5)
+            .flat_map(|y| (0..bw * 5).map(move |x| (x, y)))
+            .filter(|&(x, y)| inner(x) && inner(y) && matches!(kind(&w, x, y), 6..=8))
+            .map(|(x, y)| ((x, y), crate::path::tile_anchor(&map, x, y)))
+            .find(|&(p, a)| p != a && matches!(kind(&w, a.0, a.1), 6..=8))
+            .expect("a part with another anchor");
+        let boss = w.gangs[2].boss;
+        let slot = |x: i32, y: i32| ((y / 5 * bw + x / 5) as usize, (y % 5 * 5 + x % 5) as usize);
+        let (ab, ak) = slot(ax, ay);
+        w.tile_links.find_mut(ab, ak).unwrap().f_2c = Ref::To(boss);
+        let (pb, pk) = slot(x, y);
+        w.tile_links.find_mut(pb, pk).unwrap().f_2c = Ref::Null;
+        set_bits(&mut w, ax, ay, 0);
+        set_bits(&mut w, x, y, 1 << 3);
+
+        let t = WorldIntel::new(&w).tile(x, y, 3, 2);
+        assert!(t.known && t.controlled, "the part answers with its anchor's controller: {t:?}");
+        assert!(!WorldIntel::new(&w).tile(ax, ay, 3, 2).known, "the anchor itself is not known");
+        assert!(gbit(&intel_update_world(&w, 3)[2].grid, x / 5, y / 5), "the block counts");
+
+        // the owner is the part's own, not the anchor's
+        w.tile_links.find_mut(ab, ak).unwrap().f_2c = Ref::Null;
+        w.tile_links.find_mut(ab, ak).unwrap().f_30 = Ref::To(boss);
+        w.tile_links.find_mut(pb, pk).unwrap().f_30 = Ref::Null;
+        let t = WorldIntel::new(&w).tile(x, y, 3, 2);
+        assert!(!t.controlled && !t.owned, "{t:?}");
     }
 }

@@ -22,8 +22,8 @@
 //! them all. Every compare met in the goldens (run30_tick_draws, run34_busy_week, run35_chain) agrees.
 //!
 //! Run 51 a, what is observable: nothing saved (goal blocks are rebuilt by the loader); only these compares, i.e.
-//! whether `HoodBase_tick` (kinds 1 / 2) or `Gangster_tail_tick` (case 6) runs in that tick. A new head that can
-//! pass is always a flee goal (kind 5, made only by `Person_flee_from`, [`super::messages::flee_from`]). Between
+//! whether `HoodBase_tick` (kinds 1 / 2) or `Gangster_tail_tick` (case 6) runs in that tick. In those earlier
+//! goldens the new passing head was a flee goal (kind 5, made by `Person_flee_from`, [`super::messages::flee_from`]). Between
 //! the free of the watched head and that allocation the flight path is exact: `Gangster_flee_group` ->
 //! `Gangster_take_order` (queue: recorded) -> the squad copy of an order without goals (recorded frees; the rebase
 //! and `Hood_start_goal` of an empty list allocate nothing) -> `Person_flee_from` (recorded free + alloc); a
@@ -38,6 +38,11 @@
 //! `prune_and_look` or the enemy message) and then reused by a flee goal with nothing freed in between; the
 //! compares met in the goldens all agree (run 51 a); a detector would need goal identities the port does not keep.
 
+//! Generated-city seed 361 later also reused a stop block for a shooting head during message delivery.
+//! `Hood_attack` shooting allocations are recorded for every recipient. A prepended shot moves the watched
+//! stop behind it; clearing that list frees the stop last, not the new head first. The stop-case compare accepts that identity
+//! regardless of the replacement kind. Other unrecorded paths retain the measurement limits above.
+
 use super::goals::Goal;
 use crate::world::ObjId;
 use std::cell::RefCell;
@@ -47,8 +52,9 @@ use std::cell::RefCell;
 pub struct Watch {
     /// The person whose head goal block is watched.
     person: ObjId,
-    /// The watched head goal is still in his list (not freed yet).
+    /// The watched block is still in his list (possibly behind a prepended goal).
     head_live: bool,
+    head_index: usize,
     /// Freed blocks, last freed at the end: `true` = the watched head goal's block.
     free: Vec<bool>,
     /// A new goal of the watched person got the watched block.
@@ -56,6 +62,7 @@ pub struct Watch {
     /// Another person whose new (head) goal got the watched block (run 57 b): when his goals are freed, that block
     /// goes back on the free list.
     carrier: Option<ObjId>,
+    carrier_index: usize,
 }
 
 thread_local! {
@@ -65,7 +72,7 @@ thread_local! {
 /// Starts watching `person`'s head goal block; returns the watch that was running before (to give back to
 /// [`finish`]).
 pub fn watch(person: ObjId) -> Option<Watch> {
-    let x = Watch { person, head_live: true, free: Vec::new(), reused: false, carrier: None };
+    let x = Watch { person, head_live: true, head_index: 0, free: Vec::new(), reused: false, carrier: None, carrier_index: 0 };
     WATCH.with(|w| w.borrow_mut().replace(x))
 }
 
@@ -97,11 +104,13 @@ pub fn free_list<'a>(owner: ObjId, goals: impl IntoIterator<Item = &'a Goal>) {
         let carried = x.carrier == Some(owner);
         let mut any = false;
         for (i, g) in goals.into_iter().enumerate() {
-            push_goal(x, g, (mine || carried) && i == 0);
+            let watched = mine && i == x.head_index || carried && i == x.carrier_index;
+            push_goal(x, g, watched);
             any = true;
         }
         if owner == x.person {
             x.head_live = false;
+            x.head_index = 0;
             if any {
                 // A newly allocated head may itself be the watched block. Its next deletion returns that
                 // block to the pool too; an empty old-order clear must not forget the current allocation.
@@ -136,11 +145,28 @@ pub fn alloc(owner: ObjId) {
         }
         if owner == x.person {
             x.reused = true;
+            x.head_index = 0;
         } else {
             // run 57 b: the block lives on in his goal (taken as his head goal)
             x.carrier = Some(owner);
+            x.carrier_index = 0;
         }
     })
+}
+
+/// A new goal prepended without deleting the existing list. The watched block may move behind it.
+pub fn alloc_head(owner: ObjId) {
+    WATCH.with(|w| {
+        let mut w = w.borrow_mut();
+        let Some(x) = w.as_mut() else { return };
+        if owner == x.person && (x.head_live || x.reused) {
+            x.head_index += 1;
+            x.head_live = true;
+            x.reused = false;
+        }
+        if x.carrier == Some(owner) { x.carrier_index += 1; }
+    });
+    alloc(owner);
 }
 
 /// A new head goal for `owner` made before his old goals `old` are deleted (`Police_open_fire` 0x516770: `Order_plan`
@@ -154,8 +180,10 @@ pub fn alloc_then_free<'a>(owner: ObjId, old: impl IntoIterator<Item = &'a Goal>
             if owner == x.person {
                 // The compare concerns the final head, not whether any intermediate head used the block.
                 x.reused = took;
+                x.head_index = 0;
             } else if took {
                 x.carrier = Some(owner);
+                x.carrier_index = 0;
             }
         }
     });
@@ -172,6 +200,18 @@ pub fn alloc_list<'a>(owner: ObjId, goals: impl IntoIterator<Item = &'a Goal>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepended_goal_preserves_a_carried_block_position() {
+        let (me, other) = (ObjId(1), ObjId(2));
+        let before = watch(me);
+        free_list(me, &[Goal::new(1)]);
+        alloc(other);
+        alloc_head(other);
+        free_list(other, &[Goal::new(3), Goal::new(1)]);
+        alloc(me);
+        assert!(finish(before));
+    }
 
     #[test]
     fn another_replacement_does_not_keep_an_intermediate_reuse() {

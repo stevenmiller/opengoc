@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Writer round trip on all 28 shipped state files: unpack -> chunks -> container -> pack gives the original
+//! Writer round trip on installed state files: unpack -> chunks -> container -> pack gives the original
 //! file byte for byte.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn game_dir() -> Option<PathBuf> {
     formats::GameDir::locate(&[]).ok().map(|g| g.root().to_path_buf())
@@ -31,16 +31,13 @@ fn every_state_file_repacks_byte_identical() {
     if files.is_empty() {
         return;
     }
-    if files.len() != 28 {
-        eprintln!("skipped: the install has {} state files, the test is measured on 28", files.len());
-        return;
-    }
     for p in &files {
         let orig = std::fs::read(p).unwrap();
         let chunks = formats::chunks::load_packed(&orig).unwrap();
         let out = formats::save::write::write_packed(&chunks).unwrap();
         assert!(out == orig, "{}: {} vs {} bytes", p.display(), out.len(), orig.len());
     }
+    eprintln!("checked {} repacked files", files.len());
 }
 
 #[test]

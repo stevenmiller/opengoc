@@ -10,6 +10,19 @@
 use std::path::Path;
 use std::process::Command;
 
+/// A command that opens no console window of its own. This test program is a window program (`windows_subsystem` in
+/// main.rs), so it has no console to share, and Windows would open a terminal window for each console program it starts.
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    }
+    command
+}
+
 #[test]
 fn the_map_editor_still_compiles() {
     if std::env::var_os("OPENGOC_SKIP_EDITOR_CHECK").is_some() {
@@ -17,7 +30,7 @@ fn the_map_editor_still_compiles() {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let o = Command::new(cargo)
+    let o = hidden_command(cargo)
         .current_dir(&root)
         .args(["check", "--release", "-p", "editor", "--bins", "--tests", "--message-format", "short", "--quiet"])
         .output()

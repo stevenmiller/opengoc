@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Print the six illustrated keys inside their existing wells, after the palette is chosen.
+"""Print the illustrated staff keys and the plus lens, after the palette is chosen.
 
 The models are built on the printed grid (key_models.py), so a resting key is a plain
 box reduction: no resampling halo, no grain on the subject. Only the paper is speckled.
+staff_keys.py draws the field and rim of a staff key, and the money sign.
 """
 from pathlib import Path
 from random import Random
@@ -10,6 +11,7 @@ from random import Random
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 import layout
+import staff_keys
 
 
 SUBJECTS = ('boot', 'fallen', 'crew', 'ladder', 'pay', 'plus')
@@ -55,18 +57,19 @@ def load(folder):
 
 
 def seat(res, bank, frame):
-    """Return subject, print rectangle and muted flag. Leave empty seats empty."""
-    if bank == 0 and 6 <= frame <= 19 and frame not in (14, 17):
-        name = SUBJECTS[(frame-6)//3]
+    """Return subject, print rectangle and state (0 resting, 1 pressed, 2 unavailable). Leave empty seats empty."""
+    if bank == 0 and 6 <= frame <= 20:
+        name, state = SUBJECTS[(frame-6)//3], (frame-6) % 3
         w, h = layout.SIZES[res, bank, frame][:2]
-        # The money key alone has a transparent shoulder on the large card.
-        x, y, w, h = (2, 1, 32, 32) if name == 'pay' and res == '800' else (0, 0, w, h)
-        border = 3 if name in ('boot', 'fallen', 'pay') else 2
-        return name, (x+border, y+border, x+w-border, y+h-border), frame in (8, 11)
+        if state == 2:
+            return name, (0, 0, w, h), state
+        # The boot has a wider frame than the rest; every key has the same rim.
+        x, side = (1, 35) if res == '800' else (0, 26)
+        return name, (x, 0, x+side, h), state
     if bank == 4 and frame in (0, 2):
         w = layout.SIZES[res, bank, frame][0]
         x, y, w = layout.map_socket(res, w, 1) if frame == 0 else (0, 0, w)
-        return 'plus', (x+2, y+2, x+w-2, y+w-2), False
+        return 'plus', (x+2, y+2, x+w-2, y+w-2), 0
     return None
 
 
@@ -146,19 +149,59 @@ def etch(page, colours):
     return bytes(out)
 
 
+def money(size, cut, centre):
+    """The gold sign on its own field, without the rim."""
+    page = staff_keys.field('pay', cut, size)
+    mark, shade = staff_keys.sign('small' if cut == 'shop' else cut, size, centre)
+    for layer in (shade, mark):
+        page.paste(layer, mask=layer.getchannel('A'))
+    return page
+
+
+def engrave(page, cut, state, colours):
+    """Etch a key's picture, then lay the rim over it in flat inks. Returns the plate and the key's outline.
+
+    The rim goes on last: a screened line looks broken, and its colour would
+    creep into the picture, which must not change when the key goes down.
+    """
+    plate = Image.frombytes('L', page.size, etch(page, colours))
+    edged, outline, line = staff_keys.rim(page, cut, state)
+    inks = {}
+    for y, x in zip(*line.nonzero()):
+        tone = edged.getpixel((int(x), int(y)))
+        if tone not in inks:
+            inks[tone] = etch(Image.new('RGB', (1, 1), tone), colours)[0]
+        plate.putpixel((int(x), int(y)), inks[tone])
+    return plate, outline
+
+
+def staff_key(shots, name, cut, size, state, colours):
+    """One key of the personnel page, etched, and its outline."""
+    if state == 2:
+        page, outline = staff_keys.blank(size, cut)
+        return Image.frombytes('L', size, etch(page, colours)), outline
+    if name == 'pay':
+        page = money(size, cut, (18, 17) if cut == 'large' else (13, 12))
+    else:
+        page = proof(shots[f'{name}-{cut}'], CANVAS[cut], size, stock=staff_keys.field(name, cut, size))
+    return engrave(page, cut, state, colours)
+
+
 def stamp(shots, res, bank, frame, size, pixels, colours):
     spec = seat(res, bank, frame)
     if spec is None:
         return pixels
-    name, rect, muted = spec
+    name, rect, state = spec
     left, top, right, bottom = rect
     inside = right-left, bottom-top
-    first = 6+3*SUBJECTS.index(name)
-    a, b, c, d = seat(res, 0, first)[1] if bank == 0 else rect
-    stock = paper(inside, Random(1927), BAIZE) if bank == 4 else None
-    page = proof(shots[f'{name}-{CUTS[res]}'], CANVAS[CUTS[res]], inside, muted, (c-a, d-b), stock)
+    if bank == 0:
+        plate, outline = staff_key(shots, name, CUTS[res], inside, state, colours)
+        target = Image.new('L', size)
+        target.paste(plate, rect[:2], outline)
+        return target.tobytes()
     target = Image.frombytes('L', size, pixels)
     if not target.crop(rect).getextrema()[0]:
         raise ValueError(f'Key would change mask: {res}/{bank}:{frame}')
+    page = proof(shots[f'{name}-{CUTS[res]}'], CANVAS[CUTS[res]], inside, rest=inside, stock=paper(inside, Random(1927), BAIZE))
     target.paste(Image.frombytes('L', inside, etch(page, colours)), rect)
     return target.tobytes()

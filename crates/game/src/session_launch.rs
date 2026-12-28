@@ -144,13 +144,68 @@ impl Session {
     /// description, which the loader copies to game `+0x86D8` (the objective text: the objectives window, New City
     /// back to the Scenarios page, Restart loads the scenario again) and `+0x86DC`.
     pub fn new_game_with(g: &GameDir, name: &str, leader: &Leader) -> Result<Session, String> {
+        Self::scenario(g, name, leader, None)
+    }
+
+    /// Fixed local scenario. No file name, seed, title or player details from the network.
+    pub(crate) fn shared_city(g: &GameDir) -> Result<Session, String> {
+        Self::shared_city_at(g, 0)
+    }
+
+    /// Entry `index` of the local scenario list for a shared game (the multiplayer lobby's choice, by number: no
+    /// file name or title comes from the network).
+    pub(crate) fn shared_city_at(g: &GameDir, index: usize) -> Result<Session, String> {
+        let tables = formats::tables::Tables::load(g).map_err(|e| e.to_string())?;
+        let entry = tables.scenarios.get(index).ok_or("No such local scenario")?;
+        let mut main = sim::rng::CrtRng::default();
+        let mut s = Self::scenario(g, &entry.title, &Leader::default(), Some(&mut main))?;
+        s.finish_file_launch(None);
+        Self::shared_finish(s, main)
+    }
+
+    /// The start every machine of a shared game makes the same way: logical time zero, the four leaders by gang,
+    /// the C runtime generators at their start, the controllers by the default seats (the manifest assigns them).
+    pub(crate) fn shared_finish(mut s: Session, main: sim::rng::CrtRng) -> Result<Session, String> {
+        s.tick.clock.time = 0;
+        s.tick.clock.week_start = 0;
+        s.world.game.city.g_16dc = 0;
+        s.world.game.city.g_944 = 0;
+        // Keep the four scenario leaders, selected by gang. The manifest assigns their controllers.
+        s.launch.leader = leader_from_gang(&s.world, 0, &s.launch.leader);
+        s.world.crt = Default::default();
+        s.share(0, [0,1])?;
+        s.local.as_mut().unwrap().main = main;
+        Ok(s)
+    }
+
+    fn scenario(g: &GameDir, name: &str, leader: &Leader, shared: Option<&mut sim::rng::CrtRng>) -> Result<Session, String> {
         if g.is_independent() {
             let base = Session::city_template(g, Some(name))?;
             let seed = base.world.game.city.g_86d4;
             let entry = base.world.tables.scenarios.iter().find(|e| base.source.ends_with(&e.file)).ok_or("missing scenario menu entry")?;
             let file = format!("Scenarios\\{}", entry.file);
             let text = entry.description.clone();
-            let mut s = Self::build_city(g, &Setup::default(), leader, seed, &[], sim::map_size::MapSize::ORIGINAL,
+            // Independent templates carry the start options in chunk 25. A legacy
+            // pack has all zeroes here and takes the old defaults.
+            let words = &base.world.game.settings.g_25a8;
+            let mut setup = Setup::default();
+            let mut size = sim::map_size::MapSize::ORIGINAL;
+            if *words != [0; 10] {
+                if words[5] & 255 > 2 || words[5] >> 8 > 3 || !(3000..=10000).contains(&words[6])
+                    || !(6..=10).contains(&words[7]) || !(1..=10).contains(&words[8]) || words[9] > 1 {
+                    return Err(format!("Invalid city options in {file}"));
+                }
+                let options = Setup::from_g25a8(words);
+                setup.economy = options.economy;
+                setup.opponents = options.opponents;
+                setup.money = options.money;
+                setup.hoods = options.hoods;
+                setup.businesses = options.businesses;
+                if words[9] == 1 {
+                    size = sim::map_size::MapSize::HUGE;
+                }
+            }
+            let mut s = Self::build_city(g, &setup, leader, seed, &[], size,
                 sim::gang_slots::ORIGINAL_GANGS, None, None, Some(base))?;
             s.world.game.settings.objective = Some(bytes(&text));
             s.world.game.settings.next_scenario = Some(bytes(&file));
@@ -161,7 +216,12 @@ impl Session {
         }
         let entry = formats::tables::Tables::load(g).ok().and_then(|t| t.scenarios.iter().find(|e| e.title.eq_ignore_ascii_case(name)).cloned());
         let file = entry.as_ref().map_or_else(|| name.to_string(), |e| e.file.clone());
-        let mut s = Session::load(g, &file)?;
+        let mut s = if shared.is_some() {
+            let path = g.path(&format!("Scenarios/{file}"));
+            Session::load(g, path.to_str().ok_or("Invalid local scenario path")?)?
+        } else {
+            Session::load(g, &file)?
+        };
         if s.world.layout != formats::save::header::Layout::Scenario {
             return Err(format!("{}: not a scenario file", s.source.display()));
         }
@@ -181,7 +241,11 @@ impl Session {
         // f5: the CRT state is per thread (`__getptd()`), and the ticks run on the sim thread `App_start_game` starts
         // after the load (`_beginthreadex`, thread 0x729D90, docs/systems/main_loop.md), whose generator starts at 1:
         // `World::crt` keeps 1 (run 35 D2 had the informer draws advance it, one state for both).
-        crate::crt::with_main(|crt| sim::new_game::start_scenario(&mut s.world, &[Some(leader.details())], crt));
+        if let Some(main) = shared {
+            sim::new_game::start_scenario(&mut s.world, &[None,None,None,None], main);
+        } else {
+            crate::crt::with_main(|crt| sim::new_game::start_scenario(&mut s.world, &[Some(leader.details())], crt));
+        }
         // the start changed the World's street tiles (the gangs' vehicles' stop marks and the retired free vehicles'
         // cleared ones): the session's tick map, built by the load, is rebuilt from the World so the next save's
         // `sync_tick_map` does not write the load-time flags back
@@ -207,6 +271,9 @@ impl Session {
     /// the start (0x46A940) and the loaders, so it keeps the current game's value.
     pub fn new_city_in_place(&self, g: &GameDir, seed: u32) -> Result<Session, String> {
         let l = &self.launch;
+        if g.is_independent() {
+            return crate::session_city::independent_city::replace(g, self, Some(seed));
+        }
         // Fan (run 81 f): the gangs keep their own difficulties (`sim::gang_difficulty`; empty in the Legacy edition)
         let mut ns = Session::build_city(
             g, &Setup::from_g25a8(&l.g25a8), &l.leader, seed, &self.world.gang_difficulty,

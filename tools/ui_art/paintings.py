@@ -65,17 +65,16 @@ def tender(w, h, res, part, index=0, studio=None):
 
 
 def figures(w, h, ch, offer):
-    """Fine printed figures on brass, a sloping pen on the receipt."""
+    """One upright ledger face, printed light on brass and dark on paper."""
     # 0x62B3B0 advances by each full cell plus two pixels. Keep the
     # original cells; only change the pen, not the number's position.
     scale = 12
     plate = Image.new('L', (w*scale, h*scale))
     pen = ImageDraw.Draw(plate)
     compact = w <= 11
-    weight = (1.4 if compact else 1.8) if offer else (1.15 if compact else 1.5)
-    height = 12 if compact else 16
-    slant = 0 if offer else height*.17
-    width = w - weight - slant - .8
+    weight = 1.85 if compact else 2.45
+    height = 11 if compact else 15
+    width = min(w, 9 if compact else 13) - weight - .5
     paths = sans.PATHS[ch]
     if ch == '2':
         paths = [sans.arc(.48, .26, .47, .26, -166, 40) + [(0, 1), (1, 1)]]
@@ -83,17 +82,17 @@ def figures(w, h, ch, offer):
         height = min(height, (h-weight)/1.24)
         paths = [sans.SERPENT]
         # One bar from end to end, a pixel wide so that the bowls stay open. Upright, it stands on a pixel column.
-        middle = .5 if slant or w % 2 else .5+.5/width
+        middle = .5 if w % 2 else .5+.5/width
         stem = dollar.bar(middle, .5, .5, min(dollar.REACH, (h-weight)/height))
     for path in paths:
-        points = [((w/2 + (u-.5)*width + (.5-v)*slant)*scale,
+        points = [((w/2 + (u-.5)*width)*scale,
                    (h/2 + (v-.5)*height)*scale) for u, v in path]
         pen.line(points, 255, round(weight*scale), joint='curve')
         for x, y in points:
             r = weight*scale/2
             pen.ellipse((x-r, y-r, x+r, y+r), 255)
     if ch == '$':
-        pen.line([((w/2 + (u-.5)*width + (.5-v)*slant)*scale, (h/2 + (v-.5)*height)*scale) for u, v in stem], 255, scale)
+        pen.line([((w/2 + (u-.5)*width)*scale, (h/2 + (v-.5)*height)*scale) for u, v in stem], 255, scale)
     coverage = plate.resize((w, h), Image.Resampling.BOX)
     return mixed.amount(coverage, offer)
 
@@ -175,18 +174,19 @@ def tab(res, index, w, h, pressed):
         art = art.crop((1, 3, art.width-1, art.height))
     if art.size != (w-6, h-6):
         raise ValueError(f'Wrong tab dimensions at {res}: {index}')
-    tile = Image.new('RGBA', (w, h), '#5a493a')
+    # Leave the whole picture opening available to alternate illustrations.
+    # The pressed tab gets a bright inner lip under a narrow red edge.
+    tile = Image.new('RGBA', (w, h), '#5d5547')
     d = ImageDraw.Draw(tile)
-    d.rectangle((0, 0, w-1, h-1), outline='#39352c')
-    d.rectangle((1, 1, w-2, h-2), outline='#ce4632' if pressed else '#ac9c73')
-    d.line([(2, h-3), (2, 2), (w-3, 2)], '#593f32' if pressed else '#fff5d7')
-    # Keep the pressed pilot's red lip; resting tabs have a common ivory rim.
+    d.rectangle((0, 0, w-1, h-1), outline='#a41811' if pressed else '#37342d')
+    d.rectangle((1, 1, w-2, h-2), outline='#e53222' if pressed else '#877d65')
+    d.line([(2, h-3), (2, 2), (w-3, 2)], '#fff8dd' if pressed else '#c5b996')
     if pressed:
         tile.paste(art, (3, 3))
         tile = mixed.insert('tabs', index, tile)
     else:
         tile.paste(mixed.insert('tabs', index, art, trim=32), (3, 3))
-    return soften(tile)
+    return soften(tile, corners=('tl', 'tr'))
 
 
 def key(name, w, h, pressed=False, rating=None):

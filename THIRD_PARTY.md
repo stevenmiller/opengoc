@@ -4,6 +4,47 @@ The game loads its art and data at runtime from the player's own installation; t
 
 The Rust toolchain, Windows SDK, and C library used for building are not redistributed with this project.
 
+## Multiplayer state comparisons
+
+RustCrypto `sha2` 0.10.9 (MIT OR Apache-2.0) supplies SHA-256 for the build, rules, game data and section digests.
+The build uses `syn`, `quote` and `proc-macro2` (all MIT OR Apache-2.0) to derive the field encoders and the matching checkpoint readers. Versions are pinned in `Cargo.lock`.
+
+## Multiplayer encryption
+
+The multiplayer connection (LAN and internet) is encrypted and authenticated with the Noise protocol `NX` pattern,
+X25519, ChaCha20-Poly1305 and SHA-256 ([design](docs/multiplayer-design.md#phase-c-internet-play-by-address)). All of
+these crates are pure Rust and need no C compiler. They are built into the game program. Their own random source is
+not used; the game takes random bytes from the operating system itself.
+
+| Crate | Version | Licence |
+|---|---|---|
+| `snow` | 0.10.3 | Apache-2.0 OR MIT |
+| `curve25519-dalek` | 5.1.0 | BSD-3-Clause |
+| `curve25519-dalek-derive` | 0.1.1 | MIT OR Apache-2.0 |
+| `subtle` | 2.6.1 | BSD-3-Clause |
+| `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT |
+| `chacha20` | 0.10.2 | MIT OR Apache-2.0 |
+| `poly1305` | 0.9.1 | Apache-2.0 OR MIT |
+| `universal-hash` | 0.6.1 | MIT OR Apache-2.0 |
+| `aead` | 0.6.1 | MIT OR Apache-2.0 |
+| `cipher` | 0.5.3 | MIT OR Apache-2.0 |
+| `inout` | 0.2.6 | MIT OR Apache-2.0 |
+| `crypto-common` | 0.2.2 | MIT OR Apache-2.0 |
+| `digest` | 0.11.3 | MIT OR Apache-2.0 |
+| `sha2` | 0.11.3 | MIT OR Apache-2.0 |
+| `block-buffer` | 0.12.3 | MIT OR Apache-2.0 |
+| `hybrid-array` | 0.4.16 | MIT OR Apache-2.0 |
+| `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 |
+| `cmov` | 0.5.4 | Apache-2.0 OR MIT |
+| `ctutils` | 0.4.9 | Apache-2.0 OR MIT |
+| `rustc_version`, `semver` (build only) | 0.4.1, 1.0.28 | MIT OR Apache-2.0 |
+
+`typenum` (MIT OR Apache-2.0) was already in the build. The BSD-3-Clause licence of `curve25519-dalek` and `subtle`
+asks binary distributions to reproduce its copyright notice and licence text: both are in
+`LICENSES/BSD-3-Clause-crypto.txt` (TODO(release): the package scripts' file lists do not include it yet).
+`Cargo.lock` also lists optional crates of `snow` (such as `ring`, `p256` and `blake3`) that this build does not
+compile; `cargo tree -p game -i ring` prints nothing.
+
 ## Sharp text fonts (built into the program)
 
 The **Sharp text** display option draws the game's text with these fonts. They are in `third_party/fonts/` with their

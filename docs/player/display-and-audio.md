@@ -27,6 +27,8 @@ The game draws its text very small and then enlarges it to your screen, so on a 
 
 ## View size and UI scale
 
+**During a game:** enable `GU48` under **Advanced > Extras**. Then open the organiser, go to its **Game Options** page (the safe) and click **Screen size**. Pick a size from the list and the game carries on at that size. The list has 640×480, 800×600, 1024×768 and the wide views below, up to your monitor's size. Your choice is remembered, and the launcher's **View size** follows it (the three smallest count as **Native**). It is not offered in multiplayer or with **Use original behavior**.
+
 On Windows, **Check for updates at start** is on by default. The launcher makes one background request to the public GitHub releases API, using only the launcher version as its User-Agent; it quietly ignores failures. If a newer release is available, a line and button offer to open its release page in your browser. Nothing is downloaded or installed, and turning the checkbox off prevents the request at the next start.
 
 The launcher offers **View size** and **UI scale** for a wide-view layout. Its view-size choices are **Native**, 1280×720, 1280×800, 1366×768, 1440×900, 1600×900, 1680×1050, 1920×1080, 1920×1200, 2560×1080, 2560×1440, 3440×1440, and 3840×2160. You can also enter a custom **WxH** value. The 800×600 and 1024×768 frames are native modes, not `--view-size` values.
@@ -34,7 +36,7 @@ The launcher offers **View size** and **UI scale** for a wide-view layout. Its v
 - **Native** uses the normal frame. Larger choices show more of the street at its normal zoom.
 - **Auto** (the default) enlarges the interface as far as the organiser book still fits with a small margin around it: the organiser book, windows, toolbar, clock, tooltips and the pointer grow (by 1.5× at 1920×1080, 2× at 2560×1440, 3× at 3840×2160), while the street view keeps the whole wide view and shows more of the city. Whole factors stay sharp; 1.5× and other in-between sizes follow the display setting, smooth or sharp (Shift+F11). A view of 1366×768 or smaller stays at 1×.
 - **1×** keeps controls at their original pixel size (small on a big screen). **2×** doubles them where the view is at least 1600×1200; on a smaller view it uses Auto instead.
-- Auto is an OpenGOC change (`GU32`); **Use original behavior** or `--keep-bug GU32` gives the old 1× interface. The front-end menus keep their own original-sized window, which the display scales to the screen.
+- Auto is an Extra (`GU32` in **Advanced → Extras**); **Use original behavior** or `--keep-bug GU32` gives the old 1× interface. The front-end menus keep their own original-sized window, which the display scales to the screen.
 
 A larger frame uses more memory and drawing time. If performance is poor, choose a smaller view size or Native.
 

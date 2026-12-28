@@ -32,7 +32,7 @@ pub struct Tooltips {
     idx: Vec<formats::help::Entry>,
     dat: Vec<u8>,
     font: Vec<Sprite>,
-    /// Only the print kit positions its larger slip around the pointer.
+    /// Only the print kit moves a slip clear of the pointer.
     pub(crate) print_pointer: Option<(i32, i32)>,
     /// `+0x74` / `+0x84` / `+0x78`: wanted id, wanted text and position (set by `request` / `request_text`).
     want: u16,
@@ -173,22 +173,22 @@ impl Tooltips {
         }
         let Some(text) = &self.boxed else { return };
         let (w, h, lines) = self.layout(text);
-        if let Some(pointer) = self.print_pointer {
-            let (w, h) = (w + 6, h + 4);
+        // 0x42B0B0 already includes both margins. The slip is a different border,
+        // not a second layer of padding around the measured text.
+        let (x, y) = if let Some(pointer) = self.print_pointer {
             let (x, y) = print_origin(self.at, pointer, (w, h), (f.w, f.h));
             f.print_slip(rgb, x, y, w, h);
-            for (k, line) in lines.iter().enumerate() {
-                f.ctext(&self.font, rgb[INK], x + 5, y + 4 + self.line() * k as i32, line);
-            }
-            return;
-        }
-        let x = self.at.0.min(f.w - w).max(0);
-        let y = self.at.1.min(f.h - h).max(0);
-        f.fill(x, y, w, h, rgb[FILL]);
-        f.fill(x, y, w, 1, rgb[LIGHT]);
-        f.fill(x, y + h - 1, w, 1, rgb[DARK]);
-        f.fill(x, y + 1, 1, h - 2, rgb[DARK]);
-        f.fill(x + w - 1, y + 1, 1, h - 2, rgb[LIGHT]);
+            (x, y)
+        } else {
+            let x = self.at.0.min(f.w - w).max(0);
+            let y = self.at.1.min(f.h - h).max(0);
+            f.fill(x, y, w, h, rgb[FILL]);
+            f.fill(x, y, w, 1, rgb[LIGHT]);
+            f.fill(x, y + h - 1, w, 1, rgb[DARK]);
+            f.fill(x, y + 1, 1, h - 2, rgb[DARK]);
+            f.fill(x + w - 1, y + 1, 1, h - 2, rgb[LIGHT]);
+            (x, y)
+        };
         let line = self.line();
         for (k, l) in lines.iter().enumerate() {
             f.ctext(&self.font, rgb[INK], x + 2, y + 2 + line * k as i32, l);
@@ -220,6 +220,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn print_and_plain_tips_share_ink_positions_and_extent() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let mut t = Tooltips::load(&g);
+        if t.font.is_empty() {
+            return;
+        }
+        t.boxed = Some("A test label".into());
+        t.at = (4, 60);
+        let rgb = std::array::from_fn(|i| i as u32);
+        let mut plain = Frame::new(200, 100);
+        let mut printed = Frame::new(200, 100);
+        t.draw(&mut plain, &rgb);
+        t.print_pointer = Some((10, 32));
+        t.draw(&mut printed, &rgb);
+        let ink = |f: &Frame| f.px.iter().map(|&p| p == rgb[INK]).collect::<Vec<_>>();
+        assert_eq!(ink(&plain), ink(&printed));
+        let (w, h, _) = t.layout(t.boxed().unwrap());
+        assert!(printed.px.iter().enumerate().all(|(i, &p)| {
+            p == 0 || ((4..4+w).contains(&(i as i32 % 200)) && (60..60+h).contains(&(i as i32 / 200)))
+        }));
     }
 
     /// Timing of 0x42B600 and the box of 0x42B0B0 for the street view's Pause button (tooltip 39 "Pause"),

@@ -21,7 +21,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use crate::fixes::Selection;
+use crate::fixes::{Page, Selection};
 use crate::launch::{self, LaunchMode, LaunchPlan, ModSupport};
 use crate::layout::Rect;
 use crate::settings::LauncherSettings;
@@ -233,6 +233,7 @@ extern "system" {
     fn DispatchMessageW(msg: *const MSG) -> LRESULT;
     fn PostQuitMessage(code: i32);
     fn SendMessageW(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT;
+    fn PostMessageW(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> i32;
     fn SetWindowTextW(hwnd: HWND, text: *const u16) -> i32;
     fn GetWindowTextW(hwnd: HWND, text: *mut u16, max: i32) -> i32;
     fn GetWindowTextLengthW(hwnd: HWND) -> i32;
@@ -265,8 +266,22 @@ extern "system" {
     fn GetMonitorInfoW(monitor: HANDLE, info: *mut MONITORINFO) -> i32;
 }
 
+#[repr(C)]
+struct BrowseInfo {
+    owner: HWND,
+    root: *const c_void,
+    display_name: *mut u16,
+    title: *const u16,
+    flags: u32,
+    callback: *const c_void,
+    param: isize,
+    image: i32,
+}
+
 #[link(name = "shell32")]
 extern "system" {
+    fn SHBrowseForFolderW(info: *mut BrowseInfo) -> *mut c_void;
+    fn SHGetPathFromIDListEx(id: *const c_void, path: *mut u16, len: u32, flags: u32) -> i32;
     fn ShellExecuteW(hwnd: HWND, operation: *const u16, file: *const u16, parameters: *const u16,
         directory: *const u16, show: i32) -> HANDLE;
 }
@@ -320,6 +335,7 @@ extern "system" {
 extern "system" {
     fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
     fn CoUninitialize();
+    fn CoTaskMemFree(p: *mut c_void);
 }
 
 // Window messages and styles.
@@ -331,10 +347,13 @@ const WS_DISABLED: u32 = 0x0800_0000;
 const WS_VSCROLL: u32 = 0x0020_0000;
 const WS_CLIPCHILDREN: u32 = 0x0200_0000;
 const ES_AUTOHSCROLL: u32 = 0x0080;
+const ES_READONLY: u32 = 0x0800;
 const CBS_DROPDOWNLIST: u32 = 0x0003;
 const CBS_DROPDOWN: u32 = 0x0002;
 const CBS_HASSTRINGS: u32 = 0x0200;
 const BS_AUTOCHECKBOX: u32 = 0x0003;
+const BS_CHECKBOX: u32 = 0x0002;
+const BS_PUSHLIKE: u32 = 0x1000;
 /// A three-state box the window sets itself: **Use original behavior** shows Custom as the third (mixed) state.
 const BS_3STATE: u32 = 0x0005;
 const BST_INDETERMINATE: usize = 2;
@@ -364,6 +383,7 @@ const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_DPICHANGED: u32 = 0x02E0;
 const WM_PRINT: u32 = 0x0317;
+const WM_REFRESH_FIXES: u32 = 0x8001; // WM_APP + 1
 const PRF_CLIENT: usize = 0x4;
 const PRF_ERASEBKGND: usize = 0x8;
 const PRF_CHILDREN: usize = 0x10;
@@ -443,7 +463,7 @@ const DIB_RGB_COLORS: u32 = 0;
 const CLASS_NAME: &str = "OpenGOCLauncherWindow";
 const FIXES_CLASS_NAME: &str = "OpenGOCLauncherFixes";
 const TITLE: &str = "OpenGOC Launcher";
-const FIXES_TITLE: &str = "OpenGOC - Advanced: Individual fixes";
+const FIXES_TITLE: &str = "OpenGOC - Advanced: Fixes and Extras";
 
 // Control identifiers (the profile / mod pane).
 const ID_PROFILE_COMBO: i32 = 100;
@@ -481,10 +501,9 @@ const ID_FIX_ORIGINAL: i32 = 302;
 const ID_FIX_RESET: i32 = 303;
 const ID_FIX_LIST: i32 = 304;
 const ID_FIX_CLOSE: i32 = 305;
-/// The Advanced page's settings (not fixes): Mouse wheel zoom.
-const ID_FIX_WHEEL_ZOOM: i32 = 306;
-/// The text of the Mouse wheel zoom box.
-pub const WHEEL_ZOOM_LABEL: &str = "Mouse wheel zoom (street view, Rooftop view, City Plan; the organiser's maps)";
+const ID_TAB_FIXES: i32 = 306;
+const ID_FIX_ONLY_CHANGED: i32 = 307;
+const ID_TAB_EXTRAS: i32 = 308;
 const UPDATE_TIMER: usize = 1;
 const ID_STATUS: i32 = 140;
 const ID_HINT: i32 = 141;
@@ -492,6 +511,13 @@ const ID_SETTINGS_LABEL: i32 = 142;
 const ID_PROFILE_LABEL: i32 = 143;
 const ID_DIR_LABEL: i32 = 144;
 const ID_PROG_LABEL: i32 = 145;
+const ID_SAVE_LABEL: i32 = 146;
+const ID_SAVE_DIR: i32 = 147;
+const ID_SAVE_BROWSE: i32 = 148;
+const ID_SAVE_RESET: i32 = 149;
+const ID_DEBUG_INFO: i32 = 150;
+const ID_DEBUG_WARNING: i32 = 151;
+const ID_DEBUG_HELP: i32 = 152;
 /// One settings row uses four ids: label, choice list, number field, check box.
 const ID_SETTING_BASE: i32 = 200;
 
@@ -514,9 +540,8 @@ thread_local! {
     static UPDATING: Cell<bool> = const { Cell::new(false) };
     static CLASS_REGISTERED: Cell<bool> = const { Cell::new(false) };
     static FIXES_CLASS_REGISTERED: Cell<bool> = const { Cell::new(false) };
-    /// The Individual fixes list's heading rows (by item index), for the custom draw that sets them in bold; kept
-    /// outside `APP` so painting works while the app is borrowed.
-    static FIX_HEADINGS: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+    /// The visible rows' styles, outside `APP` so painting works while the app is borrowed.
+    static FIX_STYLES: RefCell<Vec<skin::RowStyle>> = const { RefCell::new(Vec::new()) };
     /// The view-size combo's choices are added once (they are the launcher's own list, not a profile's).
     static VIEW_COMBO_FILLED: Cell<bool> = const { Cell::new(false) };
     /// The fonts are owned by the process for the windows' life (controls only borrow them); see [`Face`].
@@ -890,6 +915,10 @@ struct Controls {
     dir_label: HWND,
     dir_edit: HWND,
     dir_browse: HWND,
+    save_label: HWND,
+    save_edit: HWND,
+    save_browse: HWND,
+    save_reset: HWND,
     prog_label: HWND,
     prog_edit: HWND,
     prog_browse: HWND,
@@ -897,6 +926,9 @@ struct Controls {
     close_after: HWND,
     original_bugs: HWND,
     check_updates: HWND,
+    debug_info: HWND,
+    debug_warning: HWND,
+    debug_help: HWND,
     sharp_text: HWND,
     update_line: HWND,
     update_button: HWND,
@@ -912,13 +944,78 @@ struct FixesWindow {
     summary: HWND,
     help: HWND,
     original: HWND,
+    only_changed: HWND,
     reset: HWND,
     list: HWND,
     close: HWND,
-    /// A setting beside the fixes: the Mouse wheel zoom box.
-    wheel_zoom: HWND,
+    fixes_tab: HWND,
+    extras_tab: HWND,
+    page: Page,
     /// The list's rows, as filled (headings and fixes; the check boxes follow the state).
     rows: Vec<crate::fixes::FixRow>,
+}
+
+impl FixesWindow {
+    /// Keep ordinary ticks in place so the scroll position and keyboard focus survive. Only rebuild
+    /// when filtering changes the visible rows; the same indices drive painting and hover tips.
+    /// Returns whether the list was rebuilt (its scroll bar may have appeared or disappeared).
+    fn sync_rows(&mut self, choice: &crate::fixes::FixChoice) -> bool {
+        // SAFETY: the list and filter are live children; the caller suppresses their notifications.
+        unsafe {
+            let has_changes = choice.changed_on(self.page) > 0;
+            if !has_changes {
+                // Reset or the last change undone: show the full list rather than an empty page.
+                SendMessageW(self.only_changed, BM_SETCHECK, 0, 0);
+            }
+            enable(self.only_changed, has_changes);
+            let filtered = SendMessageW(self.only_changed, BM_GETCHECK, 0, 0) as usize == BST_CHECKED;
+            let rows = crate::fixes::visible_rows(choice, self.page, filtered);
+            let rebuild = self.rows.iter().map(|r| &r.label).ne(rows.iter().map(|r| &r.label));
+            let selected = if rebuild {
+                let old = SendMessageW(self.list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
+                SendMessageW(self.list, LVM_DELETEALLITEMS, 0, 0);
+                usize::try_from(old).ok()
+            } else {
+                None
+            };
+            FIX_STYLES.with(|styles| {
+                *styles.borrow_mut() = rows.iter().map(|r| {
+                    if r.fix.is_none() {
+                        skin::RowStyle::Heading
+                    } else if r.changed {
+                        skin::RowStyle::Changed
+                    } else {
+                        skin::RowStyle::Normal
+                    }
+                }).collect();
+            });
+            for (i, row) in rows.iter().enumerate() {
+                if rebuild {
+                    list_add(self.list, i as i32, &row.label, &row.line, row.checked);
+                    if row.fix.is_none() {
+                        list_set_check(self.list, i as i32, None);
+                    }
+                } else if row.checked != self.rows[i].checked {
+                    list_set_check(self.list, i as i32, Some(row.checked));
+                } else {
+                    continue;
+                }
+                list_set_text(self.list, i as i32, 2, row.recommended);
+            }
+            if let Some(old) = selected {
+                // Keep the selected fix if still visible, otherwise the nearest remaining fix.
+                let index = self.rows.get(old)
+                    .and_then(|previous| rows.iter().position(|r| r.label == previous.label))
+                    .or_else(|| (0..rows.len()).filter(|&i| rows[i].fix.is_some()).min_by_key(|i| i.abs_diff(old)));
+                if let Some(i) = index {
+                    list_select(self.list, i as i32);
+                    SendMessageW(self.list, LVM_ENSUREVISIBLE, i, 0);
+                }
+            }
+            self.rows = rows;
+            rebuild
+        }
+    }
 }
 
 /// The window and its state.
@@ -970,6 +1067,10 @@ impl App {
                 dir_label: null_mut(),
                 dir_edit: null_mut(),
                 dir_browse: null_mut(),
+                save_label: null_mut(),
+                save_edit: null_mut(),
+                save_browse: null_mut(),
+                save_reset: null_mut(),
                 prog_label: null_mut(),
                 prog_edit: null_mut(),
                 prog_browse: null_mut(),
@@ -977,6 +1078,9 @@ impl App {
                 close_after: null_mut(),
                 original_bugs: null_mut(),
                 check_updates: null_mut(),
+                debug_info: null_mut(),
+                debug_warning: null_mut(),
+                debug_help: null_mut(),
                 sharp_text: null_mut(),
                 update_line: null_mut(),
                 update_button: null_mut(),
@@ -1080,6 +1184,10 @@ impl App {
             c.dir_label = control(hwnd, "STATIC", "Your game (original):", SS_LEFT, 0, ID_DIR_LABEL);
             c.dir_edit = control(hwnd, "EDIT", "", es, 0, ID_GAME_EXE);
             c.dir_browse = control(hwnd, "BUTTON", "Browse...", WS_TABSTOP, 0, ID_BROWSE_DIR);
+            c.save_label = control(hwnd, "STATIC", "Save folder:", SS_LEFT, 0, ID_SAVE_LABEL);
+            c.save_edit = control(hwnd, "EDIT", "", es | ES_READONLY, 0, ID_SAVE_DIR);
+            c.save_browse = control(hwnd, "BUTTON", "Browse...", WS_TABSTOP, 0, ID_SAVE_BROWSE);
+            c.save_reset = control(hwnd, "BUTTON", "Reset to default", WS_TABSTOP, 0, ID_SAVE_RESET);
             c.prog_label = control(hwnd, "STATIC", "OpenGOC game.exe:", SS_LEFT, 0, ID_PROG_LABEL);
             c.prog_edit = control(hwnd, "EDIT", "", es, 0, ID_GAME_PROG);
             c.prog_browse = control(hwnd, "BUTTON", "Browse...", WS_TABSTOP, 0, ID_BROWSE_PROG);
@@ -1104,14 +1212,17 @@ impl App {
                     .into_iter().chain(c.settings.iter().flat_map(|r| [r.label, r.choice, r.number, r.check])) {
                     ShowWindow(h, SW_HIDE);
                 }
-                set_text(c.dir_label, "Your game (original):");
+                c.debug_info = control(hwnd, "BUTTON", "Debug mode", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_DEBUG_INFO);
+                c.debug_warning = control(hwnd, "STATIC", "Cheat: reveals hidden information. Single player only.", SS_LEFT, 0, ID_DEBUG_WARNING);
+                c.debug_help = control(hwnd, "STATIC", "Next launch only: hidden people (D), rival plans (Tab) and week inspector (F12).", SS_LEFT, 0, ID_DEBUG_HELP);
+                set_text(c.dir_label, "Original game:");
                 set_text(c.settings_label, "UI scale:");
-                tab_order(&[c.dir_label, c.dir_edit, c.dir_browse, c.status, c.view_label, c.view_combo, c.settings_label,
-                    c.ui_scale_combo, c.sharp_text, c.original_bugs, c.close_after, c.check_updates, c.update_line,
+                tab_order(&[c.dir_label, c.dir_edit, c.dir_browse, c.save_label, c.save_edit, c.save_browse, c.save_reset, c.status, c.view_label, c.view_combo, c.settings_label,
+                    c.ui_scale_combo, c.sharp_text, c.original_bugs, c.close_after, c.check_updates, c.debug_info, c.update_line,
                     c.update_button, c.fix_summary, c.advanced, c.play]);
             } else {
                 tab_order(&[c.hint, c.view_label, c.view_combo, c.ui_scale_combo, c.sharp_text, c.check_updates, c.dir_label,
-                    c.dir_edit, c.dir_browse, c.prog_label, c.prog_edit, c.prog_browse, c.update_line, c.update_button,
+                    c.dir_edit, c.dir_browse, c.prog_label, c.prog_edit, c.prog_browse, c.save_label, c.save_edit, c.save_browse, c.save_reset, c.update_line, c.update_button,
                     c.fix_summary, c.advanced, c.status, c.close_after, c.original_bugs, c.play_vanilla, c.play]);
             }
         }
@@ -1154,22 +1265,28 @@ impl App {
             unsafe { SendMessageW(h, WM_SETFONT, font(face) as usize, 0) };
         };
         for h in [c.profile_label, c.profile_combo, c.profile_name, c.list, c.settings_label, c.view_label, c.view_combo,
-            c.ui_scale_combo, c.dir_label, c.dir_edit, c.prog_label, c.prog_edit, c.close_after, c.original_bugs,
+            c.ui_scale_combo, c.dir_label, c.dir_edit, c.save_label, c.save_edit, c.prog_label, c.prog_edit, c.close_after, c.original_bugs,
             c.check_updates, c.sharp_text, c.fix_summary, c.update_line]
             .into_iter().chain(c.settings.iter().flat_map(|r| [r.label, r.choice, r.number, r.check])) {
             set(h, Face::Text);
         }
         for h in [c.profile_new, c.profile_rename, c.profile_delete, c.profile_reset, c.profile_export, c.profile_import,
-            c.up, c.down, c.dir_browse, c.prog_browse, c.update_button, c.advanced, c.play_vanilla] {
+            c.up, c.down, c.dir_browse, c.save_browse, c.save_reset, c.prog_browse, c.update_button, c.advanced, c.play_vanilla] {
             set(h, Face::Strong);
         }
         for h in [c.status, c.hint] {
             set(h, Face::Small);
         }
+        if !self.mods_mode {
+            set(c.debug_info, Face::Text);
+            set(c.debug_warning, Face::Strong);
+            set(c.debug_help, Face::Small);
+        }
         set(c.play, if self.mods_mode { Face::PlayMods } else { Face::Play });
         if let Some(fx) = &self.fx {
-            for (h, face) in [(fx.summary, Face::Strong), (fx.help, Face::Small), (fx.original, Face::Text), (fx.reset, Face::Strong),
-                (fx.list, Face::Text), (fx.close, Face::Strong), (fx.wheel_zoom, Face::Text)] {
+            for (h, face) in [(fx.summary, Face::Strong), (fx.help, Face::Small), (fx.original, Face::Text),
+                (fx.only_changed, Face::Text), (fx.reset, Face::Strong),
+                (fx.list, Face::Text), (fx.close, Face::Strong), (fx.fixes_tab, Face::Strong), (fx.extras_tab, Face::Strong)] {
                 set(h, face);
             }
         }
@@ -1206,13 +1323,16 @@ impl App {
         unsafe {
             if !self.mods_mode {
                 let l = crate::layout::simple_layout(rc.right, rc.bottom, dpi);
-                skin::rebuild(self.hwnd, &skin::Scene { desk: &l.desk, title: l.title, headings: &l.headings, rules: &l.rules, fields: vec![l.dir_edit], heading_font, dpi });
+                skin::rebuild(self.hwnd, &skin::Scene { desk: &l.desk, title: l.title, headings: &l.headings, rules: &l.rules, fields: vec![l.dir_edit, l.save_edit], heading_font, dpi });
                 place_field(c.dir_edit, l.dir_edit, dpi);
+                place_field(c.save_edit, l.save_edit, dpi);
                 place_combo(c.view_combo, l.view_combo, dpi);
                 place_combo(c.ui_scale_combo, l.ui_scale_combo, dpi);
-                for (h, r) in [(c.dir_label, l.dir_label), (c.dir_browse, l.dir_browse), (c.status, l.status), (c.view_label, l.view_label),
+                for (h, r) in [(c.dir_label, l.dir_label), (c.dir_browse, l.dir_browse),
+                    (c.save_label, l.save_label), (c.save_browse, l.save_browse), (c.save_reset, l.save_reset), (c.status, l.status), (c.view_label, l.view_label),
                     (c.settings_label, l.ui_scale_label), (c.sharp_text, l.sharp_text), (c.original_bugs, l.original_bugs),
                     (c.close_after, l.close_after), (c.check_updates, l.check_updates), (c.update_line, l.update_line),
+                    (c.debug_info, l.debug_info), (c.debug_warning, l.debug_warning), (c.debug_help, l.debug_help),
                     (c.update_button, l.update_button), (c.advanced, l.advanced), (c.fix_summary, l.fix_summary), (c.play, l.play)] {
                     place(h, r);
                 }
@@ -1220,9 +1340,9 @@ impl App {
                 let l = crate::layout::layout(rc.right, rc.bottom, dpi);
                 let numbers = self.number_rows();
                 let boxes = l.setting_rows.iter().zip(numbers).filter(|(_, n)| *n).map(|(r, _)| crate::layout::setting_parts(*r, dpi).1);
-                let fields = [l.profile_name, l.dir_edit, l.prog_edit, l.list].into_iter().chain(boxes).collect();
+                let fields = [l.profile_name, l.dir_edit, l.prog_edit, l.save_edit, l.list].into_iter().chain(boxes).collect();
                 skin::rebuild(self.hwnd, &skin::Scene { desk: &l.desk, title: l.title, headings: &[], rules: &[], fields, heading_font, dpi });
-                for (h, r) in [(c.profile_name, l.profile_name), (c.dir_edit, l.dir_edit), (c.prog_edit, l.prog_edit)] {
+                for (h, r) in [(c.profile_name, l.profile_name), (c.dir_edit, l.dir_edit), (c.prog_edit, l.prog_edit), (c.save_edit, l.save_edit)] {
                     place_field(h, r, dpi);
                 }
                 for (h, r) in [(c.profile_combo, l.profile_combo), (c.view_combo, l.view_combo), (c.ui_scale_combo, l.ui_scale_combo)] {
@@ -1244,6 +1364,7 @@ impl App {
                     (c.profile_delete, l.profile_delete), (c.profile_reset, l.profile_reset), (c.profile_export, l.profile_export),
                     (c.profile_import, l.profile_import), (c.up, l.up), (c.down, l.down), (c.settings_label, l.settings_label),
                     (c.hint, l.hint), (c.view_label, l.view_label), (c.dir_label, l.dir_label), (c.dir_browse, l.dir_browse),
+                    (c.save_label, l.save_label), (c.save_browse, l.save_browse), (c.save_reset, l.save_reset),
                     (c.prog_label, l.prog_label), (c.prog_browse, l.prog_browse), (c.status, l.status), (c.sharp_text, l.sharp_text),
                     (c.check_updates, l.check_updates), (c.update_line, l.update_line), (c.update_button, l.update_button),
                     (c.advanced, l.advanced), (c.fix_summary, l.fix_summary), (c.close_after, l.close_after),
@@ -1352,10 +1473,23 @@ impl App {
             if get_text(c.dir_edit) != self.state.game_exe {
                 set_text(c.dir_edit, &self.state.game_exe);
             }
+            let default_saves = self.state.save_dir.is_empty();
+            let folder = if default_saves { "Default (Saved Games)" } else { &self.state.save_dir };
+            if get_text(c.save_edit) != folder {
+                set_text(c.save_edit, folder);
+                // Show the end of long paths, so the chosen version is visible.
+                let end = folder.encode_utf16().count();
+                SendMessageW(c.save_edit, 0x00B1, end, end as isize); // EM_SETSEL
+                SendMessageW(c.save_edit, 0x00B7, 0, 0); // EM_SCROLLCARET
+            }
+            enable(c.save_reset, !default_saves);
             if get_text(c.prog_edit) != self.state.game_program {
                 set_text(c.prog_edit, &self.state.game_program);
             }
             SendMessageW(c.sharp_text, BM_SETCHECK, usize::from(self.state.sharp_text), 0);
+            if !self.mods_mode {
+                SendMessageW(c.debug_info, BM_SETCHECK, usize::from(self.state.debug_info), 0);
+            }
             SendMessageW(c.check_updates, BM_SETCHECK, if self.state.check_updates { 1 } else { 0 }, 0);
             SendMessageW(c.close_after, BM_SETCHECK, if self.state.close_after_start { 1 } else { 0 }, 0);
             SendMessageW(c.original_bugs, BM_SETCHECK, original_check(self.state.fixes.selection()), 0);
@@ -1498,6 +1632,12 @@ impl App {
         }
         let saved_program = self.state.game_program.clone();
         if !self.mods_mode { self.state.game_program.clear(); }
+        if self.live {
+            // a game started from this window may have changed it since
+            if let Some(v) = platform::registry::read_dword(GAME_KEY, platform::display::VALUE_VIEW_SIZE) {
+                self.state.view_size = crate::settings::view_size_of_code(v);
+            }
+        }
         let planned = self.state.launch_plan(mode);
         self.state.game_program = saved_program;
         match planned {
@@ -1549,6 +1689,9 @@ impl App {
                         if v != self.state.view_size {
                             self.state.view_size = v;
                             self.state.save_settings();
+                            if self.live {
+                                store_view_size(crate::settings::view_size_to_code(&self.state.view_size));
+                            }
                             self.sync();
                             self.refresh_status();
                         }
@@ -1671,6 +1814,19 @@ impl App {
                 self.refresh_status();
                 self.update_buttons();
             }
+            ID_SAVE_BROWSE | ID_SAVE_RESET => {
+                let path = if id == ID_SAVE_RESET {
+                    String::new()
+                } else {
+                    // SAFETY: live owner and COM initialised by run().
+                    let Some(folder) = (unsafe { pick_save_folder(self.hwnd) }) else { return };
+                    folder
+                };
+                self.state.save_dir = path;
+                self.state.message.clear();
+                self.state.save_settings();
+                self.sync();
+            }
             ID_BROWSE_DIR => {
                 // SAFETY: the live owner window; the picker's own COM apartment was initialised in run().
                 if let Some(path) = unsafe { pick_game_executable(self.hwnd) } {
@@ -1688,6 +1844,10 @@ impl App {
                     self.state.detect_support(true);
                     self.sync();
                 }
+            }
+            ID_DEBUG_INFO if !self.mods_mode => {
+                // SAFETY: the standard launcher's live checkbox.
+                self.state.debug_info = unsafe { SendMessageW(self.c.debug_info, BM_GETCHECK, 0, 0) } as usize == BST_CHECKED;
             }
             ID_CHECK_UPDATES => {
                 self.state.check_updates = unsafe { SendMessageW(self.c.check_updates, BM_GETCHECK, 0, 0) } as usize == BST_CHECKED;
@@ -1804,15 +1964,17 @@ impl App {
             set_text(self.c.fix_summary, &self.state.fixes.short_summary());
             if let Some(fx) = &mut self.fx {
                 SendMessageW(fx.original, BM_SETCHECK, original_check(selection), 0);
-                set_text(fx.summary, &format!("Fix selection: {}", self.state.fixes.summary()));
-                fx.rows = crate::fixes::rows(&self.state.fixes);
-                for (i, row) in fx.rows.iter().enumerate() {
-                    if row.fix.is_some() {
-                        list_set_check(fx.list, i as i32, Some(row.checked));
-                    }
-                }
+                set_text(fx.summary, &self.state.fixes.summary(fx.page));
+                SendMessageW(fx.fixes_tab, BM_SETCHECK, usize::from(fx.page == Page::Fixes), 0);
+                SendMessageW(fx.extras_tab, BM_SETCHECK, usize::from(fx.page == Page::Extras), 0);
+                set_text(fx.help, match fx.page {
+                    Page::Fixes => "Fixes correct mistakes. Experimental fixes are off by default. Hover over a row for details. Original behavior and Reset apply to both pages.",
+                    Page::Extras => "Extras add interface conveniences without changing the rules. Hover over a row for details. Original behavior and Reset apply to both pages.",
+                });
                 enable(fx.reset, selection != Selection::Recommended);
-                SendMessageW(fx.wheel_zoom, BM_SETCHECK, if self.state.wheel_zoom { BST_CHECKED } else { 0 }, 0);
+                if fx.sync_rows(&self.state.fixes) {
+                    self.relayout_fixes();
+                }
             }
         }
         UPDATING.with(|u| u.set(false));
@@ -1840,44 +2002,27 @@ impl App {
             let fx = FixesWindow {
                 hwnd,
                 summary: control(hwnd, "STATIC", "", SS_LEFT, 0, ID_FIX_SUMMARY),
-                help: control(
-                    hwnd,
-                    "STATIC",
-                    "Tick a fix to use it; untick it to keep the original game's behavior for that one issue. Most players \
-                     keep the recommended set. Changes are saved at once and used the next time you press Play.",
-                    SS_LEFT,
-                    0,
-                    ID_FIX_HELP,
-                ),
+                page: Page::Fixes,
+                fixes_tab: control(hwnd, "BUTTON", "Individual fixes", tab | BS_PUSHLIKE | BS_CHECKBOX, 0, ID_TAB_FIXES),
+                extras_tab: control(hwnd, "BUTTON", "Extras", tab | BS_PUSHLIKE | BS_CHECKBOX, 0, ID_TAB_EXTRAS),
+                help: control(hwnd, "STATIC", "", SS_LEFT, 0, ID_FIX_HELP),
                 original: control(hwnd, "BUTTON", "Use original behavior", BS_3STATE | tab, 0, ID_FIX_ORIGINAL),
+                only_changed: control(hwnd, "BUTTON", "Show only changed", BS_AUTOCHECKBOX | tab, 0, ID_FIX_ONLY_CHANGED),
                 reset: control(hwnd, "BUTTON", "Reset to recommended", tab, 0, ID_FIX_RESET),
                 list: control(hwnd, "SysListView32", "", list_style, 0, ID_FIX_LIST),
                 close: control(hwnd, "BUTTON", "Close", tab, 0, ID_FIX_CLOSE),
-                wheel_zoom: control(hwnd, "BUTTON", WHEEL_ZOOM_LABEL, BS_AUTOCHECKBOX | tab, 0, ID_FIX_WHEEL_ZOOM),
-                rows: crate::fixes::rows(&self.state.fixes),
+                rows: Vec::new(),
             };
             let ex = LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_INFOTIP | LVS_EX_DOUBLEBUFFER;
             SendMessageW(fx.list, LVM_SETEXTENDEDLISTVIEWSTYLE, ex as usize, ex as isize);
-            list_column(fx.list, 0, "Fix", 150);
+            list_column(fx.list, 0, "Setting", 150);
             list_column(fx.list, 1, "What it changes", 560);
             list_column(fx.list, 2, "Recommended", 130);
-            UPDATING.with(|u| u.set(true));
-            for (i, row) in fx.rows.iter().enumerate() {
-                list_add(fx.list, i as i32, &row.label, &row.line, row.checked);
-                if row.fix.is_none() {
-                    // a heading has no check box
-                    list_set_check(fx.list, i as i32, None);
-                }
-                list_set_text(fx.list, i as i32, 2, row.recommended);
-            }
-            UPDATING.with(|u| u.set(false));
-            FIX_HEADINGS.with(|h| *h.borrow_mut() = fx.rows.iter().map(|r| r.fix.is_none()).collect());
             skin::style_list(fx.list, self.dpi);
             self.fx = Some(fx);
             enable(self.hwnd, false);
         }
         self.set_fonts();
-        self.relayout_fixes();
         self.sync_fix_controls();
         // SAFETY: the live fixes window; an off-screen one (the screenshots) is shown without activation.
         unsafe {
@@ -1904,7 +2049,8 @@ impl App {
             let dpi = self.dpi;
             let l = crate::layout::fixes_layout(rc.right, rc.bottom, dpi);
             skin::rebuild(fx.hwnd, &skin::Scene { desk: &l.desk, title: Rect::default(), headings: &[], rules: &[], fields: vec![l.list], heading_font: font(Face::Heading), dpi });
-            for (h, r) in [(fx.summary, l.summary), (fx.help, l.help), (fx.original, l.original), (fx.reset, l.reset), (fx.close, l.close), (fx.wheel_zoom, l.wheel_zoom)] {
+            for (h, r) in [(fx.summary, l.summary), (fx.help, l.help), (fx.original, l.original),
+                (fx.only_changed, l.only_changed), (fx.reset, l.reset), (fx.close, l.close), (fx.fixes_tab, l.fixes_tab), (fx.extras_tab, l.extras_tab)] {
                 place(h, r);
             }
             place_list(fx.list, l.list, dpi);
@@ -1927,25 +2073,30 @@ impl App {
             DestroyWindow(fx.hwnd);
             SetForegroundWindow(self.hwnd);
         }
-        FIX_HEADINGS.with(|h| h.borrow_mut().clear());
+        FIX_STYLES.with(|s| s.borrow_mut().clear());
         self.sync_fix_controls();
     }
 
     fn on_fixes_command(&mut self, id: i32) {
         match id {
             ID_FIX_ORIGINAL => self.toggle_original(),
+            ID_FIX_ONLY_CHANGED => self.sync_fix_controls(),
             ID_FIX_RESET => {
                 self.state.fixes.reset();
                 self.state.save_settings();
                 self.sync_fix_controls();
             }
             ID_FIX_CLOSE | ID_CANCEL => self.close_fixes(),
-            // a setting, not a fix: saved at once, passed to the game as `--no-wheel-zoom` when off
-            ID_FIX_WHEEL_ZOOM => {
-                let Some(fx) = &self.fx else { return };
-                // SAFETY: live check box.
-                self.state.wheel_zoom = unsafe { SendMessageW(fx.wheel_zoom, BM_GETCHECK, 0, 0) } as usize == BST_CHECKED;
-                self.state.save_settings();
+            ID_TAB_FIXES | ID_TAB_EXTRAS => {
+                let Some(fx) = &mut self.fx else { return };
+                let page = if id == ID_TAB_EXTRAS { Page::Extras } else { Page::Fixes };
+                if page == fx.page {
+                    return;
+                }
+                fx.page = page;
+                // SAFETY: the filter is a live child of this window.
+                unsafe { SendMessageW(fx.only_changed, BM_SETCHECK, 0, 0) };
+                self.sync_fix_controls();
             }
             _ => {}
         }
@@ -1967,25 +2118,32 @@ impl App {
                 }
             }
         }
-        if changed.is_empty() && !heading_touched {
+        if heading_touched {
+            UPDATING.with(|u| u.set(true));
+            for (i, row) in fx.rows.iter().enumerate() {
+                if row.fix.is_none() {
+                    // SAFETY: live list view.
+                    unsafe { list_set_check(fx.list, i as i32, None) };
+                }
+            }
+            UPDATING.with(|u| u.set(false));
+        }
+        if changed.is_empty() {
             return;
         }
         for (id, on) in changed {
             self.state.fixes.set(id, on);
         }
-        if heading_touched {
-            if let Some(fx) = &self.fx {
-                UPDATING.with(|u| u.set(true));
-                for (i, row) in fx.rows.iter().enumerate() {
-                    if row.fix.is_none() {
-                        // SAFETY: live list view.
-                        unsafe { list_set_check(fx.list, i as i32, None) };
-                    }
-                }
-                UPDATING.with(|u| u.set(false));
+        self.state.save_settings();
+        // The filtered row may disappear. Don't delete it inside the list's own item-change notification.
+        // SAFETY: live controls; the posted message carries no borrowed data.
+        unsafe {
+            if SendMessageW(fx.only_changed, BM_GETCHECK, 0, 0) as usize == BST_CHECKED
+                && PostMessageW(fx.hwnd, WM_REFRESH_FIXES, 0, 0) != 0
+            {
+                return;
             }
         }
-        self.state.save_settings();
         self.sync_fix_controls();
     }
 
@@ -2019,7 +2177,7 @@ fn set_min_track(lp: LPARAM, dpi: u32, mods_mode: bool) {
 /// The colour of a label's text, by what it says.
 unsafe fn label_colour(control: HWND) -> u32 {
     match GetDlgCtrlID(control) {
-        ID_UPDATE_LINE => skin::ALERT,
+        ID_UPDATE_LINE | ID_DEBUG_WARNING => skin::ALERT,
         ID_STATUS if get_text(control).starts_with("SAFE MODE") => skin::ALERT,
         ID_STATUS | ID_HINT | ID_FIX_SUMMARY_MAIN | ID_FIX_HELP => skin::DIM,
         _ => skin::INK,
@@ -2035,10 +2193,8 @@ unsafe fn common_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         WM_NOTIFY => {
             let hdr = (lp as *const NMHDR).as_ref().filter(|h| h.code == NM_CUSTOMDRAW)?;
             Some(match hdr.id_from as i32 {
-                ID_LIST => skin::list_row(lp, |_| None),
-                ID_FIX_LIST => skin::list_row(lp, |i| {
-                    FIX_HEADINGS.with(|h| h.borrow().get(i).copied().unwrap_or(false)).then(|| font(Face::Heading))
-                }),
+                ID_LIST => skin::list_row(lp, &[], null_mut()),
+                ID_FIX_LIST => FIX_STYLES.with(|s| skin::list_row(lp, &s.borrow(), font(Face::Heading))),
                 id => skin::button(hwnd, lp, id == ID_PLAY),
             })
         }
@@ -2288,6 +2444,10 @@ unsafe extern "system" fn fixes_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
     }
     match msg {
         DM_GETDEFID => default_button(with_app(|a| a.fx.as_ref().map(|f| (f.close, ID_FIX_CLOSE))).flatten()),
+        WM_REFRESH_FIXES => {
+            with_app(|a| a.sync_fix_controls());
+            0
+        }
         WM_DESTROY => {
             skin::forget(hwnd);
             0
@@ -2371,6 +2531,13 @@ fn store_sharp_text(value: u32) {
     }
 }
 
+/// The View size into the game's settings, where its Screen size list keeps it too.
+fn store_view_size(value: u32) {
+    if !platform::registry::write_dwords(GAME_KEY, &[(platform::display::VALUE_VIEW_SIZE, value)]) {
+        eprintln!("Could not store the view size setting");
+    }
+}
+
 /// Opens the window and runs until it closes.
 pub fn run(mods_mode: bool) -> Result<(), String> {
     // SAFETY: Win32 common controls and file selection use no game-specific state.
@@ -2387,6 +2554,7 @@ pub fn run(mods_mode: bool) -> Result<(), String> {
         },
     );
     settings.sync_sharp_text(platform::registry::read_dword(GAME_KEY, platform::sharptext::VALUE), store_sharp_text);
+    settings.sync_view_size(platform::registry::read_dword(GAME_KEY, platform::display::VALUE_VIEW_SIZE), store_view_size);
     settings.game_exe = launch::initial_game_exe(&settings.game_exe);
     let bundle_dir = exe_dir();
     if mods_mode && launch::clean_path(&settings.game_program).is_empty() {
@@ -2547,6 +2715,8 @@ fn vanilla_self_test() -> Result<Vec<String>, String> {
         "1920x1080".to_string(),
         "--ui-scale".to_string(),
         "2".to_string(),
+        // "Original behavior" also turns the Mouse wheel zoom extra off; the plan adds it before the fix arguments
+        launch::NO_WHEEL_ZOOM.to_string(),
         "--original-bugs".to_string(),
     ];
     if plan.program != bundle.join("game.exe")
@@ -2948,8 +3118,8 @@ fn mods_self_test(png: Option<&Path>, response: &str, update: Option<&str>) -> R
 
 /// The Individual fixes page, headless: the simple launcher window and the fixes window built off-screen on a
 /// temporary settings file, driven through their own controls (button clicks and list check boxes), and captured as
-/// PNGs into `dir` in three states: Recommended, after **Use original behavior**, and Custom (a row ticked after
-/// that). Each step also checks the launch command the game would get. The user's real settings are never touched.
+/// PNGs into `dir` with Recommended, Original and Custom choices, including the changed-only view.
+/// Also checks the launch command the game would get. The user's real settings are never touched.
 pub fn fixes_screens(dir: &Path, dpi: u32) -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
@@ -3012,36 +3182,92 @@ pub fn fixes_screens(dir: &Path, dpi: u32) -> Result<Vec<String>, String> {
 
     // 1. Recommended: the launcher with its Advanced button, then the page
     shot(main, "launcher-recommended.png", &mut lines);
+    let debug = with_app(|a| a.c.debug_info).unwrap_or(null_mut());
+    let enabled = || with_app(|a| a.state.launch_plan(LaunchMode::Vanilla)
+        .is_ok_and(|p| p.args.iter().any(|v| v == "--debug-info"))) == Some(true);
+    check("debug starts off", !enabled(), &mut lines);
+    // SAFETY: exercise the live off-screen checkbox through its normal click handler.
+    unsafe { SendMessageW(debug, BM_CLICK, 0, 0) };
+    check("debug sends its flag", enabled(), &mut lines);
+    shot(main, "launcher-debug.png", &mut lines);
+    unsafe { SendMessageW(debug, BM_CLICK, 0, 0) };
+    check("unticking removes debug", !enabled(), &mut lines);
+    let saves = root.join("test version");
+    std::fs::create_dir(&saves).map_err(|e| e.to_string())?;
+    let reset = with_app(|a| {
+        a.state.save_dir = saves.to_string_lossy().into_owned();
+        a.sync();
+        a.c.save_reset
+    }).unwrap_or(null_mut());
+    shot(main, "launcher-save-folder.png", &mut lines);
+    // SAFETY: the live off-screen reset button, as for Advanced below.
+    unsafe { SendMessageW(reset, BM_CLICK, 0, 0) };
+    check("reset restores the default save folder", with_app(|a| a.state.save_dir.is_empty()) == Some(true)
+        && LauncherSettings::load(&settings_path).save_dir.is_empty() && saves.is_dir(), &mut lines);
     let advanced = with_app(|a| a.c.advanced).unwrap_or(null_mut());
     // SAFETY: the live button; BM_CLICK sends its WM_COMMAND to the launcher window like a mouse click.
     unsafe { SendMessageW(advanced, BM_CLICK, 0, 0) };
-    let Some((fixes, original, list)) = with_app(|a| a.fx.as_ref().map(|f| (f.hwnd, f.original, f.list))).flatten() else {
+    let controls = with_app(|a| a.fx.as_ref().map(|f| (f.hwnd, f.original, f.list, f.only_changed, f.reset, f.summary))).flatten();
+    let Some((fixes, original, list, filter, reset, summary)) = controls else {
         return Err("fixes-screens: FAILED the Advanced button did not open the Individual fixes window".into());
     };
     check("the Advanced button opens the page and disables the launcher", with_app(|a| unsafe { GetWindowLongW(a.hwnd, GWL_STYLE) } as u32 & WS_DISABLED != 0) == Some(true), &mut lines);
     check("Recommended sends no fix argument", fix_args().is_empty(), &mut lines);
-    // the Mouse wheel zoom box (a setting beside the fixes): ticked by default, unticking it sends --no-wheel-zoom
-    // and is saved; ticked again for the pictures
-    let wheel = with_app(|a| a.fx.as_ref().map(|f| f.wheel_zoom)).flatten().unwrap_or(null_mut());
-    let wheel_checked = || unsafe { SendMessageW(wheel, BM_GETCHECK, 0, 0) } as usize == BST_CHECKED;
+    shot(fixes, "fixes-recommended.png", &mut lines);
+    let row_index = |id: &str| {
+        with_app(|a| a.fx.as_ref().and_then(|fx| fx.rows.iter().position(|r| r.fix.is_some_and(|f| f.id == id)))).flatten()
+    };
+    let (fixes_tab, extras_tab) = with_app(|a| a.fx.as_ref().map(|f| (f.fixes_tab, f.extras_tab))).flatten().unwrap();
+    check("Individual fixes excludes extras and rules", row_index("GU40").is_none() && row_index("G1").is_none(), &mut lines);
+    // SAFETY: live off-screen tabs and list. Exercise the same notifications as a click.
+    unsafe { SendMessageW(extras_tab, BM_CLICK, 0, 0) };
+    shot(fixes, "extras-recommended.png", &mut lines);
+    let wheel = row_index(crate::fixes::WHEEL.id).ok_or("Extras is missing Mouse wheel zoom")? as i32;
     let no_wheel = || {
         with_app(|a| a.state.launch_plan(LaunchMode::Vanilla).map(|p| p.args.iter().any(|x| x == crate::launch::NO_WHEEL_ZOOM)).unwrap_or(false))
             .unwrap_or(false)
     };
-    check("Mouse wheel zoom is ticked by default and sends nothing", wheel_checked() && !no_wheel(), &mut lines);
-    unsafe { SendMessageW(wheel, BM_CLICK, 0, 0) };
-    check("unticking Mouse wheel zoom sends --no-wheel-zoom", !wheel_checked() && no_wheel(), &mut lines);
-    check("the Mouse wheel zoom choice is saved", !LauncherSettings::load(&settings_path).wheel_zoom, &mut lines);
-    shot(fixes, "fixes-wheel-zoom-off.png", &mut lines);
-    unsafe { SendMessageW(wheel, BM_CLICK, 0, 0) };
-    check("ticking it again stops the flag", wheel_checked() && !no_wheel() && LauncherSettings::load(&settings_path).wheel_zoom, &mut lines);
-    shot(fixes, "fixes-recommended.png", &mut lines);
+    check("Extras lists GU40 but no fixes or rules", row_index("GU40").is_some() && row_index("GC1").is_none() && row_index("GA16").is_none(), &mut lines);
+    check("Mouse wheel zoom is ticked by default and sends nothing", unsafe { list_checked(list, wheel) } && !no_wheel(), &mut lines);
+    unsafe { list_set_check(list, wheel, Some(false)) };
+    check("wheel change is saved and sent", no_wheel() && !LauncherSettings::load(&settings_path).wheel_zoom, &mut lines);
+    shot(fixes, "extras-changed.png", &mut lines);
+    unsafe { SendMessageW(filter, BM_CLICK, 0, 0) };
+    check("Extras filter shows just the changed wheel", row_index("GU40").is_none() && row_index(crate::fixes::WHEEL.id).is_some(), &mut lines);
+    shot(fixes, "extras-filtered.png", &mut lines);
+    unsafe {
+        SendMessageW(fixes_tab, BM_CLICK, 0, 0);
+        SendMessageW(reset, BM_CLICK, 0, 0);
+    }
+    check("reset from Individual fixes restores Extras", !no_wheel() && LauncherSettings::load(&settings_path).wheel_zoom, &mut lines);
+
+    // Check both directions together, then filter and reset through the actual controls.
+    for (id, on) in [("GW5", false), ("GC2", true), ("GA25", true)] {
+        if let Some(i) = row_index(id) {
+            // SAFETY: the live list view; the state change notifies the window like a click on the box.
+            unsafe {
+                list_set_check(list, i as i32, Some(on));
+                SendMessageW(list, LVM_ENSUREVISIBLE, i, 0);
+            }
+        }
+    }
+    check("both directions count", unsafe { get_text(summary) } == "3 changed from recommended", &mut lines);
+    shot(fixes, "fixes-changed.png", &mut lines);
+    unsafe { SendMessageW(filter, BM_CLICK, 0, 0) };
+    let visible = with_app(|a| {
+        a.fx.as_ref().map(|fx| fx.rows.iter().filter_map(|r| r.fix.map(|f| f.id)).collect::<Vec<_>>())
+    }).flatten();
+    check("Show only changed keeps just the three choices", visible.as_deref() == Some(&["GW5", "GC2", "GA25"]), &mut lines);
+    shot(fixes, "fixes-filtered.png", &mut lines);
+    unsafe { SendMessageW(reset, BM_CLICK, 0, 0) };
+    check("reset clears the filter and restores the full list", fix_args().is_empty() && row_index("GC1").is_some()
+        && unsafe { SendMessageW(filter, BM_GETCHECK, 0, 0) } == 0, &mut lines);
 
     // 2. Use original behavior (the page's own box)
     unsafe { SendMessageW(original, BM_CLICK, 0, 0) };
     let selection = with_app(|a| a.state.fixes.selection());
     check("Use original behavior selects Original behavior", selection == Some(Selection::Original), &mut lines);
-    check("Original behavior sends --original-bugs", fix_args() == ["--original-bugs"], &mut lines);
+    check("Original behavior sends --original-bugs", fix_args() == ["--original-bugs"] && no_wheel(), &mut lines);
     let unticked = with_app(|a| {
         a.fx.as_ref().is_some_and(|fx| fx.rows.iter().enumerate().all(|(i, r)| r.fix.is_none() || !unsafe { list_checked(fx.list, i as i32) }))
     });
@@ -3049,8 +3275,7 @@ pub fn fixes_screens(dir: &Path, dpi: u32) -> Result<Vec<String>, String> {
     shot(fixes, "fixes-original.png", &mut lines);
 
     // 3. Custom: tick one row (the list's own check box, as a click does)
-    let row = with_app(|a| a.fx.as_ref().and_then(|fx| fx.rows.iter().position(|r| r.fix.is_some_and(|f| f.id == "GC1")))).flatten();
-    if let Some(i) = row {
+    if let Some(i) = row_index("GC1") {
         // SAFETY: the live list view; the state change notifies the window like a click on the box.
         unsafe {
             list_set_check(list, i as i32, Some(true));
@@ -3088,6 +3313,28 @@ pub fn fixes_screens(dir: &Path, dpi: u32) -> Result<Vec<String>, String> {
     } else {
         lines.push("fixes-screens: ok".into());
         Ok(lines)
+    }
+}
+
+unsafe fn pick_save_folder(owner: HWND) -> Option<String> {
+    let title = wide("Choose a separate folder for saves and the Hall of Fame");
+    let mut path = vec![0u16; 32_768];
+    // SAFETY: zeroed optional fields select the desktop root, no callback. Both buffers
+    // live through the modal call; the shell owns the returned item until CoTaskMemFree.
+    unsafe {
+        let mut info: BrowseInfo = std::mem::zeroed();
+        info.owner = owner;
+        info.title = title.as_ptr();
+        info.display_name = path.as_mut_ptr();
+        info.flags = 0x51; // filesystem folders, edit box, new-style dialog with New Folder
+        let id = SHBrowseForFolderW(&mut info);
+        if id.is_null() {
+            return None;
+        }
+        let ok = SHGetPathFromIDListEx(id, path.as_mut_ptr(), path.len() as u32, 0);
+        CoTaskMemFree(id);
+        let len = path.iter().position(|&ch| ch == 0)?;
+        (ok != 0 && len > 0).then(|| String::from_utf16_lossy(&path[..len]))
     }
 }
 

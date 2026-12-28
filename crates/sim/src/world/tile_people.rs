@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 /// up every object every tick (run 49 g, full-speed profile), where a `BTreeMap` lookup was most of its time.
 /// Compares and prints like a map (trailing empty slots do not count).
 #[derive(Clone)]
+#[derive(canonical::Encode)]
 pub struct IdMap<T>(Vec<Option<T>>);
 
 impl<T> Default for IdMap<T> {
@@ -78,6 +79,7 @@ impl<T: Copy + std::fmt::Debug> std::fmt::Debug for IdMap<T> {
 /// `obj_mut` (vehicle drives) marks them itself. A new / cloned / reset list has every object marked, so the first
 /// sync after a load or a copy looks at all of them (as before). Not part of the list's value: it compares equal
 /// and prints as nothing.
+#[derive(canonical::Encode)]
 pub struct SyncDirty {
     all: bool,
     bits: Vec<u64>,
@@ -328,6 +330,40 @@ impl std::hash::Hasher for TileHasher {
     }
 }
 
+impl canonical::Encode for TileLists {
+    fn encode(&self, out: &mut canonical::Encoder) {
+        self.sorted().encode(out);
+    }
+}
+
+/// The lists back in tile order, head first, as [`TileLists::sorted`] wrote them. A checkpoint is untrusted: keys
+/// must ascend, lists must be non-empty without repeats, and the grid they need is charged before it is made.
+impl canonical::Decode for TileLists {
+    fn decode(r: &mut canonical::Decoder<'_>) -> Result<Self, canonical::Error> {
+        let lists = Vec::<((i16, i16), Vec<ObjId>)>::decode(r)?;
+        let side = lists
+            .iter()
+            .filter(|(k, _)| grid_key(k))
+            .map(|(k, _)| (k.0 as u16 | k.1 as u16) as u64 + 1)
+            .max()
+            .unwrap_or(0)
+            .next_power_of_two();
+        r.charge(side * side * std::mem::size_of::<TileList>() as u64)?;
+        let mut t = TileLists::default();
+        for (i, (k, ids)) in lists.iter().enumerate() {
+            if ids.is_empty() || (i > 0 && lists[i - 1].0 >= *k) {
+                return Err(canonical::Error("Unordered tile lists"));
+            }
+            for &id in ids.iter().rev() {
+                if !t.join_head(*k, id) {
+                    return Err(canonical::Error("Repeated tile entry"));
+                }
+            }
+        }
+        Ok(t)
+    }
+}
+
 impl TileLists {
     /// The grid cell of tile `k` when the grid's side covers it.
     #[inline]
@@ -454,6 +490,7 @@ impl std::fmt::Debug for TileLists {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct TilePeople {
     tiles: TileLists,
     at: IdMap<(i16, i16)>,
@@ -513,6 +550,11 @@ pub struct TilePeople {
 }
 
 impl TilePeople {
+    /// For measurements (`GX_WEEK_COUNTS`): the sizes of the off-map sets (`off`, `off_walk`, `stale_riders`).
+    pub fn off_sizes(&self) -> (usize, usize, usize) {
+        (self.off.len(), self.off_walk.len(), self.stale_riders.iter().count())
+    }
+
     /// Run 69 f: asks the CPU for the grid cell of tile (x, y) (a leave / join reads it). A hint only.
     #[inline]
     pub fn prefetch_cell(&self, x: i16, y: i16) {
@@ -861,14 +903,17 @@ impl TilePeople {
     /// head through `+0x14` and writes no body's `+0x14`) keeps the tail as it was.
     /// `old_bodies` = the body list before the insertion, head first; `body_tile` = the tile of that body list.
     pub fn relink_stale(&mut self, id: ObjId, old_bodies: &[ObjId], body_tile: (i16, i16)) {
-        let Some((t, _)) = self.tiles.sorted().into_iter().find(|(_, v)| v.contains(&id)) else { return };
-        let v = self.tiles.get_mut(&t).unwrap();
-        let i = v.iter().position(|&e| e == id).unwrap();
-        v.truncate(i + 1);
-        v.extend_from_slice(old_bodies);
-        self.stale.push((t, id, body_tile));
-        // the tile subs behind him in the list are cut off too
-        self.sub_cuts.push((t, self.stamps.get(&id).copied().unwrap_or(0)));
+        // Every list reaching this entity shares the same next link, not just the first tile found.
+        let tiles: Vec<_> = self.tiles.sorted().into_iter().filter(|(_, v)| v.contains(&id)).map(|(t, _)| t).collect();
+        for t in tiles {
+            let v = self.tiles.get_mut(&t).unwrap();
+            let i = v.iter().position(|&e| e == id).unwrap();
+            v.truncate(i + 1);
+            v.extend_from_slice(old_bodies);
+            self.stale.push((t, id, body_tile));
+            // The tile subs behind him in every aliased list are cut off too.
+            self.sub_cuts.push((t, self.stamps.get(&id).copied().unwrap_or(0)));
+        }
     }
 
     /// `--fix-bug GX11`: a killed entity listed off his position leaves the list that holds him (as slot `+0x34`
@@ -1551,6 +1596,28 @@ fn lay_body_lists(t: &mut TilePeople, id: ObjId, x: i16, y: i16, fix: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_insertion_relinks_every_aliased_entity_list_and_sub_tail() {
+        let mut t = TilePeople::default();
+        let (a, b, body_tile) = ((2, 2), (3, 3), (4, 4));
+        let (body, rider, prefix, old_a, old_b) = (ObjId(1), ObjId(2), ObjId(3), ObjId(4), ObjId(5));
+        t.add_sub(b.0, b.1);
+        t.join_off_pos(body, b, body_tile);
+        t.join_off_pos(rider, a, b);
+        t.join(rider, b.0, b.1);
+        let _ = t.take_sub_cuts();
+        t.join(prefix, a.0, a.1);
+        t.add_sub(a.0, a.1);
+        t.add_body(old_a, body_tile.0, body_tile.1);
+        t.add_body(old_b, body_tile.0, body_tile.1);
+        assert_eq!(t.at(a.0, a.1), &[prefix, rider, body]);
+        assert_eq!(t.at(b.0, b.1), &[rider, body]);
+        lay_body_lists(&mut t, body, body_tile.0, body_tile.1, false);
+        assert_eq!(t.at(a.0, a.1), &[prefix, rider, body, old_b, old_a]);
+        assert_eq!(t.at(b.0, b.1), &[rider, body, old_b, old_a]);
+        assert_eq!(t.take_sub_cuts(), vec![(a, 1), (b, 0)]);
+    }
 
     /// Run 81 g (Fan large city step 3): tiles past 255 go to the dense grid, which doubles its side (moving the
     /// lists) instead of falling back to the hash map; the lists read and order the same as before the growth; off-map

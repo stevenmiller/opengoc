@@ -62,9 +62,11 @@ use sim::plans::{self, flag};
 use sim::world::{ObjData, ObjId, World};
 
 /// The lawyer's job card.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(super) struct LawCard {
     pub law: ObjId,
+    /// Bribe Officials in placement (0x5B3054): the same grid and people as the clipboard filter.
+    pub selection: Option<std::rc::Rc<super::cardsel::CardSel>>,
     /// `+0x2DD0` (0x19..0x1E).
     pub class: u8,
     /// `+0x3164` the picked person (bribe officials).
@@ -274,6 +276,9 @@ pub(super) fn person_sex_female(w: &World, p: ObjId) -> bool {
     w.obj(p).data.actor().and_then(|a| sim::new_game::sex_and_group(w.layout, a)).is_some_and(|(x, _)| x == 1)
 }
 
+/// Go straight in a multiplayer game (law_card.rs, retry.rs).
+pub(super) const STRAIGHT_MP: &str = "Your gang goes straight. Your game ends; the computer runs the gang from next week.";
+
 impl Organiser {
     /// An Orders category (zones 0x2D9..0x2DC, 0x5E8D70): the class, then the card (0x5B1B60(1) / 0x5B1D70).
     pub(super) fn law_cat(&mut self, s: &Session, c: u8) {
@@ -314,7 +319,7 @@ impl Organiser {
     pub(super) fn law_card_open(&mut self, s: &Session, law: ObjId, class: u8) {
         let w = &s.world;
         let me = s.player();
-        let mut c = LawCard { law, class, target: None, price: 0, tiles: tiles_grid(w), flags: 0, asked: None, msg: String::new(), view: None };
+        let mut c = LawCard { law, class, selection: None, target: None, price: 0, tiles: tiles_grid(w), flags: 0, asked: None, msg: String::new(), view: None };
         // the card class `+0x2DD0` (run 35 N2, for 0x5B9C00's bomb test)
         self.card_class = class;
         self.law.marks.clear();
@@ -330,6 +335,9 @@ impl Organiser {
                 // (0x50ED00(0)).
                 let n = if class == 0x19 { 0xE } else { 0x15 };
                 let t = self.targets_for(s);
+                if class == 0x19 {
+                    c.selection = self.staff_selection(s, class);
+                }
                 let people: std::collections::HashSet<ObjId> = t.lists[n].iter().copied().collect();
                 let grid: std::collections::HashSet<(i32, i32)> = super::targets::cells(&t.grids[n]).into_iter().collect();
                 let (mask, mode) = if class == 0x19 { (&clipboard::TEMPLATE_BRIBE, 0) } else { (&clipboard::TEMPLATE_POLICE_BUILDINGS, 1) };
@@ -393,11 +401,12 @@ impl Organiser {
         if self.page != super::Page::Lawyer {
             return false;
         }
-        let g = s.player() as u8;
         match self.law.card.as_mut() {
             Some(c) if c.class == 0x19 && c.view.is_none() => {
-                c.target = Some(p);
-                c.price = oi::bribe_price(&s.world, p, g);
+                let Some(sel) = c.selection.as_mut().map(std::rc::Rc::make_mut) else { return false };
+                sel.set_person(s, Some(p));
+                c.target = sel.person;
+                c.price = sel.price;
                 c.asked = None;
                 c.msg.clear();
                 true
@@ -578,15 +587,23 @@ impl Organiser {
         let gi = s.player();
         let handle = match c.asked.take() {
             // the box's Yes (0x5BC030): `+0x3174` = 1, no second add
-            Some(h) => h,
+            Some(h) => {
+                crate::organiser::net(crate::multiplayer::commands::Org::StaffYes { staff: c.law.0, law: true, handle: h, entry: None });
+                h
+            }
             None => {
                 let mut head = s.with_serial(|w, n| oi::lawyer_head(w, c.class, c.price, Some(&c.tiles), c.flags, n));
                 let r = s.with_serial(|w, n| oi::lawyer_give(w, c.law, &mut head, c.target.filter(|_| c.class == 0x19), n));
+                let (law, class, price, flags) = (c.law.0, c.class, c.price, c.flags);
+                let (tiles, target) = (Some((c.tiles.w, c.tiles.h, c.tiles.data.to_vec())), c.target.map(|t| t.0));
                 if r.duplicate {
+                    // the job is queued all the same; the box's Yes runs the check (`StaffYes`)
+                    crate::organiser::net(crate::multiplayer::commands::Org::LawyerAdd { law, class, price, tiles, flags, target });
                     c.asked = Some(r.handle);
                     self.law.card = Some(c);
                     return;
                 }
+                crate::organiser::net(crate::multiplayer::commands::Org::Lawyer { law, class, price, tiles, flags, target });
                 r.handle
             }
         };
@@ -606,6 +623,13 @@ impl Organiser {
             }
             .into();
             self.law.card = Some(c);
+            return;
+        }
+        if oi::lawyer_type(c.class) == 0x27 && crate::multiplayer::commands::capturing() {
+            // a multiplayer game: this player's game ends and the computer takes the gang over from the next week
+            // (multiplayer.rs `Driver::go_straight`); the other player plays on
+            self.law.card = None;
+            self.msg = STRAIGHT_MP.into();
             return;
         }
         if oi::lawyer_type(c.class) == 0x27 {
@@ -649,6 +673,7 @@ impl Organiser {
         self.law.card = Some(LawCard {
             law,
             class,
+            selection: None,
             target: j.target,
             price: j.money,
             tiles,
@@ -665,6 +690,7 @@ impl Organiser {
         let Some(c) = self.law.card.clone() else { return };
         let Some(i) = c.view else { return };
         let jobs = oi::lawyer_jobs(&s.world, c.law);
+        crate::organiser::net(crate::multiplayer::commands::Org::LawyerEdit { law: c.law.0, job: i as u16 });
         if let Some(j) = jobs.get(i) {
             oi::lawyer_job_remove(&mut s.world, c.law, j.handle);
         }

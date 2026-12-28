@@ -19,6 +19,7 @@ use crate::world::World;
 
 /// One block's counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct BlockTrouble {
     /// `+0x74`: the heat map of the last `Week_end` (0..255).
     pub heat: u8,

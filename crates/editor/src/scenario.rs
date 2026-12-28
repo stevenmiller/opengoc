@@ -79,10 +79,10 @@ pub fn to_scenario_layout(w: &mut World) -> Result<(), String> {
 }
 
 /// The Fan records of the port's Game Rules (`sim::city_rules::CityRules`: 0x25 detectives / expansion, 0x26
-/// witnesses). A scenario gets its rules on the Game Rules page when it is started, never from its file, and the
+/// witnesses, 0x27 hood mix, 0x28 skill/raid choices, 0x29 collection reach). A scenario gets its rules on the Game Rules page when it is started, never from its file, and the
 /// 1998 game cannot read them, so an exported scenario carries none (editor health check, docs/map_editor.md
 /// section 21).
-pub const GAME_RULES_TAGS: [u8; 2] = [0x25, 0x26];
+pub const GAME_RULES_TAGS: [u8; 5] = [0x25, 0x26, 0x27, 0x28, 0x29];
 
 /// The scenario file of a state file (any layout): a scenario-layout file is returned unchanged (without Game Rules
 /// records, [`GAME_RULES_TAGS`]), anything else is converted ([`to_scenario_layout`]) and written with the pure

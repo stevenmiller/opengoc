@@ -577,13 +577,38 @@ fn attitude(w: &mut World, bi: usize, k: usize, out: &mut LegalWeek) {
     out.attitude_changes += 1;
 }
 
+/// GX18 (docs/BUGS.md): an empty lot is never shut down (default off; set once at start-up).
+static FIX_GX18: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the GX18 fix: [`generic`] leaves a bombed empty lot with its holder and takes the shut-down mark off every
+/// empty lot, so that people can go there again (the entry tests 0x609CF0 / 0x609F40 refuse a marked tile).
+pub fn set_fix_gx18(on: bool) {
+    FIX_GX18.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// GW15 (docs/BUGS.md): a business opens again when its repairs end (default off; set once at start-up).
+static FIX_GW15: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the GW15 fix used by [`generic`].
+pub fn set_fix_gw15(on: bool) {
+    FIX_GW15.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// GW15: whether a tile of kind `kind` opens as its countdown ends: a business that was smashed (state 1) or burnt (2),
+/// unless it is shut down (0x80) or for sale (0x200).
+fn reopens(kind: u8, state: u8, flags: u16) -> bool {
+    matches!(kind, 2 | 3 | 6 | 7) && matches!(state & 7, 1 | 2) && flags & 0x280 == 0
+}
+
 /// The generic tile weekly 0x527640 (kinds 1 / 8 / 10; kind 6 / 7 / 3 with a controller that is no hood / gang; the
 /// uncontrolled kind-1 / kind-3 anchors). `ctrl` / `owner` = `+0x2C` / `+0x30`, `gang` = controller's gang slot.
 /// 1. (a dead controller was dropped by the caller), the people cleanup 0x61FD20 ([`cleanup`]),
 /// 2. controller present: owner present, controller not of type 0x1A..0x1F and flags 0x1 / 0x8 clear: the controller's
 ///    fear of the owner gang -5 (0x5A2BB0); a gang controller (0x1E) gets the profit (kinds 1 / 8 / 10: -cost[band][7]),
-/// 3. state 3 (`+0x38 & 7`) of a tile that is not kind 8: controller dropped (virtual `+0xF0`), flag 0x80 (shut down),
-/// 4. countdown `+0x35`: bit 0 set, countdown - 1, at 0: bit 0 cleared, state 0, `+0x38` bit 14 cleared (no payment),
+/// 3. state 3 (`+0x38 & 7`) of a tile that is not kind 8: controller dropped (virtual `+0xF0`), flag 0x80 (shut down);
+///    also on the empty lot (kind 1) a bombed building leaves, where nothing clears the flag again (GX18),
+/// 4. countdown `+0x35`: bit 0 set, countdown - 1, at 0: bit 0 cleared, state 0, `+0x38` bit 14 cleared (no payment);
+///    unlike the hood / gang path ([`construction`]) it leaves 0x100 (open) clear, so the business stays shut (GW15),
 /// 5. flag word as in [`tile`]; 0x200 with a hood controller: `Gang_sell_property` (not ported, counted).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn generic(w: &mut World, bi: usize, k: usize, kind: u8, ctrl: Option<ObjId>, owner: Ref, gang: Option<usize>, out: &mut LegalWeek) {
@@ -618,7 +643,11 @@ pub(crate) fn generic(w: &mut World, bi: usize, k: usize, kind: u8, ctrl: Option
     }
     // State 3: shut down.
     let state = building_mut(&mut w.game.city.blocks[bi].tiles[k].body).map_or(0, |b| b.bits_38_a & 7);
-    if state == 3 && kind != 8 {
+    if kind == 1 && FIX_GX18.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(b) = building_mut(&mut w.game.city.blocks[bi].tiles[k].body) {
+            b.bits_38_b &= !0x80;
+        }
+    } else if state == 3 && kind != 8 {
         crate::tile_controller::set_controller(w, bi, k, None);
         if let Some(b) = building_mut(&mut w.game.city.blocks[bi].tiles[k].body) {
             b.bits_38_b |= 0x80;
@@ -644,6 +673,9 @@ pub(crate) fn generic(w: &mut World, bi: usize, k: usize, kind: u8, ctrl: Option
         redraw(w, bi, k);
         if let Some(b) = building_mut(&mut w.game.city.blocks[bi].tiles[k].body) {
             b.bits_40_lo &= !BIT0;
+            if FIX_GW15.load(std::sync::atomic::Ordering::Relaxed) && reopens(kind, b.bits_38_a, b.bits_38_b) {
+                b.bits_38_b |= 0x100;
+            }
             b.bits_38_a = 0;
             b.bits_38_c = 0;
         }
@@ -758,4 +790,19 @@ fn kind8_end(w: &mut World, bi: usize, k: usize) -> bool {
         building.b_35 = 0;
     }
     true
+}
+
+#[cfg(test)]
+mod gw15_tests {
+    use super::reopens;
+
+    #[test]
+    fn only_a_damaged_business_that_is_not_given_up_reopens() {
+        for kind in [2, 3, 6, 7] {
+            assert!(reopens(kind, 1, 0x40) && reopens(kind, 2, 0x40), "kind {kind} smashed or burnt");
+            assert!(!reopens(kind, 0, 0x40) && !reopens(kind, 3, 0x40) && !reopens(kind, 4, 0x40), "kind {kind} in another state");
+            assert!(!reopens(kind, 1, 0xC0) && !reopens(kind, 1, 0x240), "kind {kind} shut down or for sale");
+        }
+        assert!(!reopens(1, 1, 0x40) && !reopens(8, 1, 0x40) && !reopens(10, 1, 0x40), "no business");
+    }
 }

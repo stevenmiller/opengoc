@@ -471,7 +471,7 @@ pub fn report_result_items(w: &mut World, stubs: &mut people::Stubs, o: &RouteHe
                 }
             }
             None => {
-                let kind = if u32::from(w.values.g_505) != p.body.f_84 & 0x1F { 7 } else { 0 };
+                let kind = if !w.human_actor((p.body.f_84 & 0x1F) as u8) { 7 } else { 0 };
                 let gid = w.obj(p.id).data.game_id().unwrap_or(0);
                 // `+0xE` = crime.txt risk of the order type: public (game `+0x1708 + 0x20 type`), private with
                 // flag bit 2 (`+0x1709`)

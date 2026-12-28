@@ -415,7 +415,7 @@ impl From<Overlay> for Overlays {
 const OVERLAY_COLOURS: [u8; 8] = [0x7C, 0x7C, 0x08, 0x04, 0x07, 0xF7, 0x03, 0x03];
 /// Territory edge colours by gang colour (the dword 0xD17B08BC of 0x4EE5B0, `local_134`): plane g takes
 /// `table[game byte +0x214 + g]` (0x4EE5B0's set-up reads `+0x214..+0x217`, run 49 f5; [`crate::overlays::plane_colour`]).
-const GANG_EDGE_COLOURS: [u8; 4] = [0xBC, 0x08, 0x7B, 0xD1];
+pub const GANG_EDGE_COLOURS: [u8; 4] = [0xBC, 0x08, 0x7B, 0xD1];
 
 /// What the player clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

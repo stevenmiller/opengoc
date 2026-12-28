@@ -20,6 +20,32 @@ fn click(m: &mut Menu, x: i32, y: i32) -> Option<Launch> {
     m.press(x, y).or_else(|| m.release(x, y))
 }
 
+#[test]
+fn independent_seed_edit_and_size_reach_the_launch() {
+    let Some((g, _)) = setup() else { return };
+    let mut menu = Menu::new(&g);
+    menu.open(Page::NewGame);
+    assert!(menu.edits.is_empty());
+    menu.g = g.with_pack(std::env::temp_dir().join("absent-city-pack"), false).with_independent(vec![]);
+    menu.open(Page::NewGame);
+    assert!(matches!(press_act(&mut menu, Act::Start), Some(Launch::NewCity { seed: None, huge: false, .. })));
+    menu.open(Page::NewGame);
+    let edit = &menu.edits[0];
+    let (x, y) = (edit.x + 1, edit.y + 1);
+    click(&mut menu, x, y);
+    for c in "4294x967296".chars() { menu.char(c as u32); }
+    assert_eq!(menu.city_seed, "4294967296");
+    assert!(press_act(&mut menu, Act::Start).is_none());
+    assert!(!menu.note.is_empty());
+    click(&mut menu, x + 100, y);
+    menu.key(8);
+    menu.char('5' as u32);
+    press_act(&mut menu, Act::Options);
+    press_act(&mut menu, Act::CitySize);
+    press_act(&mut menu, Act::OptionsOk);
+    assert!(matches!(press_act(&mut menu, Act::Start), Some(Launch::NewCity { seed: Some(u32::MAX), huge: true, .. })));
+}
+
 fn draw(m: &Menu, art: &Art) -> Frame {
     let mut f = Frame::new(640, 480);
     m.render(&mut f, art);
@@ -87,6 +113,29 @@ fn button_bevel() {
     let f = draw(&m, &art);
     assert_eq!((at(&f, l + 1, t + 5), at(&f, l + 50, t + 1), at(&f, l + 190, t + 5), at(&f, l + 50, t + 22)), (shade, shade, s0(188, 3), s0(48, 20)));
     assert_eq!((at(&f, l + 2, t + 2), at(&f, l + 5, t + 5), at(&f, l + 186, t + 18)), (s0(0, 0), dark, dark));
+}
+
+/// The print kit's cut corners must not cost the outer rows of the 0x642E40 bevel.
+#[test]
+fn printed_buttons_fill_the_hit_box_in_all_states() {
+    let Some((g, mut art)) = setup() else { return };
+    art.print_ui = true;
+    let mut m = Menu::new(&g);
+    let (x, y, w, h) = (224, 127, 192, 24);
+    let dark = m.rgb[nearest_index(&m.rgb, 0x0A0A0A)];
+    for (enabled, pressed) in [(false, false), (true, false), (true, true)] {
+        m.enable(Act::Continue, enabled);
+        if pressed {
+            m.press(x + w / 2, y + h / 2);
+        }
+        let f = draw(&m, &art);
+        for row in [y, y + h - 1] {
+            assert_eq!(count(&f, x + 2, row, w - 4, 1, dark), (w - 4) as usize);
+        }
+        for col in [x, x + w - 1] {
+            assert_eq!(count(&f, col, y + 2, 1, h - 4, dark), (h - 4) as usize);
+        }
+    }
 }
 
 #[test]
@@ -387,7 +436,9 @@ fn game_rules_presets_map_to_their_rules() {
     ];
     for (p, (detectives, expansion, witnesses)) in want {
         let r = p.rules();
-        assert_eq!(r, CityRules { detectives, expansion, witnesses }, "{p:?}");
+        use sim::city_rules::Collection;
+        let collection = if p == RulesPreset::Easier { Collection::Sides } else { Collection::Block };
+        assert_eq!(r, CityRules { detectives, expansion, witnesses, collection, evaluate_block: p == RulesPreset::Easier, ..CityRules::STANDARD }, "{p:?}");
         assert_eq!(RulesPreset::of(r), Some(p));
     }
     // Standard is what a new game got before the page existed (the default rules, no bytes in a save)
@@ -433,9 +484,74 @@ fn game_rules_click_ok_cancel_and_restore() {
     m.setup.rules = CityRules::STANDARD;
     m.open(Page::GameRules);
     check_rules_layout(&m);
-    assert!(m.labels.iter().any(|l| l.text == "Original bugs are fixed. To play with them, tick Use original behavior in the launcher."));
+    assert!(m.labels.iter().any(|l| l.text == "Choose Fixes and Extras in the launcher under Advanced."));
     draw(&m, &art);
-    // a preset sets all three rules
+    // Only a recognised G1 table offers the two extra rows.
+    assert!(!m.buttons.iter().any(|b| matches!(b.act, Act::TopHoods(_) | Act::Businessmen(_))));
+    m.hood_mix_available = true;
+    m.open(Page::GameRules);
+    press_act(&mut m, Act::RivalRaids(true));
+    press_act(&mut m, Act::SkillOrder(true));
+    assert!(m.buttons.iter().any(|b| b.act == Act::RivalRaids(true) && !b.enabled) && m.buttons.iter().any(|b| b.act == Act::SkillOrder(true) && !b.enabled));
+    press_act(&mut m, Act::TopHoods(sim::city_rules::Frequency::Fewer));
+    press_act(&mut m, Act::Businessmen(sim::city_rules::Frequency::More));
+    assert_eq!(m.setup.rules, CityRules { g1: true, ga16: true, ..CityRules::STANDARD.with_hood_mix(1, 2) });
+    assert_eq!(RulesPreset::of(m.setup.rules), None);
+    check_rules_layout(&m);
+    assert!(!m.setup.rules.civic_donations);
+    press_act(&mut m, Act::CivicDonations(true));
+    assert!(m.setup.rules.civic_donations);
+    check_rules_layout(&m);
+    assert!(!m.setup.rules.rival_donations);
+    press_act(&mut m, Act::RivalDonations(true));
+    assert!(m.setup.rules.rival_donations && m.setup.rules.civic_donations);
+    assert!(m.labels.iter().any(|l| l.text.contains("26 weeks") && l.text.contains("50%") && l.text.contains("$50,000")));
+    check_rules_layout(&m);
+    press_act(&mut m, Act::CivicDonations(false));
+    assert!(m.setup.rules.rival_donations);
+    check_rules_layout(&m);
+    assert!(!m.setup.rules.rival_bribes);
+    press_act(&mut m, Act::RivalBribes(true));
+    assert!(m.setup.rules.rival_bribes && m.setup.rules.rival_donations);
+    assert!(m.labels.iter().any(|l| l.text.contains("8 weeks") && l.text.contains("$25,000")));
+    assert!(m.buttons.iter().any(|b| b.text == "Bribe more: On" && b.act == Act::RivalBribes(false)));
+    check_rules_layout(&m);
+    press_act(&mut m, Act::RivalDonations(false));
+    assert!(!m.setup.rules.rival_donations && m.setup.rules.rival_bribes);
+    press_act(&mut m, Act::RivalCars(true));
+    assert!(m.setup.rules.rival_cars && m.setup.rules.rival_bribes);
+    assert!(m.labels.iter().any(|l| l.text.contains("not at the HQ")));
+    check_rules_layout(&m);
+    press_act(&mut m, Act::RivalCars(false));
+    assert!(!m.setup.rules.rival_cars);
+    press_act(&mut m, Act::RivalBribes(false));
+    assert!(!m.setup.rules.rival_bribes);
+    assert!(m.buttons.iter().any(|b| b.text == "Bribe more: Off" && b.act == Act::RivalBribes(true)));
+    // No squealer tips (GTIP): off in every preset, its own help line, Custom when on
+    assert!(!m.setup.rules.no_tips);
+    let before = m.setup.rules;
+    press_act(&mut m, Act::NoTips(true));
+    assert_eq!(m.setup.rules, CityRules { no_tips: true, ..before });
+    assert!(m.labels.iter().any(|l| l.text.contains("No squealer tips") && l.text.contains("police")));
+    check_rules_layout(&m);
+    m.original_bugs = true;
+    m.open(Page::GameRules);
+    assert!(!m.buttons.iter().any(|b| matches!(b.act, Act::Evaluate(_))));
+    assert!(m.buttons.iter().any(|b| b.act == Act::NoTips(true) && !b.enabled));
+    check_rules_layout(&m);
+    m.original_bugs = false;
+    press_act(&mut m, Act::NoTips(false));
+    assert_eq!(m.setup.rules, before);
+    assert!(!m.setup.rules.civic_donations);
+    press_act(&mut m, Act::Evaluate(true));
+    assert!(m.setup.rules.evaluate_block);
+    press_act(&mut m, Act::Evaluate(false));
+    assert!(!m.setup.rules.evaluate_block);
+    press_act(&mut m, Act::Collection(sim::city_rules::Collection::Surrounding));
+    assert_eq!(m.setup.rules.collection, sim::city_rules::Collection::Surrounding);
+    assert_eq!(RulesPreset::of(m.setup.rules), None);
+    check_rules_layout(&m);
+    // a preset sets all rules
     press_act(&mut m, Act::Preset(RulesPreset::Harder));
     assert_eq!(m.setup.rules, CityRules::HARDER);
     assert!(!m.buttons.iter().find(|b| b.act == Act::Preset(RulesPreset::Harder)).unwrap().enabled);
@@ -460,7 +576,7 @@ fn game_rules_click_ok_cancel_and_restore() {
     press_act(&mut m, Act::Detectives(Detectives::More));
     press_act(&mut m, Act::Expansion(Expansion::Slow));
     press_act(&mut m, Act::RulesOk);
-    assert_eq!((m.page, m.setup.rules), (Page::Options, CityRules { detectives: Detectives::More, expansion: Expansion::Slow, witnesses: Witnesses::Standard }));
+    assert_eq!((m.page, m.setup.rules), (Page::Options, CityRules { detectives: Detectives::More, expansion: Expansion::Slow, ..CityRules::STANDARD }));
     // Restore Defaults = Standard
     press_act(&mut m, Act::GameRules);
     press_act(&mut m, Act::RulesRestore);
@@ -509,6 +625,10 @@ fn game_rules_original_behaviour_starts_with_classic() {
     press_act(&mut m, Act::GameRules);
     assert!(!m.buttons.iter().find(|b| b.act == Act::Preset(RulesPreset::Classic)).unwrap().enabled);
     assert!(m.labels.iter().any(|l| l.text == "Original bugs are on (Use original behavior is ticked in the launcher)."));
+    assert!(!m.buttons.iter().any(|b| matches!(b.act, Act::Evaluate(_))));
+    press_act(&mut m, Act::Preset(RulesPreset::Easier));
+    assert!(!m.setup.rules.evaluate_block);
+    press_act(&mut m, Act::Preset(RulesPreset::Classic));
     press_act(&mut m, Act::Witnesses(Witnesses::Standard));
     press_act(&mut m, Act::RulesOk);
     assert_eq!(m.setup.rules, CityRules { witnesses: Witnesses::Standard, ..CityRules::CLASSIC });
@@ -517,6 +637,21 @@ fn game_rules_original_behaviour_starts_with_classic() {
     n.setup.rules = CityRules::HARDER;
     n.set_original_mode(false);
     assert_eq!(n.setup.rules, CityRules::HARDER);
+}
+
+#[test]
+fn credits_and_ending_rows_match_with_the_printed_desk() {
+    let Some((g, _)) = setup() else { return };
+    let mut m = Menu::new(&g);
+    for code in [0, 16, 17] {
+        m.fan_ending = code;
+        let mut rows = |printed| {
+            m.labels.clear();
+            m.video_labels("Test", printed);
+            m.labels.iter().map(|l| (l.x, l.y, l.w, wrap(&l.text, l.w).len())).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(false), rows(true));
+    }
 }
 
 /// Credits: the video stand-in, then the Main Menu; Advanced Options check boxes and Cancel.
@@ -633,6 +768,38 @@ fn tutorial_overview() {
     m.script("wait");
     click(&mut m, 0x100 + 10, 0x1B8 + 10);
     assert_eq!(m.page, Page::Tutorials);
+}
+
+/// An independent pack's own Overview: its plain list, never the install's, and silent slides (`-`) whose
+/// buttons come at once. A pack without the list keeps the note.
+#[test]
+fn independent_overview_uses_the_pack_slides() {
+    let base = std::env::temp_dir().join(format!("opengoc-overview-{}", std::process::id()));
+    let (empty, pack) = (base.join("no-install"), base.join("pack"));
+    let list = pack.join("Tutorials/Tutorial1.txt");
+    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+    let g = GameDir::new(&empty).with_pack(&pack, true).with_independent(vec![]);
+    assert!(overview_slides(&g, 0).is_none(), "no list in the pack");
+    std::fs::write(&list, "# ours\n2\nGraphics\\Menu\\Lessons\\Lesson1.bmp\n-\nGraphics\\Menu\\Lessons\\Lesson2.bmp\n-\n").unwrap();
+    let slides = overview_slides(&g, 0).expect("the pack's list");
+    assert_eq!(slides.len(), 2);
+    assert_eq!(slides[1], ("Graphics\\Menu\\Lessons\\Lesson2.bmp".to_string(), NO_NARRATION.to_string()));
+    assert!(overview_slides(&g, 1).is_none());
+    if let Some((install, _)) = setup() {
+        let mut m = Menu::new(&install);
+        m.g = g.clone();
+        m.open(Page::Tutorials);
+        press_act(&mut m, Act::Overview);
+        assert_eq!((m.page, m.overview.idx, m.overview.playing), (Page::Overview, 0, false));
+        assert_eq!(m.take_wav(), None, "no narration to start");
+        assert_eq!(m.buttons.iter().map(|b| b.text).collect::<Vec<_>>(), ["Cancel", "Next"]);
+        click(&mut m, 0x1C0 + 10, 0x1B8 + 10);
+        assert_eq!((m.overview.idx, m.buttons.len()), (1, 3));
+        click(&mut m, 0x1C0 + 10, 0x1B8 + 10);
+        assert_eq!(m.page, Page::Tutorials);
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A tutorial from the menu starts with the menu's leader and the tutorial flag (game `+0x2EC2`).

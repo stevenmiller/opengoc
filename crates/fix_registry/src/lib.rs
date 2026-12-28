@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The bug-fix switches of the game (docs/BUGS.md), in one table: the id, the area a player finds it under, a
-//! one-line plain description, and whether it is on by default.
+//! Stable IDs shared by the launcher, game and command-line tools (docs/BUGS.md).
 //!
-//! This is the single list. The game builds its switch list (`game::fixes::SWITCHES`) from it, and the launcher's
-//! **Advanced → Individual fixes** page shows one row per player switch from it, so a new fix is added here once,
-//! with its line and its area (a missing line or area does not compile; an empty one fails a test).
-//!
-//! - [`Kind::Recommended`]: on by default, `--keep-bug ID` turns it off; the launcher lists it under its area.
-//! - [`Kind::Experimental`]: off by default, for corrections whose intended behaviour is speculative;
-//!   `--fix-bug ID` turns it on; the launcher lists it under **Experimental** whatever its area.
-//! - [`Kind::Optional`]: off by default for balance changes (GA16, G1) or interface additions (GU40).
-//!   `--fix-bug ID` turns it on and the launcher lists it under its area like a recommended fix.
-//! - [`Kind::Rule`]: an id the game keeps for tools but that is not a player switch (GL9, now a Game Rules
-//!   setting); the launcher does not list it and **Use original behavior** leaves it as the game decides.
+//! **Individual fixes** lists corrections to original mistakes: Recommended ones start on,
+//! Experimental ones start off. **Extras** lists interface conveniences, each with its own
+//! default. **Game Rules** are saved balance choices made in the game, not launcher rows.
+//! Their IDs remain valid for tools and old configurations. Mods are separate packages.
+//! Keep registry order and IDs stable for `--keep-bug` and `--fix-bug`.
 
 /// Where a fix is listed for players.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -66,7 +59,7 @@ pub const EXPERIMENTAL_LABEL: &str = "Experimental";
 pub enum Kind {
     Recommended,
     Experimental,
-    Optional,
+    Extra,
     Rule,
 }
 
@@ -79,17 +72,30 @@ pub struct Fix {
     /// One plain sentence for players: what the fix changes (no game text, no table values).
     pub line: &'static str,
     pub kind: Kind,
+    default_on: bool,
+    /// Kept out of the launcher and player docs while it is unfinished; `--fix-bug ID` still turns it on.
+    hidden: bool,
 }
 
 impl Fix {
     /// On when the player changes nothing.
     pub const fn on_by_default(&self) -> bool {
-        !matches!(self.kind, Kind::Experimental | Kind::Optional)
+        self.default_on
     }
 
-    /// Offered in the launcher's list (every kind but [`Kind::Rule`]).
+    /// Offered in the launcher's list (every kind but [`Kind::Rule`], and no hidden switch).
     pub const fn player_switch(&self) -> bool {
-        !matches!(self.kind, Kind::Rule)
+        !matches!(self.kind, Kind::Rule) && !self.hidden
+    }
+
+    /// Kept out of the launcher while unfinished: only `--fix-bug ID` (or `fix_bugs` in opengoc.toml) turns it on.
+    pub const fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// This switch, hidden from players (see [`Fix::is_hidden`]).
+    const fn hidden(self) -> Fix {
+        Fix { hidden: true, ..self }
     }
 
     pub const fn experimental(&self) -> bool {
@@ -107,21 +113,21 @@ impl Fix {
 }
 
 const fn on(id: &'static str, group: Group, line: &'static str) -> Fix {
-    Fix { id, group, line, kind: Kind::Recommended }
+    Fix { id, group, line, kind: Kind::Recommended, default_on: true, hidden: false }
 }
 
 /// An opt-in fix, off by default.
 const fn experimental(id: &'static str, group: Group, line: &'static str) -> Fix {
-    Fix { id, group, line, kind: Kind::Experimental }
+    Fix { id, group, line, kind: Kind::Experimental, default_on: false, hidden: false }
 }
 
-/// A certain correction that is off by default because it changes the original's balance.
-const fn optional(id: &'static str, group: Group, line: &'static str) -> Fix {
-    Fix { id, group, line, kind: Kind::Optional }
+/// Construct an Extra. The launcher also uses this for its separate wheel setting.
+pub const fn extra(default_on: bool, id: &'static str, group: Group, line: &'static str) -> Fix {
+    Fix { id, group, line, kind: Kind::Extra, default_on, hidden: false }
 }
 
-const fn rule(id: &'static str, group: Group, line: &'static str) -> Fix {
-    Fix { id, group, line, kind: Kind::Rule }
+const fn rule(default_on: bool, id: &'static str, group: Group, line: &'static str) -> Fix {
+    Fix { id, group, line, kind: Kind::Rule, default_on, hidden: false }
 }
 
 use Group::*;
@@ -134,7 +140,8 @@ pub const FIXES: &[Fix] = &[
     on("G4", GameAndSaves, "A free game checks the right rival gangs when it tests for a loss."),
     on("G5", Interface, "The Hall of Fame wealth table has its mistyped entry corrected."),
     // Off by default (owner, 2026-12-22): certain, but it changes every new hood's skills from week one (PR 191).
-    optional("G1", GangsAndHoods, "New hoods get the skills named by the original display-order character table."),
+    rule(false, "G1", GangsAndHoods, "New hoods get the skills named by the original display-order character table."),
+    rule(false, "GDON", CityAndBuildings, "Schools and hospitals take donations."),
     on("G7", GangsAndHoods, "New gang members get their fear from the fear setting, not from hostility."),
     on("GC1", Combat, "Blasts and fires also reach people on the neighbouring tiles, once each."),
     experimental("GC2", Combat, "Twin pistols use their own hit and damage tables when available."),
@@ -163,7 +170,10 @@ pub const FIXES: &[Fix] = &[
     on("GA12", AiGangs, "Rival gangs rank and staff the jobs they plan correctly."),
     on("GA15", AiGangs, "Rival gangs give their best weapons to their most exposed members first."),
     // Off by default (owner, 2026-12-21): with it, rivals raid far more than in the original (discussion 15).
-    optional("GA16", AiGangs, "Rival gangs can find businesses to rob."),
+    rule(false, "GA16", AiGangs, "Rival gangs can find businesses to rob."),
+    rule(false, "GRDON", AiGangs, "Rival gangs donate now and then."),
+    rule(false, "GRBRIBE", AiGangs, "Rival gangs with money to spare bribe the police chief more often."),
+    rule(false, "GRCARS", AiGangs, "Rival gangs leave the cars they buy at their different buildings."),
     on("GA17", AiGangs, "Rival gangs also look at the blocks on the map's first row and column."),
     on("GA22", AiGangs, "Rival gangs search for information near their target, not in the map corner."),
     on("GA23", AiGangs, "Rival gangs' patrols also cover the map's first column."),
@@ -188,7 +198,6 @@ pub const FIXES: &[Fix] = &[
     on("GP7", PoliceAndCourts, "Detectives listed after a dissolved one still do their weekly work."),
     experimental("GA25", AiGangs, "Rivals judge illegal business profits independently of unrelated legal businesses."),
     on("GA26", AiGangs, "Rival gangs explore the whole map height when they plan a business attack."),
-    on("GU5", Interface, "The first map pick for a job card that wants a person is kept."),
     on("GL4", PoliceAndCourts, "A judge elected mayor no longer costs another judge his candidacy."),
     on("GA27", AiGangs, "A rival gang's week-long plan without a leader can no longer crash the week start."),
     on("GB9", Street, "FBI escort cars turn to face the direction they drive."),
@@ -247,24 +256,39 @@ pub const FIXES: &[Fix] = &[
     on("GQ4", Street, "A squad joins and leaves an arrest or body scene together with its leader."),
     on("GR4", Street, "Vehicles reject unfinished routes that would send them in circles at the map edge."),
     on("GT2", GameAndSaves, "The week can end even if the game clock wraps around during it."),
-    rule("GL9", PoliceAndCourts, "The witness bar follows the Game Rules page (a rule, not a player switch)."),
-    on("GL10", PoliceAndCourts, "A prisoner named in an open police case is tried instead of released."),
+    rule(true, "GL9", PoliceAndCourts, "The witness bar follows the Game Rules page (a rule, not a player switch)."),
+    on("GL10", PoliceAndCourts, "An arrested hood named in an open police case is tried; others on it become wanted."),
     on("GL11", PoliceAndCourts, "Your lawyer can bribe the detectives working on your gang's cases."),
-    on("GU30", Interface, "The kill card says whether a rival hood is a lieutenant or a gangster."),
+    extra(true, "GU30", Interface, "The kill card says whether a rival hood is a lieutenant or a gangster."),
     on("GE5", CityAndBuildings, "Court news names the accused and the victim separately."),
-    on("GU31", Interface, "Hovering an order or skill explains which ratings it uses."),
-    on("GU32", Interface, "In a wide view the interface fills the screen's height (UI scale Auto)."),
+    extra(true, "GU31", Interface, "Hovering an order or skill explains which ratings it uses."),
+    extra(true, "GU32", Interface, "In a wide view the interface fills the screen's height (UI scale Auto)."),
     on("GU33", Interface, "Long clipboard and business lists page fully, show a count and scroll."),
     on("GU34", Interface, "A held protection level arrow stops at the lowest and highest level."),
     on("GU35", Interface, "The clipboard's list of businesses that refused protection shows last week."),
-    on("GU36", Interface, "Help windows add OpenGOC's longer explanation below the original line."),
+    extra(true, "GU36", Interface, "Help windows add OpenGOC's longer explanation below the original line."),
     on("GU38", Interface, "Squad promotion stops when all lieutenant tabs are full."),
     on("GU39", Interface, "Accepting a neutral recruit is not reported as a desertion."),
-    optional("GU40", Interface, "Drag a corner to enlarge the business list, map legend or Tagged Characters window."),
+    extra(false, "GU40", Interface, "Drag a corner to enlarge the business list, map legend or Tagged Characters window."),
     on("GM4", Street, "People walking along a kerb are drawn on the pavement, not the road."),
     on("GP9", PoliceAndCourts, "Dropping one case no longer frees someone held or wanted on another."),
+    on("GP10", PoliceAndCourts, "Killing a shopkeeper draws police suspicion once, not twice."),
     on("GU41", Interface, "The investigating list stops showing detectives after their work on your case ends."),
-    on("GU42", Interface, "The lawyer distinguishes reports and investigations from wanted notices."),
+    on("GU42", Interface, "The lawyer tells investigations from wanted notices, and calls a waiting case pending."),
+    on("GU44", Interface, "The clipboard lists judges and DAs on your cases only while the cases are open."),
+    extra(false, "GU43", Interface, "Recruit page, Hoods tab: click a skill to list the best hoods first; click again to reset."),
+    on("GX16", GangsAndHoods, "A breakaway gang no longer starts with negative money or weapons."),
+    on("GX17", GangsAndHoods, "Hoods who follow a breakaway gang carry its gang mark, not their old gang's."),
+    on("GX18", CityAndBuildings, "A bombed lot can be bought and built on again once it is cleared."),
+    extra(false, "GU45", Interface, "Show shop accounts, market, cover and a table of good fronts."),
+    // Hidden for 0.2.17 (owner, 2026-12-28): to be expanded into a wiki-style guide first.
+    extra(false, "GU47", Interface, "A Little Black Book in the organiser explains fronts, raids, jobs and lieutenants.").hidden(),
+    extra(false, "GU48", Interface, "Change the screen size during a game, on the organiser's Game Options page."),
+    on("GZ16", GangsAndHoods, "Hoods no one holds no longer stay marked as kidnapped."),
+    experimental("GW15", CityAndBuildings, "A smashed or torched shop opens again once its owner has repaired it."),
+    experimental("GU46", GangsAndHoods, "Lieutenants can target squealers at closed shops with Assault, Intimidate and Kill."),
+    rule(false, "GTIP", PoliceAndCourts, "No squealer tips: people who dislike a gang no longer tip off the police."),
+    experimental("GO6", Economy, "Protection collectors skip businesses marked empty."),
 ];
 
 /// The ids of [`FIXES`], in its order (the game's `SWITCHES`).
@@ -328,19 +352,21 @@ mod tests {
         assert!(find("ZZ9").is_none());
     }
 
-    /// Off by default: the experimental fixes and the optional ones (G1, GA16 and the GU40 interface option); GL9 is
-    /// the one id that is not a player switch.
     #[test]
     fn defaults_and_player_switches() {
-        assert!(FIXES.iter().all(|f| f.on_by_default() == !(f.experimental() || f.kind == Kind::Optional)));
-        let optional: Vec<_> = FIXES.iter().filter(|f| f.kind == Kind::Optional).map(|f| f.id).collect();
-        assert_eq!(optional, ["G1", "GA16", "GU40"]);
-        for f in optional.iter().map(|id| find(id).unwrap()) {
-            assert!(!f.on_by_default() && f.player_switch() && f.group_label() == f.group.label());
-        }
-        let rules: Vec<_> = FIXES.iter().filter(|f| !f.player_switch()).map(|f| f.id).collect();
-        assert_eq!(rules, ["GL9"]);
-        assert!(find("GC2").unwrap().experimental());
+        let ids = |kind| FIXES.iter().filter(|f| f.kind == kind).map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!(ids(Kind::Rule), ["G1", "GDON", "GA16", "GRDON", "GRBRIBE", "GRCARS", "GL9", "GTIP"]);
+        assert_eq!(ids(Kind::Extra), ["GU30", "GU31", "GU32", "GU36", "GU40", "GU43", "GU45", "GU47", "GU48"]);
+        let off = FIXES.iter().filter(|f| !f.on_by_default() && !f.experimental()).map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!(off, ["G1", "GDON", "GA16", "GRDON", "GRBRIBE", "GRCARS", "GU40", "GU43", "GU45", "GU47", "GU48", "GTIP"]);
+        let book = find("GU47").expect("GU47 stays known to the game");
+        assert!(book.is_hidden() && !book.player_switch() && !book.on_by_default());
+        assert_eq!(FIXES.iter().filter(|f| f.is_hidden()).map(|f| f.id).collect::<Vec<_>>(), ["GU47"]);
+        assert!(ids(Kind::Experimental).contains(&"GU46"));
+        assert!(ids(Kind::Experimental).contains(&"GO6"));
+        assert!(ids(Kind::Experimental).contains(&"GW15"));
+        assert!(find("GX18").unwrap().on_by_default());
+        assert!(FIXES.iter().filter(|f| f.experimental()).all(|f| !f.on_by_default()));
     }
 
     #[test]
@@ -349,7 +375,7 @@ mod tests {
             on("AA1", Combat, "A."),
             experimental("AA2", Combat, "B."),
             on("AA3", Interface, "C."),
-            rule("AA4", Combat, "D."),
+            rule(true, "AA4", Combat, "D."),
             experimental("AA5", Street, "E."),
         ];
         let groups = player_groups(TEST);

@@ -42,6 +42,20 @@ fn fresh_epoch() -> u32 {
     NEXT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+impl canonical::Encode for ObjectStore {
+    fn encode(&self, out: &mut canonical::Encoder) {
+        // Materialise pending routes without touching live caches or hashing process-specific epochs.
+        self.clone().v.encode(out);
+    }
+}
+
+/// A read checkpoint is in save form, as a clone is: versions and caches start again.
+impl canonical::Decode for ObjectStore {
+    fn decode(r: &mut canonical::Decoder<'_>) -> Result<Self, canonical::Error> {
+        Ok(ObjectStore::new(canonical::Decode::decode(r)?))
+    }
+}
+
 impl Default for ObjectStore {
     fn default() -> Self {
         ObjectStore::new(Vec::new())

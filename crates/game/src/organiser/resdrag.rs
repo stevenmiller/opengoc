@@ -161,6 +161,20 @@ impl Organiser {
     pub(super) fn res_do(&mut self, s: &mut Session, op: ResOp, k: usize) {
         let g = player_gang(s);
         let Some(h) = self.holder else { return };
+        {
+            use crate::multiplayer::commands::{Org, Res as R};
+            let (weapon, op) = match op {
+                ResOp::GiveWeapon => (true, R::Give),
+                ResOp::BuyWeapon => (true, R::Buy),
+                ResOp::TakeWeapon => (true, R::Take),
+                ResOp::SellWeapon => (true, R::Sell),
+                ResOp::GiveVehicle => (false, R::Give),
+                ResOp::BuyVehicle => (false, R::Buy),
+                ResOp::TakeVehicle => (false, R::Take),
+                ResOp::SellVehicle => (false, R::Sell),
+            };
+            super::net(if weapon { Org::Weapon { holder: h.0, row: k as u8, op } } else { Org::Vehicle { holder: h.0, model: k as u8, op } });
+        }
         let w = &mut s.world;
         let (what, out) = match op {
             ResOp::GiveWeapon => (res::WEAPON_NAMES[k], res::give_weapon(w, g, h, k)),

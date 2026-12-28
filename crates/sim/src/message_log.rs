@@ -59,6 +59,7 @@ pub static TITLES: crate::news::NewsList<4> = crate::news::NewsList::new([News::
 /// name is inline, so the fourth line is empty. Snapshot this when
 /// the message arrives, before a promotion or reuse of the object.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 enum Sighting {
     Line(Vec<u8>),
     // A bare World in a simulation test may have no Names.dat.
@@ -98,6 +99,7 @@ fn sighting(w: &World, id: ObjId) -> Option<Sighting> {
 
 /// One message of a log.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct LogMessage {
     /// `+0x14`: a running number (global 0x79B64C); a message that replaces an older one takes the older number.
     pub id: u32,
@@ -241,6 +243,7 @@ pub fn quoted_name(c: &Ctx, id: ObjId) -> String {
 
 /// One gang's log.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Log {
     /// The four lists, oldest first (at most 10 entries each).
     pub lists: [Vec<LogMessage>; 4],
@@ -255,6 +258,7 @@ pub struct Log {
 
 /// The four logs plus the message counter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct MessageLogs {
     /// One per gang slot ([`crate::gang_slots::MAX_GANGS`] wide since run 82 y; not saved).
     pub logs: [Log; crate::gang_slots::MAX_GANGS],
@@ -377,7 +381,8 @@ impl MessageLogs {
     /// person's gang (`+0x214`; the person: the one who speaks, for 0x481000 the seen one; no gate for a person of
     /// gang > 3), 4 for the police raid maker 0x480A90 (`+0x96`), 5 for the F.B.I. one 0x480C60 (`+0x97`).
     fn wanted(&self, w: &World, log_gang: u8, slot: usize) -> bool {
-        if log_gang != w.values.g_505 {
+        // Shared sessions collect the same unfiltered records for every gang.
+        if w.shared || log_gang != w.values.g_505 {
             return true;
         }
         if slot >= FAN_FILTER_SLOT {
@@ -423,7 +428,7 @@ impl MessageLogs {
             list.remove(0);
         }
         list.push(m);
-        let local = usize::from(w.values.g_505) == usize::from(gang);
+        let local = !w.shared && w.values.g_505 == gang;
         // 0x481C20 checks the list filter at +0x8C, not the unread bit at +0x88.
         if local && !log.muted && !option_flags::list_filter(w.values.option_flags.unwrap_or(0), cat) {
             self.beep = true;
@@ -536,7 +541,8 @@ fn with_logs(w: &mut World, f: impl FnOnce(&mut MessageLogs, &World)) {
     f(&mut l, w);
     // 0x481DDA returns from 0x74E470 before the rest of this tick runs.
     // A notification awaiting playback must not reset speed a second time.
-    if l.beep {
+    // The shared clock belongs to the schedule, not to either player's alerts.
+    if l.beep && !w.shared {
         w.game.city.g_16d8 = 1;
     }
     l.beep |= pending;
@@ -669,6 +675,11 @@ mod tests {
         w.message_log.logs[0].muted = true;
         w.game.city.g_16d8 = 10;
         dead(&mut w, who, 0, pos);
+        assert_eq!((w.message_log.beep, w.game.city.g_16d8), (true, 10));
+
+        w.shared = true;
+        w.message_log.beep = false;
+        with_logs(&mut w, |log, _| log.beep = true);
         assert_eq!((w.message_log.beep, w.game.city.g_16d8), (true, 10));
     }
 

@@ -39,6 +39,7 @@ use formats::save::city::{Building, TileBody, TileSub};
 
 /// The rubble tables of `locations.dat` (see the module notes).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct DamageLooks {
     /// Tables A, B, C (game `+0x7F8`, `+0x800`, `+0x808`): rows of 16 location words, column = neighbour mask.
     pub tables: [Vec<[u16; 16]>; 3],

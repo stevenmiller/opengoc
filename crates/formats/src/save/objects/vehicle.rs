@@ -19,6 +19,7 @@ use crate::Result;
 
 record! {
     /// One of the 12 map-tile slots a vehicle covers (`+0x84`, 0x0C bytes each; tile pointer at `+0x8C + 12 i`).
+    #[derive(canonical::Encode)]
     pub struct VehicleTile {
         /// `+0x84 + 12 i` tile column.
         x: super::CoordOr,
@@ -35,6 +36,7 @@ record! {
     /// Kinds as `Vehicle_move` 0x6121F0 treats them (docs/systems/vehicle_router.md, `sim::tick::vehicle_move`,
     /// emulator goldens `move_golden`): 0 / 4 drive straight (lane offsets from dx / dy), 1 run maneuver `u16 +8` of
     /// `VehicleScript.vs`, 2 stop and take the tile, 3 stop.
+    #[derive(canonical::Encode)]
     pub struct WaypointHead {
         pos: Pos,
         kind: u8,
@@ -46,6 +48,7 @@ record! {
 
 /// `0x5F2340`: a [`WaypointHead`] and, by kind, `+8`/`+9` bytes (kinds 0, 2) or a `u16` at `+8` (kind 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Waypoint {
     pub head: WaypointHead,
     pub f_08: Option<[u8; 2]>,
@@ -66,6 +69,7 @@ impl Rd for Waypoint {
 /// queue is empty (`Vehicle_move` 0x6121F0, docs/systems/vehicle_router.md): kind 0 cruise to random destinations
 /// (0x612B7B), 4 loop, 2 follow to the stored position, 3 follow a vehicle ("drive plan" is our name).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct DrivePlan {
     pub kind: u8,
     /// Kind 2 only: position and two bytes for the bit field `+0x10`.
@@ -82,6 +86,7 @@ impl Rd for DrivePlan {
 /// Vehicle base (ctor `0x60FCA0`, vtable `0x780780`), load `0x610430`. The constructor draws one random number
 /// (bits 3–6 of `+0x54`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Vehicle {
     pub base: Entity,
     pub f_48: [u8; 9],
@@ -157,6 +162,7 @@ record! {
     /// 0x53A520, new-city goldens): the line queue is game `+0x2E0 + 0x44 × i` for a column avenue, `+0x3F0 +
     /// 0x44 × i` for a row avenue (`sim::new_city::populate`). Scan run 50 h: 33 088 trams in 517 files, values 0..3
     /// only (8 272 each).
+    #[derive(canonical::Encode)]
     pub struct Tram {
         base: Vehicle,
         f_184: u8,
@@ -166,6 +172,7 @@ record! {
 record! {
     /// Type 0x0A, a **carriage of the elevated train** (ctor `0x725C50`, vtable `0x7821F0`, 0x168 bytes), load `0x725D40`;
     /// only inside type 0x09.
+    #[derive(canonical::Encode)]
     pub struct TrainCarriage {
         base: Vehicle,
     }
@@ -174,6 +181,7 @@ record! {
 record! {
     /// Type 0x09, the **elevated train** (ctor `0x52B230`, vtable `0x77F858`, 0x194 bytes), load `0x52B570`. Chunk 14;
     /// game `+0x218`. Fields: docs/systems/object_update.md (`Train09_move`).
+    #[derive(canonical::Encode)]
     pub struct Train {
         base: Vehicle,
         f_164: u32,
@@ -196,6 +204,7 @@ record! {
     /// Type 0x0B (ctor `0x4A5050`, vtable `0x77EAA0`, 0x164 bytes), load `0x4A5130` (base only). An **unused** vehicle
     /// class: only the two save loaders construct it, its tick method is empty, and its constructor writes through the
     /// still-null template pointer (docs/BUGS.md GV1). No shipped file contains one.
+    #[derive(canonical::Encode)]
     pub struct Vehicle0B {
         base: Vehicle,
     }
@@ -205,6 +214,7 @@ record! {
     /// Type 0x0C, a **truck** (ctor `0x605EB0`, vtable `0x780728`, 0x164 bytes), load `0x606030` (base only; template
     /// `+0x120` = game `+0x2507`). The constructor picks sprite type 8, 16, 17 or 18 (pickup trucks / van) with
     /// `rand() & 3`; goods deliveries (`0x41DB30`) and the FBI (`0x4F6ED0`, sprite 17) create them.
+    #[derive(canonical::Encode)]
     pub struct Truck {
         base: Vehicle,
     }
@@ -213,6 +223,7 @@ record! {
 record! {
     /// Type 0x0D, a **car** (ctor `0x5FA0D0`, vtable `0x780560`, 0x168 bytes), load `0x5FA1D0`. `0x5FA220(kind)` sets
     /// the model: kind 0 sprite 9 (sedan; gang cars), 1 sprite 14 (convertible), 2 sprite 13 (police car).
+    #[derive(canonical::Encode)]
     pub struct Car {
         /// `+0x164` kind: selects the template `+0x120` = game `+0x24E6 + 11 × kind` (the 0x4D bytes of chunk 14).
         kind: u8,
@@ -223,6 +234,7 @@ record! {
 /// A truck or car stored with its type byte, 0x0C or 0x0D (`u8 type; object`): the vehicles that people, gangs,
 /// the police and the FBI drive (called "Office" in older notes).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub enum RoadVehicle {
     Truck(Box<Truck>),
     Car(Box<Car>),
@@ -243,6 +255,7 @@ record! {
     /// drives). Both lists are empty in every file (121 774 Garage parts in 517 shipped / saved files, week-25 saves
     /// included; run 50 h scan) and the port never fills them; while the trucks list is empty its tail pointer
     /// (`+0x2C`) reads as 0, which `Gang_votes` relies on (BUGS.md GX13, `sim::election_shares`).
+    #[derive(canonical::Encode)]
     pub struct Garage {
         /// `+4`.
         f_4: u8,

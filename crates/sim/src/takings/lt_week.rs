@@ -604,7 +604,12 @@ fn to_gangster(w: &mut World, g: ObjId, l: ObjId) {
     // 0x4D9E10 copies the civilian part with the `Civilian_copy` family: only bits 0 and 13-16 of `+0x64`, and the
     // pending message's sender `+0x48` as every person copy does (native Scenario 1 week 18: the new gangster keeps it)
     crate::actions::copy_flags64(w, new);
-    let links = crate::actions::copied_links(w, l, &[]);
+    // the hood-part copy 0x6F8C60 (called first by 0x4D9E10; its HoodBase copy 0x4614C0) takes the gang `+0x74` and
+    // the old gang `+0x78` (sweep 430, seed 435 week 18: a lieutenant hired from another gang's leavers and made a
+    // gangster here keeps the old gang in the native save; the port's copy had none). 0x4D9E10 zeroes `+0xBC`; the
+    // `+0xC0` copied by 0x6F8C60 is saved as none in that native save, so it is not taken here (TODO(verify) where it
+    // is cleared).
+    let links = crate::actions::copied_links(w, l, &["+0x74", "+0x78"]);
     w.obj_mut(new).links.extend(links);
     attach(w, new, g, "t1c");
     if let Some((x, y)) = pos {
@@ -716,6 +721,28 @@ mod dying_lieutenant_tests {
             assert!(!w.obj(first).child_list(f).contains(&second), "{f}");
         }
         let _ = w.to_save(raw); // refuses a lieutenant in a hood list
+    }
+
+    /// Sweep 430 (seed 435, week 18): the gangster that `0x4D9E10` makes from a lieutenant keeps his old gang `+0x78`.
+    #[test]
+    fn lieutenant_made_gangster_keeps_the_old_gang_link() {
+        let Some(dir) = formats::test_game_dir() else { return };
+        let tables = formats::tables::Tables::load(&dir).expect("tables");
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").expect("scenario")).expect("save");
+        let mut w = World::from_save(save, tables).after_game_load();
+        let (i, pool) = (0..w.gangs.len())
+            .map(|i| (i, w.obj(w.gangs[i].boss).child_list("hoods_a").to_vec()))
+            .find(|(_, pool)| !pool.is_empty())
+            .expect("a gang with a free hood");
+        let g = w.gangs[i].boss;
+        let other = w.gangs[(i + 1) % w.gangs.len()].boss;
+        let l = crate::actions::promote(&mut w, g, pool[0]).expect("lieutenant");
+        crate::patrol::officer::set_link(&mut w, l, "+0x78", Some(other));
+        to_gangster(&mut w, g, l);
+        let new = *w.obj(g).child_list("t1c").last().expect("the new gangster");
+        assert_ne!(new, l);
+        assert_eq!(w.obj(new).link("+0x78").and_then(Ref::obj), Some(other));
+        assert_eq!(w.obj(new).link("+0x74").and_then(Ref::obj), Some(g));
     }
 
     #[test]

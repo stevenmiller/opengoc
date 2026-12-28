@@ -26,6 +26,21 @@ def silhouette(alpha, rng):
     return ImageChops.darker(area, area.filter(CROSS).point(lambda v: 255 if v > 110 else 0))
 
 
+def joined(line, area):
+    """Where the line only touches corner to corner, chalk the corner inside the area: a firm stroke, not dots."""
+    w, h = line.size
+    drawn, inside = line.load(), area.load()
+    corners = []
+    for y in range(h - 1):
+        for x in range(w - 1):
+            for a, b, c, d in (((x, y), (x+1, y+1), (x+1, y), (x, y+1)), ((x+1, y), (x, y+1), (x, y), (x+1, y+1))):
+                if drawn[a] and drawn[b] and not drawn[c] and not drawn[d]:
+                    corners += [p for p in (c, d) if inside[p]][:1]
+    for p in corners:
+        drawn[p] = 255
+    return line
+
+
 def outline(path):
     """The outline sprite of one supersampled render, in the same frame and place as the figure in it."""
     with Image.open(path) as raw:
@@ -36,6 +51,7 @@ def outline(path):
     area = silhouette(alpha, rng)
     # The area's pixels that touch the ground sideways or up and down: a line one pixel wide.
     line = ImageChops.subtract(area, area.filter(CROSS).point(lambda v: 255 if v == 255 else 0))
-    # A few pixels rubbed fainter, one at a time or two together.
-    pixels = bytes((WORN if rng.random() < .16 else CHALK) if p else 0 for p in line.tobytes())
+    line = joined(line, area)
+    # A few pixels rubbed fainter, one at a time.
+    pixels = bytes((WORN if rng.random() < .07 else CHALK) if p else 0 for p in line.tobytes())
     return crop(Image.frombytes('L', FRAME, pixels))

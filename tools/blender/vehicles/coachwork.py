@@ -238,32 +238,37 @@ def saloon(m, model, body, flowing):
     police = model == 'police'
     taxi = model == 'taxi'
     panel = m.dark if taxi else body
-    back = -1.94 if flowing else -1.824
-    radius = .39 if flowing else .229
+    # The private saloon is the upright kind: a tall, square cabin with a nearly level roof.
+    upright = model == 'sedan'
+    back = -1.90 if upright else -1.94 if flowing else -1.824
+    radius = .27 if upright else .39 if flowing else .229
     loft(m, panel, (.404, -1.85, .552, .615, .204), (.451, -1.969, .63, .708, .202),
          (.635, -2.013, .688, .737, .216), (1.04, back-.033, .68, .738, radius),
          (1.194, back, .646, .725, radius))
-    rake = .395 if flowing else .105
-    rear_rake = .75 if flowing else .16
-    roof_back = back+.46*rear_rake
-    roof_front = .646-.46*rake
-    loft(m, body, (1.179, back, .646, .724, radius), (1.65, roof_back, roof_front, .684, radius))
+    rake = .13 if upright else .395 if flowing else .105
+    rear_rake = .20 if upright else .75 if flowing else .16
+    # How far the roof stands above the ordinary one.
+    tall = .09 if upright else 0
+    height = .46+tall
+    roof_back = back+height*rear_rake
+    roof_front = .646-height*rake
+    loft(m, body, (1.179, back, .646, .724, radius), (1.65+tall, roof_back, roof_front, .684+.02*upright, radius))
     bead(m, m.dark, .032, deck(1.18, back, .646, .723, radius))
     bead(m, m.chrome, .011, deck(1.17, back-.028, .674, .752, radius+.028))
-    windscreen(m, .657, 1.208, 1.628, rake, .515 if not flowing else .42, m.chrome)
-    pane(m, m.dark, lambda y, z: (back-.008+rear_rake*(z-1.18), y, z), -.36, .36, 1.26, 1.585, .08)
+    windscreen(m, .657, 1.208, 1.628+tall, rake, .515 if upright or not flowing else .42, m.chrome)
+    pane(m, m.dark, lambda y, z: (back-.008+rear_rake*(z-1.18), y, z), -.36, .36, 1.26, 1.585+.7*tall, .08)
     for side in SIDES:
         def project(x, z):
-            return x, side*(.736-.085*(z-1.179)), z
+            return x, side*(.736-(.045 if upright else .085)*(z-1.179)), z
         # Two doors and a quarter-light. Draw in the back edge of the last light.
         for a, b, lean in ((-.242, .507, -rake), (-1.023, -.342, -.075),
-                           ((-1.63 if not flowing else -1.571), -1.119, rear_rake)):
+                           ((-1.63 if upright or not flowing else -1.571), -1.119, rear_rake)):
             def window(x, z):
                 amount = (x-a)/(b-a)
                 if lean > 0:
                     amount = 1-amount
                 return project(x+lean*(z-1.205)*amount, z)
-            pane(m, m.dark, window, a, b, 1.241, 1.59, .061)
+            pane(m, m.dark, window, a, b, 1.241, 1.59+.8*tall, .061)
         for x in (-1.071, -.292, .51):
             m.piping([(x-.027, side*.715, .478), (x, side*.741, .746),
                       (x, side*.741, 1.043), (x, side*.73, 1.17)], .006, m.dark)
@@ -283,8 +288,8 @@ def saloon(m, model, body, flowing):
     if not flowing:
         visor = m.block((.702, 0, 1.642), (.226, 1.286, .039), body, .019)
         visor.rotation_euler.y = .143
-    top = body if police or taxi or not flowing else m.dark
-    roof(m, top, roof_back-.082, roof_front+.108, .732, 1.638, .197, radius)
+    # Painted with the body, so the car reads as one piece from above.
+    roof(m, body, roof_back-.082, roof_front+.108, .732, 1.638+tall, .15 if upright else .197, radius)
     wheel(m, body, -2.106, 0, .808, -1, False, rear=True)
     if taxi:
         m.taxi_fittings(-.535, 2.44, body)
@@ -509,7 +514,7 @@ def build(m, name, body, design):
     flowing = design == 'B'
     van, roadster = model == 'van', model == 'coupe'
     white = name == 'coupe2'
-    painted_wings = model in ('coupe', 'pickup', 'crates')
+    painted_wings = model in ('sedan', 'coupe', 'pickup', 'crates')
     underframe(m, body, model in m.TRUCKS, painted_wings, flowing, white)
     bonnet(m, body, .16 if roadster else .607, flowing, roadster)
     if roadster:

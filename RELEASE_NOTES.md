@@ -1,6 +1,150 @@
-# OpenGOC 0.2.16
+# OpenGOC 0.2.17
 
-## What's new in 0.2.16
+## What's new in 0.2.17
+
+- **Mac preview:** one app for Apple silicon and Intel, with saves in Application Support. See [installation and first launch](docs/platforms/macos.md). Real Mac testing is still needed.
+
+### Multiplayer
+
+- **Choose the game** in the lobby: the host picks a scenario or a generated city (with its seed, and in Independent mode its size). The other player sees the choice. If their PC lacks that scenario, both PCs say so.
+- **Rules in force** are shown in the lobby. The host's Game Rules apply to both players for that game only. The fix settings must match on both PCs; if they differ, the message now lists each differing fix.
+- **Load, Restart and New City** on the organiser's options page now work for the host. The other player presses **Y** to agree or **N** to refuse.
+- **Internet play.** One player hosts; the other joins by the host's address, with no OpenGOC server. The host forwards one TCP port on the router (38421) and allows it in the firewall only while hosting; OpenGOC never changes either. See the guide's new section "Playing over the internet".
+- **Encrypted connections, also on the LAN.** The host's waiting room shows a join code (four groups of four letters and digits). On the LAN, type the host's address and the code. Over the internet, the host clicks **Copy invitation** and sends the line; the other player clicks **Paste invitation** and **Join**. A code or invitation works once, for 15 minutes. A wrong code, an old invitation or a different host is refused with a message that says which.
+- The host keeps waiting if someone connects and sends nothing, or if the other player's game does not match. Before, either ended hosting.
+- Both PCs now read their scenario lists before connecting, so a slow disk does not delay the first reply.
+- Play keeps a good pace on slow or distant connections.
+- **Retry Order** on last week's report now works for the accountant and the lawyer.
+- **Go straight** now works. It ends only your own game, like a knockout. The other player plays on, and the computer runs your gang from the next week.
+- The lawyer's "give this order again?" box no longer shows "Not available in a multiplayer game."
+- You can switch to another window without stopping the game for the other player.
+- After the week ends, both players get to plan again. If you finished planning first, the game could mark you ready for the following week too.
+- Leaving the organiser no longer tells you it is saving. The host still keeps a checkpoint at the start of each week.
+
+### Replacement art
+
+Rebuild the rendered pack to see these.
+
+- **Buildings:** opened buildings show dark rooms between floor joists, or a cellar with a long stair. Roofs no longer change shape when you turn the view. Shops have plain doors, glass and side walls as well as awnings.
+- **Street:** bigger paving slabs, dirtier kerbs, a finer road surface and round trees. The common saloon is squarer and its paint is quieter. People are taller and wear what the original's people wear: dark suits with white shirts, raincoats, slim dresses and dark blue police uniforms.
+- **Deaths and blasts:** a body now falls away from where the person stood, and the chalk outline matches it. As in the original, wounds show, and blood spreads under the dead until the outline replaces them. Bomb blasts grow from a flash to smoke.
+- **City Plan and Rooftop View:** buildings, yards and streets are easier to tell apart.
+- **Toolbars and message log:** the keys are quieter and closer to the original. A lens turns red only when its view is chosen, and the message filters are easier to tell apart.
+- **Prompts and window titles:** thumbs in steel rings, and worn brass title bars.
+- **Staff buttons:** softer frames with rounded corners, warm backgrounds and a raised gold dollar sign.
+- **Small pieces:** a tommy gun on the headquarters badge, a darker street clock, a plain white waiting watch, smaller order pointers, a clearer dollar sign, and a new staff card, gangs tab and map tab.
+- **Organiser book:** redrawn roster figure, lawyer and accountant tabs, boot, ladder and crew keys, staff note and brass rings.
+- **Newspaper, trial and card file:** letter-shaped newsprint, warm ruled trial slips and a wheel of dark cards.
+- **Cars in Resources:** a long-bonneted saloon with brown wheels, and a plain brown van, photographed closer to the front.
+- **Desk at 1024 x 768:** the telephone, coffee, papers, pen and watch now lie round the book. It was bare before.
+
+### Fixes
+
+- **Organiser maps** now let you keep several building windows open side by side. Clicking another part of the same roof uses the same window. You can click across the full width of a place label. Building windows use short gang names and wrap long lines of text.
+- **Promotions** work from the pool while a confirmed plan stays open.
+- **Building windows** stay open when you right-click the street and close at the end of the week.
+- **Person popups** now include the button strip when checking for space. Click a popup once to bring it forward. Double-click the picture to centre the view on that person.
+- **Street clicks** pass through selection marks and empty picture halves. The bottom and right borders no longer take map clicks.
+- **Mid-week saves** preserve the marker type of a street order in progress.
+- **Informers** can offer information about a rival again when counting a business manager used to hide the offer. You can still see known managers on the Gangs page.
+- **Street movement** now stops a lieutenant heading towards a finished kidnapping scene. Hoods who choose a door they have already reached no longer throw off other walkers' movements.
+- **Week end** now places a new manager inside the shop. Saves also drop a leftover link to the defeated boss when a gang qualifies to split but has no office for a successor.
+
+- **Bombed lots:** your squad and rival gangs can buy and build on cleared lots again. The next week end also fixes marked lots in older saves. Use `--keep-bug GX18` for the original behaviour.
+- **Shop repairs:** turn on `GW15` under **Advanced → Individual fixes → Experimental** to let shopkeepers reopen when repairs finish after a smash or fire. Off by default. Shops already repaired stay shut.
+- **Organiser:** switching tabs or viewing a lieutenant’s orders no longer closes the clipboard. With the search box active, Space types a space instead of switching maps. Leaving Gangs or closing a job card still closes the clipboard.
+- **Independent mode:** police detectives' cars no longer get stuck on street corners for the rest of the week.
+- **Week end:** a breakaway gang now gets its properties in the original order. A lieutenant who becomes a gangster keeps his previous gang link, and an FBI leader returning to the pool is no longer marked as running.
+- **Police:** when an arrest brings an open case to court (`GL10`), the case now gets an investigating detective the same way as a case a detective solved. Before, it could keep pointing at an officer who had left the case. That officer's skill decides whether an arrested man talks. The fix list now also says that the others named on that case become wanted.
+- **Lawyers:** a queued bribe now goes to the official it names, not to the target of an earlier order.
+- **Police:** one successful hit on a shopkeeper now adds police suspicion once, not twice (`GP10`). This changes new hits, not cases already on file.
+- **Shopkeepers:** a successful hit now removes the owner from the business and from the Squealers list. Before, a case card could show the death while the same owner was still alive and in charge of the shop.
+- **Legal Proceedings:** a case waiting for an investigator now says "pending with" the police or the F.B.I. The name on the card is the suspect, not an informer (`GU42`).
+- **Court officials:** if sacking someone closes their trial, the judge and DA now leave the clipboard's case lists unless they have another open case against you. The full city lists stay the same (`GU44`, on by default).
+- **Gangs:** a hood left with the Kidnap icon when nobody holds him gets his portrait back, also when you load an old save. Real prisoners still show the icon (`GZ16`).
+- **Gang splits:** when a computer gang splits, the successor can no longer take more than all of the money and weapons and leave the breakaway gang with negative amounts (`GX16`, on by default). Turn it off with `--keep-bug GX16`. (Thanks to `woodk123`, pull request #217.)
+- **Accountants:** an accountant without a gang now drops his queued and finished orders at the end of the week, like one on your payroll. (Thanks to `woodk123`, #221.)
+- **Lawyer and accountant vehicles (issue #31):** click the highlighted car button again to go back; it was hidden behind the page. The number above their pay now changes as soon as you give them a car or take it back.
+- **Audit and Bribe Officials (issue #32):** the map highlights the buildings you can pick. Click a managed business to select its manager, or an official's building to select the official. If the map zooms in, click the building in the closer view. The clipboard list still works, also after a payroll check or after reopening it.
+- **Organiser at 640 x 480:** the whole Hit the streets button now answers a click. On the Lieutenants page its top rows went to a map button drawn over it; now the streets button (and Help) come first, as in the original. Only the drawn part of the button counts, not its clear corners.
+- **Organiser:** the Lawyer and Accountant tabs show the city map beside your specialist once the post is filled, whichever page you came from.
+- **Resizing lists (`GU40`, optional):** the corner you did not grab now stays in place while you drag, even when the pointer leaves the screen.
+- **Launcher:** hovering over a shortened description in Individual fixes or in the mods list shows the full text. Before, it showed a blank bar.
+- **Speed in later weeks:** cars waiting on tiles they cannot drive on no longer slow every tick. In independent mode, later weeks now run up to about three times faster. Games play out exactly as before.
+- **Collect Protection:** turn on `GO6` under **Advanced → Individual fixes → Experimental** to skip businesses marked empty. They will no longer appear as refusals from those orders. Off by default.
+- **Experimental (off by default):** `GU46` lets a lieutenant pick a squealer whose shop has closed for Assault, Intimidate or Kill. Bribe already worked. Turn it on under **Advanced → Individual fixes → Experimental**.
+
+### Extras
+
+- **Screen size** (`GU48`, off by default) lets you change the view during single-player games. Turn it on under **Advanced > Extras**, then open **Game Options** in the organiser. The launcher remembers your choice.
+
+- **Help:** the Accept and Reject buttons for a front now explain why the match matters and why a profitable shop is not always good cover.
+- **Advanced** in the launcher now has two pages. **Individual fixes** lists corrections; **Extras** lists conveniences such as mouse wheel zoom and resizable lists. **Show only changed** lists just the rows that differ from the recommended set, and the **Recommended** column shows both settings when yours is different. **Use original behavior** and **Reset to recommended** cover both pages.
+- **How good is this front? (idea #29, `GU45`, off by default):** turn it on under **Advanced → Extras**. Open a legal business you run to compare its recorded income and costs with current conditions. A front also shows how much cover it gives an operation you run. Click **Front table** to compare every pairing, then click an operation to see its best fronts first. [How to judge a front](docs/player/fronts.md) explains each figure.
+- **Sort recruits by skill (idea #26, `GU43`, off by default):** turn it on under **Advanced → Extras**. Click a skill on the Recruit page's Hoods tab to see the best hoods first. Click it again for the usual order. Hiring all still hires every hood.
+- **Save folder (idea #27):** the launcher's **Save folder → Browse** keeps manual saves, autosaves and scores in a folder you choose, outside the game's own folder. **Reset to default** goes back.
+
+### Game Rules
+
+Open **New Game → Game Options → Game Rules**. These choices stay with your save. Rival raids (`GA16`) and new hoods' skills (`G1`) moved here from the launcher; your earlier choices carry over. See [Game Rules](docs/player/game-rules.md).
+
+- **New hoods' mix (idea #24):** with the skills rule on, choose **Fewer**, **Standard** or **More** all-rounders and businessmen among new hoods.
+- **Your collections (idea #22):** choose **+4 neighbours** (also in Easier) or **+8 neighbours**. A paying protection stop can then also collect from nearby shops that pay you, so you can order fewer blocks. You still need collectors each week.
+- **Accountant: Evaluate block (idea #30):** turn it on, or choose Easier. Pick **Evaluate block** in the accountant's Orders and click a block. His visit takes the week. Open **Block reports** to see land value, known attacks, nearby shops and weekly estimates for suitable vacant sites.
+- **Schools and hospitals take donations (`GDON`, off):** let any gang donate to them. Use a lieutenant's **Donate** order.
+- **Rival gangs donate now and then (`GRDON`, off):** well-funded rivals may give to charity once in a while. Look for the donor and amount in the newspaper.
+- **Rival gangs bribe more (`GRBRIBE`, off):** rivals with money to spare try to bribe the police chief every 8 weeks, without spending more than a tenth of their cash. (Discussion 15.)
+- **Rival gangs spread their cars (`GRCARS`, off):** the cars a rival buys go to its different buildings in turn, so a cluster of cars no longer gives away its headquarters. (Discussion 15.)
+- The three rival-gang rules now share one row on the Game Rules page; each button shows and switches its rule.
+- **No squealer tips (`GTIP`, off):** turn it on and people who dislike a gang no longer tip off the police when they refuse or beat an order. This applies to every gang. Crimes are still reported, witnesses still count and cases already open stay open.
+- The Game Rules page's OK, Restore Defaults and Cancel buttons sit a little lower to make room, and the line about Fixes and Extras moved up under the presets.
+
+### Independent mode
+
+This mode plays without an original install. It is built from the source, not part of the download. See [Play OpenGOC without an original install](docs/player/independent-mode.md).
+
+- **Seven starts and random cities:** **New Game → Game Options → Scenarios** lists seven fixed cities, including an inland town and two huge cities. For a random city, pick Standard or Huge. The game screens each random city before it starts. To replay or share one, type its seed in the New Game **City seed** box; **Options → Objectives** shows the seed of the city you are in.
+- **Trains and streetcars** run across a platform, not a gap or a row of houses, and streetcars run on visible tracks. Cars, trucks and streetcars move more slowly in new cities.
+- **Words:** the message log names orders instead of numbers. Job cards tell buying property from collecting dues. Person windows, accounts, audits and court cases, City Plan districts and landmarks, buildings and rackets all have descriptive names.
+- **Fixes:** a missing save no longer searches the install or loads a city template by mistake. The Recruit button says it hires every available hood, and the start-week button says it starts play.
+- **Experimental replacement art** (still off by default, not in the download): the organiser book, menus, dialogs, pointers and map labels are laid out closer to the original, with new binder rings, key backings, covers, staff cards, diplomacy and pay controls.
+- **Overview slides:** Tutorials → Overview now has eight slides on the basics, without narration. The quit box and the first newspaper are closer in size to the original.
+- **Replacement art, faces and hats:** every portrait now shows the same person as the original: complexion, age, hair, glasses, and a moustache only where he has one. Each outfit has the right hat, or none. The eyes stay clear on the small cards. Rebuild the pack to get them.
+- **Replacement art, small portraits:** the start menu and the 640 x 480 book now follow the original's own small portraits, which wear some other clothes colours and show a few other people than the large ones. Rebuild the pack to get them.
+- **Replacement art, press photographers:** their camera is now as big as in the original. The back of a man's hat brim is now behind his head, not across his temples.
+- **Replacement art, big scenes:** the prison picture now has its prisoner, and the main menu table, the new-game desk and the strongroom are laid out and lit like the original's. Rebuild the pack to get them.
+- **Replacement art, market and small map:** each car and gun in the market sits on its own photograph. At 640 x 480 the City Plan keys beside the small map are full size and sit on their seats. Rebuild the pack and update the game together.
+
+### Multiplayer preview
+
+- **Two players on a private LAN, week after week:** choose **Multiplayer**, host or join a friend, and play with the normal organiser and street orders. Pause and speed are shared, and the host can keep the speed to themselves. There is no internet play yet. [Two people on a LAN](docs/player/multiplayer.md) lists what to check first and what is not available yet.
+- **Saving and resuming:** the host's PC saves a checkpoint at the start of each week, and when the host presses **Save**, in its own **Multiplayer Checkpoints** folder. Normal saves are never touched. To continue later, the host chooses **Resume saved game** and the same friend joins again.
+- **Clearer lobby:** a line under the buttons says who acts next. Only the host has **Start** and **Change speed rule**; the joining player no longer sees buttons that do nothing.
+- **Dropped connections:** the game pauses. The other player presses **R** to reconnect and catch up, or the host presses **C** to let the computer run the missing gang. If the two games ever differ, both rebuild from the last point where they agreed.
+- **Fixes:** joining no longer freezes the window, and searching for games asks again if the first try is lost. A rare stop right after the opening check or the week check is fixed.
+
+### Single-player cheats
+
+- **Debug mode** starts off. Tick it in the standard launcher for one launch only. It reveals hidden information and is disabled in multiplayer.
+- **Tab, then B** during a week shows the goals behind each rival's orders and how the gangs see one another.
+- **F12** shows order results and law cases. Try your orders on a copy before starting the week, or follow rival crews on a recording of last week's map.
+
+### Closer to the original
+
+- **Protection:** a shop run by a former boss still counts as his gang's. A refusal there no longer goes on the clipboard as a shopkeeper turning you down.
+- **Rank changes:** promotion or demotion clears a gang member's age counter and the mark that he tipped off the police.
+- A donation now makes the whole reporting team less hostile to your gang, not just the lead reporter.
+- On either map, click another person’s building to change a job card’s target. Click the same one again to clear it. This works without the old GU5 switch.
+- Cars still waiting to park when the week ends now park as they return to base.
+- People shot at the edge of the map now fall on the last tile instead of sliding off the map.
+- Passers-by stop walking towards a body once the crowd disperses.
+- Rival gangs now count a controlled apartment building even if they know only a side part. This can change where they explore.
+- Federal agents now use their own gunfight stances instead of police stances, including a normal run when moving closer.
+- **Random-city comparison, seeds 340 to 379:** four more differences are fixed. A gang that another gang replaces in its slot keeps its property lists; saving prunes sightings only for the people it writes; a reused shooting goal is tracked; and every link of a body is restored.
+- **Contributor fixes (pull requests #215 and #216, thanks to `woodk123`):** a gangster told to stand down has his order marked finished before his lieutenant takes it over, and a retired gangster or lieutenant no longer names a car in the saved game.
+- **Developer tools (pull requests #218 and #219, thanks to `woodk123`):** `--debug-info` lets you look at the rival gangs' plans of the week, and the stress bot counts what came of each game. They do not change a normal game.
+
+## Also in 0.2.16
 
 - **New launcher look:** the launcher, and its Individual fixes page, now look like a sheet of paper on a 1920s desk, with the OpenGOC title and a large red **Play** button. All the settings are still there. Tab, Enter and Escape work in the launcher, and Windows' high contrast setting is respected.
 - **New logo and program icons:** a hat over an evening skyline.
@@ -185,7 +329,7 @@ OpenGOC is an independent reimplementation of the original game. It reads game d
 1. Unzip the package somewhere writable, outside the game install.
 2. Run **OpenGOC.exe**, choose your game's executable with **Browse...**, and press **Play**.
 
-For profiles and optional mods, run **OpenGOC Mods.exe** instead.
+Mods are not part of the download for now (see 0.2.15 below); they can still be built from the source.
 
 ## What works
 
@@ -194,12 +338,12 @@ For profiles and optional mods, run **OpenGOC Mods.exe** instead.
 - Saving and loading through the menus, weekly autosaves, and save files written in the original game's format. Keep backups: compatibility has been tested on selected cases, not guaranteed for every save or every version.
 - Street view, City Plan, organiser pages, reports, job cards, building windows, objectives, and common display controls. Resizing, wide views, scaling and filters are available; some layouts differ from the original game.
 - Audio controls, music, speech, interface sounds, combat sounds and ambient audio. Some sound details are still unverified (see Known issues).
-- **OpenGOC.exe** is the compact vanilla launcher; **OpenGOC Mods.exe** provides profiles, mod settings, and vanilla or modded starts. Both share the selected install and display settings.
+- **OpenGOC.exe** is the launcher: it holds the install, display and fix settings. A mods launcher is built only from the source for now.
 - Implemented bug corrections are on by default. To restore original behavior, check **Use original behavior** in the launcher or start OpenGOC with `--original-bugs`. To restore one issue while keeping other corrections, use `--keep-bug ID`.
 
 ## Known issues and limits
 
-- Multiplayer is unavailable. Multiplayer-scenario files can be used as offline starts where supported; there is no network multiplayer.
+- Multiplayer is an early preview: two people on a private network, week after week, with checkpoints the host can resume. Multiplayer-scenario files can also be used as offline starts where supported. There is no internet play.
 - OpenGOC is not fully equivalent to the original game. Some later-week simulation results differ in tested scenarios, including police/squad behavior and gang-vehicle or city-tile state. The AI and long campaigns have not been exhaustively verified.
 - The Linux build has had little testing and has no launcher or mod manager screen of its own; settings are given on the command line.
 - Some organiser content and display states still differ. Rendering checks cover selected views, sizes and states, not every screen or situation.

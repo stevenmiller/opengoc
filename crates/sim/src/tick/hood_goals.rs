@@ -342,7 +342,7 @@ pub fn report_spotted(w: &mut World, next_order_id: &mut i16, spotter: ObjId, ta
         }
     }
     let g = w.obj(spotter).data.hood_base().map_or(0xF, |h| h.flags & 0x1F);
-    if g != u32::from(w.values.g_505) {
+    if !w.human_actor(g as u8) {
         if order.is_some() {
             w.game.report.entries.push(Entry { kind: 0x15, v0: 0, data: EntryData::Empty });
         }
@@ -1197,6 +1197,20 @@ fn with_tick_serial<T>(w: &mut World, r: &mut PeopleRun, f: impl FnOnce(&mut Wor
 /// chief (0x21, 0x578B40) and the F.B.I. head (0x22, 0x4F80D0): [`crate::chief_die`] (a new one takes over).
 pub fn die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
     let class = class_of(w, id);
+    if let ObjData::Actor(a) = &w.obj(id).data {
+        // Owner slot +0x30 (0x5A3A70): no Person or dying goal. Mark the home
+        // business, then retire immediately (+8 clears sightings and releases the shop).
+        let (hx, hy) = (i16::from(a.f_3e), i16::from(a.f_3f));
+        let (x, y) = super::sounds::at(pos_of(w, id).unwrap());
+        super::sounds::play_kind(w, x, y, 4 + super::sounds::gender(w, id));
+        if let Some((bi, k)) = super::building_attack::save_tile(w, hx, hy) {
+            if matches!(w.game.city.blocks[bi].tiles[k].kind, 3 | 9) {
+                w.or_hot_spot(hx, hy, 2);
+            }
+        }
+        crate::actions::retire(w, id);
+        return;
+    }
     if matches!(class, 0x11..=0x14) {
         super::officer_die::die(w, r, id);
         return;
@@ -1361,12 +1375,11 @@ pub fn person_die(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     slot_80(p, w, r);
 }
 
-/// The slide and fall of the die goal (kind 4), common to `Hood_tick` and `Civilian_behave`: frame += speed, the
+/// The slide and fall of the die goal (kind 4), shared by gang members, civilians and officers: frame += speed, the
 /// body moves by the animation's step × speed along the goal's (dx, dy); at the last frame: the first time (goal
 /// `+0xA` = 0, not burning) it lies down ([`engine::fall_facing`], action 0xD, frame 0, `+0xA` = 1) and false is
-/// returned; the second time (or burning) true: the person is killed now. `hood`: `Hood_tick`'s own copy of the move,
-/// which checks the map's edge.
-fn die_slide(p: &mut Person, w: &mut World, r: &PeopleRun, speed: u8, hood: bool) -> bool {
+/// returned; the second time (or burning) true: the person is killed now. All copies check the map's edge.
+pub(crate) fn die_slide(p: &mut Person, w: &mut World, r: &PeopleRun, speed: u8) -> bool {
     p.body.frame = p.body.frame.wrapping_add(speed);
     let step = i32::from(r.d.anims.step(p.body.anim, p.body.dir, p.body.frame)) * i32::from(speed);
     let g = p.goals.front().unwrap();
@@ -1375,8 +1388,8 @@ fn die_slide(p: &mut Person, w: &mut World, r: &PeopleRun, speed: u8, hood: bool
     // the inlined tile change pair (Hood_tick 0x6F22D0 / Civilian_behave): a person off the map is listed again
     if (np.x, np.y) == (p.body.pos.x, p.body.pos.y) {
         p.body.pos = np;
-    } else if hood && !w.tile_exists(np.x, np.y) {
-        // 0x6F304C..0x6F30A1: past the map's edge he leaves his tile's list, but his position stays as it was
+    } else if !w.tile_exists(np.x, np.y) {
+        // 0x6F304C..0x6F30A1 / 0x5D3338: past the map's edge he leaves his tile's list, but his position stays as it was
         w.unlink_from_map(p.id);
     } else {
         w.walk_onto_tile(p.id);
@@ -1413,7 +1426,7 @@ pub fn hood_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     }
     p.body.counter = p.body.counter.wrapping_add(1);
     let burning = p.goals.front().is_some_and(|g| g.b[0xA] == 0) && p.body.body == 0xC;
-    if !die_slide(p, w, r, speed, true) {
+    if !die_slide(p, w, r, speed) {
         return;
     }
     // fallen: "DEAD!", 0x438480, 0x43AB60(him, 2) unless life state 4; burning body 0xC: 0x438480 only
@@ -1476,7 +1489,7 @@ fn killed(p: &mut Person, w: &mut World) {
 pub fn civilian_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     let speed = w.game.city.g_16d8.max(1);
     let burning = p.goals.front().is_some_and(|g| g.b[0xA] == 0) && p.body.body == 0xC;
-    if !die_slide(p, w, r, speed, false) {
+    if !die_slide(p, w, r, speed) {
         return;
     }
     // a hood type (0x1A..0x1F, 0x712D30): 0x438480 and "DEAD!"; fallen (not burning): 0x43AB60(him, 2) unless
@@ -2135,13 +2148,34 @@ mod tests {
     /// his position stays as it was.
     #[test]
     fn a_gang_member_dying_at_the_edge_stays_on_his_last_tile() {
+        dying_at_the_edge(crate::world::Class::Hood);
+    }
+
+    /// `Civilian_behave` 0x5D3338: the same for a resident. Found in a recorded campaign: the body lay at x = -1
+    /// instead of 0, off the map, where no passer-by found it.
+    #[test]
+    fn a_resident_dying_at_the_edge_stays_on_his_last_tile() {
+        dying_at_the_edge(crate::world::Class::Civilian);
+    }
+
+    #[test]
+    fn an_officer_dying_at_the_edge_stays_on_his_last_tile() {
+        dying_at_the_edge(crate::world::Class::T11);
+    }
+
+    fn dying_at_the_edge(class: crate::world::Class) {
         use crate::tick::TickState;
         use crate::world::Class;
         let Ok(dir) = formats::GameDir::locate(&[]) else { return };
         let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
         let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
-        let id = (0..w.gangs.len()).find_map(|g| w.obj(w.gangs[g].boss).child_list("hoods_a").first().copied()).expect("a gang member");
-        assert_eq!(w.obj(id).class, Class::Hood);
+        let id = match class {
+            Class::Civilian => w.list(GameList::Residents).iter().copied().find(|&id| w.obj(id).class == class).expect("a resident"),
+            Class::Hood => (0..w.gangs.len()).find_map(|g| w.obj(w.gangs[g].boss).child_list("hoods_a").first().copied()).expect("a gang member"),
+            Class::T11 => ObjId(w.objects.iter().position(|o| o.class == class).expect("a police officer") as u32),
+            _ => unreachable!(),
+        };
+        assert_eq!(w.obj(id).class, class);
         let mut state = TickState::new(&w);
         let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
         let data = people::TickData { map, anims, actions, sin, vehicle_anims };
@@ -2164,7 +2198,16 @@ mod tests {
             w.place_on_map(id);
             assert_eq!(w.tile_people.tile_of(id), Some((x, 7)));
             let start = p.body.pos;
-            hood_die_tick(&mut p, &mut w, &mut r);
+            match class {
+                Class::Civilian => civilian_die_tick(&mut p, &mut w, &mut r),
+                Class::Hood => hood_die_tick(&mut p, &mut w, &mut r),
+                Class::T11 => {
+                    use crate::patrol::officer;
+                    p.order = Some(people::new_order(&mut 73));
+                    officer::engine(&mut p, &mut w, &mut r, &officer::Street, Default::default());
+                }
+                _ => unreachable!(),
+            }
             if off {
                 assert_eq!(p.body.pos, start, "past the edge he stays where he was");
                 assert!(w.tile_people.is_off_map(id));
@@ -2173,6 +2216,36 @@ mod tests {
                 assert!(!w.tile_people.is_off_map(id));
             }
         }
+    }
+
+    /// An owner has no civilian route or dying animation. The hit must still remove him
+    /// from the shop and the live actor list, leaving his identity for the case.
+    #[test]
+    fn kill_retires_the_shopkeeper_at_once() {
+        use crate::tick::{building_attack::save_tile, TickState};
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped: shopkeeper hit needs a scenario");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+        let (id, bi, k) = w.lists.actors.iter().find_map(|&id| {
+            let a = w.obj(id).data.actor()?;
+            let (bi, k) = save_tile(&w, a.f_3e.into(), a.f_3f.into())?;
+            let tile = &w.game.city.blocks[bi].tiles[k];
+            (tile.kind == 3 && tile.a == -1 && w.tile_links.find(bi, k)?.f_2c.obj() == Some(id)).then_some((id, bi, k))
+        }).expect("independent shop");
+        let mut state = TickState::new(&w);
+        let TickState { map, anims, actions, sin, vehicle_anims, stubs, next_order_id, unsaved, markers, .. } = &mut state;
+        let data = people::TickData { map, anims, actions, sin, vehicle_anims };
+        let mut r = PeopleRun { d: &data, stubs, opts: Default::default(), next_order_id, g_16f0: false, unsaved, markers };
+        assert!(alive(&w, id));
+        die(&mut w, &mut r, id);
+        assert_eq!(w.obj(id).data.life_state(), Some(3));
+        assert!(!w.lists.actors.contains(&id));
+        assert!(w.lists.objects.contains(&id));
+        assert_eq!(w.tile_links.find(bi, k).unwrap().f_2c.obj(), None);
+        assert_ne!(w.game.city.blocks[bi].tiles[k].base.b_8 & 2, 0);
     }
 
     /// A member of a street group loses the link to his leader when he is hit (slot `+0x30`, 0x702F70), not at the end

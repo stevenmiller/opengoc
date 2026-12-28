@@ -9,7 +9,7 @@ import sys
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from buildings import facades, layout, roofs, station, styles, surfaces, turf, weather
+from buildings import cutaways, facades, layout, roofs, station, styles, surfaces, turf, weather
 from vehicles import render as studio
 from vehicles.render import remove_stamps
 
@@ -624,10 +624,11 @@ def gate(m):
     # An open courtyard: stop the flags at the lot edges. Overscan on
     # the two rear sides would hide the neighbouring bank's facade.
     m.box('joint', 0, 0, -19, SIDE, SIDE, 2.55)
-    for u in range(0, SIDE, 12):
-        for v in range(0, SIDE, 12):
-            ink = 'paver' if (u//12 + v//6) % 4 else 'chalk'
-            m.box(ink, u, v, -19, 11.45, 11.45, 3)
+    for x, y, ink in surfaces.slabs_between((0, 0), (SIDE, SIDE)):
+        for paint, trim, height in (('grime', 0.3, 2.95), (ink, 0.75, 3)):
+            u, w = max(0, x+trim), min(SIDE, x+surfaces.PITCH-trim)
+            if w > u:
+                m.box(paint, u, y+trim, -19, w-u, surfaces.PITCH-2*trim, height)
     for face in (m.front, m.side):
         for x in (0, 42, 84):
             face('rust', x, -16, 12, 69, 4)
@@ -640,11 +641,6 @@ def gate(m):
                 face('brass', x+i*3, h-14, 1.3, 2, 1.4)
             for z in (-9, 9, 20):
                 face('iron', x, z, 30, 2, 2)
-
-
-def cutbase(m):
-    foundation(m)
-    roofs.cutaway(m, ground=True)
 
 
 # Stone civic hall and gothic church. Each is a one-tile model: the hall has a parapet and the
@@ -860,7 +856,7 @@ def allowance(m, name):
         return
     # Overscan is local to a module, never a crop through the next floor.
     # Give the shop a pavement; other modules have a four-pixel sill return.
-    if name in ('shop', 'flats', 'depot', 'cafe', 'bank', 'cutbase', 'rowhouse', 'terrace', 'hall', 'works',
+    if name in ('shop', 'flats', 'depot', 'cafe', 'bank', 'rowhouse', 'terrace', 'hall', 'works',
                 'lantern', 'annex', 'mezzanine', 'civic', 'corner', 'nave', 'steeple'):
         if name not in ('nave', 'steeple'):
             # The church has no ground of its own: the lawn and fence pieces
@@ -887,7 +883,7 @@ def allowance(m, name):
         m.box('enamel', -16, 80, 0, 64, 1, 224)
     if name == 'roof':
         m.box('rust', 0, 96, 0, 40, 2, 52)
-    if name in ('mansard', 'tar', 'cutaway', 'cutbase', 'spire'):
+    if name in ('mansard', 'tar', 'spire'):
         # No backing on the pitched or terraced roofs. Their skyline
         # against another roof is the actual ridge or chimney outline.
         m.box('lead', -2, 0, 0, 2, 96, 26)
@@ -918,7 +914,10 @@ COLOURS = {
     'glass': (0.009, 0.023, 0.037), 'sky': (0.07, 0.23, 0.35), 'linen': (0.88, 0.69, 0.46),
     'oak': (0.27, 0.09, 0.032), 'brass': (0.83, 0.43, 0.082), 'wine': (0.53, 0.018, 0.024),
     'enamel': (0.013, 0.105, 0.092), 'wheat': (0.56, 0.32, 0.125),
-    'asphalt': (0.065, 0.063, 0.060), 'tar': (0.025, 0.023, 0.023), 'grit': (0.125, 0.115, 0.105),
+    'flag': (0.310, 0.328, 0.236), 'flag_worn': (0.330, 0.348, 0.262), 'grime': (0.205, 0.195, 0.145),
+    'kerbstone': (0.175, 0.172, 0.140), 'kerb_lip': (0.060, 0.058, 0.048),
+    'aggregate': (0.118, 0.106, 0.102),
+    'asphalt': (0.086, 0.076, 0.074), 'tar': (0.025, 0.023, 0.023), 'grit': (0.125, 0.115, 0.105),
     'repair': (0.043, 0.042, 0.041),
     'joint': (0.17, 0.15, 0.126), 'paver': (0.375, 0.34, 0.288), 'chalk': (0.45, 0.415, 0.355),
     'granite': (0.245, 0.22, 0.193), 'grass': (0.11, 0.16, 0.045),
@@ -927,6 +926,8 @@ COLOURS = {
     'quay_stone': (0.42, 0.39, 0.34),
     'wet_stone': (0.078, 0.084, 0.078), 'coping': (0.78, 0.69, 0.53),
     'smoke': (0.047, 0.106, 0.145), 'stone': (0.51, 0.465, 0.37),
+    'rubble': (0.215, 0.235, 0.285), 'bluestone': (0.105, 0.118, 0.150), 'bluestone_dark': (0.062, 0.071, 0.096),
+    'timber': (0.300, 0.190, 0.052), 'timber_pale': (0.465, 0.310, 0.100), 'timber_dark': (0.120, 0.070, 0.019),
     'ochre': (0.39, 0.19, 0.065), 'tile': (0.37, 0.068, 0.032), 'lead': (0.078, 0.10, 0.125),
 }
 
@@ -1007,7 +1008,7 @@ def main(output, selected, blends=None, damage_only=False, shopfronts=False, sho
                     flats=tenement, balcony=balcony, loft=loft,
                     mansard=lambda m: roofs.mansard(m, swatch=m.swatch),
                     tar=roofs.tar, pitched=lambda m: roofs.pitched(m, street=True),
-                    cutaway=roofs.cutaway, cutbase=cutbase)
+                    **cutaways.BUILDERS)
     builders.update(surfaces.BUILDERS)
     builders.update({name: surfaces.BUILDERS[surfaces.base(name)] for name in layout.MODULES
                      if name not in builders and surfaces.is_ground(name)})
@@ -1093,7 +1094,7 @@ def main(output, selected, blends=None, damage_only=False, shopfronts=False, sho
             damage.build(module, part, builders, allowance)
         else:
             builders[part](module)
-            allowance(module, part)
+            (cutaways.allowance if part in cutaways.BUILDERS else allowance)(module, part)
         if shopfronts:
             vertices, faces = signs[module.trade]
             start = len(module.vertices)

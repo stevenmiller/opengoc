@@ -1,69 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""python tools/blender/portraits/options_review.py CURRENT_STRIPS STUDY PAGE.html
+"""python tools/blender/portraits/options_review.py STRIPS PAGE.html
 
-Use the existing render.py output for Current and all unchanged atlas cells.
-STUDY contains the three directories made by options.py. No pack is read or written.
-For --hats supply the previous kit as CURRENT_STRIPS, the six B strips under
-STUDY/B and the new hat, bonnet and uniform strips under STUDY/hats.
-For the full contact sheet use --full NEW_STRIPS PAGE.html.
+An offline contact sheet of the whole cast from the output of render.py: every face ID in one of
+the costumes, at 80 and 64 pixels, through the pack's own palette. No pack is read or written.
 """
 import argparse
 import base64
 from collections import Counter
 import io
-import shutil
 import sys
-import tempfile
 from pathlib import Path
 
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from blender.portraits import convert, layout
-from blender.portraits.options import CAST
-
-
-OPTIONS = {
-    'Current': ('Current', 'The existing heads, clothes and hats.'),
-    'A': ('A · Softened', 'The same faces with a rounded crown and a narrower, lifted jaw.'),
-    'B': ('B · Classic', 'A new oval head with softer cheeks, lower ears and swept hair.'),
-    'C': ('C · Character', 'Varied builds, noses and expressions, with warmer cheeks and a slight head turn.'),
-}
-
-
-def sheet(current, study, option, fitted=False):
-    if option == 'Current':
-        return convert.atlas(current)
-    # One real atlas per direction: both resolutions and all costume strips
-    # participate in the palette, but only the six new sittings need rendering.
-    with tempfile.TemporaryDirectory() as tmp:
-        changed = {f'face-{n}' for _, n, *_ in CAST}
-        for name in convert.STRIPS:
-            src = study / option if name in changed else current
-            if fitted and name in ('hat', 'bonnet', 'uniform'):
-                src = study / 'hats'
-            shutil.copyfile(src / f'{name}.png', Path(tmp) / f'{name}.png')
-        return convert.atlas(tmp)
+from blender.portraits import cast, convert, layout
 
 
 def photo(cells, palette, sitter, size):
     _, number, hair, eyes, nose, mouth, costume = sitter
     takes = [cells[size, f'face-{number}', i] for i in range(6)]
-    layers = list(convert.parts(takes, layout.female(number), convert.photo_ground(size, palette)))
+    layers = list(convert.parts(takes, layout.female(number), convert.photo_ground(size)))
     result = layers[-1].copy()
-
-    def put(layer):
+    # The card compositor's order: the back of the hat, the parts of the head, then the clothes and the hat over them.
+    rear = [cells[(size,) + layout.REAR[cell]] for cell in costume if cell in layout.REAR]
+    for layer in rear + [layers[i] for i in (0, 1+hair, 5+eyes, 11+nose, 13+mouth)] + [cells[(size,) + cell] for cell in costume]:
         result.paste(layer, mask=layer.point(lambda v: 255 if v else 0))
-
-    # Same keyed layers as the card compositor: clothes, face parts, hat.
-    hats = [cell for cell in costume if cell[0] in ('hat', 'bonnet') or cell == ('uniform', 0)]
-    for cell in costume:
-        if cell not in hats:
-            put(cells[(size,) + cell])
-    for index in (0, 1+hair, 5+eyes, 11+nose, 13+mouth):
-        put(layers[index])
-    for cell in hats:
-        put(cells[(size,) + cell])
     result.putpalette(bytes(c for rgb in palette for c in rgb))
     return result.convert('RGB')
 
@@ -104,13 +66,6 @@ input:checked~section .grid{grid-template-columns:repeat(auto-fit,minmax(min(100
 </style>'''
 
 
-STUDIES = '''<h1>Portrait studies</h1>
-<p>Card 80 × 80 on the left · Small 64 × 64 on the right<br>Same six sitters, wardrobe and lighting.</p>
-<input type="checkbox" id="zoom">
-<nav><a href="#Current">Current</a><a href="#A">A</a><a href="#B">B</a><a href="#C">C</a>
-<label for="zoom">2× zoom</label></nav>'''
-
-
 def figure(label, atlas, sitter):
     data = pair(*atlas, sitter)
     alt = label if label == sitter[0] else f'{sitter[0]}: {label}'
@@ -118,71 +73,37 @@ def figure(label, atlas, sitter):
             f'src="data:image/jpeg;base64,{data}"><figcaption>{label}</figcaption></figure>')
 
 
-def studies(current, study):
-    html = [HEADER, STUDIES]
-    for option, (title, description) in OPTIONS.items():
-        atlas = sheet(current, study, option)
-        html.append(f'<section id="{option}"><h2>{title}</h2><p>{description}</p><div class="grid">')
-        html.extend(figure(sitter[0], atlas, sitter) for sitter in CAST)
-        html.append('</div></section>')
-    return html
-
-
-def hats(current, study):
-    html = [HEADER, '''<h1>Classic · Hat fitting</h1>
-<p>Same B faces and outfits. Each pair shows the 80 px card and 64 px small portrait.</p>
-<input type="checkbox" id="zoom"><nav><label for="zoom">2× zoom</label></nav>
-<section><div class="grid compare">''']
-    old = sheet(current, study, 'B')
-    new = sheet(current, study, 'B', fitted=True)
-    # Dress the previously bare heads too, to show the full range of shapes.
-    extra = {2: ('hat', 1), 24: ('hat', 7), 36: ('bonnet', 7)}
-    for name, n, *takes, outfit in CAST:
-        sitter = (name, n, *takes, outfit + [extra[n]] if n in extra else outfit)
-        html.append(f'<h2>{name}</h2>')
-        for label, atlas in [('Old fit', old), ('Smaller fit', new)]:
-            html.append(figure(label, atlas, sitter))
-    html.append('</div></section>')
-    return html
-
-
-def cast():
-    """One studio example per face; cycle through actual pack outfit choices."""
-    outfits = {i: layout.costume(i) for i in layout.COSTUMES}
+def sitters():
+    """One example per face; cycle through the choices of the costumes made for that sex."""
     used = Counter()
     for n in range(layout.FACES):
-        choices = [i for i, cells in outfits.items()
-                   if any(c and c[0] == 'dress' for c in cells) == layout.female(n)]
-        outfit = min(choices, key=used.__getitem__)
-        used[outfit] += 1
-        clothes = []
-        # The uniform file stores the cap and the jacket in opposite halves.
-        frames = outfits[outfit]
-        if outfit == 2:
-            clothes = frames[::-1]
-        else:
-            for sheet_name in ('suit', 'dress', 'tie', 'scarf', 'pin', 'hat', 'bonnet'):
-                options = [c for c in frames if c and c[0] == sheet_name]
-                if options:
-                    cell = min(options, key=used.__getitem__)
-                    used[cell] += 1
+        outfits = [i for i, runs in layout.GARMENTS.items()
+                   if any(w and w.startswith('lady') for names in runs.values() for w in names) == layout.female(n) and runs]
+        clothes, outfit = [], 20
+        if n not in cast.DRESSED:
+            outfit = min(outfits, key=used.__getitem__)
+            used[outfit] += 1
+            half = sum(run[1] for run in layout.COSTUMES[outfit] if run)
+            for run in filter(None, layout.COSTUMES[outfit]):  # innermost first
+                cell = layout.costume(outfit)[run[0]-half + used[outfit, run] % run[1]]
+                used[outfit, run] += 1
+                if cell:  # a blank choice is a bare head or no overcoat
                     clothes.append(cell)
         # Offset the cycles so the same expression need not imply the same hair.
-        yield (f'Face {n:02} · Outfit {outfit:02}', n, n%4, (n+n//4)%6,
-               (n//2)%2, (n+n//5)%4, clothes)
+        yield (f'Face {n:02} · Outfit {outfit:02}', n, n%4, (n+n//4)%6, (n//2)%2, (n+n//5)%4, clothes)
 
 
-def full(current):
-    atlas = convert.atlas(current)
-    sitters = list(cast())
-    html = [HEADER, '''<h1>Classic · Full cast</h1>
-<p>One look per face, across all 21 outfits.<br>Card 80 × 80 on the left · Small 64 × 64 on the right</p>
+def full(strips):
+    atlas = convert.atlas(strips)
+    people = list(sitters())
+    html = [HEADER, '''<h1>The card portraits</h1>
+<p>One look per face, across all the outfits.<br>Card 80 × 80 on the left · Small 64 × 64 on the right</p>
 <input type="checkbox" id="zoom"><nav>''']
-    starts = range(0, len(sitters), 16)
+    starts = range(0, len(people), 16)
     html.extend(f'<a href="#row{i}">{i:02}</a>' for i in starts)
     html.append('<label for="zoom">2× zoom</label></nav>')
     for i in starts:
-        group = sitters[i:i+16]
+        group = people[i:i+16]
         html.append(f'<section id="row{i}"><h2>Faces {i:02}–{group[-1][1]:02}</h2><div class="grid">')
         html.extend(figure(sitter[0], atlas, sitter) for sitter in group)
         html.append('</div></section>')
@@ -200,20 +121,7 @@ def save(html, page):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--hats', action='store_true')
-    mode.add_argument('--full', action='store_true')
     parser.add_argument('strips', type=Path)
-    parser.add_argument('study', nargs='?', type=Path)
     parser.add_argument('page', type=Path)
     args = parser.parse_args()
-    if args.full:
-        if args.study:
-            parser.error('--full needs only the new strips and output page')
-        html = full(args.strips)
-    else:
-        if not args.study:
-            parser.error('Specify the study directory before the output page')
-        build = hats if args.hats else studies
-        html = build(args.strips, args.study)
-    save(html, args.page)
+    save(full(args.strips), args.page)

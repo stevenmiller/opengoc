@@ -306,7 +306,7 @@ pub fn blocks(w: &World, sel: usize) -> Vec<BlockOverlay> {
     let city = &w.game.city;
     let sel_boss = w.gangs.get(sel).map(|s| s.boss);
     let sel_idx = sel_boss.and_then(|b| gang_index(w, b)).unwrap_or(0);
-    let local = w.values.g_505;
+    let local = if w.shared { sel as u8 } else { w.values.g_505 };
     // the people a tile's guard count looks at (class, gang)
     let mut at: HashMap<ObjId, (Class, u8)> = HashMap::new();
     for (i, o) in w.objects.iter().enumerate() {
@@ -441,7 +441,10 @@ pub fn blocks(w: &World, sel: usize) -> Vec<BlockOverlay> {
 /// the block's edge byte for plane g ([`edge_byte`]), so the grid is the union of the rival planes' non-zero blocks.
 /// One bool per block (row-major, `blocks_w` wide).
 pub fn rival_claims(w: &World, out: &[BlockOverlay]) -> Vec<bool> {
-    let sel = w.values.g_505;
+    claims_for(w, out, w.values.g_505)
+}
+
+fn claims_for(w: &World, out: &[BlockOverlay], sel: u8) -> Vec<bool> {
     w.game
         .city
         .blocks
@@ -461,11 +464,25 @@ pub fn rival_claims(w: &World, out: &[BlockOverlay]) -> Vec<bool> {
 /// from the bytes below the real one ([`gx9_stray_grid`]): the real `+0x53C` grid is not touched, the edge planes
 /// (game fields) are written as usual.
 pub fn territory_edges(w: &mut World) {
-    let sel = usize::from(w.values.g_505);
+    if w.shared {
+        // The claim grids belong to individual gangs. Only the first human writes the legacy shared planes.
+        let mut first = true;
+        for g in 0..w.gang_bytes() {
+            if w.human_actor(g as u8) {
+                edges_for(w, g, first);
+                first = false;
+            }
+        }
+    } else {
+        edges_for(w, usize::from(w.values.g_505), true);
+    }
+}
+
+fn edges_for(w: &mut World, sel: usize, planes: bool) {
     let v = blocks(w, sel.min(w.gangs.len().saturating_sub(1)));
-    let rivals = rival_claims(w, &v);
+    let rivals = claims_for(w, &v, sel as u8);
     let n = w.game.city.blocks.len();
-    let gangs = w.gang_bytes();
+    let gangs = if planes { w.gang_bytes() } else { 0 };
     for (g, plane) in w.game.block_maps.maps.iter_mut().enumerate().take(gangs) {
         plane.clear();
         plane.extend(v.iter().map(|b| b.edges[g]));

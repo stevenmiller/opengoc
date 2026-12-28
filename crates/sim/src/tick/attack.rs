@@ -164,6 +164,11 @@ pub fn shoot_goal(target: u32, first_walk: Option<[u8; 6]>) -> Goal {
     g
 }
 
+pub(super) fn push_shoot_goal(owner: ObjId, goals: &mut GoalQueue, target: u32, walk: Option<[u8; 6]>) {
+    super::goal_pool::alloc_head(owner);
+    goals.push_front(shoot_goal(target, walk));
+}
+
 /// The target index each attacker gets in `Gangster_attack`: the gangster himself the first one, then his hoods
 /// from index 1 (0 when there is only one target), wrapping round.
 pub fn distribute(targets: usize, hoods: usize) -> Vec<usize> {
@@ -197,7 +202,7 @@ pub fn hood_attack(p: &mut Person, w: &mut World, r: &mut PeopleRun, target: Opt
         p.order = Some(people::new_order(r.next_order_id));
     }
     let walk = p.goals.iter().find(|g| g.kind() == 2).map(|g| g.b[0xA..0x10].try_into().expect("6 bytes"));
-    p.goals.push_front(shoot_goal(handle(t), walk));
+    push_shoot_goal(p.id, &mut p.goals, handle(t), walk);
     super::hood_goals::start_goal(p, w, r);
 }
 
@@ -272,4 +277,34 @@ pub fn turf_answer(p: &mut Person, w: &mut World, r: &mut PeopleRun, from: ObjId
     let f = order_flags(&head) | 0x10;
     set_order_flags(&mut head, f);
     take_order(p, w, r, NewOrder { head, goals: GoalQueue::new(), target: None });
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    #[test]
+    fn shoot_prepended_before_clear_keeps_the_watched_stop_position() {
+        let me = ObjId(1);
+        let mut goals = GoalQueue::from([Goal::new(1)]);
+        let before = super::super::goal_pool::watch(me);
+        push_shoot_goal(me, &mut goals, 2, None);
+        super::super::goal_pool::free_list(me, &goals);
+        goals.clear();
+        push_shoot_goal(me, &mut goals, 2, None);
+        assert!(super::super::goal_pool::finish(before), "the old stop, not the prepended shot, is freed last");
+    }
+
+    #[test]
+    fn shoot_allocations_account_for_other_actors_before_head_reuse() {
+        let (watched, other) = (ObjId(1), ObjId(2));
+        let before = super::super::goal_pool::watch(watched);
+        super::super::goal_pool::free_list(watched, &[Goal::new(1)]);
+        super::super::goal_pool::free_list(other, &[Goal::new(1)]);
+        let mut other_goals = GoalQueue::new();
+        push_shoot_goal(other, &mut other_goals, 3, None);
+        let mut watched_goals = GoalQueue::new();
+        push_shoot_goal(watched, &mut watched_goals, 3, None);
+        assert!(super::super::goal_pool::finish(before), "the first shot consumes the other block, the second reuses the watched head");
+    }
 }

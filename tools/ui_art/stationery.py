@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Stock for the later forms. Text, numbers and portraits are separate live layers."""
+import numpy as np
+
 import enamel
 import kit
 
@@ -95,7 +97,7 @@ def foot(p, w, h, seed):
 def pad(w, h, seed, role):
     p = kit.Pic(w, h)
     metal = kit.brushed(w, h, seed, *kit.NICKEL)
-    shade = kit.SECTION if role != 'case' else (204, 213, 212)
+    shade = kit.SECTION if role != 'case' else (212, 205, 188)
     paper = kit.stock(w, h, seed, shade)
     if role == 'foot':
         foot(p, w, h, seed)
@@ -135,12 +137,18 @@ def pad(w, h, seed, role):
         p.paint(leaf - p.shrink(leaf, 1), kit.RULE)
         p.bevel(leaf, 1.2, .35)
         if role == 'case':
-            for j in range(5):
-                y = h*(.19+j*.148)
-                p.paint(p.rect(10, y, w-10, y+1), SLATE, .28)
-            p.paint(p.rect(w*.06, 4, w*.06+1, h-4), RUST, .4)
+            for j in range(6):
+                y = h*(.083+j*.0735)
+                p.paint(p.rect(3, y, w-3, y+1), SLATE, .24)
+            # Shade towards the binding, and the punched hole that opens to the edge.
+            for x in range(3, round(.10*w)):
+                p.tone(p.rect(x, 3, x+1, h*.50), -.10*(1-x/(.10*w)))
+            r = h*.034
+            hole = np.maximum(p.circle(.034*w, h*.324, r), p.rect(0, h*.324-r*.42, .034*w, h*.324+r*.42))
+            p.paint(np.maximum(p.circle(.034*w, h*.324, r+1.3), hole), kit.RULE, .55)
+            p.paint(hole, kit.IVORY)
             # Leave the underlying profile visible through the lower half of the trial note.
-            p.a *= 1-p.rect(6, h*.50, w-6, h, 4)
+            p.a *= 1-p.rect(6, h*.50, w-6, h, 7)
             # Don't extend the side rails across the final verdict.
             p.a *= 1-p.rect(0, h*.52, w, h)
         else:

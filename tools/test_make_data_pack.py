@@ -26,6 +26,12 @@ def parse(text):
 
 
 class DataPackTests(unittest.TestCase):
+    def test_every_family_builds(self):
+        # each family the pack writes must build, e.g. docs pulled in as ASCII help (ORDER_SKILLS)
+        for fam, make in m.FAMILIES.items():
+            with self.subTest(fam):
+                make(knobs=m.parse_knobs("")) if fam in m.KNOB_FAMILIES else make()
+
     def test_book_fits_both_sets_and_supplies_the_paired_records(self):
         import struct
         import pack_layout as layout
@@ -56,7 +62,7 @@ class DataPackTests(unittest.TestCase):
     def test_independent_organiser_button_bounds(self):
         import struct
         import pack_layout as layout
-        from ui_art.layout import SIZES
+        from ui_art.layout import SIZES, SPRITES
 
         data = m.organiser_layout()[len(layout.MAGIC):]
         for width in (640, 800):
@@ -65,7 +71,8 @@ class DataPackTests(unittest.TestCase):
                 return struct.unpack_from("<" + fmt, data, offset)
 
             def rect(x, y, file, frame):
-                w, h, dx, dy = SIZES[str(width), file, frame]
+                # The kit's own frames where they differ from the documented ones (the compact streets key).
+                w, h, dx, dy = SPRITES[str(width)].get((file, frame)) or SIZES[str(width), file, frame]
                 return x+dx, y+dy, x+dx+w, y+dy+h
 
             def group(addr, disabled=False):
@@ -86,6 +93,25 @@ class DataPackTests(unittest.TestCase):
                         self.assertTrue(l+border >= d or r-border <= a or t+border >= e or b-border <= c,
                                         (width, boxes[i], (a, c, d, e)))
 
+            # Options: twelve date/name pairs belong on the statement.
+            # The volume knobs must stay on their own track through a full drag.
+            opts = layout.OPTIONS
+            for paper, columns, count in ((0x136, (0x1BC, 0x2AC), 12), (0x1A8, (0x3B0,), 4)):
+                l, t, r, b = button(opts+paper)
+                for col in columns:
+                    rows = [read(opts+col+20*i, "4h") for i in range(count)]
+                    for x, y, w, h in rows:
+                        self.assertTrue(l <= x < r and t <= y < y+h < b)
+                    self.assertEqual(len({x for x, *_ in rows}), 1)
+                    self.assertEqual(len({y for _, y, *_ in rows}), count)
+                    if col == 0x1BC:
+                        self.assertEqual([row[1] for row in rows],
+                                         [read(opts+0x2AC+20*i, "hh")[1] for i in range(count)])
+            l, t, r, b = button(opts+0x196)
+            for off in (0x19C, 0x1A2):
+                x, y, x1, y1 = button(opts+off)
+                self.assertTrue(l <= x < x1 <= r and t <= y and y1 + read(opts+0x12E, "H")[0] <= b)
+
             # Both tab strips use the same seats, even when the individual
             # pictures have different widths and transparent margins.
             from ui_art.layout import TAB_X, TAB_Y
@@ -105,6 +131,18 @@ class DataPackTests(unittest.TestCase):
                     separate(frames, border=4)
                     for box in frames:
                         separate([box] + mode)
+            # Each staff pair has the same order and position, clear of the binding.
+            for orders, reports in ((lt+0x7DC, lt+0x7CE), (layout.LAW+0x142, layout.LAW+0x134),
+                                    (layout.ACCOUNTANT+0x1D0, layout.ACCOUNTANT+0x1C2)):
+                self.assertEqual(button(orders), button(lt+0x7DC))
+                self.assertEqual(button(reports), button(lt+0x7CE))
+                self.assertLessEqual(button(orders)[2], button(reports)[0])
+                self.assertLess(button(reports)[2], width//2)
+            slip = button(lt+0x12A)
+            turn = button(lt+0x4CC)
+            paper_margin = 11 if width == 640 else 14
+            self.assertLessEqual(abs(turn[0]-slip[0]-paper_margin), 2)
+            self.assertLessEqual(abs(turn[3]-slip[3]), 2)
             # Every loose clock sits at its own tab's lower right, clear of
             # the portrait at the top. Empty tabs must not drift down the strip.
             from ui_art.layout import side_slots
@@ -131,6 +169,15 @@ class DataPackTests(unittest.TestCase):
                     x, y = read(base+0x12+i*0xD6, "hh")
                     portraits.append((x, y, x+width//10, y+width//10))
                 panel = rect(*read(base+0x4AE, "hhBB"))
+                if base == layout.POOL:
+                    # The skills sprite is transparent after the last ruled line.
+                    # Check its painted bounds rather than the empty tail.
+                    from ui_art.fittings import skill_paper
+                    _, _, _, end = skill_paper(str(width), 53).getbbox()
+                    panel = (*panel[:3], panel[1]+end)
+                    self.assertGreaterEqual(portraits[1][1]-portraits[0][1], width//10+4)
+                    for off in (0x932, 0x940):
+                        self.assertGreater(button(base+off)[0], portraits[0][2])
                 separate(portraits + [panel])
                 separate(portraits + controls + [button(layout.COMMON+0x15E)])
                 for box in group(base+tabs):
@@ -155,6 +202,40 @@ class DataPackTests(unittest.TestCase):
                     ax, ay, bx, by = button(base+first+i*stride)
                     self.assertAlmostEqual((ax+bx)/2, x+(l+r)*w/(2*bw), delta=1)
                     self.assertAlmostEqual((ay+by)/2, y+(t+b)*h/(2*bh), delta=1)
+                    if sheet == 15:
+                        left, top, right, bottom = button(layout.RES_RIGHT+0x242+14*i)
+                        self.assertLessEqual(right, ax)
+                        self.assertGreater(top+bottom, ay+by)
+                        self.assertLessEqual(bottom, y+h)
+
+            # Both inset map strips: full 26-pixel compact faces on the centres measured on the original's screens
+            # (within 2 px), on the spread's step, and the last key above the streets building (ui_art.render
+            # streets_button paints the compact one from row 12 of its frame).
+            if width == 640:
+                for panel in (0x7AC7F0, 0x7AC890):
+                    for off, measured in ((8, (64, 92, 121)), (24, (161, 190, 220, 248, 277, 306, 336, 364, 393, 422))):
+                        keys = group(panel+off)
+                        self.assertEqual({(r-l, b-t) for l, t, r, b in keys}, {(26, 26)})
+                        for (l, t, r, b), y in zip(keys, measured, strict=True):
+                            self.assertLessEqual(abs((t+b)/2 - y), 2, (panel, off, y))
+                            self.assertLessEqual(abs((l+r)/2 - 614), 1)
+
+            # The printed market: each sheet where the original's stands and every item on the centre measured off
+            # the original's screen, which is also the centre of the photograph the art prints under it.
+            from ui_art.layout import MARKET, MARKET_FACES, market_photos
+            for sheet, at, offs in ((0, 0x100, (0x130, 0x106, 0x122, 0x114, 0x14C, 0x13E)),
+                                    (13, 0x27A, (0x280, 0x28E, 0x29C))):
+                (sx, sy), centres = MARKET[sheet][str(width)]
+                self.assertEqual(read(layout.RES_RIGHT+at, "hhBB"), (sx, sy, 17, sheet))
+                k = SIZES[str(width), 17, sheet][0] / SIZES["800", 17, sheet][0]
+                photos = market_photos(sheet, str(width))
+                for off, (cx, cy), face, (l, t, r, b) in zip(offs, centres, MARKET_FACES[sheet], photos, strict=True):
+                    x, y, file, *faces = read(layout.RES_RIGHT+off, "hh4B")
+                    self.assertEqual((file, faces), (16, [face, face+1, face+2]))
+                    ax, ay, bx, by = rect(x, y, 16, face)
+                    self.assertLessEqual(abs((ax+bx)//2 - sx - cx), 1, (width, sheet, off))
+                    self.assertLessEqual(abs((ay+by)//2 - sy - cy), 1, (width, sheet, off))
+                    self.assertTrue(sx+l*k <= ax and bx <= sx+r*k and sy+t*k <= ay and by <= sy+b*k, (width, sheet, off))
 
             # The Lawyer page: the column's keys clear its groups, the card's keys and the report card's keys
             # are apart, and each election box stays on its own page.
@@ -172,6 +253,28 @@ class DataPackTests(unittest.TestCase):
                 self.assertTrue(bar[2] <= half or bar[0] >= half, (width, k, bar))
             self.assertEqual(read(law_r, "hhBB")[2:], (3, 0))
             self.assertEqual(read(layout.ACCOUNTANT+0x20, "hhBB")[2:], (14, 3))
+
+            # All clipboard controls belong on the same sheet below the card.
+            clip = layout.CLIP
+            self.assertEqual(read(clip+4, "BB"), (26, 244))
+            self.assertEqual(read(clip+12+9, "B"), (2,))
+            board = button(clip)
+            self.assertLessEqual(board[2], width//2+6)
+            self.assertGreater(board[1], width//4)
+            for box in [button(clip+o) for o in (6, 0x1CC, 0x1DA, 0x1E8)] + group(clip+12):
+                self.assertTrue(board[0] <= box[0] and box[2] <= board[2] and board[1] <= box[1] < board[3])
+            for i in range(11):
+                x, y, w, h = read(clip+0x202+20*i, "4h")
+                if i:
+                    self.assertEqual(y, last_bottom)
+                last_bottom = y+h
+                if width == 640:
+                    edit_x, _, _, edit_w = read(clip+0x1F6, "4h")
+                    self.assertEqual((x, w), (edit_x, edit_w))
+                    self.assertGreater(w, (board[2]-board[0])//2)
+                self.assertGreaterEqual(x, max(b[2] for b in group(clip+0x2C)))
+                self.assertLessEqual(x+w, button(clip+0x1DA)[0])
+                self.assertLessEqual(y+h, width*3//4)
 
             # The Gangs page: the boss card and the stance panel use their own sheets, the five stance keys sit
             # apart inside the panel, and the informer's keys share their places.
@@ -199,9 +302,22 @@ class DataPackTests(unittest.TestCase):
             for k, key in enumerate(keys):
                 self.assertTrue(panel[0] <= key[0] and key[2] <= panel[2] and panel[1] <= key[1] and key[3] <= panel[3])
                 self.assertEqual(read(gangs+0x118+0xE*k, "hh"), read(gangs+0xD2+0xE*k, "hh"))
+                # Box centres in the printed diplomacy card, not a scaled
+                # guess at the top left of each differently trimmed key.
+                mx = panel[0] + (35.75+49*k)*(panel[2]-panel[0])/263
+                my = panel[1] + 91.25*(panel[3]-panel[1])/128
+                for face in (key, button(gangs+0x236+0xE*k)):
+                    self.assertAlmostEqual((face[0]+face[2])/2, mx, delta=.5)
+                    self.assertAlmostEqual((face[1]+face[3])/2, my, delta=.5)
+
+            for sheet, close in ((layout.LAW_R, 0xC8), (layout.POOL, 0x91E), (layout.RECRUIT, 0x92C)):
+                leaf = button(sheet)
+                corner = button(sheet+close)
+                self.assertEqual(leaf[1:3], corner[1:3])
+                self.assertEqual(leaf[1], 48*width//800)
 
     def test_independent_order_columns_hang_from_the_city_plan(self):
-        # The order kinds sit at the City Plan's left edge (as in the original), the recruit types open beside
+        # The order kinds sit at the City Plan's left edge, the recruit types open below
         # them, and every item's pressed and disabled frames are centred on the picture the column art paints.
         import struct
         import pack_layout as layout
@@ -214,19 +330,25 @@ class DataPackTests(unittest.TestCase):
                 return struct.unpack_from("<" + fmt, data, offset)
 
             plan_x = read(0x7AC7F0, "h")[0]
-            art_w = SIZES[str(width), 2, 107][0] + SIZES[str(width), 2, 107][2]
             for i in range(4):
                 x, _, vector, file, bg, *_ = read(layout.COMMON+0x11E+16*i, "hh6B")
                 self.assertEqual((x, vector, file), (plan_x, 2, 2), (width, i))
-            x = read(layout.COMMON+0x2BA, "h")[0]
-            self.assertTrue(plan_x + art_w - 6 <= x <= plan_x + art_w + 2, (width, x))
+            def end(addr):
+                x, y, vector, file, bg, *_ = read(addr, "hh6B")
+                w, h, dx, dy = SIZES[str(width), file, bg]
+                return x+dx+w, y+dy+h
+
+            recruit = layout.COMMON+0x2BA
+            self.assertEqual(end(recruit), end(layout.COMMON+0x12E))
+            self.assertGreater(read(recruit, "hh")[1], width//3)
+            self.assertEqual(read(recruit+5, "3B"), (2, 114, 115))
             from ui_art.layout import rail_key
             from ui_art.verbs import STACKS, CRIMES
 
-            xs, ys = layout.VECTORS[2]
             res = str(width)
             for bank, bg, first, count in ([(2, bg, first, len(names)) for bg, first, names in STACKS]
-                                             + [(2, 107, 108, 3), (11, 0, 1, len(CRIMES))]):
+                                             + [(2, 107, 108, 3), (2, 114, 115, 3), (11, 0, 1, len(CRIMES))]):
+                xs, ys = layout.VECTORS[read(recruit+4, "B")[0] if bg == 114 else 2]
                 bx, by = SIZES[res, bank, bg][2:]
                 dim = 36 if bg == 29 else first + count
                 for i in range(count):
@@ -243,7 +365,7 @@ class DataPackTests(unittest.TestCase):
         # key of each mode lies on the card, apart from the others.
         import struct
         import pack_layout as layout
-        from ui_art.layout import SIZES
+        from ui_art.layout import SIZES, SPRITES
 
         data = m.organiser_layout()[len(layout.MAGIC):]
         for width in (640, 800):
@@ -252,7 +374,8 @@ class DataPackTests(unittest.TestCase):
                 return struct.unpack_from("<" + fmt, data, offset)
 
             def rect(x, y, file, frame):
-                w, h, dx, dy = SIZES[str(width), file, frame]
+                # The kit's own frames where they differ from the documented ones (the compact streets key).
+                w, h, dx, dy = SPRITES[str(width)].get((file, frame)) or SIZES[str(width), file, frame]
                 return x+dx, y+dy, x+dx+w, y+dy+h
 
             def inside(box, outer):
@@ -279,6 +402,9 @@ class DataPackTests(unittest.TestCase):
                     keys[off] = rect(x, y, file, normal)
                     self.assertEqual(file, 7)
                     self.assertTrue(inside(keys[off], card), (width, hex(off), keys[off], card))
+                self.assertLess(keys[0xC][3], keys[0x1A][1])
+                self.assertLess(keys[0x1A][2], keys[0x60][0])
+                self.assertLess(keys[0x60][2], keys[0x36][0])
                 # Placing: Cancel, Priority, Private (or Repeat), Wait, Manpower, Confirm. Viewing: Edit, Priority,
                 # Private (or Repeat), Wait, Manpower, Previous, Next.
                 for mode in ((0xC, 0x1A, 0x28, 0x36, 0x60, 0x52), (0xC, 0x1A, 0x44, 0x36, 0x60, 0x52),
@@ -306,6 +432,20 @@ class DataPackTests(unittest.TestCase):
                 offset = addr - layout.BASE - (layout.STRIDE if width == 640 else 0)
                 return struct.unpack_from("<" + fmt, data, offset)
 
+            frames = layout.sizes()
+            for panel in (layout.COMMON+0x10, layout.LAW_R+6, layout.POOL+0x8C8,
+                          layout.ACCOUNTANT_RIGHT+0x32, layout.RES_RIGHT+0x15A):
+                x, y, file, frame = read(panel, "hhBB")
+                self.assertEqual((file, frame), (0, 97))
+                w, h = frames[width, file, frame]
+                overhang = 2 if width == 640 else 3
+                for off, centre in ((6, 16-overhang*162/w), (0x14, 146+overhang*162/w)):
+                    bx, by, file, frame = read(panel+off, "hhBB")
+                    bw, bh = frames[width, file, frame]
+                    self.assertAlmostEqual(bx+bw/2, x+w*centre/162, delta=1)
+                    self.assertAlmostEqual(by+bh/2, y+h*87/165, delta=1)
+            self.assertEqual(read(layout.RES_RIGHT+0x192, "hhBB")[2:], (12, 1))
+            self.assertEqual(struct.unpack_from("2B", data, 0x2A+4), (1, 5))
             law = [read(layout.LAW_R+o, f) for o, f in ((6, "hhBB"), (0xC, "hh4B"), (0x1A, "hh4B"), (0x28, "hh"),
                                                          (0x8A, "hhBB"), (0x90, "hh"), (0x98, "hhBB"))]
             for panel, cash, size in ((layout.COMMON+0x10, layout.COMMON+0x48, layout.LT+0x716),
@@ -346,7 +486,10 @@ class DataPackTests(unittest.TestCase):
             px, py, pw, ph = read(0x7AC7F0, "4h")
             for k in keys:
                 kw, kh = SIZES[str(width), 0, k[3]][:2]
-                self.assertTrue(k[0] + kw <= px + pw and panel[1] <= k[1] and k[1] + kh <= py + ph, (width, k))
+                # The paper lip extends past the inset map client.
+                leaf_x = read(pool, "h")[0]
+                edge = leaf_x + SIZES[str(width), 3, 0][0]
+                self.assertTrue(k[0] + kw <= edge and panel[1] <= k[1] and k[1] + kh <= py + ph, (width, k))
             # The cards' portraits stay above the sheet.
             for row in range(4):
                 self.assertLessEqual(read(pool+row*0xD6+0x12, "hh")[1] + width // 10, panel[1])
@@ -355,7 +498,9 @@ class DataPackTests(unittest.TestCase):
         import struct
         import pack_layout as layout
         from pack_layout_ids import FIXED, IDS
+        import pack_tooltips
 
+        tips = pack_tooltips.catalogue()
         data = m.organiser_layout()[len(layout.MAGIC):]
 
         def read(addr, fmt, width=800):
@@ -368,6 +513,10 @@ class DataPackTests(unittest.TestCase):
         written = {}
         for addr, kind, at in layout.WRITTEN:
             written.setdefault(addr, kind)
+            if addr in IDS:
+                tip = struct.unpack_from("<H", data, at + layout.ID_FIELDS[kind][-1])[0]
+                self.assertEqual(tip, IDS[addr][1], hex(addr))
+                self.assertIn(tip, tips, hex(addr))
         self.assertTrue(set(IDS) <= set(written))
         self.assertTrue(all(0 < t <= 600 and 0 <= h <= 600 for h, t in IDS.values()))
         # the fixed-place records: what the page draws and where, with the tooltip, in both sets
@@ -381,6 +530,7 @@ class DataPackTests(unittest.TestCase):
             self.assertNotIn(key, places)
             places.add(key)
             self.assertNotEqual(ids[2], 0)
+            self.assertIn(ids[2], tips, hex(addr))
 
     def test_independent_cards_hold_their_records(self):
         # Feedback 2026-12-23: records of the lieutenant card, the
@@ -458,6 +608,31 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual(jobs[31], jobs[14])
         self.assertEqual(len({jobs[1], jobs[18], jobs[14]}), 3)
 
+    def test_job_card_and_person_orders(self):
+        # reports::class_name (classes 1 and 4) and person_popup (orders 16 and 37).
+        from pack_words import catalogue
+        words = catalogue()
+        self.assertEqual([words[i] for i in (0x7A3E94, 0x7A3EA4, 0x7BAC24, 0x7BACDC)],
+                         ["Buy property", "Collect dues", "Heading back to HQ", "Hiding income"])
+
+    def test_accountant_labels_follow_the_displayed_values(self):
+        from pack_words import catalogue
+        words = catalogue()
+        # The outstanding balance can fall as money is laundered, independently of the eight weekly amounts.
+        self.assertEqual(words[0x7AD758 + 0x2A8], "Hidden tax")
+        self.assertEqual([words[0x7AD758 + off] for off in (0x4F0, 0x508, 0x520)],
+                         ["Takings", "Paid in", "Skimmed"])
+        self.assertEqual([words[0x7ADFB0 + off] for off in (0x3A4, 0x3D0, 0x3FC, 0x428)],
+                         ["Payroll", "Bribes", "Property", "Other"])
+
+    def test_court_case_caption_order(self):
+        from pack_words import catalogue
+        words = catalogue()
+        self.assertEqual([words[i] for i in (0x7BD088, 0x7BD0A0, 0x7BD0B4)],
+                         ["Questioning", "Hearing underway", "Adjourned"])
+        self.assertEqual([words[i] for i in (0x7BD0C8, 0x7BD0DC, 0x7BD0F0, 0x7BD100)],
+                         ["No verdict", "Acquitted", "Convicted", "Charges dropped"])
+
     def test_independent_words(self):
         import json
         words = {int(k): v for k, v in json.loads(m.exe_text()).items()}
@@ -465,12 +640,18 @@ class DataPackTests(unittest.TestCase):
         self.assertTrue(all(v and v.isascii() and len(v) < 200 for v in words.values()))
         self.assertNotIn(0x79D538, words)
         self.assertEqual(words[0x7BDE94].count("%"), 5)
+        settings = "\n".join(words[i] for i in (0x7B5CDA, 0x7B5D08, 0x7B5D38))
+        self.assertEqual([i for i, line in enumerate(settings.splitlines()) if line], [0, 2, 4])
+        description = "\n".join(words[i] for i in (0x7B879C, 0x7B88B9, 0x7B88EC))
+        self.assertEqual([i for i, line in enumerate(description.splitlines()) if line], [0, 1, 3])
         for i in range(11):
             self.assertIn(0x7AA8E0 + 24 * i, words)
 
     def test_independent_tooltips(self):
         import pack_tooltips
         tips = pack_tooltips.catalogue()
+        self.assertIn("Hire", tips[70])
+        self.assertIn("week", tips[109])
         idx, dat = m.tooltip_index(), m.tooltip_data()
         count = int.from_bytes(idx[:2], "little")
         self.assertEqual(count, max(tips))
@@ -627,7 +808,7 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual(len(t), 15)
         self.assertEqual(len({r["name"] for r in t}), 15)
         self.assertEqual(t[0]["head"], [0, 0, 0, 20, 140, 2, 0, 0, 10, 5, 1, 0, 0])
-        self.assertEqual((t[9]["head"][:3], t[9]["setup"], t[9]["tail"]), ([9, 3, 1], 5500, [1, 8, 0, 0, 0, 1, 0]))
+        self.assertEqual((t[9]["head"][:3], t[9]["setup"], t[9]["tail"]), ([9, 3, 1], 5500, [1, 8, 0, 1, 0, 0, 1]))
         # Each phrase carries the name: the game prints a phrase alone (the job card's place row, the newspaper).
         self.assertTrue(all(r["phrases"] == [("an " if r["name"][0] in "AEIOU" else "a ") + r["name"]] +
                             [f"{w} {r['name']}" for w in ("the", "at the", "of the", "on the")] for r in t))
@@ -658,6 +839,25 @@ class DataPackTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, msg):
                 m.illegal_economics_text(bad)
 
+    def test_racket_names_match_street_cues(self):
+        # Check roles, not exact phrasing. IDs are used by ambient::map_sample.
+        rows = m.illegal_economics_table()
+        for site, cue in ((1, "roulette"), (4, "dice"), (6, "ticker"), (7, "loan"),
+                          (8, "still"), (9, "dice"), (11, "boxing"), (14, "lodging")):
+            self.assertIn(cue, rows[site]["name"].lower(), site)
+
+    def test_racket_goods_have_sources_and_receivers(self):
+        flags = [r["tail"][2:] for r in m.illegal_economics_table()]
+        for kind, stock in ((2, 2), (8, 0)):
+            self.assertTrue(flags[kind][stock] and flags[kind][3])
+        self.assertTrue(flags[12][0] and flags[12][4])
+        # The raid deposit tries the gang club before it tries a warehouse.
+        self.assertTrue(all(flags[10][:3]) and flags[10][4])
+        receivers = (1, 4, 6, 7, 9, 11, 12, 14)
+        self.assertTrue(any(flags[i][2] and flags[i][4] for i in receivers))
+        for row in flags:
+            self.assertEqual(any(row[:3]), bool(row[3] or row[4]))
+
     def test_illegal_profit_rule_and_limits(self):
         p = m.illegal_profit_table()
         m.validate_illegal_profit(p)
@@ -674,6 +874,14 @@ class DataPackTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, msg):
                 m.illegal_profit_text(bad)
+
+    def test_message_log_names_orders_not_card_classes(self):
+        names = [r["name"] for r in m.crime_table()]
+        self.assertEqual(names[5:8], ["Change dues", "Buy property", "Collect dues"])
+        self.assertEqual(names[36:38], ["Check books", "Hide income"])
+        self.assertEqual(len(set(names[:44])), 44)
+        self.assertEqual(set(names[44:]), {"Run racket"})
+        self.assertFalse(any("order" in name.lower() for name in names))  # the log appends it
 
     def test_crime_rule_and_limits(self):
         c = m.crime_table()
@@ -694,7 +902,7 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual((c[7]["time"], c[12]["time"], c[15]["time"], c[18]["time"], c[19]["time"], c[26]["time"], c[44]["time"]), (100, 20, 60, 60, 60, 1200, 900))
         self.assertTrue(all(r["time"] <= 3000 for i, r in enumerate(c) if i not in (0, 38, 41)))
         self.assertEqual((c[24]["men_min"], c[24]["men_max"], c[0]["men_min"], c[50]["men_max"], c[10]["men_max"]), (3, 6, 1, 3, 3))
-        self.assertEqual((c[5]["name"], c[5]["paper"]), ("Order 5", "0"))
+        self.assertTrue(all(r["paper"] == "0" for r in c))
         self.assertTrue(all(1 <= r["men_min"] <= r["men_max"] <= 255 and 1 <= r["time"] <= 12000 for r in c))
         import copy
 
@@ -761,6 +969,14 @@ class DataPackTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, msg):
                 m.land_value_reductions_text(bad)
 
+    def test_police_strength_leaves_a_pool_after_sweep_squads(self):
+        for strength in range(1, 11):
+            with self.subTest(strength=strength):
+                force = m.constants_table({"police": strength})["police"]
+                # Up to sixteen four-person cars, plus guard, patrol
+                # and station duties before area patrols can be assigned.
+                self.assertGreater(force - 16 * 4 - 3, 0)
+
     def test_constants_knob_sheet(self):
         names = m.constants_names()
         self.assertEqual((len(names), len(set(names))), (138, 138))
@@ -779,7 +995,7 @@ class DataPackTests(unittest.TestCase):
                          dict(population=1500, police=5, money=5000, fear_level=90, hostility_level=70, bribe=100, court=50,
                               suspicion_rate=50, recruit=50, election=20))
         # a few documented rules at the defaults (counts, then by position: fear 0, hostility 1, squeal 2)
-        self.assertEqual(v[:10], [1500, 4, 4, 5, 2, 2, 3, 5000, 40, 6])
+        self.assertEqual(v[:10], [1500, 4, 4, 5, 2, 2, 3, 5000, 104, 6])
         self.assertEqual(v[-4], 1183)  # the patrol divisor
         self.assertEqual((att(0, 0), att(0, 5), att(1, 3), att(1, m.JUDGE), att(2, 4)), (0, 40, 90, 90, 50))
         # First two fear ranges: owner increment and regular civilian roll.
@@ -811,7 +1027,7 @@ class DataPackTests(unittest.TestCase):
         # part of the default pack, expanded from the defaults; a knob sheet changes it
         self.assertIn("CONSTANTS", m.FAMILIES)
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(len(m.write_pack(tmp)), len(m.FAMILIES))
+            self.assertEqual(len(m.write_pack(tmp)), len(m.FAMILIES) - 1 + len(m.CITY_STARTS))
             default = (pathlib.Path(tmp) / "tables/CONSTANTS.txt").read_text()
             self.assertEqual(ints(default)[:3], [1500, 4, 4])
             m.write_pack(tmp, ["CONSTANTS"], {"fear_level": 100})
@@ -819,6 +1035,23 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual(m.parse_knobs("fear_level=100,bribe=150"), {"fear_level": 100, "bribe": 150})
         with self.assertRaisesRegex(ValueError, "not name=number"):
             m.parse_knobs("fear_level")
+
+    def test_city_plan_uses_the_builders_landmark_names(self):
+        from pack_words import catalogue
+        labels = catalogue()
+        names = [r["name"] for r in m.economics_table()]
+        self.assertEqual((names[0x8B], names[0x8E]), ("Press Office", "Radio Studio"))
+        civic = sum(m.ECON_GROUPS[:6])
+        self.assertEqual(names[civic + 6], "Civic Museum")
+        for key, rec in ((0x79C698, 0x8E), (0x79C6C0, 0x8B), (0x79C7B0, 0x1F),
+                         (0x79C6E0, sum(m.ECON_GROUPS[:4])), (0x79C814, sum(m.ECON_GROUPS[:5]) + 2)):
+            self.assertEqual(labels[key], names[rec])
+        for key, subtype in ((0x79C6B0, 8), (0x79C6CC, 13), (0x79C71C, 10), (0x79C750, 0),
+                             (0x79C75C, 5), (0x79C768, 7), (0x79C77C, 2), (0x79C78C, 4),
+                             (0x79C79C, 12), (0x79C7CC, 1), (0x79C7D8, 9), (0x79C7F8, 3)):
+            self.assertEqual(labels[key], names[civic + subtype])
+        self.assertEqual([labels[key] for key in (0x79C6F8, 0x79C6EC, 0x79C68C)],
+                         ["Shops and offices", "Factories", "Homes"])
 
     def test_economics_rule_shape_names_and_cross_references(self):
         t = m.economics_table()
@@ -828,7 +1061,8 @@ class DataPackTests(unittest.TestCase):
         names = [r["name"] for r in t]
         self.assertEqual(len(set(names)), 171)
         self.assertTrue(all(1 <= len(n) <= 31 and n.isascii() for n in names))
-        self.assertEqual((names[0x1F], names[0x43], names[0x44], names[117 + 7]), ("Grand Hotel", "Market Hall", "Exchange Hall", "Dockyard"))
+        self.assertEqual((names[0x1F], names[0x43], names[0x44], names[0x7C]),
+                         ("Grand Hotel", "Harbour Bank", "Quayside Hotel", "Dockyard"))
         # the roles the code names by number
         self.assertEqual([t[i]["size"] for i in m.LANDMARKS_COMMERCIAL], [8, 8, 8])
         self.assertEqual([i for i, r in enumerate(t[:117]) if r["size"] == 3], sorted(m.SIZE3))
@@ -993,29 +1227,166 @@ class DataPackTests(unittest.TestCase):
         ok = [r[:3] + [-1] + r[4:] for r in rows]
         self.assertIn("-1", m.actions_text(ok))
 
-    def test_template_preserves_lot_sizes_for_ai_setup(self):
+    def template_chunk(self, wanted):
         import struct
         data = m.scenario_template()
         offset = 4
         for _ in range(struct.unpack_from("<I", data)[0]):
             kind, _, length = struct.unpack_from("<BII", data, offset)
             offset += 9
-            if kind == 1:
-                # total, group counts, group starts and two per-gang arrays
-                first = offset + 17 * 4 + 32
-                sizes = [data[first + 74 * i + 11] for i in range(sum(m.ECON_GROUPS))]
-                self.assertEqual(sizes, [r["size"] for r in m.economics_table()])
-                self.assertIn(1, sizes[:150])
-                return
+            if kind == wanted:
+                return data[offset:offset + length]
             offset += length
-        self.fail("missing economy chunk")
+        self.fail(f"missing chunk {wanted}")
+
+    def business_rows(self):
+        data = self.template_chunk(1)
+        first = 17 * 4 + 32
+        return [data[start:start + 74] for start in range(first, first + 74 * sum(m.ECON_GROUPS), 74)]
+
+    def test_goods_ledger_has_storage_and_legal_receivers(self):
+        rows = self.business_rows()
+        # Store capacity comes from slot 3, not file group 3.
+        self.assertGreater(rows[sum(m.ECON_GROUPS[:4])][7 + 16], 0)
+        flags = [row[65:70] for row in rows[:m.ECON_GROUPS[0]]]
+        for good in range(3):
+            self.assertTrue(any(f[good] for f in flags))
+        for row, rec in zip(rows, m.economics_table()):
+            self.assertEqual(row[7 + 16], rec["storage"])
+            self.assertEqual(list(row[65:70]), rec["goods"])
+            if any(row[65:70]):
+                self.assertIn(row[7 + 16], range(1, 65535 // 1000 + 1))
+
+    def test_donation_sites_have_civic_names(self):
+        civic = sum(m.ECON_GROUPS[:6])
+        sites = m.economics_table()
+        self.assertEqual(sites[civic + 5]["name"], "City Infirmary")
+        self.assertEqual(sites[civic + 11]["name"], "Schoolhouse")
+
+    def test_police_can_staff_sites_and_respond_to_trouble(self):
+        rows = self.business_rows()
+        civic = sum(m.ECON_GROUPS[:6])
+        self.assertGreater(rows[civic + 7][70], 0)  # chief's station
+        self.assertGreater(rows[civic][7 + 11], 0)  # mayor's office
+        self.assertGreater(rows[civic + 7][7 + 13], 0)
+        for i in m.LANDMARKS_COMMERCIAL:
+            for offset in (7 + 11, 7 + 13):
+                self.assertGreater(rows[i][offset + 1], rows[i][offset])
+        for row, rec in zip(rows, m.economics_table()):
+            self.assertEqual(list(row[18:22] + row[70:72]), list(rec["police"]))
+            for offset in (18, 20, 70):
+                self.assertLessEqual(row[offset], row[offset + 1])
+
+    def test_template_preserves_lot_sizes_for_ai_setup(self):
+        data = self.template_chunk(1)
+        # total, group counts, group starts and two per-gang arrays
+        first = 17 * 4 + 32
+        sizes = [data[first + 74 * i + 11] for i in range(sum(m.ECON_GROUPS))]
+        self.assertEqual(sizes, [r["size"] for r in m.economics_table()])
+        self.assertIn(1, sizes[:150])
+
+    def test_bird_flocks_have_a_follower_to_clone(self):
+        population = self.template_chunk(5)
+        leader = 4 + 73 + 95 + (4 + 105) + 4
+        self.assertEqual(population[leader + 6], 6)
+        follower = leader + 13 + 8 + 4 + 8
+        self.assertEqual(int.from_bytes(population[follower:follower + 4], "little"), 1)
+        self.assertEqual(population[follower + 4 + 6], 6)
+
+    def test_onlookers_supply_a_member_to_clone(self):
+        import struct
+        population = self.template_chunk(5)
+        group = 4 + 73 + 95 + (4 + 105) + (4 + 41 + 25) + 4
+        self.assertEqual(population[group + 6], 0x23)
+        count = group + 72 + 12 + 6  # civilian, empty grid, home
+        self.assertEqual(struct.unpack_from("<I", population, count)[0], 1)
+        self.assertEqual(population[count + 4 + 6], 0x19)
+
+    def test_hood_templates_start_outside_all_gangs_territory(self):
+        population = self.template_chunk(5)
+        hood = 4 + 73 + 95 + (4 + 105) + (4 + 41 + 25) + (4 + 98 + 72) + 4
+        accountant = hood + 110 + 4 + 1
+        lawyer = accountant + 171 + 1
+        people = [(population, hood, 29), (population, accountant, 26), (population, lawyer, 27),
+                  (self.template_chunk(15), 5 + 9, 31)]
+        # Boss follows the gang header, three territory grids and garage.
+        boss = 500 + 2 * (12 + 160) + (12 + 4000) + 33
+        people += [(self.template_chunk(i), boss + (9 if i == 6 else 0), 30) for i in range(6, 10)]
+        for chunk, offset, kind in people:
+            with self.subTest(kind=kind):
+                self.assertEqual(chunk[offset + 6], kind)
+                self.assertEqual(chunk[offset + 72 + 11], 0xF)
+
+    def test_residents_can_step_around_each_other(self):
+        population = self.template_chunk(5)
+        # Count, class tag, then the civilian prototype. The third of
+        # its twelve trailing flag groups holds a signed five-bit stride.
+        self.assertEqual(population[4], 0x10)
+        resident = population[5:5 + 72]
+        distance = resident[-12 + 2]
+        self.assertIn(distance, range(1, 1 << 4))
+
+    def test_walks_follow_the_paved_side_of_the_block(self):
+        data = self.template_chunk(11)
+        self.assertEqual(len(data), 94 * 4)
+
+        def paved(i):
+            return {q for q, b in zip(("tl", "bl", "tr", "br"), data[i*4:i*4+4]) if b}
+
+        # Walk around a synthetic block from its north-west corner.
+        for base in (0, 8):
+            ring = ((5, "br"), (3, "bl br"), (4, "bl"), (0, "tl bl"),
+                    (7, "tl"), (2, "tl tr"), (6, "tr"), (1, "tr br"))
+            for k, sides in ring:
+                self.assertEqual(paved(base + k), set(sides.split()))
+        for k in range(0x10, 0x14):
+            self.assertEqual(len(paved(k)), 3)
+        for k in (0x14, 0x29):
+            self.assertEqual(len(paved(k)), 4)
+        for k in (0x25, 0x26, 0x36, 0x54):
+            self.assertFalse(paved(k))
+
+    def test_tram_uses_the_track_facing_sprite_bank(self):
+        vehicles = self.template_chunk(14)
+        tram = 7 * 11 + 159 + 4 * 131 + 4  # models, train, carriages, count
+        self.assertEqual(vehicles[tram + 6], 8)
+        self.assertEqual(int.from_bytes(vehicles[tram + 3:tram + 5], "little"), 7)
+
+    def test_raid_vehicles_have_room_for_goods(self):
+        vehicles = self.template_chunk(14)
+        # Three car models and the truck. The rail vehicles are not raid targets.
+        for model in range(4):
+            with self.subTest(model=model):
+                self.assertGreater(vehicles[11 * model + 3], 0)
+
+    def test_street_traffic_cruise_times(self):
+        vehicles = self.template_chunk(14)
+        # At normal speed, before the occasional extra step in Vehicle_tick.
+        for model in range(5):  # cars, truck, tram
+            local, avenue = vehicles[model * 11 + 4:model * 11 + 6]
+            with self.subTest(model=model):
+                self.assertEqual(local * 32, 96)
+                self.assertEqual(avenue * (32 if model == 4 else 24), 96)
+
+    def test_vehicle_headings_cover_a_full_turn(self):
+        vehicles = self.template_chunk(14)
+        for offset in range(0, 7 * 11, 11):
+            dirs, shift = vehicles[offset], vehicles[offset + 7]
+            self.assertEqual(dirs << shift, 256)
+            self.assertEqual((dirs // 2) << shift, 128)
 
     def test_menu_lists_rule_and_limits(self):
-        self.assertEqual([(t, f) for t, _, f in m.SCENARIO_LIST], [("Dockside Dues", "Harbour.dat")])
+        self.assertEqual(len(m.SCENARIO_LIST), 7)
+        self.assertEqual(len({s.seed for s in m.CITY_STARTS}), 7)
         self.assertEqual((m.MULTIPLAYER_LIST, m.TUTORIAL_LIST), ([], []))
         lines = [l for l in m.scenario_text().splitlines() if not l.startswith("#")]
-        self.assertEqual(lines[0], "1")
-        self.assertTrue(lines[2].startswith("[") and lines[4].endswith("]") and lines[5] == "Harbour.dat")
+        self.assertEqual(lines[0], "7")
+        self.assertEqual(lines[1], "Dockside Dues")
+        for i, start in enumerate(m.CITY_STARTS):
+            self.assertEqual(lines[1 + 5*i:6 + 5*i], [start.title, start.lines[0] + "~", start.lines[1] + "~",
+                                                     start.lines[2], start.file])
+            self.assertEqual(len(start.lines), 3)
+            self.assertTrue(start.lines[0].startswith("[") and start.lines[-1].endswith("]"))
         self.assertEqual([l for l in m.tutorial_text().splitlines() if not l.startswith("#")], ["0"])
         good = ("Title", ["[One line.]"], "A_b-1.dat")
         self.assertIn("Title", m.scenario_text([good]))
@@ -1033,10 +1404,32 @@ class DataPackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "at most 32"):
             m.scenario_text([(f"T{i}", ["[x]"], f"f{i}.dat") for i in range(33)])
 
+    def test_preset_portraits_use_real_face_layers(self):
+        heads = m.heads_table()
+        presets = [(row[0], row[12], *row[16:]) for row in m.hoods_table()]
+        presets.extend(row[8:] for row in m.default_ranking_table())
+        for gender, group, face, *parts in presets:
+            with self.subTest(face=face, parts=parts):
+                self.assertIn(face, heads["parts"][group][gender])
+                bank = heads["faces"][face]
+                self.assertEqual(bank["group"], gender)
+                for part, layer in zip(parts, (4, 3, 2, 5)):
+                    self.assertIn(part, range(bank["kinds"][layer]))
+
     def test_heads_rule_and_limits(self):
         h = m.heads_table()
         self.assertEqual((len(h["faces"]), len(h["clothes"]), len(h["clothes_files"]), len(h["parts"])), (62, 21, 21, 15))
         self.assertEqual([len(g) for g in h["outfit_groups"]], [11, 11])
+        from blender.portraits import layout
+        for woman, group in enumerate(h["outfit_groups"]):
+            for slot, sets in enumerate(group):
+                for n in sets:
+                    words = [w.split()[0] for run in layout.GARMENTS[n].values() for w in run if w]
+                    self.assertTrue(words, (slot, n))  # nobody is dealt the empty set
+                    if n != 2:  # both sexes wear the patrolman's tunic
+                        self.assertEqual("lady" in words, bool(woman), (slot, n))
+                    if slot != 8:
+                        self.assertFalse({"cassock", "cleric", "robe"} & set(words), (slot, n))
         men = {f for men, _ in h["parts"][:14] for f in men}
         self.assertEqual(men, set(range(33)))  # the menu's male-face count is 33: every man is in the first 14 groups
         self.assertEqual(h["parts"][14], h["parts"][0])
@@ -1099,13 +1492,70 @@ class DataPackTests(unittest.TestCase):
         for field in ("records", "sequences", "lists", "words", "table", "blocks"):
             self.assertEqual(rendered[field], plain[field])
         locs = rendered["locations"]
-        for i, module in [(0, "kerb_s"), (0x29, "pavement"), (0x54, "water"),
+        for i, module in [(0, "kerb_s"), (0x29, "lawn"), (0x54, "water"),
                           (96, "shop"), (rendered["sequences"][0][2][0], "roof")]:
             cells = locs[i]["grids"][0]["cells"]
             for piece, x, y in layout.MODULES[module][:3]:
                 self.assertEqual(cells[x][y], piece)
         self.assertEqual(locs[0]["grids"][1], locs[1]["grids"][0])
         self.assertEqual(sum(bool(p) for col in locs[0]["grids"][0]["cells"] for p in col), 15)
+
+    def test_station_joins_the_deck_without_generic_storeys_in_either_view(self):
+        from blender.buildings import layout
+
+        locs = m.rendered_locations()["locations"]
+        self.assertEqual([i for i, loc in enumerate(locs) if loc.get("whole_building")], [259, 282, 283])
+        for i, normal, flipped in ((259, "station", "station"), (282, "station_hall", "station_steps"),
+                                   (283, "station_steps", "station_hall")):
+            for grid, name in zip(locs[i]["grids"], (normal, flipped) * 2, strict=True):
+                cells = grid["cells"]
+                for piece, x, y in layout.MODULES[name]:
+                    self.assertEqual(cells[x][y], piece)
+                # Unfilled platform cells used to leave black holes below the track.
+                for _, x, y in layout.MODULES["pavement"]:
+                    self.assertNotEqual(cells[x][y + grid["cols"] - m.LOC_COLS], 0)
+
+    def test_tram_avenues_use_continuous_track_in_both_street_views(self):
+        from blender.buildings import layout
+
+        locs = m.rendered_locations()["locations"]
+        for kind, module in ((0x25, "rail_v"), (0x26, "rail_u"), (0x27, "crossing")):
+            expected = {(x, y): piece for piece, x, y in layout.MODULES[module]}
+            self.assertEqual(len(expected), 15)  # the whole street diamond
+            for view, grid in enumerate(locs[kind]["grids"]):
+                with self.subTest(kind=kind, view=view):
+                    self.assertEqual({(x, y): p for x, col in enumerate(grid["cells"])
+                                      for y, p in enumerate(col) if p}, expected)
+
+    def test_worn_avenue_lanes_stay_road_in_both_street_views(self):
+        locs = m.rendered_locations()["locations"]
+        asphalt = locs[0x36]["grids"]
+        self.assertNotEqual(asphalt, locs[0x14]["grids"])
+        for i in range(0x30, 0x35):
+            self.assertEqual(locs[i]["grids"], asphalt)
+
+    def test_avenue_aprons_have_no_wall_shadow_inside_the_paving(self):
+        from blender.buildings.overhead_layout import QUADS
+
+        d = m.locations_table()
+        m.fit_rooftops(d)
+        for i in (0, 2, 8, 10, 0x15, 0x17, 0x22, 0x24):
+            tile = d["locations"][i]["flag"]
+            self.assertNotIn(tile, (0, 2))
+            self.assertEqual(QUADS[tile], QUADS[m.pavement_shape(i)])
+
+    def test_lot_interior_and_fences_form_one_lawn(self):
+        from blender.buildings import overhead_layout as art
+
+        d = m.rendered_locations()
+        m.fit_rooftops(d)
+        locs = d["locations"]
+        for i in (0x29, 0x37, *range(m.LOC_TABLE[10], m.LOC_TABLE[11])):
+            self.assertEqual(locs[i]["flag"], art.LAWNS[-1])
+            self.assertEqual(locs[i]["grids"], locs[0x38]["grids"])
+        # Top, right, bottom and left; outer and inner corners start at top left.
+        for start, first in ((0x38, 25), (0x3C, 29), (0x40, 33)):
+            self.assertEqual([locs[start + k]["flag"] for k in range(4)], list(range(first, first + 4)))
 
     def test_rooftop_bank_uses_roofs_not_kerbs_for_buildings(self):
         import json
@@ -1150,7 +1600,11 @@ class DataPackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([sys.executable, str(ROOT / "tools/make_data_pack.py"), tmp], check=True, capture_output=True)
             files = sorted(p.relative_to(tmp).as_posix() for p in pathlib.Path(tmp).rglob("*") if p.is_file())
-            self.assertEqual(files, sorted(m.target(f) for f in m.FAMILIES))
+            extra = ["Scenarios/" + s.file for s in m.CITY_STARTS[1:]]
+            self.assertEqual(files, sorted([m.target(f) for f in m.FAMILIES] + extra))
+            for start in m.CITY_STARTS:
+                data = (pathlib.Path(tmp) / f"Scenarios/{start.file}").read_bytes()
+                self.assertEqual(data, m.scenario_template(start))
             for fam, fn in m.FAMILIES.items():
                 expected = fn()
                 self.assertEqual((pathlib.Path(tmp) / m.target(fam)).read_bytes(),
@@ -1160,6 +1614,33 @@ class DataPackTests(unittest.TestCase):
             self.assertEqual([p.name for p in pathlib.Path(tmp).rglob("*.txt")], ["DAMAGE_TABLE.txt"])
             r = subprocess.run([sys.executable, str(ROOT / "tools/make_data_pack.py"), tmp, "--families", "NOPE"], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
+
+    def test_overview_slides_come_from_the_pack_backdrop_with_our_words(self):
+        from PIL import Image
+        from ui_art import lessons
+        if lessons.fonts() is None:
+            self.skipTest("the private font cache is not on this machine")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = pathlib.Path(tmp)
+            self.assertEqual(lessons.write(root), 0, "no backdrop: no slides")
+            self.assertFalse((root / lessons.LIST).exists())
+            (root / "Graphics/Menu").mkdir(parents=True)
+            backdrop = Image.new("RGB", (640, 480), (20, 90, 40)).quantize(colors=256)
+            palette = backdrop.getpalette()[:768]
+            backdrop.save(root / lessons.BACKDROP)
+            self.assertEqual(lessons.write(root), len(lessons.SLIDES))
+            lines = [l for l in (root / lessons.LIST).read_text(encoding="ascii").splitlines() if not l.startswith("#")]
+            self.assertEqual(int(lines[0]), len(lessons.SLIDES))
+            for picture, narration in zip(lines[1::2], lines[2::2], strict=True):
+                self.assertEqual(narration, "-", "the slides have no voice")
+                with Image.open(root / picture.replace("\\", "/")) as im:
+                    self.assertEqual((im.size, im.mode), ((640, 480), "P"))
+                    # the menu buttons draw through the slide's palette: keep the backdrop's
+                    self.assertEqual(im.getpalette()[:len(palette)], palette)
+                    # the button row stays the backdrop's own
+                    rgb = im.convert("RGB")
+                    self.assertEqual(rgb.getpixel((320, 452)), backdrop.convert("RGB").getpixel((320, 452)))
+            self.assertEqual(len(lines) - 1, 2 * len(lessons.SLIDES))
 
 
 if __name__ == "__main__":

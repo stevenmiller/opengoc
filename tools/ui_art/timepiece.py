@@ -10,10 +10,11 @@ import kit
 W, H = 67, 88
 CENTRE = (33.5, 43.5)
 # Pewter from the lit arris to the recess, then the silvered dial and the gilt ring.
-PEWTER = ('#cbbfa6', '#8d816b', '#4d473b')
-STEEL = ('#8f8877', '#57503f', '#26241d')
-SILVER = ('#f6f2e4', '#d9cfba', '#a99e88')
-GILT = ('#ffe9a0', '#e4b84c', '#a8742a')
+PEWTER = ('#b8a98e', '#7c705a', '#413b30')
+STEEL = ('#645d4e', '#3f392d', '#1c1a15')
+SILVER = ('#fffdf4', '#dcd2be', '#b4a894')
+GILT = ('#ffe08a', '#d8a640', '#a0702c')
+DOME = ('#b49a68', '#8a7448', '#54462c')
 INK, WHITE = '#2a2519', '#fffdf2'
 DAYS = {'M': '10001 11011 10101 10101 10001 10001 10001', 'O': '01110 10001 10001 10001 10001 10001 01110',
         'N': '10001 11001 11001 10101 10011 10011 10001', 'T': '11111 10101 00100 00100 00100 00100 01110',
@@ -78,10 +79,13 @@ def case(fast):
     picture.shadow(ring, .7, 1, 1.4, .5)
     picture.paint(ring, metal(GILT, 31))
     picture.bevel(ring, 1.6, .7)
-    for i in range(12):
-        picture.paint(picture.line([polar(i/12, 14), polar(i/12, 19.2)], 1.1), kit.flat(W, H, rgb('#5c4118')))
+    for i in range(24):         # etched: a long stroke on the hour, a short one between
+        picture.tone(picture.line([polar(i/24, 13.6 if i % 2 else 13.2), polar(i/24, 15.4 if i % 2 else 18.2)], .8), -.38 if i % 2 else -.6)
     dial = picture.circle(*CENTRE, 13.4)
     picture.paint(dial, metal(SILVER, 17))
+    if not fast:                # the sky, softly, in the upper left of the enamel
+        for r, tone in ((11.5, .10), (8.5, .14), (5.5, .18)):
+            picture.tone(picture.circle(29.5, 37.5, r)*dial, tone)
     picture.bevel(1-dial, 1.4, .5, inside=dial)
     if fast:
         # At full speed the hands are a blur: three turned sectors on the bare dial.
@@ -91,17 +95,20 @@ def case(fast):
         for turn in (0, 1/3, 2/3):
             picture.tone(picture.line([CENTRE, polar(turn, 13)], .8), -.4)
     plate = picture.rect(15, 73, 52, 85, 2)
-    picture.paint(plate, metal(PEWTER, 3))
+    picture.shadow(plate, 0, 1, 1.4, .6)
+    picture.paint(plate, metal((PEWTER[1], '#5e543f', PEWTER[2]), 3))
     picture.bevel(plate, 1.6, .6)
     card = picture.rect(18, 75, 49, 83.5)
     picture.paint(card, metal((SILVER[1], '#c6bba3', PEWTER[0]), 8))
-    picture.bevel(1-card, 1.4, .5, inside=card)
+    picture.bevel(1-card, 2.2, .75, inside=card)
+    for x in (18.6, 48.4):      # the card turns away at both ends
+        picture.tone(picture.rect(x-1.6, 75, x+1.6, 83.5)*card, -.3)
     dome = picture.ellipse(14, 1, 53, 23) * picture.rect(14, 0, 53, 19)
     picture.shadow(dome, 0, 1.2, 1.6, .5)
-    picture.paint(dome, metal(('#d8cbae', '#a69878', '#75694f'), 41))
+    picture.paint(dome, metal(DOME, 41))
     picture.bevel(dome, 2.4, .7)
     gauge = picture.ellipse(18, 3.5, 49, 23) * picture.rect(18, 3, 49, 16.5)
-    picture.paint(gauge, metal((SILVER[1], '#b9ac8f', '#93876d'), 43))
+    picture.paint(gauge, metal(('#dcc490', '#b09664', '#846c42'), 43))
     picture.bevel(1-gauge, 1.4, .5, inside=gauge)
     for i in range(5):
         a = (i-2)/8.6
@@ -127,11 +134,11 @@ def baton(turn, tail, reach, wide, inks, centre=CENTRE):
 
 
 def hand(i):
-    im = baton(i/25, 1.5, 14.5, 1.5, (INK, '#5a5034', '#a8701c'))
+    im = baton(i/25, 2.5, 15.5, 1.3, (INK, '#5a5034', INK))
     d = ImageDraw.Draw(im)
-    d.rectangle((32, 42, 35, 45), INK)
-    d.rectangle((33, 43, 34, 44), GILT[1])
-    d.point((33, 43), WHITE)
+    d.rectangle((33, 42, 34, 45), INK)
+    d.rectangle((32, 43, 35, 44), INK)
+    d.point((33, 43), GILT[1])
     return im
 
 

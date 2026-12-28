@@ -11,12 +11,17 @@ name = "game"
 path = "src/main.rs"
 
 [dependencies]
+canonical = { path = "../canonical" }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
 formats = { path = "../formats" }
 sim = { path = "../sim" }
 fix_registry = { path = "../fix_registry" }
 platform = { path = "../platform" }
 mods = { path = "../mods", optional = true }
+# The multiplayer channel (multiplayer/secure.rs): Noise NX with X25519, ChaCha20-Poly1305 and SHA-256, pure Rust
+# (no C compiler needed). Apache-2.0 OR MIT. Its own random source is replaced by platform::os_random.
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-sha2"] }
 
 [features]
 # The mod layer (docs/mods-design.md). Off by default: the vanilla build links no mod code.

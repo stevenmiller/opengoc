@@ -18,6 +18,21 @@ def field(rng, n):
     return sample
 
 
+def blade_field(rng, n=96):
+    """Seeded clusters of two or three blades, each one cell wide and a few long, on a grid that wraps."""
+    grid = [[rng.uniform(-.35, .35) for _ in range(n)] for _ in range(n)]
+    for _ in range(n*n//5):
+        i, j, value = rng.randrange(n), rng.randrange(n), rng.choice((-1, -.8, .7, .9, 1))
+        for k in range(rng.choice((1, 1, 2))):
+            for step in range(rng.choice((1, 2, 2))):
+                # Upright on the screen is the diagonal of the lot.
+                grid[(j+step+k) % n][(i-step+k) % n] = value*rng.uniform(.6, 1)
+
+    def sample(x, y):
+        return grid[int(y*n) % n][int(x*n) % n]
+    return sample
+
+
 def smooth(t):
     return t*t*(3-2*t)
 
@@ -26,6 +41,8 @@ def cover(seed, edges='', trees=(), distant=False):
     """Return linear RGB at a point in a 96-unit lot, measured from the lower left."""
     common, local = Random(9721), Random(seed+801)
     clumps, tips = field(common, 16), field(common, 41)
+    # Short blades: fine across the slope and a little longer down it. Repeats with the lot.
+    blades = blade_field(Random(577))
     warp, damp, worn, tufts = (field(local, n) for n in (4, 3, 7, 19))
 
     def sample(u, v):
@@ -38,7 +55,11 @@ def cover(seed, edges='', trees=(), distant=False):
         b = worn(x-bend, y+bend)
         nap = clumps(x, y)
         fine = .055*nap + (.025 if distant else .105)*tips(x, y)
-        tone = fine + blend*(.125*a + .10*b + .11*tufts(x, y) - .035*nap)
+        if distant:
+            tone = fine + blend*(.125*a + .10*b + .11*tufts(x, y) - .035*nap)
+        else:
+            # Close up the grain leads. The broad clouds read as damp stains on a small lawn.
+            tone = fine + .34*blades(x, y) + blend*(.045*a + .04*b + .07*tufts(x, y) - .035*nap)
         if distant:
             # Mute the patches that would read as high-contrast spots
             # when several square metres share a single map pixel.
@@ -58,6 +79,11 @@ def cover(seed, edges='', trees=(), distant=False):
         warm = (.08 if distant else .13)*blend*b
         # Lift the distant wash a little under the overhead studio's sun.
         light = 1.18 if distant else 1
+        if not distant:
+            # Dry olive, not a green wash.
+            return (.080*(1+1.0*tone+.5*warm)*(1-1.1*shade),
+                    .079*(1+1.0*tone)*(1-shade),
+                    .019*(1+.6*tone-.5*warm)*(1-.6*shade))
         return (light*.073*(1+1.30*tone+warm)*(1-1.2*shade),
                 light*.112*(1+.94*tone)*(1-shade),
                 light*.042*(1+.45*tone-warm)*(1-.6*shade))
@@ -68,7 +94,7 @@ def paint(material, lot, scale, offset=None):
     """Map the same patch to lot coordinates regardless of overscan or camera."""
     import bpy
     distant = offset is not None
-    size = 64 if distant else 128
+    size = 64 if distant else 192
     sample = cover(*lot, distant=distant)
     pixels = []
     for row in range(size):

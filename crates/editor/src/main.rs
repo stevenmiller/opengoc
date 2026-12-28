@@ -84,6 +84,8 @@ mod session;
 /// session.rs's GU35 snapshot (`Session::record_refusals`, called from `end_week`) names the game's clipboard lists.
 /// The editor never ends a week; this stand-in only lets the shared file compile and returns empty lists.
 mod organiser {
+    // The editor never runs accountant orders.
+    pub fn finish_survey(_: &mut sim::world::World, _: sim::block_survey::Visit) {}
     pub mod clipboard {
         pub fn build_lists(_: &sim::world::World, _: usize) -> Vec<Vec<sim::order_issue::Target>> {
             vec![Vec::new(); 64]

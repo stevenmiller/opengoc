@@ -197,6 +197,8 @@ pub(crate) fn invalid<T>(msg: String) -> Result<T> {
 
 /// Every table the game loads, parsed from the user's install.
 #[derive(Debug, Clone)]
+#[derive(canonical::Encode)]
+#[canonical(no_decode)]
 pub struct Tables {
     pub constants: Constants,
     pub economics: economics::Economics,
@@ -583,10 +585,10 @@ mod tests {
         // the action table names animations the generated actor description has (written by the art generator, not here)
         let actions = combat::Actions::parse_pack(&g.pack_table("ACTIONS").unwrap().unwrap()).unwrap();
         assert_eq!(actions.rows[5][13], 13);
-        // the menu lists: one scenario of our own, no multiplayer scenarios, no tutorials
+        // the menu lists: our single-player scenarios, no multiplayer scenarios or tutorials
         let menu = |id: &str| text::MenuEntry::parse_pack_all(&g.pack_table(id).unwrap().unwrap()).unwrap();
         let (scen, multi, tut) = (menu("SCENARIO"), menu("SCENARIO_MULTIPLAYER"), menu("TUTORIAL"));
-        assert_eq!((scen.len(), scen[0].title.as_str(), scen[0].file.as_str(), multi.len(), tut.len()), (1, "Dockside Dues", "Harbour.dat", 0, 0));
+        assert_eq!((scen.len(), scen[0].title.as_str(), scen[0].file.as_str(), multi.len(), tut.len()), (7, "Dockside Dues", "Harbour.dat", 0, 0));
         let data = g.pack_file(&format!("Scenarios/{}", scen[0].file)).unwrap().unwrap();
         let seed = crate::save::parse_template(&data).unwrap();
         assert_eq!(seed.raw, crate::save::write_chunks::chunks(&seed));

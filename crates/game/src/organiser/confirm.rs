@@ -907,6 +907,10 @@ impl Organiser {
 
     /// 0x704420: the saving box (set 9003) at the `+0x1410 +0x414` record into `+0x4244` (closing a box there).
     fn show_saving(&mut self) {
+        // A multiplayer organiser does not autosave. Only the host writes checkpoints, separately.
+        if crate::multiplayer::commands::capturing() {
+            return;
+        }
         self.close_slot(Slot::H4244);
         self.open_box(Ask::Status(Slot::H4244), *SAVING, W_SAVING, 9003, None);
     }
@@ -1030,6 +1034,7 @@ impl Organiser {
     fn again_answer(&mut self, s: &mut Session, ask: &Ask, yes: bool) {
         if let Ask::AgainStaff { k, law, staff, handle } = *ask {
             if yes && !s.world.is_removed(staff) {
+                crate::organiser::net(crate::multiplayer::commands::Org::StaffYes { staff: staff.0, law, handle, entry: Some(k as u16) });
                 self.retry_staff_yes(s, k, law, staff, handle);
             }
             return;
@@ -1047,6 +1052,10 @@ impl Organiser {
             }
             // 0x5BA550 -> 0x5BA630 returns a bomb by the card class (`+0x2DD0` = 0x15), the class the Retry Order
             // took its bomb by (bug GU9), not by the plan's type
+            // (a Retry Order's repeat was confirmed by its own command, reports.rs)
+            if retry.is_none() {
+                crate::organiser::net(crate::multiplayer::commands::Org::Cancel { lt: lt.0, plan: id, bomb });
+            }
             let _ = s.with_serial(|w, n| sim::plans::world::cancel_plan_with(w, g, lt, id, n, bomb));
         }
     }
@@ -1073,7 +1082,6 @@ impl Organiser {
         self.slot_fix = old.slot_fix;
         self.promotion_limit_fix = old.promotion_limit_fix;
         self.hood_overlay_fix = old.hood_overlay_fix;
-        self.card_pick_fix = old.card_pick_fix;
         self.voice = old.voice;
         self.graph_mem = old.graph_mem;
         self.graph = old.graph;
@@ -1108,12 +1116,21 @@ impl Organiser {
     /// (Scenarios); any other game gets a new city in place from the launch block, the generator not reseeded,
     /// then `+0x4238` = 0 and `Organiser_set_pages`(0xB, 0xB) (the newspaper).
     pub(super) fn new_city(&mut self, s: &mut Session) -> Click {
+        // a multiplayer game: the host asks, the other player agrees, then both PCs start a new city
+        if crate::multiplayer::commands::capturing() {
+            self.msg = crate::multiplayer::window::propose(crate::multiplayer::lobby::Ask::NewCity);
+            return Click::None;
+        }
         if let Some(page) = pages::new_city_choice(s) {
             return Click::FrontEnd(page);
         }
         let Some(g) = org_art::game_dir() else { return Click::None };
-        let seed = s.world.rng.seed;
-        match s.new_city_in_place(g, seed) {
+        let next = if g.is_independent() {
+            crate::independent_city::replace(g, s, None)
+        } else {
+            s.new_city_in_place(g, s.world.rng.seed)
+        };
+        match next {
             Ok(ns) => {
                 *s = ns;
                 self.new_world(s);
@@ -1132,6 +1149,11 @@ impl Organiser {
     /// `Game_load_dispatch` 0x7047D0 (state 7 after the restart box), [`pages::restart`]; then `+0x4238` = 0 and
     /// `Organiser_set_pages`(0xB, 0xB).
     pub(super) fn restart(&mut self, s: &mut Session) {
+        // a multiplayer game: the host asks, the other player agrees, then both PCs start the game again
+        if crate::multiplayer::commands::capturing() {
+            self.msg = crate::multiplayer::window::propose(crate::multiplayer::lobby::Ask::Restart);
+            return;
+        }
         let Some(g) = org_art::game_dir() else { return };
         match pages::restart(g, s) {
             Ok(ns) => {
@@ -1154,6 +1176,14 @@ impl Organiser {
     /// panel state `+0x4238` = 1 (the Load panel) with no slot chosen (`+0x41B4` = 0), the organiser headers and
     /// `News_build` again; the page stays.
     pub(super) fn load_slot(&mut self, s: &mut Session, k: usize) {
+        // a multiplayer game: the slots are the host's multiplayer checkpoints; the host asks the other player to
+        // agree, then both PCs load it
+        if crate::multiplayer::commands::capturing() {
+            self.opts.panel = OptPanel::Load;
+            self.opts.slot = None;
+            self.msg = crate::multiplayer::window::load(k);
+            return;
+        }
         let Some(g) = org_art::game_dir() else { return };
         let file = pages::slot_files(k + 1).into_iter().next();
         let res = match &file {
@@ -1198,6 +1228,11 @@ impl Organiser {
     /// [`pages::trim_save_name`]), the panel state back to 4 (Save) with no slot chosen; on failure the box
     /// "There was a problem saving the game, ..." (set 9000).
     pub(super) fn save_slot(&mut self, s: &mut Session, k: usize) {
+        // a multiplayer game: never a save slot; the host writes a multiplayer checkpoint instead
+        if crate::multiplayer::commands::capturing() {
+            self.msg = crate::multiplayer::window::save();
+            return;
+        }
         let name = self.opts.name.take().unwrap_or_else(|| format!("Week {}", s.shown_week()));
         self.opts.panel = OptPanel::Save;
         self.opts.slot = None;
@@ -1488,6 +1523,24 @@ mod tests {
         assert_eq!(mb.w, 348);
         assert_eq!(mb.buttons.len(), 1);
         assert!(!o.boxes.last().unwrap().draggable);
+    }
+
+    #[test]
+    fn multiplayer_streets_confirmation_does_not_claim_to_save() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        let mut s = Session::shared_city(&g).unwrap();
+        let mut o = Organiser::open();
+        crate::multiplayer::commands::capture(|| {
+            o.hit_streets();
+            o.update(&mut s);
+            assert!(o.box_open());
+            o.top_answer(&mut s, 2);
+            assert!(!o.box_open());
+            assert!(matches!(o.updates(&mut s, 2), Click::Autosave));
+            o.autosave_done(true); // main.rs acknowledges without writing a single-player save
+            assert!(matches!(o.update(&mut s), Click::HitTheStreets));
+        });
     }
 
     /// The objectives button opens the window (OK, 350 wide, centred, not draggable) and OK closes it with the

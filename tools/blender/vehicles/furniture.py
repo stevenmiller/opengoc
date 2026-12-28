@@ -32,8 +32,8 @@ PROPS = {
 # left of it to undo the class-1 offset on the kerb.
 # Type: (views, crown radius, crown base, tip) in metres.
 TREES = {
-    4: (4, 1.47, 1.95, 5.7),
-    30: (4, 1.55, 1.93, 5.25),
+    4: (4, 1.70, 1.98, 5.7),
+    30: (4, 1.72, 2.02, 5.10),
     38: (1, 2.30, 2.54, 6.85),
     39: (1, 1.02, 2.12, 6.65),
     40: (1, 3.05, 1.40, 6.20),
@@ -136,8 +136,8 @@ def shadow(kind, rx, ry, greens=()):
 
 # Give the foliage a short ramp of its own. Quantizing directly against the
 # car paints turns the bright leaf tips to brass and the shade to black.
-GREENS = ((24, 36, 24), (36, 51, 28), (48, 65, 31), (61, 79, 35),
-          (75, 93, 39), (90, 108, 43), (109, 125, 51), (131, 144, 64))
+GREENS = ((25, 35, 23), (38, 49, 27), (53, 61, 29), (69, 75, 32),
+          (85, 89, 36), (101, 104, 41), (116, 122, 51), (134, 143, 66))
 
 
 def tree_shadow(kind, colours, inks):
@@ -145,7 +145,8 @@ def tree_shadow(kind, colours, inks):
     from PIL import Image
     from . import layout
     x, y = tree_foot(kind)
-    rx = round(TREES[kind][1]*layout.SCALE)
+    # The round kerb crowns throw a smaller, closer shade than they are wide: the paving shows round it.
+    rx = round((TREES[kind][1] if kind in PARK_TINTS else 1.30)*layout.SCALE)
     ry = round(rx*.46)
     image = Image.new('L', RENDER)
     # Indexed blits have no partial alpha. Fade both the shade and its

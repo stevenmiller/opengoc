@@ -468,18 +468,24 @@ def print_grade(image, page, gain):
 
 
 def controls(image, page, studio):
-    panels = {'new':[(58,194,522,138), (284,36,71,71)], 'gameoptions':[(53,73,538,119)],
-              'advanced':[(193,52,255,289)], 'details':[(284,20,71,71)],
+    # Inclusive bottom/right edges, as in ImageDraw.rectangle. The list's
+    # first row starts at y=38, five pixels below the top of its well.
+    panels = {'new':[(59,195,521,136), (284,36,71,71)], 'gameoptions':[(53,72,537,110)],
+              'advanced':[(193,52,253,285)], 'details':[(284,20,71,71)],
               'hall1':[(284,36,71,71),(124,220,71,71),(444,220,71,71)],
               'hall2':[(20+304*i,32+96*j,71,71) for i in range(2) for j in range(4)]}
     if page in ('load','lessons','missions'):
-        panels[page] = [(59,37,522,183)]
+        panels[page] = [(59,33,521,185)]
     d = ImageDraw.Draw(image,'RGBA')
     if studio:
         # Defocus busy props underneath the live type, not the controls themselves.
         for x, y, w, h in panels.get(page, ()):
             box = (x, y, x+w, y+h)
-            image.paste(image.crop(box).filter(ImageFilter.GaussianBlur(2)), box)
+            well = image.crop(box).filter(ImageFilter.GaussianBlur(1.1 if page == 'new' else 2))
+            if page == 'new' and w > 71:
+                # Smoked glass: the wood goes black, only the sunlit papers come through, dim enough for white type.
+                well = well.point(lambda v: round(.62*max(0, v-58)))
+            image.paste(well, box)
         if page in ('network', 'credits'):
             d.rounded_rectangle((141, 161, 499, 316), 6, fill=(16, 13, 10, 146))
         if page == 'hall1':
@@ -492,17 +498,24 @@ def controls(image, page, studio):
             d.rounded_rectangle((x+w+6, y+2, x+w+214, y+h-2), 5, fill=(10,8,7,118))
     if page == 'gameoptions':
         for y in (220,262,304):
-            d.rounded_rectangle((399,y,577,y+18),4,fill=(31,25,18,165),outline=(211,192,160,175))
+            d.rounded_rectangle((399,y,577,y+18),4,fill=(31,25,18,135))
     if page in ('load', 'lessons', 'missions'):
-        d.rounded_rectangle((209,15,431,36), 5, fill=(31,27,21,206))
+        d.rounded_rectangle((209,15,431,32), 5, fill=(31,27,21,140))
     if page == 'details':
         for y in (227,269,311):
-            d.rounded_rectangle((268,y-2,371,y+19), 4, fill='#313b40', outline='#cdb891')
+            d.rectangle((271,y,368,y+17), fill='#313b40', outline='#cdb891')
     for x,y,w,h in panels.get(page,()):
         # Darker framed wells under live white type, the menu counterpart
         # of the ruled greige fields on the light organiser pages.
         opacity = (185 if page in ('new', 'gameoptions') else 173) if studio else 165
+        if studio and page == 'new' and w > 71:
+            opacity = 40
         d.rectangle((x,y,x+w,y+h),fill=(16,13,10,opacity),outline='#655641',width=3)
-        d.line([(x,y+h),(x,y),(x+w,y)],'#edce8d',1)
-        d.line([(x+3,y+h-3),(x+w-3,y+h-3),(x+w-3,y+3)],'#bf9c68',1)
+        # Recess the text wells. Portrait mounts keep a raised top edge.
+        if w > 71:
+            d.line([(x,y+h),(x,y),(x+w,y)],'#43382e',1)
+            d.line([(x+3,y+h-3),(x+w-3,y+h-3),(x+w-3,y+3)],'#ab9266',1)
+        else:
+            d.line([(x,y+h),(x,y),(x+w,y)],'#edce8d',1)
+            d.line([(x+3,y+h-3),(x+w-3,y+h-3),(x+w-3,y+3)],'#bf9c68',1)
     return image

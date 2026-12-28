@@ -21,10 +21,12 @@ MASONRY = {
     'brick_orange': ((.80, .150, .060), (.40, .052, .024), (.62, .40, .28)),
     'brick_buff': ((.76, .455, .190), (.42, .205, .078), (.62, .44, .26)),
     'brick_brown': ((.40, .070, .036), (.140, .022, .014), (.34, .22, .16)),
+    'brick_tan': ((.46, .185, .105), (.25, .092, .055), (.36, .215, .145)),
     'brick_cream': ((.95, .83, .62), (.66, .50, .310), (.52, .41, .28)),
 }
 ASHLAR = {
     'ashlar_lime': ((.86, .71, .47), (.70, .56, .36), (.37, .28, .18)),
+    'ashlar_grey': ((.52, .495, .43), (.42, .40, .345), (.23, .215, .185)),
     'ashlar_brown': ((.30, .145, .078), (.24, .112, .060), (.115, .054, .031)),
     'granite': ((.36, .335, .30), (.28, .262, .235), (.14, .13, .118)),
 }
@@ -33,17 +35,23 @@ SLATES = {
     'slate': ((.150, .142, .135), (.090, .088, .088), (.022, .022, .024)),
     'slate_blue': ((.112, .132, .148), (.066, .082, .096), (.018, .022, .027)),
     'tile': ((.285, .164, .106), (.185, .096, .062), (.064, .036, .026)),
+    'shingle': ((.62, .54, .41), (.33, .275, .195), (.20, .165, .115)),
+    'shingle_grey': ((.50, .475, .42), (.265, .245, .21), (.165, .150, .125)),
+    'shingle_brown': ((.50, .365, .235), (.27, .18, .105), (.165, .11, .07)),
+    'flags': ((.215, .222, .262), (.180, .186, .220), (.118, .122, .148)),
     'copper': ((.086, .138, .076), (.072, .116, .064), (.028, .046, .026)),
 }
 PLAIN = {
-    'limestone': (.82, .71, .52), 'brownstone': (.25, .115, .062), 'brownstone_lit': (.40, .205, .112),
+    'limestone': (.72, .625, .465), 'brownstone': (.25, .115, .062), 'brownstone_lit': (.40, .205, .112),
     'terracotta': (.60, .235, .105), 'cream': (.92, .78, .53), 'white': (.96, .92, .82), 'sand': (.72, .52, .29),
+    'timber': (.52, .245, .070), 'timber_dark': (.24, .100, .028), 'pilaster': (.47, .44, .375), 'olive': (.165, .130, .055), 'pale_gravel': (.60, .55, .46),
+    'shopglass': (.075, .100, .135), 'sheen': (.20, .245, .30), 'blue_light': (.085, .225, .47), 'blue_deep': (.022, .062, .165), 'whitewash': (.90, .87, .80),
     'oak': (.29, .115, .040), 'oak_dark': (.135, .052, .021), 'bottle': (.022, .090, .032), 'oxblood': (.19, .016, .014),
     'rust': (.50, .060, .024), 'canvas': (.80, .60, .33), 'navy': (.030, .045, .062),
     'black': (.036, .031, .028), 'stain': (.26, .205, .14), 'iron': (.040, .033, .028), 'pipe': (.082, .070, .060), 'bronze': (.095, .058, .028), 'verdigris': (.150, .270, .175),
     'zinc': (.40, .385, .355), 'lead': (.150, .143, .133), 'gilt': (.92, .60, .15), 'brass': (.74, .43, .10),
     'paving': (.40, .365, .305), 'curb': (.56, .49, .37), 'gravel': (.27, .24, .195), 'tar': (.085, .078, .070),
-    'glass': (.024, .023, .021), 'gloom': (.045, .032, .021), 'lamp': (.80, .43, .12), 'linen': (.84, .74, .55),
+    'glass': (.030, .036, .048), 'gloom': (.045, .032, .021), 'lamp': (.80, .43, .12), 'linen': (.84, .74, .55),
     'blind': (.56, .43, .22), 'blind_green': (.075, .135, .065), 'goods_red': (.50, .060, .030), 'goods_blue': (.10, .16, .22),
     'leaf': (.075, .165, .035), 'flower': (.70, .055, .040), 'clay': (.46, .150, .066), 'skylight': (.30, .345, .335),
     'sheet': (.200, .188, .168), 'north_light': (.120, .142, .140),
@@ -104,11 +112,16 @@ def paint(name):
         link(n.outputs['Fac'], r.inputs[0])
         return r.outputs[0]
 
+    # A roof plane turned from the light: the same shingles, deep and a little cooler.
+    shade = name.endswith('_shade')
+    name = name.removesuffix('_shade')
     pattern = {**MASONRY, **ASHLAR, **SLATES}.get(name)
+    if shade:
+        pattern = [(r*.27, g*.28, b*.31) for r, g, b in pattern]
     if pattern:
-        size = {'ashlar_lime': (16, 8, .30), 'ashlar_brown': (16, 8, .30), 'granite': (16, 8, .5)}.get(name)
+        size = {'ashlar_lime': (16, 8, .30), 'ashlar_grey': (16, 8, .30), 'ashlar_brown': (16, 8, .30), 'granite': (16, 8, .5)}.get(name)
         if name in SLATES:
-            size = (12, 64, .55) if name == 'copper' else (6, 4, .42)
+            size = (12, 64, .55) if name == 'copper' else (6, 6, .4) if name == 'flags' else (6.5, 3.4, .34) if name[:7] == 'shingle' else (6, 4, .42)
         width, row, joint = size or (6.4, 3.2, .46)
         b = node('TexBrick', offset=.5, squash=1)
         for key, value in {'Color1': pattern[0], 'Color2': pattern[1], 'Mortar': pattern[2]}.items():
@@ -133,13 +146,15 @@ def paint(name):
         dark.color = (.36, .36, .36, 1)
         link(phase, lap.inputs[0])
         link(tint(tint(BOARDS[name], lap.outputs[0]), noise(2.2, .86, 1.05)), base)
-    elif name in ('glass', 'skylight', 'north_light'):
+    elif name in ('glass', 'skylight', 'north_light', 'shopglass', 'blue_light', 'blue_deep'):
         # The upper lights catch a little sky; the room behind stays dark.
         shader.inputs['Roughness'].default_value = .45
         link(tint(PLAIN[name], noise(1.6, .70, 1.65)), base)
+    elif name == 'pale_gravel':
+        link(tint(tint(PLAIN[name], noise(20, .72, 1.18)), noise(1.8, .84, 1.08)), base)
     elif name in ('gravel', 'tar', 'lead', 'zinc', 'sheet', 'paving', 'curb', 'verdigris'):
         link(tint(PLAIN[name], noise(2.4, .74, 1.14)), base)
-    elif name in ('limestone', 'brownstone', 'brownstone_lit', 'terracotta'):
+    elif name in ('limestone', 'pilaster', 'whitewash', 'brownstone', 'brownstone_lit', 'terracotta'):
         link(tint(PLAIN[name], noise(3.2, .86, 1.06)), base)
     else:
         base.default_value = (*PLAIN[name], 1)
@@ -155,10 +170,14 @@ class Mesh:
     def __init__(self):
         self.points, self.faces, self.inks, self.uvs = [], [], [], []
         self.lift = 0
+        # Set for the furniture of a roof seen from the other side of the lot.
+        self.turned = False
 
     def poly(self, ink, points, uvs):
         i = len(self.points)
         for u, v, z in points:
+            if self.turned:
+                u, v = SIDE-u, SIDE-v
             self.points.append(((u+v-SIDE)/SCALE, (v-u)/SCALE, (z+self.lift)/RISE))
         self.faces.append(tuple(range(i, i+len(points))))
         self.inks.append(ink)

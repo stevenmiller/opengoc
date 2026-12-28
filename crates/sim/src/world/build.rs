@@ -112,6 +112,7 @@ type Owner = Option<(ObjId, &'static str)>;
 
 /// Gang data that is not an object field: chunk 12's tile lists (`u8 x, u8 y` map tiles).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct GangTiles {
     /// → list `+0x1DC` (tiles of kind 3 or 9).
     pub tiles_1dc: Vec<[u16; 2]>,

@@ -11,6 +11,7 @@ use crate::Result;
 /// `LastWeekReport.txt`: 13 lines read with `read_string` into a 0x44C-byte object (pointer in global
 /// `0x7C0038`); each line is copied to a new string, pointers at `+0x3F4 + 4 * i` (temp buffer `+0x32C`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct LastWeekReport {
     /// the we-failed line, the job-completed line, … `%s` = a person's name.
     pub lines: Vec<String>,
@@ -59,6 +60,7 @@ impl LastWeekReport {
 /// 75 strings in the shipped file. The order is the game's own read order; the simulation indexes it (the log
 /// text is not copied into this repo).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct ReportMessages {
     pub lines: Vec<String>,
 }
@@ -107,6 +109,7 @@ impl ReportMessages {
 
 /// One scenario / tutorial menu entry (12-byte node: title, description, file name).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct MenuEntry {
     pub title: String,
     /// Built like the game: the description lines (read until a line contains `]`) are concatenated, a
@@ -219,6 +222,7 @@ impl MenuEntry {
 /// One entry of `DefaultHST.txt`: the game turns these into the 0x68-byte records of `Data\Hall Of Fame.dat`
 /// ([`HallOfFameEntry::record`]) and writes that file.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct HallOfFameEntry {
     pub first_name: String,
     pub second_name: String,

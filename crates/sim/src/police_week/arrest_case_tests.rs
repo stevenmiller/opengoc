@@ -24,16 +24,20 @@ fn scene_world() -> World {
     World::from_save(save, tables)
 }
 
-/// A hood of gang slot `g`, arrested and in the police custody list, named by a new pending event.
-fn arrest_named_hood(w: &mut World, g: usize, n: usize) -> (ObjId, ObjId) {
-    let police = w.lists.t21.expect("police");
+fn plain_hood(w: &World, g: usize, n: usize) -> ObjId {
     let boss = w.gangs[g].boss;
     // the n-th plain hood of the gang's pool or of its lieutenants' squads (a hood of his own for each case)
     let mut hoods: Vec<ObjId> = w.obj(boss).child_list("hoods_a").to_vec();
     for &lt in w.obj(boss).child_list("t1f_a") {
         hoods.extend(w.obj(lt).child_list("hoods_a").iter().copied());
     }
-    let p = hoods.into_iter().filter(|&h| w.obj(h).class == Class::Hood).nth(n).expect("a plain hood");
+    hoods.into_iter().filter(|&h| w.obj(h).class == Class::Hood).nth(n).expect("a plain hood")
+}
+
+/// A hood of gang slot `g`, arrested and in the police custody list, named by a new pending event.
+fn arrest_named_hood(w: &mut World, g: usize, n: usize) -> (ObjId, ObjId) {
+    let police = w.lists.t21.expect("police");
+    let p = plain_hood(w, g, n);
     if let Some(f) = crate::court_week::hood_flags_mut(&mut w.obj_mut(p).data) {
         *f = (*f & !0x1F & !ce::flag84::WANTED) | g as u32 | ce::flag84::ARRESTED;
     }
@@ -74,6 +78,53 @@ fn expiring_case_does_not_release_another_cases_prisoner() {
             let expected = if fix { both } else if first { ce::flag84::WANTED } else { 0 };
             assert_eq!(flags, expected);
             assert_eq!(state_of(&w, live) == ce::state::IN_COURT, fix || !first);
+        }
+    }
+}
+
+/// A detective dropped one case this week (0x75F940). The prisoner is also
+/// named in a raid. Neither the dismissal nor a new trial is a confession.
+#[test]
+fn arrest_makes_the_raid_partner_wanted_but_not_the_dropped_cases_partner() {
+    let Some(dir) = formats::test_game_dir() else { return };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let mut base = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+    base.values.per_player[0] = 0;
+    let police = base.lists.t21.unwrap();
+    let (prisoner, raid) = arrest_named_hood(&mut base, 0, 0);
+    let dropped = tax_evasion_event(&mut base, police, false, prisoner, 1);
+    let raider = plain_hood(&base, 0, 1);
+    let killer = plain_hood(&base, 0, 2);
+    for (e, p, kind, state) in [
+        (raid, raider, 21, ce::state::INVESTIGATING),
+        (dropped, killer, 26, ce::state::DROPPED),
+    ] {
+        *crate::court_week::hood_flags_mut(&mut base.obj_mut(p).data).unwrap() &= !ce::flag84::WANTED;
+        event_add_perp(&mut base, e, p);
+        let ObjData::CrimeEvent(d) = &mut base.obj_mut(e).data else { unreachable!() };
+        d.crime_type = kind;
+        d.bits_14a = state;
+        if e == dropped {
+            d.weeks_left = 1;
+        }
+    }
+    for (mode, solved) in [(ArrestCase::Off, false), (ArrestCase::Human, true)] {
+        let mut w = base.clone();
+        let rep = custody_week_with(&mut w, false, mode).unwrap();
+        assert_eq!(rep.solved_by_arrest, u32::from(solved));
+        crate::week::crime_events_week(&mut w, police, &mut Default::default(), false, true);
+        let wanted = |p| w.obj(p).data.hood_base().unwrap().flags & ce::flag84::WANTED != 0;
+        assert_eq!(wanted(raider), solved);
+        assert!(!wanted(killer));
+        assert_eq!(state_of(&w, dropped), ce::state::DROPPED);
+        if solved {
+            assert_eq!(state_of(&w, raid), ce::state::IN_COURT);
+            let ObjData::CrimeEvent(d) = &w.obj(raid).data else { unreachable!() };
+            let id = d.event_id;
+            crate::court_week::court_cases_week(&mut w, true);
+            let cases = crate::court_week::court_cases(&w);
+            let (case, _) = cases.iter().find(|(c, _)| c.police && c.event == id).unwrap();
+            assert_eq!(case.state, 0, "new trial, before the first interrogation check");
         }
     }
 }
@@ -141,8 +192,37 @@ fn arrest_case_lets_the_detective_go_and_leaves_solved_events_alone() {
     custody_week_with(&mut w, false, ArrestCase::Human).unwrap();
     assert_eq!(state_of(&w, e), ce::state::SOLVED);
     assert_eq!(link_of(&w, det, "+0xC0"), None);
+    assert_eq!(link_of(&w, e, "+0x2C"), None);
     // already solved (4): nothing more happens, he is kept as before
     let rep = custody_week_with(&mut w, false, ArrestCase::Human).unwrap();
     assert_eq!((rep.kept, rep.solved_by_arrest), (1, 0));
     assert!(custody_list(&w, police, false).contains(&p));
+}
+
+/// Discussion 15 round 25: the arrest's solve also drops the event's investigator `+0x2C`, as a detective's own
+/// solve does when he is dissolved ([`dissolve`]; the original's clean-up 0x724770 drops a set life state). Kept,
+/// the link outlived the detective, and the case never took the random detective a solved case gets (0x576B30).
+/// With the improvement off nothing is solved and both links stay.
+#[test]
+fn arrest_solve_drops_the_events_investigator() {
+    let Some(dir) = formats::test_game_dir() else { return };
+    let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+    let mut base = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
+    let police = base.lists.t21.unwrap();
+    base.values.per_player[0] = 0;
+    let (_, e) = arrest_named_hood(&mut base, 0, 0);
+    let pool = *base.obj(police).child_list("type11").first().expect("a pool policeman");
+    let det = detective_from_policeman(&mut base, police, pool, "type12.2", |_| {});
+    set_link(&mut base, e, "+0x2C", det);
+    set_link(&mut base, det, "+0xC0", e);
+    if let ObjData::CrimeEvent(d) = &mut base.obj_mut(e).data {
+        d.bits_14a = ce::state::INVESTIGATING;
+    }
+    for (mode, solved) in [(ArrestCase::Off, false), (ArrestCase::Human, true)] {
+        let mut w = base.clone();
+        custody_week_with(&mut w, false, mode).unwrap();
+        assert_eq!(state_of(&w, e) == ce::state::SOLVED, solved, "{mode:?}");
+        let links = (link_of(&w, e, "+0x2C"), link_of(&w, det, "+0xC0"));
+        assert_eq!(links, if solved { (None, None) } else { (Some(det), Some(e)) }, "{mode:?}");
+    }
 }

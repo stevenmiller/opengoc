@@ -10,6 +10,7 @@ use crate::Result;
 /// `Hit Table.txt` / `Damage Table.txt`: `n`, then per weapon `len` and `len` ints.
 /// Hit table: `+0x04` n, `+0x08` lengths, `+0x00` row pointers; damage table: `+0x0C`, `+0x14`, `+0x10`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct WeaponTable {
     /// One row per weapon (pistol, tommy gun, rifle, shotgun, fist, bat/crowbar, knife, kick[, twin pistols]).
     /// Hit table: hit chance per range; damage table: result per `range * 8 + rand(0..7)`
@@ -174,6 +175,7 @@ impl WeaponTable {
 
 /// One result of a combat animation (4 bytes in the game).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct CartResult {
     /// `+0` result id (0 head pulled back … 12 get up from fall).
     pub id: u8,
@@ -189,6 +191,7 @@ pub struct CartResult {
 
 /// One attack type (0x14-byte record): four result lists, each `u8 count` + pointer to `count` results.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(canonical::Encode)]
 pub struct AttackType {
     /// The attack-type-id column is read into a local that is then reused as loop counter — **ignored**; records are
     /// stored in file order.
@@ -205,6 +208,7 @@ pub struct AttackType {
 
 /// `CART.txt`: count at `+0x00`, record array at `+0x04`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Cart {
     pub attacks: Vec<AttackType>,
 }
@@ -303,6 +307,7 @@ impl Cart {
 /// …; header line of the file). Values are animation ids, -1 = none. The trailing `# name` of each line is not
 /// read because exactly 51 numbers are read per row.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(canonical::Encode)]
 pub struct Actions {
     pub rows: Vec<[i16; 51]>,
 }

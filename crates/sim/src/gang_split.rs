@@ -60,6 +60,17 @@ pub fn share_pct(new_hoods: i32, old_hoods: i32) -> i32 {
     new_hoods.wrapping_mul(100) / old_hoods
 }
 
+/// The hood count the shares are taken of. The original reads the pool's count before the gangsters `+0x1BC` join it,
+/// but splits them with the others (bug GX16): with most of them on the successor's side his share passes 100 %, and
+/// the breakaway gets a rest below zero. `fix_gx16`: the count of everyone who is split.
+pub fn share_base(pool: i32, with_gangsters: i32, fix_gx16: bool) -> i32 {
+    if fix_gx16 {
+        with_gangsters
+    } else {
+        pool
+    }
+}
+
 /// Splits a value (`+0x32C..+0x340`, cash `+0x514`): the new gang gets `v * pct / 100`, the old keeps the rest.
 pub fn split_value(v: i32, pct: i32) -> (i32, i32) {
     let n = pct.wrapping_mul(v) / 100;
@@ -81,6 +92,14 @@ pub fn random_pick(r: i32, count: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GX16: 10 pool hoods and 4 gangsters; 13 follow the successor (12 and their leader), 1 breaks away. 10 rifles.
+    #[test]
+    fn gx16_the_breakaway_gets_no_less_than_nothing() {
+        let rest = |fix| split_value(10, share_pct(12, share_base(10, 14, fix))).1;
+        assert_eq!(rest(false), -2, "120 % of the rifles went to the successor");
+        assert_eq!(rest(true), 2);
+    }
 
     fn s(size: i32, territory: i32, cash: i32) -> Standing {
         Standing { size, territory, cash }

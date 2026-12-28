@@ -20,6 +20,7 @@ use crate::org_art;
 use crate::portrait;
 use crate::info::gang_name;
 use crate::session::Session;
+use crate::multiplayer::commands::Org;
 use sim::actions::{self, Hire};
 use sim::world::{Class, ObjData, ObjId, World};
 
@@ -30,11 +31,13 @@ pub(crate) mod clipboard;
 pub(crate) use clipboard::tile_known_here;
 #[cfg(test)]
 pub(crate) use audit_card::hostile_mode;
-mod reports;
+pub(crate) mod reports;
 mod pages;
 mod accountant;
 mod bizsheet;
 mod audit_card;
+mod survey;
+pub(crate) use survey::finish_survey;
 mod lawyer;
 mod law_card;
 pub(crate) mod legal;
@@ -56,6 +59,8 @@ mod ui_order_tests;
 mod help_hit_tests;
 #[cfg(test)]
 mod parity73_tests;
+#[cfg(test)]
+mod watch_tests;
 #[cfg(test)]
 mod bribe_detective;
 mod emu78i;
@@ -114,7 +119,7 @@ static PAGES: std::sync::LazyLock<[(Page, &str); 6]> = std::sync::LazyLock::new(
 ]);
 
 /// The nav tabs (zones 700..707) → pages; `None` = not in this front end yet.
-const NAV: [Option<Page>; 8] = [
+pub(crate) const NAV: [Option<Page>; 8] = [
     Some(Page::Lieutenants),
     Some(Page::Accountant),
     Some(Page::Lawyer),
@@ -162,7 +167,7 @@ fn stance_marks(w: &World, me: usize, g: usize) -> (usize, usize) {
 }
 
 /// The stance names of 0x6CAA90 (gang_ai.md), 0..4.
-static STANCES: std::sync::LazyLock<[&str; 5]> = std::sync::LazyLock::new(|| [formats::tables::ui_text::exe(0x7BD2C4), "Peace", formats::tables::ui_text::exe(0x7BD2D8), formats::tables::ui_text::exe(0x7BD2E4), "War"]);
+pub(crate) static STANCES: std::sync::LazyLock<[&str; 5]> = std::sync::LazyLock::new(|| [formats::tables::ui_text::exe(0x7BD2C4), "Peace", formats::tables::ui_text::exe(0x7BD2D8), formats::tables::ui_text::exe(0x7BD2E4), "War"]);
 
 /// What a click in the organiser did.
 pub enum Click {
@@ -272,6 +277,7 @@ enum Btn {
     /// Recruit page: category tab 0 accountants / 1 lawyers / 2 hoods (zones 743..745), scroll by 4 (zones 231 / 232).
     RecCat(u8),
     RecScroll(i32),
+    RecSort(u8),
     /// Gangs page: tab 0..3 = a gang, 4 = the unattached gangsters (tab group `+0x16`, zones 0x2C5..0x2C9 of 0x5ECBA0:
     /// `+0x42B4` = zone - 0x2C5).
     GangTab(u8),
@@ -329,6 +335,75 @@ enum Btn {
     BoxBtn(u32, u8),
     BoxClose(u32),
     BoxFrame(u32),
+}
+
+impl Btn {
+    /// The buttons an organiser that only looks answers ([`Organiser::watching`]): they turn pages, pick what is shown
+    /// or move a map. The rest give, change or cancel something, or save, load or leave. Every button is named here, so
+    /// a new one has to be placed.
+    fn only_looks(self) -> bool {
+        use accountant::AccBtn as A;
+        use lawyer::LawBtn as L;
+        use orders::OrdBtn as O;
+        use reports::RepBtn as R;
+        match self {
+            Btn::Page(p) => p != Page::Options,
+            Btn::Nav(k) => NAV[usize::from(k)] != Some(Page::Options),
+            Btn::Help
+            | Btn::Person(_)
+            | Btn::Group(_)
+            | Btn::Skills(_)
+            | Btn::SkillsMode
+            | Btn::Scroll(_)
+            | Btn::Holder(_)
+            | Btn::Market(_)
+            | Btn::Clip(_)
+            | Btn::LtMap(_)
+            | Btn::TeamLt(_)
+            | Btn::RecCat(_)
+            | Btn::RecScroll(_)
+            | Btn::RecSort(_)
+            | Btn::GangTab(_)
+            | Btn::GangsMap
+            | Btn::GangSkill(_)
+            | Btn::GangScroll(_)
+            | Btn::Informer(_)
+            | Btn::Mode(_)
+            | Btn::LtTabEmpty(_)
+            | Btn::BoxBtn(..)
+            | Btn::BoxClose(_)
+            | Btn::BoxFrame(_) => true,
+            Btn::Pg(b) => matches!(
+                b,
+                PgBtn::Section(_) | PgBtn::Article(_) | PgBtn::GraphCat(_) | PgBtn::GraphBar(_) | PgBtn::GraphAll(_) | PgBtn::MapOverlay(_) | PgBtn::MapTool(_) | PgBtn::MapClick | PgBtn::ClosePage
+            ),
+            Btn::Ord(b) => matches!(b, O::Card | O::View(_)),
+            Btn::Rep(b) => matches!(b, R::Reports | R::Orders | R::Tab(_) | R::VerbStrip | R::Gang(_) | R::Prev | R::Next | R::Close | R::Prev2 | R::Next2),
+            Btn::Acc(b) => matches!(b, A::MapTool(_) | A::MapOverlay(_) | A::MapExpand | A::MapClick | A::CloseTab | A::Card | A::CardView(_) | A::Vehicles | A::Biz(_)),
+            Btn::Law(b) => matches!(b, L::Reports | L::Orders | L::Tab(_) | L::Prev | L::Next | L::CloseTab | L::WhoPrev | L::WhoNext | L::Vehicles),
+            Btn::HitStreets
+            | Btn::Act(_)
+            | Btn::Offer(..)
+            | Btn::OfferSelf(_)
+            | Btn::Res(_)
+            | Btn::CancelBribe(_)
+            | Btn::Biz(_)
+            | Btn::Swap
+            | Btn::SwapTo(_)
+            | Btn::MoveHood(_)
+            | Btn::Tick(_)
+            | Btn::SnitchAccept
+            | Btn::SnitchReject
+            | Btn::PayEdit
+            | Btn::PayStep(_)
+            | Btn::RecPay
+            | Btn::PromoteHood
+            | Btn::Send(_)
+            | Btn::LtDemote
+            | Btn::LtPay
+            | Btn::HoodPay => false,
+        }
+    }
 }
 
 /// The hood-list scroll after the list changed: page 5 (`own`, 0x601390) steps back one page (4, not below 0)
@@ -392,6 +467,8 @@ impl LtSlot {
 
 pub struct Organiser {
     pub page: Page,
+    /// Rival plans (rival_view.rs, not in the original): this organiser only looks ([`Btn::only_looks`]).
+    watch: bool,
     group: Group,
     /// The selected person.
     sel: Option<ObjId>,
@@ -474,6 +551,10 @@ pub struct Organiser {
     /// Recruit page: the category (organiser `+0x36F8`) and the first card shown (`+0x3B58`).
     rec_cat: u8,
     rec_scroll: usize,
+    // GU43: a view of the Hoods tab only. Never reorder the gang list or the original refill.
+    rec_sort_enabled: bool,
+    rec_sort: Option<u8>,
+    rec_previews: portrait::Cache,
     /// Gangs page: the selected tab (organiser `+0x42B4`); None = tab 0 (run 49 f4: no ctor write; the organiser is
     /// `operator_new(0x46CC)` without clearing in `Window_open` 0x62D363, so a fresh heap block gives 0, even when gang
     /// 0 is the player's; the only writers are in 0x5ECBA0: a tab click 0x5ECF32 and the Map / Gangsters switch
@@ -511,6 +592,11 @@ pub struct Organiser {
     /// target slot `+0x140` or the right page 3, so the move button `+0x145C` is always disabled and a tab click
     /// in swap mode just changes the card; with the fix a tab click picks the target and the move button works.
     pub swap_fix: bool,
+    /// GU47: the Little Black Book's icon is offered (black_book.rs), and its place in frame pixels.
+    pub(crate) book: bool,
+    /// GU48: the Game Options page offers the Screen size list (screen_size.rs).
+    pub(crate) screen_size: bool,
+    book_at: Option<(i32, i32, i32, i32)>,
     /// Option (docs/BUGS.md GU28, off = original): with report tab 5 on, a lieutenant tab also closes the new slot's
     /// hood card and skills flag, and entering left page 3 in the skills mode closes the slot's squad panel and hood
     /// card, so the panel shown is the one the tab / the skills button says.
@@ -520,12 +606,6 @@ pub struct Organiser {
     /// Option (docs/BUGS.md GU4, off = original): the squad hood card's overlays (prison bars / tied to a chair,
     /// records `+0x64E` / `+0x654`), whose record flags the original never sets ([`hood_card_flags`]).
     pub hood_overlay_fix: bool,
-    /// Option (GU5, off = original): a person card's map pick sticks. In the original the pick's message 0xC runs
-    /// the card's 0x5B85F0 synchronously, which switches the map windows to select mode 3; the same press then
-    /// starts the mode-3 drag rectangle (0x754E30 / 0x4EC770 test `+0x1B0` / `+0x194` after the select press) and
-    /// its release toggles the person's tile out again (0x755FF0 / 0x4ED4F0), so the person is cleared ("Select
-    /// person"); a second click (now in mode 3) keeps him. With the fix the press that picked starts no drag.
-    pub card_pick_fix: bool,
     /// Gangs page: the selected informer tab (`+0x455C`, None = −1) and the ticked gang slots (`+0x4548..+0x454C`).
     informer: Option<u8>,
     ticks: [bool; sim::informer::SLOTS],
@@ -706,15 +786,6 @@ fn boss_lines(g: &formats::save::objects::person::Gang) -> [String; 3] {
 }
 
 /// The Gangs page's unattached tab ([`Btn::GangTab`] value, the original's tab 4).
-/// The Gangs left page's member list (0x4789EF's `+0x42B8` branch): 11 rows 21 pixels apart, the first row's ink at
-/// (124, 369) in virtual 800 x 600 coordinates, drawn in ink 227 (the blue the original's name rows use); the port
-/// passes 364 because `Frame::text` puts the ink 5 pixels below its y (measured against the original's rows).
-const LIST_X: i32 = 124;
-const LIST_Y: i32 = 364;
-const LIST_STEP: i32 = 21;
-const LIST_ROWS: usize = 11;
-const LIST_INK: u8 = 227;
-
 const TAB_UNATTACHED: u8 = 4;
 
 /// The gang of a [`Btn::GangTab`] value other than [`TAB_UNATTACHED`]: 0..3 as they are, 5..=8 gangs 4..7.
@@ -920,10 +991,10 @@ fn skill_bars(w: &World, id: ObjId) -> Vec<u8> {
 
 /// The hoods of gang `g` that gang `me` knows (hood flags `+0x84` bit `8 + me`), as the Gangs right page lists them
 /// for skill tab `skill` (0 Intelligence, 1..10 the skills in the order of [`skill_bars`]): members in the walk of
-/// 0x74F690 / 0x74FE30 (gang hood lists `+0x13C`, `+0x15C`, then per lieutenant the lieutenant, his `+0x114`,
-/// `+0x1A0`, `+0x1E0` hoods and gangsters `+0x1C0` with their hoods; the walk's tail is the sim's
-/// [`sim::informer::gang_walk`], which keeps that open item), each
-/// appended and the list then re-sorted by 0x74EFA0's exchange sort (descending by the raw skill byte: `+0x80`,
+/// 0x74F690 / 0x74FE30. Gang hood lists `+0x13C`, `+0x15C` come first, then each lieutenant, his hoods at
+/// `+0x114`, `+0x1A0`, `+0x1E0` (first list only) and gangsters at `+0x1C0` with their hoods. The page
+/// also includes business runners at `+0x1BC` and their hoods (0x75064D, [`sim::informer::gang_walk`]).
+/// After each addition 0x74EFA0 re-sorts the list by exchange sort (descending by the raw skill byte: `+0x80`,
 /// `+0xB5`, `+0xAF`, `+0xB3`, `+0xAD`, `+0xB4`, `+0xAC`, …).
 /// `g` = 4 (the Unattached tab): the type-0x1D hoods on game lists `+0x124` then `+0x64` that `me` knows (the other
 /// branch of 0x74FE30, [`sim::informer::gang_walk`]).
@@ -987,6 +1058,15 @@ fn hood_card_flags(w: &World, h: ObjId, fix: bool) -> [bool; 2] {
     }
 }
 
+/// Shared by the pool and GU43. Compare the raw bytes, not rounded stars.
+fn hood_sort_key(w: &World, id: ObjId, skill: usize) -> u8 {
+    let Some((_, a)) = sim::hoods::abilities(w, id) else { return 0 };
+    match skill {
+        0 => a.intelligence,
+        k => a.skills.map_or(0, |sk| sk[formats::tables::hoods::HOODS_FILE_ROW_SLOT[(k - 1).min(9)]]),
+    }
+}
+
 /// The hood list of right page 5 (`Org_pool_build` 0x602560, rebuilt when `+0x2640` is set, then the cards by
 /// `Org_hoods_build` 0x601390): only the player's gang pool lists `+0x13C` (hoods_a) then `+0x15C` (hoods_b), in
 /// list order, no knowledge filter. Per skill tab (11 arrays of 0x60 at `+0x14E4`; keys as [`gangs_hoods`]) each
@@ -994,14 +1074,7 @@ fn hood_card_flags(w: &World, h: ObjId, fix: bool) -> [bool; 2] {
 /// after each insert the tab is re-sorted by the same descending exchange sort. The total `+0x2644` counts every
 /// pool hood, but the cards and the down arrow (`min(+0x2644, 0x60) - scroll > 4`) never get past entry 96.
 fn pool_hoods(w: &World, gang: ObjId, skill: usize) -> Vec<ObjId> {
-    const ORDER: [usize; 10] = [9, 3, 7, 1, 8, 0, 5, 6, 2, 4];
-    let key = |id: ObjId| -> u8 {
-        let Some((_, a)) = sim::hoods::abilities(w, id) else { return 0 };
-        match skill {
-            0 => a.intelligence,
-            k => a.skills.map_or(0, |sk| sk[ORDER[(k - 1).min(9)]]),
-        }
-    };
+    let key = |id| hood_sort_key(w, id, skill);
     let go = w.obj(gang);
     let mut out: Vec<ObjId> = Vec::new();
     for &id in go.child_list("hoods_a").iter().chain(go.child_list("hoods_b")) {
@@ -1151,7 +1224,7 @@ fn rec_first_cat(s: &Session) -> u8 {
 /// hoods_a, type1c of 9 / 9 / 6 / 7 + 2 / 2 + 1 / 6): slot counts `+0x20` 9, 9, 6, 9, 3, 6
 /// (re/notes/r80j/item5.txt). The original adds a `+0x1C0` element without testing the count (only its `+0x114`
 /// loop stops at 9), which would write past the slot's nine entries; the port stops at 9.
-fn squad_rows(w: &World, lt: ObjId) -> Vec<ObjId> {
+pub(crate) fn squad_rows(w: &World, lt: ObjId) -> Vec<ObjId> {
     let o = w.obj(lt);
     let mut v: Vec<ObjId> = o.child_list("hoods_a").iter().copied().filter(|&h| w.obj(h).class == Class::Hood).take(9).collect();
     for &t in o.child_list("type1c") {
@@ -1327,6 +1400,7 @@ impl Organiser {
     pub fn new() -> Organiser {
         Organiser {
             page: Page::Lieutenants,
+            watch: false,
             group: Group::Pool,
             sel: None,
             lt: None,
@@ -1363,6 +1437,9 @@ impl Organiser {
             card_class: 0,
             rec_cat: 2,
             rec_scroll: 0,
+            rec_sort_enabled: crate::fixes::global().has("GU43"),
+            rec_sort: None,
+            rec_previews: portrait::Cache::default(),
             gang_tab: None,
             gangs_map: false,
             gangs_plan: false,
@@ -1372,10 +1449,12 @@ impl Organiser {
             hl_scroll: 0,
             pay_squad: false,
             swap_fix: crate::fixes::global().has("GU3"),
+            book: crate::black_book::enabled(),
+            screen_size: crate::screen_size::enabled(),
+            book_at: None,
             slot_fix: crate::fixes::global().has("GU28"),
             promotion_limit_fix: crate::fixes::global().has("GU38"),
             hood_overlay_fix: crate::fixes::global().has("GU4"),
-            card_pick_fix: crate::fixes::global().has("GU5"),
             pay_edit: None,
             hold: None,
             team: None,
@@ -1449,6 +1528,35 @@ impl Organiser {
         }
     }
 
+    /// An organiser that only looks, on the session's local gang (rival_view.rs): the Lieutenants page with the
+    /// Orders panel on, at the first lieutenant who has orders.
+    pub fn watching(s: &Session) -> Organiser {
+        let mut o = Organiser { watch: true, ..Organiser::new() };
+        o.rep.panel = reports::Panel::Orders;
+        let lts = reports::lt_slots(&s.world, player_gang(s));
+        if let Some(&lt) = lts.iter().find(|&&l| !sim::order_issue::plan_lines(&s.world, l).is_empty()) {
+            o.view_open(s, lt, 0);
+        }
+        o
+    }
+
+    /// The order on the card shown: the lieutenant and the order's place in his list (rival_view.rs).
+    pub fn viewed_order(&self, s: &Session) -> Option<(ObjId, usize)> {
+        if !self.left_page3() {
+            return None;
+        }
+        match self.rep.panel {
+            reports::Panel::Orders => Some((self.card_lt(s)?, self.ord.view.filter(|_| self.ord.open)?)),
+            // The first report tab lists the current week's orders.
+            reports::Panel::Reports if self.rep.tab == Some(0) => {
+                let g = player_gang(s);
+                let card = reports::this_week(&s.world, g).into_iter().nth(self.rep.cur)?;
+                Some((*reports::lt_slots(&s.world, g).get(usize::from(card.slot))?, card.idx))
+            }
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn monkey_quit_dialog(&mut self, s: &mut Session) -> Click {
         self.page = Page::Options;
@@ -1489,7 +1597,7 @@ impl Organiser {
         // gives it the focus (the other boxes lose theirs, 0x62EDC0) and puts the caret
         self.team_sync(s);
         let (vx, vy) = if self.small { Frame::unmap(x, y) } else { (x, y) };
-        if !self.modal_blocks(x, y) && self.team.as_ref().is_some_and(|e| e.hit(vx, vy)) {
+        if !self.watch && !self.modal_blocks(x, y) && self.team.as_ref().is_some_and(|e| e.hit(vx, vy)) {
             self.clip.focus = false;
             if let Some(e) = &mut self.opts.edit {
                 e.focus = false;
@@ -1553,16 +1661,7 @@ impl Organiser {
         }
         self.armed = None;
         let pending = self.pending.take();
-        let mode = self.card_mode();
-        let r = self.fire(s, b, pending, x, y);
-        // a City Plan select press that switched the map windows to a drag mode (0x5B85F0's mode 3) starts the drag
-        // rectangle in the same press (0x4EC770 tests `+0x194` after 0x4ED9B0); its release paints (GU5)
-        if matches!(b, Btn::Acc(accountant::AccBtn::MapClick) | Btn::Pg(PgBtn::MapClick)) && !mode.drags() && self.card_mode().drags() && !self.card_pick_fix {
-            self.armed = Some(b);
-            self.ltmap.plan_end = Some((x, y));
-            self.law.drag = Some((vx, vy));
-        }
-        r
+        self.fire(s, b, pending, x, y)
     }
 
     /// Buttons whose action comes with the mouse release, not the press (the pointer `+0x3B70` to their state byte
@@ -1617,6 +1716,9 @@ impl Organiser {
     /// 3 bookkeeping: the report state saved when the Lieutenants page goes, put back when it comes, and the set_pages
     /// tail that views the lieutenant's plans (jobcard.rs).
     fn fire(&mut self, s: &mut Session, b: Btn, pending: Option<Act>, x: i32, y: i32) -> Click {
+        if self.watch && !b.only_looks() {
+            return Click::None;
+        }
         let was = self.left_page3();
         let old = self.page;
         let before = self.rep.clone();
@@ -1703,11 +1805,18 @@ impl Organiser {
         // (a lieutenant tab, the cards' buttons, the clipboard, the mode group) leave it open; before, every click
         // closed it.
         let candidate = matches!(b, Btn::Person(id) if self.is_candidate(s, id));
-        if candidate || matches!(b, Btn::RecCat(_) | Btn::RecScroll(_) | Btn::Act(Act::Hire(_) | Act::HireAll) | Btn::Page(_) | Btn::Nav(_)) {
+        if candidate || matches!(b, Btn::RecSort(_) | Btn::RecCat(_) | Btn::RecScroll(_) | Btn::Act(Act::Hire(_) | Act::HireAll) | Btn::Page(_) | Btn::Nav(_)) {
             self.rec_pay = false;
         }
-        // Another page closes the clipboard (0x50ED00(0)).
-        if matches!(b, Btn::Page(_) | Btn::Nav(_)) {
+        // Leaving the Gangs page closes its clipboard (0x50ED00(0)). The other tabs leave an open clipboard open, with
+        // the keys in its search box, unless a job card closes with it (0x5B1B60(0), below); the shown page's own tab
+        // does nothing to it (measured in the original from every page to every page).
+        let to = match b {
+            Btn::Page(p) => Some(p),
+            Btn::Nav(k) => NAV[usize::from(k)],
+            _ => None,
+        };
+        if self.page == Page::Gangs && to.is_some_and(|p| p != Page::Gangs) {
             self.clip.open = false;
         }
         match b {
@@ -1867,7 +1976,7 @@ impl Organiser {
                     // 0x5E5E70 zones 0x2BD..0x2C3 (another page's tab): 0x5B1B60(0) closes the order placement
                     // (the job card, the clipboard) before `Organiser_set_pages`
                     if self.left_page3() && !matches!(p, Page::Lieutenants | Page::Recruit) {
-                        self.ord_click(s, orders::OrdBtn::Open(false));
+                        self.placement_close(s);
                     }
                     // the accountant's / lawyer's tabs (0x5E84B0 / 0x5E8D70) too: their job card closes, so the
                     // City Maps spread (2, 2) and the way back (`acc_back` / `law_back`) start without it
@@ -1901,14 +2010,8 @@ impl Organiser {
                         self.acc_enter(s);
                     }
                     if p == Page::Lawyer && self.page != p {
-                        // The tab on left page 3 asks for (8, 2) even if the plan isn't open
-                        // (0x5E6629). Only a missing lawyer forces right page 8 (0x414C46).
-                        let show_plan = self.left_page3() && lawyer::lawyer(s).is_some();
                         self.page = p;
                         self.law_enter(s);
-                        if show_plan {
-                            self.set_right(lawyer::RIGHT_MAP);
-                        }
                     }
                     // set_pages(0xE, 0xE): right page 0xE, `+0x4500` = 0
                     if p == Page::Gangs && self.page != p {
@@ -1946,6 +2049,9 @@ impl Organiser {
             Btn::Res(r) => self.res_act(s, r),
             Btn::CancelBribe(i) => {
                 if let Some(law) = self.lawyer_of(s) {
+                    if let Some(person) = sim::resources::bribes(&s.world, law).get(i).and_then(|b| b.target) {
+                        net(Org::CancelBribe { lawyer: law.0, person: person.0 });
+                    }
                     if sim::resources::cancel_bribe(&mut s.world, law, i) {
                         self.msg = "Bribe cancelled.".into();
                     }
@@ -2000,6 +2106,11 @@ impl Organiser {
             }
             Btn::SwapTo(l) => self.swap_to = Some(l),
             Btn::MoveHood(l) => self.act(s, Act::Give(l)),
+            Btn::RecSort(skill) => {
+                self.rec_sort = (self.rec_sort != Some(skill)).then_some(skill);
+                self.rec_scroll = 0;
+                self.sel = None;
+            }
             Btn::RecCat(c) => {
                 self.rec_cat = c;
                 self.rec_scroll = 0;
@@ -2040,14 +2151,21 @@ impl Organiser {
                     self.gang_scroll = 0;
                     self.informer = None;
                     self.gang_cards(s);
+                    self.gang_clipboard(s);
                 }
             }
-            Btn::Informer(i) => self.informer = Some(i),
+            Btn::Informer(i) => {
+                self.informer = Some(i);
+                self.clip.open = false;
+            }
             Btn::Tick(k) => self.ticks[usize::from(k)] ^= true,
             Btn::SnitchReject => self.informer = None,
             Btn::SnitchAccept => {
                 let me = s.player();
                 if let Some(sn) = self.snitch(&s.world, me) {
+                    if let Some(index) = self.informer {
+                        net(Org::Informer { index, ticks: self.ticks });
+                    }
                     sim::informer::buy(&mut s.world, &sn.listed, sn.knows, self.ticks, me, sn.price);
                     self.refresh_informer_targets(s);
                     self.msg = format!("Paid ${} to {} {}.", sn.price, sn.first, sn.last);
@@ -2120,6 +2238,7 @@ impl Organiser {
             }
             Btn::Offer(target, stance) => {
                 let g = player_gang(s);
+                net(Org::Offer { target, stance });
                 actions::set_offer(&mut s.world, g, target, stance);
                 self.msg = format!("Offer to {}: {}", gang_name(&s.world, target as usize), STANCES[stance as usize]);
             }
@@ -2128,6 +2247,7 @@ impl Organiser {
             Btn::OfferSelf(stance) => {
                 let g = player_gang(s);
                 let target = s.player() as u8;
+                net(Org::Offer { target, stance });
                 actions::set_offer(&mut s.world, g, target, stance);
             }
         }
@@ -2173,6 +2293,7 @@ impl Organiser {
             // 0x681980 (`actions::hire_all`); a 0x1F candidate (a rival HQ lieutenant a Recruit order won over, list
             // 0xF) joins the pool as a lieutenant object there and breaks the next save (BUGS.md GU17); here he stays
             // a candidate
+            crate::multiplayer::commands::emit(crate::multiplayer::commands::Org::HireAll);
             let n = actions::hire_all(w, g);
             if n > 0 {
                 self.finish_hire(s);
@@ -2186,6 +2307,8 @@ impl Organiser {
         if matches!(a, Act::Hire(_)) && matches!(w.obj(id).class, Class::T1C | Class::T1F) {
             return;
         }
+        // a multiplayer view sends the same change to the host (multiplayer::commands; a no-op in single player)
+        net_action(w, id, a);
         let name = short(w, id);
         // the squad the person is in before the action (`None` = the pool): 0x5BBB30 rechecks it afterwards
         let from = actions::squad_of(w, g, id).flatten();
@@ -2500,6 +2623,7 @@ impl Organiser {
     fn pay_close(&mut self, s: &mut Session) {
         self.pay_squad = false;
         if let Some((id, v)) = self.pay_edit.take() {
+            net(Org::Wage { who: id.0, wage: v.max(0) as u16 });
             if actions::set_wage(&mut s.world, id, v as i16) {
                 self.msg = format!("{}: pay ${v}", short(&s.world, id));
             }
@@ -2779,15 +2903,17 @@ impl Organiser {
         self.box_held(x, y);
         // the Rooftop window's Lieutenant's Area rectangle (0x755DA0) follows the held mouse
         self.roof_held(x, y);
-        self.plan_anchor_held(x, y);
-        // the City Plan windows' block label follows it (0x4EC3D0, run 76 a)
-        self.plan_label_held(x, y);
+        if !self.wins.covered {
+            self.plan_anchor_held(x, y);
+            // the City Plan windows' block label follows it (0x4EC3D0, run 76 a)
+            self.plan_label_held(x, y);
+        }
         // the Volume panel's knob drag (0x5EC440 zones 0x85 / 0x86, soundopts.rs)
         self.snd_held(x, y);
         let hit = self.hit(x, y);
         // A plan drag, unlike an ordinary button, keeps the mouse across the window edge.
         if self.ltmap.plan_end.is_some() {
-            if matches!(hit, Some(Btn::Acc(accountant::AccBtn::MapClick) | Btn::Pg(PgBtn::MapClick))) {
+            if !self.wins.covered && matches!(hit, Some(Btn::Acc(accountant::AccBtn::MapClick) | Btn::Pg(PgBtn::MapClick))) {
                 self.ltmap.plan_end = Some((x, y));
             }
         } else if self.armed.is_some() && hit != self.armed {
@@ -2878,6 +3004,13 @@ impl Organiser {
         self.acc.tips.iter().map(|t| (t.r, t.id)).collect()
     }
 
+    /// The middle of every button of the last frame, in frame pixels.
+    #[cfg(test)]
+    pub(crate) fn button_centres(&self) -> Vec<(i32, i32)> {
+        let at = |x: i32, y: i32| if self.small { ((x * 4).div_euclid(5), (y * 4).div_euclid(5)) } else { (x, y) };
+        self.buttons.iter().map(|&(x, y, w, h, _)| at(x + w / 2, y + h / 2)).collect()
+    }
+
     pub fn button_list(&self) -> Vec<String> {
         let at = |x: i32, y: i32| if self.small { ((x * 4).div_euclid(5), (y * 4).div_euclid(5)) } else { (x, y) };
         self.buttons
@@ -2889,15 +3022,28 @@ impl Organiser {
             .collect()
     }
 
+    /// GU47: frame point (x, y) is on the book's icon.
+    pub(crate) fn on_book(&self, x: i32, y: i32) -> bool {
+        self.book_at.is_some_and(|r| x >= r.0 && y >= r.1 && x < r.0 + r.2 && y < r.1 + r.3)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_button_at(&self, x: i32, y: i32) -> bool {
+        self.hit(x, y).is_some()
+    }
+
     fn hit(&self, x: i32, y: i32) -> Option<Btn> {
         let px = (x, y);
         let (x, y) = if self.small { Frame::unmap(x, y) } else { (x, y) };
-        self.buttons
-            .iter()
-            .rev()
-            .filter(|&&(bx, by, bw, bh, _)| x >= bx && y >= by && x < bx + bw && y < by + bh)
-            .find(|b| self.pic_pixel(b.4, px.0, px.1))
-            .map(|b| b.4)
+        let on = |&&(bx, by, bw, bh, b): &&(i32, i32, i32, i32, Btn)| x >= bx && y >= by && x < bx + bw && y < by + bh && self.pic_pixel(b, px.0, px.1);
+        let first = self.buttons.iter().rev().find(on).map(|b| b.4);
+        // `Organiser_hit_regions` 0x58F100 tests the streets button (`+0x13C8 + 0x15E`), then Help (`+0x16C`), before
+        // any page record, so a page button drawn over them (the lieutenant map's overlay group at 640) does not win.
+        // A message box is a window in front of the organiser and keeps the mouse.
+        if matches!(first, None | Some(Btn::BoxBtn(..) | Btn::BoxClose(_) | Btn::BoxFrame(_))) {
+            return first;
+        }
+        [Btn::HitStreets, Btn::Help].into_iter().find(|&top| self.buttons.iter().rev().filter(|b| b.4 == top).any(|b| on(&b))).or(first)
     }
 
     /// 0x6A1420 for a Resources picture or market item, (x, y) in frame pixels: the mouse over a set pixel of the record's frame (the 1-bit mask at frame
@@ -2936,6 +3082,16 @@ impl Organiser {
         // the message box's answer (0x4A6060: the release on a button after a press in the box)
         if let Some(c) = self.box_release(s, x, y) {
             return c;
+        }
+        // rival_view.rs: nothing is dropped, painted or given
+        if self.watch {
+            if let (Some(_), Some(v)) = (self.ltmap.drag.take(), &mut self.ltmap.roof) {
+                v.area_release();
+            }
+            self.ltmap.plan_area = None;
+            self.res_drag = None;
+            self.lt_drag = None;
+            self.armed = self.armed.filter(|b| b.only_looks());
         }
         // the Rooftop window's Lieutenant's Area paint (0x755FF0)
         self.roof_release(s);
@@ -3351,6 +3507,11 @@ impl Organiser {
         // the tooltip zones of the records the pages draw (org_rec::tips_begin) and the lieutenant tab texts
         crate::org_rec::tips_begin();
         self.draw_pages(f, art, s);
+        // the empty corner opposite the Help button, under every window over the organiser
+        let was = std::mem::replace(&mut f.small, self.small);
+        let shown = self.book && !self.watch && org_art::get().is_some();
+        self.book_at = shown.then(|| crate::black_book::draw_icon(f, self.ox, self.oy));
+        f.small = was;
         self.acc.tips = crate::org_rec::tips_end();
         self.acc.tip_texts = crate::org_rec::tip_texts_take();
         self.acc.lt_texts = lt_tab_texts(s);
@@ -3475,6 +3636,11 @@ impl Organiser {
                 Some(c) => {
                     let (bx, by, bw, bh) = crate::org_rec::draw_btn_b4(f, oa, c.streets, self.streets_state(art), ox, oy);
                     self.buttons.push((bx, by, bw, bh, Btn::HitStreets));
+                    // `Organiser_hit_button` 0x62A6C0 -> 0x6A1420: only an opaque pixel of the button's first face
+                    // answers, in both sets (the Newspaper draws its own button over this one and keeps its box)
+                    if self.page != Page::News {
+                        self.item_mask(f, c.streets, Btn::HitStreets);
+                    }
                     let (bx, by, bw, bh) = crate::org_rec::draw_btn_b4(f, oa, c.help, 0, ox, oy);
                     self.buttons.push((bx, by, bw, bh, Btn::Help));
                 }
@@ -3526,7 +3692,10 @@ impl Organiser {
                 // the dragged candidate at the mouse (ltdrag.rs, item 6)
                 self.draw_lt_drag(f, s);
             }
-            Page::Accountant => self.accountant(f, art, s),
+            Page::Accountant => {
+                self.accountant(f, art, s);
+                self.survey_draw(f, art, s);
+            }
             Page::Gangs => self.gangs(f, art, s),
             Page::Lawyer => self.lawyer(f, art, s),
             Page::Resources => {
@@ -3745,7 +3914,8 @@ impl Organiser {
             self.biz_draw(f, art, s);
             // The job card overlay 0x4735E0 over the left page (jobcard.rs); the front-end card without records.
             let card = self.ord.open && self.jobcard_draw(f, art, s, false);
-            if self.pool_on && !self.ord.open && self.hoods_right_rec(f, art, s) {
+            // 0x4181C0 opens the pool beside a viewed job card. Only placing a new order needs the map.
+            if self.pool_on && !self.placing_order() && self.hoods_right_rec(f, art, s) {
                 self.lt_pay_draw(f, s, id, hood);
                 return;
             }
@@ -3993,9 +4163,12 @@ impl Organiser {
     fn staff_card(&mut self, f: &mut Frame, art: &Art, s: &Session, id: ObjId, c: &crate::org_rec::StaffCard, evade: Option<bool>, disabled: bool) {
         let (Some(oa), w) = (org_art::get(), &s.world) else { return };
         let (ox, oy) = (self.ox, self.oy);
-        for &r in &c.bg {
-            crate::org_rec::draw_spr(f, oa, r, 0, ox, oy);
+        // Resources already drew the paper (+0x10) under the mode buttons. Drawing it again
+        // would hide them. 0x4767D1 / 0x4769DD draw just the staff card (+0x16) here.
+        if self.page != Page::Resources {
+            crate::org_rec::draw_spr(f, oa, c.bg[0], 0, ox, oy);
         }
+        crate::org_rec::draw_spr(f, oa, c.bg[1], 0, ox, oy);
         let f84 = w.obj(id).data.hood_base().map_or(0, |h| h.flags);
         let (captive, arrested) = (f84 & 0x80000 != 0, f84 & 0x80000 == 0 && f84 & 0x80 != 0);
         if !captive {
@@ -4043,11 +4216,8 @@ impl Organiser {
                 crate::org_rec::draw_btn(f, oa, b, 2, ox, oy);
             }
         }
-        let car = match &w.obj(id).data {
-            ObjData::T1A(a) => a.vehicle.is_some(),
-            ObjData::T1B(b) => b.vehicle.is_some(),
-            _ => false,
-        };
+        // 0x476950 / 0x476B71: the live slot, not the nested vehicle from the loaded save.
+        let car = !w.obj(id).child_list("vehicle").is_empty();
         crate::org_rec::draw_number(f, oa, c.digits, c.digit_pos, c.digit_size, ox, oy, i32::from(car));
         let v = skill_bars(w, id).first().copied().unwrap_or(0);
         rating(f, oa, ox, oy, v, self.skill_tips.then_some(0), c.stars.iter().copied());
@@ -4470,7 +4640,7 @@ impl Organiser {
         // opened undrawn)
         self.clip_draw(f, art);
         self.biz_draw(f, art, s);
-        let lists = rec_lists(s);
+        let mut lists = rec_lists(s);
         // An empty category falls back to the first one with candidates (`Org_recruit_first_cat` 0x418230).
         if lists[usize::from(self.rec_cat.min(2))].is_empty() {
             self.rec_cat = rec_first_cat(s);
@@ -4479,6 +4649,12 @@ impl Organiser {
         let cat = usize::from(self.rec_cat.min(2));
         // GU27: the cards may still be those of the category before (no refill after 0x418230)
         let fill = usize::from(self.rec_fill.unwrap_or(self.rec_cat).min(2));
+        let sortable = self.rec_sort_enabled && cat == 2 && fill == 2;
+        let sort = self.rec_sort.filter(|_| sortable);
+        if let Some(k) = sort {
+            // Keep ties in their original order. Unlike the pool, never truncate the candidate list.
+            lists[fill].sort_by_key(|&id| std::cmp::Reverse(hood_sort_key(w, id, k as usize)));
+        }
         let ids = &lists[fill];
         // 0x601760: back by 4 while the position is past the list's end (run 78 h; before, to a multiple of 4)
         while self.rec_scroll > 0 && self.rec_scroll >= ids.len() {
@@ -4502,7 +4678,11 @@ impl Organiser {
         for (c, &id) in p.cards.iter().zip(&shown) {
             draw_spr(f, oa, c.card, 0, ox, oy);
             let (px, py) = c.portrait.at(f, ox, oy);
-            self.faces.draw(f, &oa.rgb, w, id, px, py);
+            if sort.is_some() {
+                self.rec_previews.draw_preview(f, &oa.rgb, w, id, px, py);
+            } else {
+                self.faces.draw(f, &oa.rgb, w, id, px, py);
+            }
             // run 78 h: the card's zone 0xA6 + i is its portrait's box (0x590FD0: 0x62B0F0 with the record at card +0x8E,
             // (484, 56 + 86 i) 80 x 80); the rest of the card is background (before, the whole card selected). Zone
             // 0xDE, the same box, starts drag item 6 (0x5E8140, ltdrag.rs).
@@ -4539,7 +4719,34 @@ impl Organiser {
         if !shown.is_empty() {
             draw_spr(f, oa, p.panel, 0, ox, oy);
         }
-        if let Some(id) = self.sel.filter(|id| shown.contains(id)) {
+        let selected = self.sel.filter(|id| shown.contains(id));
+        // A rival officer can appear here with only a single rating, not the eleven hood labels.
+        let full_panel = selected.is_none_or(|id| w.obj(id).class == Class::Hood);
+        if sortable && full_panel && !shown.is_empty() && !self.rec_pay {
+            // The labels remain clickable before a portrait is selected. Do not cover the pay panel.
+            for (k, (rec, name)) in p.labels.iter().enumerate() {
+                let (x, y) = rec.at(f, ox, oy);
+                let (sx, _) = p.stars[k].0[0].at(f, ox, oy);
+                let h = p.labels.get(k + 1).map_or(16, |(next, _)| next.at(f, ox, oy).1 - y);
+                let active = sort == Some(k as u8);
+                if active {
+                    f.fill(x - 2, y + 3, sx - x, h, 0xF2CE83);
+                    // A descending marker, clear of the name and the first star.
+                    for dy in 0..4 {
+                        f.fill(sx - 13 + dy, y + 9 + dy, 7 - dy * 2, 1, 0x583519);
+                    }
+                }
+                if selected.is_none() {
+                    art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
+                    f.text(art, x, y, name);
+                    if k == 0 {
+                        f.text(art, sx, y, if sort.is_some() { "Best first" } else { "Sort by skill" });
+                    }
+                }
+                self.buttons.push((x - 2, y + 3, sx - x, h, Btn::RecSort(k as u8)));
+            }
+        }
+        if let Some(id) = selected {
             let hood = w.obj(id).class == Class::Hood;
             // the button set is the tab's (0x590FD0 / 0x473B40: `+0x36F8` == 2), the skills rows the card's class
             // (0x473B40: class 0x1D); they differ with GU27's stale cards and for a 0x1F candidate (a rival HQ
@@ -4888,46 +5095,6 @@ impl Organiser {
         if self.informer.is_some() {
             return true;
         }
-        // The member list's panel and its three icons (0x4789EF's branch): the clipboard panel of `ClipboardB.spr`
-        // (file 26) #244 (357 x 338) at (48, 272) and the icons #241 at (367, 430), #247 at (355, 495), #248 at
-        // (357, 504) - measured on the original's own draw trace (`Org_draw_spr` record 0x7AC8E0 for the panel, the
-        // three icons as plain `Sprite_draw` calls). The port drew none of them, which is why the whole list area
-        // differed. At 640 the panel's own record has a 640 twin (its first record at 0x7A7BF0); the icons are
-        // mapped from their 800 positions.
-        {
-            let small = f.small;
-            // the panel's own 640 record (0x7A7BF0) is (45, 218) - its 800 twin (48, 272); the three icons are mapped
-            let at = |x: i32, y: i32| if small { (crate::org_rec::virt_640(x), crate::org_rec::virt_640(y)) } else { (ox + x, oy + y) };
-            let (bx, by) = if small { (45, 218) } else { (ox + 48, oy + 272) };
-            if small {
-                f.small = false;  // the 640 record's position is in 640 pixels: draw it as it is
-            }
-            if let Some(board) = &oa.member_board {
-                // This list has no live controls. The narrow board carries its own insets.
-                f.sprite(&oa.rgb, board, bx, by);
-                f.small = small;
-            } else {
-                oa.draw(f, 26, 244, bx, by);
-                f.small = small;
-                for (idx, x, y) in [(241u16, 367, 430), (247, 355, 495), (248, 357, 504)] {
-                    let (px, py) = at(x, y);
-                    oa.draw(f, 26, idx, px, py);
-                }
-            }
-        }
-        // The member list under the card (`+0x42B8` = 1: 0x4789EF's branch, which runs only with that flag).
-        // `INF_TEXT_PANEL` (record `+0x3B0`, file 25 sprite 3 at (55, 348), the same panel the informer's text uses)
-        // and then the selected gang's people as "Surname, First" rows: 11 rows, 21 pixels apart, the first row's ink
-        // at (124, 369), ink 227 (0xE3, the blue the drawn names use). The original renders each row into its own
-        // surface and blits it (0x53E610 -> 0x5CF560); the port draws the text directly.
-        let ink = art.ink.get();
-        art.ink.set(Some(oa.ink(LIST_INK)));
-        for (k, id) in self.gang_members(s).into_iter().take(LIST_ROWS).enumerate() {
-            if let Some((first, last)) = crate::names::first_last(w, id) {
-                f.text(art, ox + LIST_X, oy + LIST_Y + LIST_STEP * k as i32, &format!("{last}, {first}"));
-            }
-        }
-        art.ink.set(ink);
         draw_spr(f, oa, p.panel, 0, ox, oy);
         draw_spr(f, oa, p.panel_inner, 0, ox, oy);
         // (the unattached tab: no gang; past every gang slot whatever `sim::informer::UNATTACHED` is)
@@ -4986,6 +5153,13 @@ impl Organiser {
 
     fn gangs(&mut self, f: &mut Frame, art: &Art, s: &Session) {
         if self.gangs_rec(f, art, s) {
+            // 0x46FAD0 draws the common clipboard after the left page, not a second, static roster.
+            if self.informer.is_none() {
+                if !self.clip.open {
+                    self.gang_clipboard(s);
+                }
+                self.clip_draw(f, art);
+            }
             if self.gangs_map && self.gangs_plan {
                 // right page 2: the City Plan window (accountant.rs `acc_map`, run 77 b)
                 self.acc_map(f, art, s);
@@ -5102,20 +5276,6 @@ impl Organiser {
                 ids
             }
         }
-    }
-
-    /// The people of the Gangs page's member list, in the list's order: the tab's gang walk
-    /// ([`sim::informer::gang_walk`]) kept to hood-like people (a person with a `hood_base`) and sorted by
-    /// "surname, first name" — the drawn order (the original's list is one sequence of text surfaces per row, built
-    /// by a name sort; measured: the drawn names run alphabetically by surname at 800 x 600).
-    fn gang_members(&self, s: &Session) -> Vec<ObjId> {
-        let w = &s.world;
-        let tab = self.tab_gang(w);
-        let mut ids: Vec<ObjId> =
-            sim::informer::gang_walk(w, tab).into_iter().filter(|&id| w.obj(id).data.hood_base().is_some()).collect();
-        ids.sort_by_key(|&id| crate::names::first_last(w, id).map(|(f, l)| (l, f)).unwrap_or_default());
-        ids.dedup();
-        ids
     }
 
     /// The (at most four) hoods on the Gangs page's cards at its scroll.
@@ -5584,7 +5744,7 @@ impl Organiser {
     /// black-market text buttons, in weapons mode too. Buttons are registered in the hit-test order of 0x591B10
     /// (weapons: items, the panel's buttons, the panel, the switch; vehicles: the panel's buttons, the panel, the
     /// models, the switch).
-    fn res_right(&mut self, f: &mut Frame, s: &Session, rr: &crate::org_rec::ResRight, print_ui: bool, g: ObjId, h: ObjId) {
+    fn res_right(&mut self, f: &mut Frame, s: &Session, rr: &crate::org_rec::ResRight, g: ObjId, h: ObjId) {
         let weapons = self.res_view.0;
         use crate::org_rec::{draw_btn, draw_money, draw_number, draw_spr};
         use sim::resources as res;
@@ -5643,24 +5803,11 @@ impl Organiser {
             let items: &[crate::org_rec::Pair<crate::org_rec::BtnRec>] = if weapons { &rr.weapon_buy } else { &rr.vehicle_buy };
             // the market items' zones, tested before (weapons) or after (vehicles) the open price panel's (0x591B10)
             let mut item_hits = Vec::new();
-            for (k, mut rec) in items.iter().copied().enumerate() {
-                // Only the printed catalogue has separate rectangular cards.
-                // Reposition a copy so tooltips and the hit box follow the art.
-                if print_ui {
-                    let sheet = rr.market_bg[kind];
-                    let (bg, card) = if f.small { (sheet.r640, &mut rec.r640) } else { (sheet.r800, &mut rec.r800) };
-                    if let (Some(paper), Some(face)) = (oa.sprite(bg.file, bg.sprite.into()), oa.sprite(card.b4, card.sprite[0].into())) {
-                        // Percentage centres: three long arms over the small pieces,
-                        // or three evenly spaced models down the middle.
-                        let (u, v) = if weapons {
-                            [(26, 84), (50, 15), (50, 60), (50, 38), (80, 84), (57, 84)][k]
-                        } else {
-                            (50, 17 + 32 * k as i32)
-                        };
-                        card.x = bg.x + i32::from(paper.w) * u / 100 - i32::from(face.w) / 2;
-                        card.y = bg.y + i32::from(paper.h) * v / 100 - i32::from(face.h) / 2;
-                    }
-                }
+            // Every item stays on its record. The printed catalogue's art puts a photograph under each record's
+            // place (tools/ui_art/clippings.py), so the hit box, tooltip and picture keep the original's position
+            // with both the install's records and the independent book. Moving them to centres of our own (as
+            // before) put the middle motor (+21,-47) and a weapon up to 100 px away from the original's.
+            for (k, rec) in items.iter().copied().enumerate() {
                 // pressed while its buy panel is open (`OrgRes_price_buy`); 0x5306E0: 2 for a weapon the
                 // lieutenant holds 200 of (0x62B170 then gives no hit)
                 let state = if self.buy == Some(k) && !self.sell {
@@ -5829,7 +5976,7 @@ impl Organiser {
             // 0x591800 tests the pictures before the arrows (the organiser's hit test takes the last one first)
             self.buttons.extend(pic_hits);
             self.res_view = (weapons, self.accept_disabled(s, weapons));
-            self.res_right(f, s, rr, art.print_ui, g, h);
+            self.res_right(f, s, rr, g, h);
             return;
         }
         if has_art {
@@ -7171,4 +7318,41 @@ mod frontend15_tests {
         assert!(res < 1_500, "the Resources right page is left to the book picture ({res})");
         assert!(gangs > 20_000, "the Gangs page lays the paper sprite down ({gangs})");
     }
+}
+
+/// The organiser action `a` on person `id` as a multiplayer command (recorded only while a multiplayer view
+/// captures input).
+fn net_action(w: &World, id: ObjId, a: Act) {
+    use crate::multiplayer::commands::{emit, HireTo};
+    if !crate::multiplayer::commands::capturing() {
+        return;
+    }
+    let who = id.0;
+    emit(match a {
+        Act::Pay(d) => {
+            let cur = sim::hoods::wage_state(w, id).map_or(0, |ws| ws.paid);
+            Org::Wage { who, wage: actions::pay_step(cur, d).max(0) as u16 }
+        }
+        Act::Sack => Org::Sack { who },
+        Act::Kill => Org::Kill { who },
+        Act::ToPool => Org::ToPool { who },
+        Act::Give(lt) => Org::Assign { who, lt: lt.0 },
+        Act::Promote => Org::Promote { who },
+        Act::Demote => Org::Demote { lt: who },
+        Act::Hire(to) => Org::Hire {
+            who,
+            to: match to {
+                Hire::Pool => HireTo::Pool,
+                Hire::Team(lt) => HireTo::Team(lt.0),
+                Hire::Lieutenant => HireTo::Lieutenant,
+            },
+        },
+        Act::HireAll => Org::HireAll,
+        Act::EvadeTax => Org::EvadeTax { acc: who, on: !actions::evade_tax(w, id).unwrap_or(false) },
+    });
+}
+
+/// Records a multiplayer command for the organiser change about to be made on the view.
+pub(crate) fn net(cmd: crate::multiplayer::commands::Org) {
+    crate::multiplayer::commands::emit(cmd);
 }

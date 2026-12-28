@@ -165,6 +165,7 @@ impl Mixer {
 #[cfg(windows)]
 pub use device::{AudioOut, Music};
 #[cfg(unix)]
+#[cfg_attr(target_os = "macos", path = "audio/macos_device.rs")]
 mod unix_device;
 #[cfg(unix)]
 pub use unix_device::{AudioOut, Music};
