@@ -882,16 +882,44 @@ def office():
     loft([(-6.4, -12.4, -4, 3.2, 2.6), (-5.4, -12.4, -4, 2.8, 2.3)], ink('#d9a93e', .3, .4), None, line=wide(.35))
     lamp((-11, -9, 5), 5200, '#ffe7b0', 2)
     lamp((6, -16, 14), 5200, '#ffdca0', 4)
-    book = at(1.6, -11, -5.6, 1, (-90, 0, -5))
-    box(-11.8, 11.8, -7.0, 7.0, .6, '#7c1f1c', .8, .2, .4, book)
-    for s in (-1, 1):
-        leaf = at(0, 0, 0, 1, (0, 0, s*7), book)
-        box(min(0, s*10.8), max(0, s*11.2), -6.4, 6.4, -.2, '#fbf4e0', .7, .3, .35, leaf, glow=.3)
-        for i in range(3):
-            box(min(s*1.6, s*9.2), max(s*1.6, s*9.6), -4.6+i*3.6, -3.8+i*3.6, -.9, '#c4b698', .2, 0, 0, leaf)
-    for x, a in ((-11.6, 16), (13.2, -22)):
-        slip = at(x, -23, -5.9, 1, (-90, 0, a))
-        box(-6, 6, -5.4, 5.4, 0, '#f6ecd0', .3, .05, .3, slip, glow=.25)
+    _ledger(1.6, -19.0, -6.2)
+
+
+def _ledger(x0, y0, z0):
+    """An account book lying open and flat on the desk, seen from the chair opposite: its far edge is narrower."""
+    half, deep, rise, away = 12.2, 16.5, .2, .27
+    cover, red, blue = ink('#7c1f1c', .5), '#c0402e', '#7f93a6'
+
+    def leaf(side, u, v, lift=0.):
+        # u from the gutter to the fore-edge, v from the reader away; the page swells beside the gutter
+        swell = (1.5*sin(pi*min(1, u*1.25+.06))*(1-u)+.4*(1-u))*(1-.25*v)
+        return Vector((x0+side*(.25+half*u)*(1-away*v), y0+deep*v, z0+.8+rise*v+swell+lift))
+    # boards and the block of pages under the open leaves
+    for grow, drop, mat in ((.9, 1.1, cover), (.35, .45, ink('#e2d2a8', .8, glow=.1))):
+        for side in (-1, 1):
+            quad = [leaf(side, u, v) for u, v in ((-.02, 0), (1, 0), (1, 1), (-.02, 1))]
+            for p, (sx, sy) in zip(quad, ((0, -1), (1, -1), (1, 1), (0, 1))):
+                p.x, p.y, p.z = p.x+side*sx*grow, p.y+sy*grow, z0+rise*(p.y-y0)/deep+.9-drop
+            under = [p-Vector((0, 0, .7)) for p in quad]
+            mesh(quad+under, [(0, 1, 2, 3), (7, 6, 5, 4)]+[(i, (i+1) % 4, (i+1) % 4+4, i+4) for i in range(4)], mat, None, line=wide(.4))
+    page = ink('#fbf5e2', .8, glow=.35)
+    for side in (-1, 1):
+        surface(lambda u, v: leaf(side, u, v), 14, 4, page, .15, .35)
+
+        def on(u, v):
+            return leaf(side, u, v, .18)
+        for i in range(6):
+            v = .13+.125*i
+            lines([(.10, v), (.93, v)], .15, blue, on, glow=.2)
+        lines([(.10, .90), (.93, .90)], .3, '#5a4a3a', on)
+        for u in (.62, .80):
+            lines([(u, .06), (u, .95)], .15, red, on, glow=.2)
+        for i in range(5):
+            v = .19+.125*i
+            lines([(.14, v), (.36+.05*((i*3) % 4), v)], .26, '#4a4038', on)
+            lines([(.66, v), (.75, v)], .26, '#4a4038', on)
+    # the shadow in the gutter
+    cord([leaf(1, -.03, v/6, -.1) for v in range(7)], .32, ink('#4a3022', .9), None, line=0)
 
 
 BUILDERS = {fn.__name__.rstrip('_'): fn for fn in (

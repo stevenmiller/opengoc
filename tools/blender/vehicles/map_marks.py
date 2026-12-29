@@ -21,8 +21,8 @@ def between(first, last, f):
 PAINTS = {
     **{f'{gang}{i}': between(*ends, i/(STEPS-1)) for gang, ends in FIELDS.items() for i in range(STEPS)},
     'black': '000000', 'ink': '060606 0d0b0c', 'white': 'ffffff', 'rim': 'ffffff', 'rim_warm': 'f0ecd6 e6e2c8 ffffff',
-    # headquarters tommy gun
-    'gun_line': '14100f', 'gun_steel': '8e97a3', 'gun_steel_lit': 'e3e9ee', 'gun_steel_low': '474e5a', 'gun_drum': '2b3038', 'gun_wood': '8f4f22', 'gun_wood_lit': 'c98242',
+    # headquarters revolver
+    'gun_line': '14100f', 'gun_steel': '8e97a3', 'gun_steel_lit': 'e3e9ee', 'gun_steel_low': '474e5a', 'gun_wood': '8f4f22', 'gun_wood_lit': 'c98242',
     # stars
     'star_rim': 'a39279 ab9a83', 'star_line': '55533f 5f5c45',
     'red_low': '9c1a16', 'red_mid': 'cb2015', 'red_hot': 'fb0a06', 'red_core': 'ff7a08',
@@ -133,30 +133,25 @@ def badge_disc(m, colour):
 
 
 def gun(m):
-    """A tommy gun held level across the badge: stock at the left, drum under the middle, muzzle at the right.
+    """The revolver of the City Plan key that finds this badge (ui_art/scenes_city.py `spot`), muzzle at the left.
 
-    Everything sits on whole printed pixels. The field shows above it and on both sides of the drum.
+    The same outlines at the size of the badge. The barrel keeps to whole printed pixels.
     """
-    line = [(-9.6, -1), (-5, -3), (-5, -5), (4, -5), (4, -4), (8, -4), (8, -5), (9, -5), (9, -4), (10, -4), (10, -1), (8, -1),
-            (8, 2), (4, 2), (4, 0), (-2, 0), (-3, 4), (-6, 4), (-5, 0), (-9.6, 4)]
-    m.poly('gun_line', line, 1, .3)
-    m.disc('gun_line', 1, 1.5, 3.3, 1, .4)
-    # Butt, grip and fore-end.
-    m.poly('gun_wood', [(-9, 0), (-5, -2), (-5, -.6), (-9, 2.8)], 1.5, .3)
-    m.poly('gun_wood_lit', [(-9, 0), (-5, -2), (-5, -1), (-9, 1)], 1.8, .2)
-    m.poly('gun_wood', [(-4.4, -1), (-3, -1), (-4, 3), (-5, 3)], 1.5, .3)
-    m.box('gun_wood_lit', 5, -1, 7, 0, 1.6, .3)
-    m.box('gun_wood', 5, 0, 7, 1, 1.6, .3)
-    # Receiver and barrel, bright along the top.
-    m.box('gun_steel_lit', -4, -4, 4, -3, 1.6, .3)
-    m.box('gun_steel', -4, -3, 4, -2, 1.6, .3)
-    m.box('gun_steel_low', -4, -2, 4, -1, 1.6, .3)
-    m.box('gun_steel_lit', 4, -3, 10, -2, 1.6, .3)
-    m.box('gun_steel_low', 4, -2, 10, -1, 1.6, .3)
-    # The drum, with a glint on its rim and the winding key.
-    m.disc('gun_drum', 1, 1.5, 2.4, 1.5, .3)
-    m.box('gun_steel', -1, 1, 0, 2, 1.9, .2)
-    m.box('gun_steel', 0, 0, 1, 1, 1.9, .2)
+    def part(ink, points, z, h=.3):
+        m.poly(ink, [(1.12*x-.8, -1.12*y-1.2) for x, y in points], z, h)
+    barrel, frame = [(-7.4, -.1), (-7.4, 2.6), (.3, 2.6), (.3, -.1)], [(0, 2.9), (4.6, 2.9), (6.6, 3.9), (7.2, 2.9), (5.7, 1), (5.6, -1.2), (0, -2)]
+    grip = [(3.0, -.4), (5.6, .8), (8.6, -5.4), (7.9, -7.1), (4.2, -6.9)]
+    guard = [(1.0, -1), (1.3, -3.6), (3.6, -3.9), (5.0, -1.8), (4.4, -1)]
+    for shape_ in (barrel, frame, grip, guard):
+        part('gun_line', shape_, 1)
+    part('gun_wood', [(3.9, -1), (5.4, -.1), (7.7, -5.4), (7.2, -6.2), (5.0, -6.1)], 1.5)
+    part('gun_wood_lit', [(5.0, -.4), (5.4, -.1), (7.7, -5.4), (7.2, -6.0)], 1.8, .2)
+    part('gun_steel_low', [(1.9, -1.4), (2.1, -2.9), (3.4, -3.1), (4.1, -1.8), (3.6, -1.4), (3.2, -2.2), (2.6, -2.1), (2.5, -1.4)], 1.5)
+    part('gun_steel', [(-6.6, .8), (-6.6, 1.9), (.4, 1.9), (.4, .8)], 1.6)
+    part('gun_steel_lit', [(-6.6, 1.35), (-6.6, 1.9), (.4, 1.9), (.4, 1.35)], 1.7)
+    part('gun_steel', [(.8, 2.1), (4.4, 2.1), (6.4, 3.0), (5.0, .8), (4.8, -.9), (.8, -1.2)], 1.6)
+    part('gun_steel_lit', [(1.0, 1.0), (1.0, 2.1), (3.8, 2.1), (3.8, 1.0)], 1.8)
+    part('gun_steel_low', [(1.0, -1.1), (1.0, -.4), (3.8, -.4), (3.8, -1.1)], 1.8)
 
 
 def star_points(r, inner=.40):

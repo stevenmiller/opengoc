@@ -1593,6 +1593,45 @@ mod tests {
     }
 
     #[test]
+    fn breakaway_takes_control_of_a_shop_from_the_owner_list_alone() {
+        let Some(dir) = formats::test_game_dir() else {
+            eprintln!("skipped breakaway shop test without installed data");
+            return;
+        };
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load();
+        let (old, new) = (w.gangs[0].boss, w.gangs[1].boss);
+        let tiles = &w.gangs[0].tiles;
+        let (xy, bi, k, keeper) = tiles.tiles_21c.iter().find_map(|&xy| {
+            let (bi, k) = crate::tick::building_attack::save_tile(&w, xy[0] as i16, xy[1] as i16)?;
+            let links = w.tile_links.find(bi, k)?;
+            let keeper = links.f_2c.obj()?;
+            (links.f_30.obj() == Some(old) && !tiles.tiles_1dc.contains(&xy)
+                && w.obj(keeper).class == Class::Actor && w.obj(keeper).data.life_state() == Some(0))
+                .then_some((xy, bi, k, keeper))
+        }).expect("a protected shop run by its shopkeeper");
+        let links = |w: &World| {
+            let tile = w.tile_links.find(bi, k).unwrap();
+            (tile.f_30.obj(), tile.f_2c.obj())
+        };
+        let before = crate::week::net_worth(&mut w.clone(), 1).legal;
+
+        // #302. Isolate the two transfer calls at 0x6D1410, before the old gang's cleanup.
+        let mut heir = w.clone();
+        share_tiles(&mut heir, [(xy, true)], new);
+        assert_eq!(links(&heir), (Some(new), Some(keeper)));
+        assert_eq!(crate::week::net_worth(&mut heir, 1).legal, before);
+
+        let mut share = crate::world::GangTiles::default();
+        share.tiles_21c.push(xy);
+        share_breakaway_tiles(&mut w, new, share);
+        assert_eq!(links(&w), (Some(new), Some(new)));
+        assert_eq!(w.obj(keeper).data.life_state(), Some(3));
+        assert!(w.gangs[1].tiles.tiles_1dc.contains(&xy));
+        assert!(crate::week::net_worth(&mut w, 1).legal > before);
+    }
+
+    #[test]
     fn breakaway_gets_controlled_tiles_before_the_rest_of_the_owner_list() {
         let Some(dir) = formats::test_game_dir() else { return };
         let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();

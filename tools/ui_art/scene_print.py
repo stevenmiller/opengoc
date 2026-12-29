@@ -11,6 +11,7 @@ from random import Random
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 import catalog
+import edges
 import key_print
 import staff_keys
 import layout
@@ -18,7 +19,6 @@ import order_print
 import scene_plan
 
 ACROSS = 10
-RING = '#211a16'
 RIMS = {'red': '#e5221a', 'green': '#1fb43a', 'blue': '#2a5be0', 'gold': '#f79c10', 'yellow': '#f8dc48', 'white': '#fffaf0'}
 
 
@@ -229,9 +229,6 @@ def picture(shots, res, name, size, state, circular, baize=False):
         page = ImageOps.colorize(page.convert('L'), '#74654f', '#e0d6bd')
     if _plans()[base].kinds[base] == 'seal' and state == 2:
         page = Image.blend(page.convert('RGB'), Image.new('RGB', size, '#dedbd0'), .74)
-    if circular is True and min(size) < 30:
-        w, h = size
-        ImageDraw.Draw(page).ellipse((0, 0, w-1, h-1), outline=RING if state != 2 else '#8d806a')
     return page
 
 
@@ -384,8 +381,9 @@ def stamp_street(shots, bank, frame, size, pixels, colours):
                 continue
             if form.startswith('medal'):
                 side = box[2]-box[0]
-                key = medal(shots, name, side, state, form.partition(':')[2])
-                mask = ImageChops.multiply(mask, round_mask(side))
+                cover = edges.disc((side, side))
+                key = Image.composite(medal(shots, name, side, state, form.partition(':')[2]), printed(target.crop(box), colours), cover)
+                mask = ImageChops.multiply(mask, cover.point(lambda v: 255 if v > 12 else 0))
             else:
                 key = street_key(shots, name, (box[2]-box[0], box[3]-box[1]), state, form, bank != 'icons' or frame == 4)
             target.paste(Image.frombytes('L', key.size, key_print.etch(key, colours)), box[:2], mask)
@@ -414,6 +412,13 @@ def clean_top(target, rect):
     lower = ImageOps.flip(target.crop((x0, y1-half, x1, y1)))
     solid = [im.point(lambda v: 255 if v else 0) for im in (lower, target.crop(upper))]
     target.paste(lower, upper, ImageChops.multiply(*solid))
+
+
+def printed(indices, colours):
+    """What is on the page already, in RGB."""
+    page = Image.frombytes('P', indices.size, indices.tobytes())
+    page.putpalette([v for rgb in colours for v in rgb])
+    return page.convert('RGB')
 
 
 def stamp(shots, res, bank, frame, pixels, colours):
@@ -448,20 +453,25 @@ def stamp(shots, res, bank, frame, pixels, colours):
             clean_top(target, rect)
         # A transparent pixel stays transparent, whatever the shape of the well.
         mask = target.crop(rect).point(lambda v: 255 if v else 0)
-        if circular and circular != 'medal':
-            disc = Image.new('L', inside)
-            pen, (w, h) = ImageDraw.Draw(disc), inside
-            if circular is True:
-                pen.ellipse((0, 0, w-1, h-1), 255)
-            else:  # 'booth' is closed, the other tabs run off the right edge
-                pen.rounded_rectangle((0, 0, w-1 if circular == 'booth' else w+20, h-1), 3 if circular == 'booth' else w//5, 255)
-            mask = ImageChops.multiply(mask, disc)
+        # A round key is printed square: edges.finish cuts it to its disc and lays the rim over it. The newspaper's
+        # seals and the tabs lie in a frame that is already printed, so they are blended into that.
+        cover = None
+        if circular is True and (bank, layout.index_800(res, bank, frame)) not in edges.ROUND:
+            cover = edges.disc(inside)
+        elif circular and circular not in (True, 'medal'):
+            n, (w, h) = edges.SS, inside
+            cover = Image.new('L', (w*n, h*n))      # 'booth' is closed, the other tabs run off the right edge
+            ImageDraw.Draw(cover).rounded_rectangle((0, 0, w*n-1 if circular == 'booth' else (w+20)*n, h*n-1), 3*n if circular == 'booth' else w//5*n, 255)
+            cover = cover.resize(inside, Image.Resampling.BOX)
         if circular == 'medal':
             page, mask = medal(shots, name, inside[0], state, res=res), ImageChops.multiply(mask, round_mask(inside[0]))
         else:
             # A chosen roster tab is cut off-centre: slip the picture back to where the resting one has it.
             slip = SLIP[res] if circular == 'face' and state == 1 else 0
             page = picture(shots, res, name, (inside[0]+2*slip, inside[1]), state, circular, baize=bank == 4).crop((0, 0, *inside))
+        if cover:
+            page = Image.composite(page.convert('RGB'), printed(target.crop(rect), colours), cover)
+            mask = ImageChops.multiply(mask, cover.point(lambda v: 255 if v > 12 else 0))
         target.paste(Image.frombytes('L', inside, key_print.etch(page, colours)), rect[:2], mask)
     return target.tobytes()
 

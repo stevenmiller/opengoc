@@ -432,10 +432,13 @@ fn new_city_takes_its_street_names_and_illegal_records_from_the_pack() {
         s.tick();
     }
     // a Fan large city takes its extra streets from the same lists
-    let huge = Session::new_city_sized(&g.clone().with_pack(&dir, false), &setup, &leader, 2, &[], sim::map_size::MapSize::HUGE).unwrap();
-    let names = &huge.world.game.street_names;
-    assert_eq!((names.vertical.len(), names.horizontal.len()), (81, 65));
-    assert!(names.vertical.iter().chain(&names.horizontal).any(|n| n.starts_with(b"Vert") || n.starts_with(b"Hor")));
+    #[cfg(feature = "fan-edition")]
+    {
+        let huge = Session::new_city_sized(&g.clone().with_pack(&dir, false), &setup, &leader, 2, &[], sim::map_size::MapSize::HUGE).unwrap();
+        let names = &huge.world.game.street_names;
+        assert_eq!((names.vertical.len(), names.horizontal.len()), (81, 65));
+        assert!(names.vertical.iter().chain(&names.horizontal).any(|n| n.starts_with(b"Vert") || n.starts_with(b"Hor")));
+    }
     // an invalid street file stops the new city; in independent mode a missing one does too
     std::fs::write(dir.join("world/streets.json"), "{}").unwrap();
     let e = Session::new_city(&g.clone().with_pack(&dir, false), &setup, &leader, 1).err().expect("must fail");
@@ -691,17 +694,21 @@ fn independent_pack(label: &str) -> Option<(formats::GameDir, std::path::PathBuf
 fn independent_replay_uses_the_saved_seed_and_options() {
     let Some((g, dir)) = independent_pack("city-replay") else { return };
     let setup = crate::setup::Setup { economy: 2, opponents: 0, money: 8600, hoods: 8, businesses: 5, ..Default::default() };
-    let launch = crate::mainmenu::Launch::NewCity { setup, leader: Default::default(), seed: Some(3435), huge: true };
+    let entries = formats::tables::Tables::load(&g).unwrap().scenarios;
+    let acre = entries.iter().find(|e| e.file == "Acre.dat").unwrap();
+    let seed = Session::new_game(&g, &acre.title).unwrap().world.game.city.g_86d4;
+    let launch = crate::mainmenu::Launch::NewCity { setup, leader: Default::default(), seed: Some(seed), huge: false };
+    assert!(crate::independent_city::start(&g, &setup, &Default::default(), true, Some(seed), None).is_err());
     let first = crate::mainmenu::start(&g, launch.clone(), None, None).unwrap().unwrap();
     let second = crate::mainmenu::start(&g, launch, None, None).unwrap().unwrap();
-    assert_eq!(first.world.map_size(), sim::map_size::MapSize::HUGE);
+    assert_eq!(first.world.map_size(), sim::map_size::MapSize::ORIGINAL);
     assert_eq!(first.launch.g25a8, setup.to_g25a8());
     let bytes = crate::save_out::file_bytes_copy(&first).unwrap();
     assert!(bytes == crate::save_out::file_bytes_copy(&second).unwrap(), "same seed and options should replay the whole city");
     let path = dir.join("replay.01");
     std::fs::write(&path, bytes).unwrap();
     let back = Session::load(&g, &path.to_string_lossy()).unwrap();
-    assert_eq!(back.world.game.city.g_86d4, 3435);
+    assert_eq!(back.world.game.city.g_86d4, seed);
     assert_eq!(back.world.map_size(), first.world.map_size());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -709,17 +716,25 @@ fn independent_replay_uses_the_saved_seed_and_options() {
 #[test]
 fn independent_scenarios_have_playable_starts() {
     let Some((g, dir)) = independent_pack("city-list") else { return };
+    g.check_independent().unwrap();
     let entries = formats::tables::Tables::load(&g).unwrap().scenarios;
     assert_eq!(entries.len(), 7);
     let mut seeds = std::collections::HashSet::new();
     for e in entries {
-        let city = Session::new_game(&g, &e.title).unwrap();
+        let city = crate::direct_start(&g, &["--new".into(), e.title.clone()], None).unwrap();
+        crate::city_audit::validate(&city);
         let w = &city.world;
         assert!(seeds.insert(w.game.city.g_86d4));
         assert_eq!(city.launch.text.as_ref(), Some(&e.description));
         assert_eq!(e.description.lines().count(), 3);
         assert_eq!(crate::independent_city::screen(w), Ok(()), "{}", e.title);
-        assert_eq!(w.map_size().is_large(), matches!(e.file.as_str(), "Acre.dat" | "Ashbelt.dat"));
+        assert_eq!(w.map_size(), sim::map_size::MapSize::ORIGINAL);
+        if e.file == "Acre.dat" {
+            let mut broken = (*w.place_map_shared()).clone();
+            let gap = broken.tiles.iter_mut().find(|t| t.kind == 0 && t.street_kind == 0x25).unwrap();
+            gap.street_kind = 0;
+            assert_eq!(crate::independent_city::check_tracks(w, &broken), Err("broken tram track"));
+        }
         if e.file == "Cinder.dat" {
             assert!(!w.place_map_shared().blocks.iter().any(|b| matches!(b.kind, 9 | 0x25)));
         }
@@ -729,6 +744,54 @@ fn independent_scenarios_have_playable_starts() {
         for i in 0..4 {
             assert_eq!(sim::week::gang_data(w, i).cash, city.launch.g25a8[6]);
         }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn independent_menu_and_direct_start_share_normal_defaults() {
+    // init installs process-wide switches. Run alone, outside any player
+    // configuration, so other tests cannot replace the defaults with an
+    // empty switch set or inherit the choices made here.
+    const CHILD: &str = "OPENGOC_DEFAULTS_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let cwd = pack_dir("defaults-cwd", None);
+        let name = "pack_table_tests::independent_menu_and_direct_start_share_normal_defaults";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .current_dir(&cwd)
+            .output().unwrap();
+        let _ = std::fs::remove_dir_all(&cwd);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    crate::fixes::init(&[], crate::edition::Edition::Legacy);
+    crate::fixes::init_rules(&[], None);
+    // The launcher sends no fix arguments for Recommended. Include future
+    // registry entries automatically and compare the actual session options.
+    let Some((g, dir)) = independent_pack("start-defaults") else { return };
+    let title = formats::tables::Tables::load(&g).unwrap().scenarios[0].title.clone();
+    let args = vec!["--new".to_owned(), title.clone()];
+    let defaults = crate::fixes::FixSet::for_game(&[], None);
+    assert_eq!(defaults, crate::fixes::FixSet::recommended());
+    assert_eq!(crate::fixes::global(), &defaults);
+    assert_eq!(crate::fixes::FixSet::for_game(&args, None), defaults);
+    let rules = crate::fixes::rule_switches().new_game(crate::mainmenu::new_game_rules(crate::fixes::original_mode()));
+    let launch = crate::mainmenu::Launch::Scenario { title, leader: Default::default(), rules };
+    let menu = crate::mainmenu::start(&g, launch, None, None).unwrap().unwrap();
+    let direct = crate::direct_start(&g, &args, None).unwrap();
+    let check = |s: &Session| {
+        assert_eq!(s.world.city_rules, rules);
+        assert_eq!(s.opts, crate::fixes::global().week_options());
+        assert_eq!(s.tick.opts, crate::fixes::global().tick_options());
+    };
+    check(&menu);
+    check(&direct);
+    if let Some(install) = formats::test_game_dir() {
+        let name = formats::tables::Tables::load(&install).unwrap().scenarios[0].title.clone();
+        check(&crate::direct_start(&install, &["--new".into(), name], None).unwrap());
     }
     let _ = std::fs::remove_dir_all(dir);
 }

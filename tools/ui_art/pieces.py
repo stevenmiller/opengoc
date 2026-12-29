@@ -5,21 +5,20 @@ cards, paper, photo frames, clips, digits, gauges, bars, arrows, vignettes, side
 Every recipe takes the sprite's width and height and returns an RGBA picture of exactly that size, with alpha
 0 or 255. `catalog.py` says which recipe draws which sprite.
 """
-from functools import cache
 import math
-import os
-from pathlib import Path
-from string import digits
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 
 import catalog
 import enamel
 from corners import soften
 import dollar
+import edges
+import figures
 import illustrations
 import kit
+import layout
 import marks
 import paintings
 import verbs
@@ -578,14 +577,9 @@ def round_button(w, h, seed, icon_name=None, state='n'):
 
 
 def number_badge(w, h, seed, n, state='n'):
-    p = _pic(w, h)
-    r = min(w, h) / 2 - 0.5
-    face = p.circle(w / 2, h / 2, r)
-    p.paint(face, kit.leather(w, h, seed, (122,37,30), (43,20,15)))
-    p.paint(p.ring(w / 2, h / 2, r, r * 0.82), kit.brushed(w, h, seed + 1))
-    p.bevel(face, max(1, r * 0.12), 0.5)
-    text(p, str(n), w * 0.2, h * 0.24, w * 0.6, h * 0.52, kit.IVORY, kit.INK)
-    return p.image(threshold=0.5)
+    total, cover = edges.badge(n, (w, h), edges._ground)
+    face = np.dstack([np.clip(np.round(total), 0, 255), (cover >= (edges.FLOOR if edges._ground else .5))*255])
+    return Image.fromarray(face.astype(np.uint8), 'RGBA')
 
 
 def stack(w, h, seed, names, right=False):
@@ -816,9 +810,8 @@ def paper(w, h, seed, lines=False, clip=None, tone=kit.SECTION):
             p.paint(p.rect(margin, 0, margin + 1, h), kit.LACQUER_RED, 0.35)
     p.paint(np.clip(sheet - p.shrink(sheet, 1), 0, 1), kit.RULE, 0.8)
     if clip:
-        s = min(w, h, 90) * 0.32
-        cx = s * 0.2 if clip == 'left' else w - s * 1.1
-        paperclip(p, cx, -s * 0.1, s * 0.9, s * 1.4, clip == 'right')
+        side = min(w, h, 90) * 0.44
+        paperclip(p, w - side + 1 if clip == 'right' else -1, -1, side, clip == 'right')
     return p.image(threshold=0.5)
 
 
@@ -867,28 +860,30 @@ def ledger(w,h,seed):
     return p.image(threshold=.5)
 
 
-def paperclip(p, x, y, w, h, flip=False):
-    """A steel paperclip leaning in the box: three straight runs joined by two U-turns."""
-    path = [(0.5, 0.72), (0.5, 0.2)]
-    path += [(0.65 + 0.15 * math.cos(math.radians(a)), 0.2 - 0.15 * math.sin(math.radians(a))) for a in range(180, -1, -15)]
-    path += [(0.8, 0.82)]
-    path += [(0.5 + 0.3 * math.cos(math.radians(a)), 0.82 + 0.3 * math.sin(math.radians(a)) * 0.5) for a in range(0, 181, 15)]
-    path += [(0.2, 0.3)]
-    lean = math.radians(-28 if not flip else 28)
-    pts = []
-    for u, v in path:
-        u, v = u - 0.5, v - 0.5
-        u, v = u * math.cos(lean) - v * math.sin(lean), u * math.sin(lean) + v * math.cos(lean)
-        pts.append((x + (0.5 + u * 0.8) * w, y + (0.5 + v * 0.8) * h))
-    m = p.stroke(pts, max(1.2, w * 0.07))
-    p.shadow(m, 1, 1, 1, 0.4)
-    p.paint(m, (170, 174, 180))
-    p.bevel(m, 1, 0.6)
+def paperclip(p, x, y, side, flip=False):
+    """A slim steel clip lying across the corner of a sheet, long side down to the right (`flip`: to the left).
+
+    `side` is the square it lies in. The only paperclip of the book: job card, notes, sheets and photographs.
+    """
+    k = side/40
+
+    def turn(at, far, near, r, angles):        # a U-turn of radius r about (at, far)
+        return [(at+r*math.cos(math.radians(a)), far+near*r*math.sin(math.radians(a))) for a in angles]
+    path = [(-1.4, 12)] + turn(1.6, 37, 1, 3, range(180, -1, -15)) + turn(.7, 4.6, -1, 3.9, range(0, 181, 15)) + [(-3.2, 32)]
+    lean = math.radians(-43)
+    points = [(4.4+u*math.cos(lean)-v*math.sin(lean), 4+u*math.sin(lean)+v*math.cos(lean)) for u, v in path]
+    points = [(x+k*(40-u if flip else u), y+k*v) for u, v in points]
+    wire = p.stroke(points, max(1.4, 1.7*k))
+    p.shadow(wire, 1, 1.2, .8, .55)
+    p.paint(p.stroke(points, max(2.3, 2.6*k)), (74, 72, 74), .85)
+    p.paint(wire, (166, 169, 176))
+    p.paint(p.stroke([(u-.35, v-.35) for u, v in points], .6), (255, 255, 252), .75)
 
 
 def clip_sprite(w, h, seed, flip=False):
     p = _pic(w, h)
-    paperclip(p, w * 0.1, h * 0.05, w * 0.8, h * 0.9, flip)
+    side = min(w, h)
+    paperclip(p, (w-side)/2, (h-side)/2, side, flip)
     return p.image(threshold=0.5)
 
 
@@ -899,8 +894,8 @@ def photo(w, h, seed, clip=False, colour=kit.IVORY):
     p.paint(frame, kit.stock(w, h, seed, colour))
     p.bevel(frame, 1.5, 0.4)
     if clip:
-        s = min(w, h) * 0.3
-        paperclip(p, w - s * 1.2, -s * 0.05, s * 0.8, s * 1.4, True)
+        side = min(w, h) * 0.45
+        paperclip(p, w - side, 0, side, True)
     return p.image(threshold=0.5)
 
 
@@ -1049,8 +1044,9 @@ def card(w, h, seed, header=True, window=False):
         # Lift the header off the darker counter strip. Keep the live
         # name box clear of rules, including the long compact surnames.
         if seed == 1029:
-            # The gauge is live; this is the nickel cup that it lies in.
-            x, y, r = w*232/260, h*55/158, h*.165
+            # The gauge is live; this is the nickel cup that it lies in. Its middle is the middle of the
+            # gauge frame in the layout records of both sizes (0x7AA7B0 + 0x26).
+            x, y, r = w*layout.CUP[0]/260, h*layout.CUP[1]/158, h*.165
             cup = p.circle(x, y, r)
             p.shadow(cup, .6, 1.2, 2, .45)
             p.paint(cup, kit.brushed(w, h, seed+7, *kit.NICKEL))
@@ -1089,10 +1085,13 @@ def card(w, h, seed, header=True, window=False):
                 icon(p,name,x-r,y-r,r*2,kit.INK,kit.LACQUER_RED)
     elif seed == 25000:
         # The diplomacy card: a row of five gilt-edged boxes along its foot, no header rule.
-        sx, sy = w / 263, h / 128
-        for k in range(5):
-            x0, y0 = (14 + 49 * k) * sx, 71.5 * sy
-            x1, y1, t = x0 + 43.5 * sx, y0 + 39.5 * sy, max(1.5, 2.5 * sx)
+        # Whole pixels only: a two pixel rim, then a clear pixel round the key (one and one on the small card).
+        res = '800' if w > 240 else '640'
+        lefts, top = layout.STANCE_KEYS[res]
+        kw, kh = layout.SIZES[res, 24, 17][:2]
+        t = 2 if res == '800' else 1
+        for x in lefts:
+            x0, y0, x1, y1 = x-t-1, top-t-1, x+kw+t+1, top+kh+t+1
             inner = p.rect(x0 + t, y0 + t, x1 - t, y1 - t)
             frame = np.clip(p.rect(x0, y0, x1, y1) - inner, 0, 1)
             p.paint(frame, (160, 138, 84))
@@ -1172,6 +1171,13 @@ def curl(w, h, seed, corner='top'):
 
 
 def selection(w, h, seed):
+    if seed == 1055:
+        # The chosen hood. The frame is five pixels larger than his portrait on every side: keep the red
+        # against the picture, with a thin dark edge outside it, not out on the rim of the cell.
+        p = _pic(w, h)
+        for inset, colour in ((1, kit.INK), (2, kit.LACQUER_RED)):
+            p.paint(p.rect(inset, inset, w-inset, h-inset)-p.rect(5, 5, w-5, h-5), colour)
+        return p.image(threshold=0.5)
     return outline(w, h, seed, kit.LACQUER_RED, max(2, min(w, h) * 0.03))
 
 
@@ -1222,8 +1228,8 @@ def arrow(w, h, seed, d, state='n'):
         mark = enamel.ART[d].resize((w,h), Image.Resampling.LANCZOS)
         dark = kit.INK_SOFT if state == 'b' else (93, 19, 12)
         coloured = ImageOps.colorize(mark.convert('L'), dark, colour)
-        coloured.putalpha(mark.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
-        return coloured
+        coloured.putalpha(mark.getchannel('A'))
+        return edges.key(coloured)
     arrow_shape(p, d, 1, 1, w - 2, h - 2, colour, kit.INK)
     return p.image(threshold=0.5)
 
@@ -1427,32 +1433,17 @@ GLYPHS = {
 }
 
 
-@cache
-def digit_font():
-    """Private build input (see THIRD_PARTY.md), never a run-time dependency."""
-    path = os.environ.get('OPENGOC_DIGIT_FONT')
-    default = Path.home() / '.cache' / 'opengoc' / 'CourierPrime-Regular.ttf'
-    if not path and not default.is_file():
-        return None  # the small, no-font kit still has the stroke alphabet
-    return ImageFont.truetype(path or str(default), 128)
-
-
-def typeset(p, s, x, y, w, h, fill, edge, font):
-    # Use one baseline and cap height, not the ink bounds of each numeral.
-    _, top, _, bottom = font.getbbox(digits)
-    strip = Image.new('L', (round(font.getlength(s)), bottom-top))
-    ImageDraw.Draw(strip).text((0, -top), s, font=font, fill=255)
-    # The cells have unequal widths, even within a row. Don't let the narrow
-    # one change the height of a 1 or 9 in a multi-digit count.
-    height = min(round(h), 14)
+def typeset(p, s, x, y, w, h, fill, edge):
+    """Whole numbers in our own figures, at one height for every cell of a row."""
+    height = min(round(h), 16)
     if not p.a.any() and edge:
-        height = min(height, 9)
-    elif h > 16:
-        height = min(height, round(h*.6))
-    width = min(round(w+1), round(height*.94*len(s)))
+        height = min(height, 10)    # white counters: leave a dark line all round
+        w -= 1
+    elif h > 20:
+        height = min(height, round(h*.64))   # tall cells for the loose counts
+    strip = figures.mask(s, round(w), height, white=bool(edge))
     mask = Image.new('L', (p.w, p.h))
-    mask.paste(strip.resize((width, height), Image.Resampling.LANCZOS),
-               (round(x+(w-width)/2), round(y+(h-height)/2)))
+    mask.paste(strip, (round(x+(w-strip.width)/2), round(y+(h-height)/2)))
 
     def coverage(image):
         return np.asarray(image).repeat(p.ss, axis=0).repeat(p.ss, axis=1)
@@ -1468,8 +1459,8 @@ def typeset(p, s, x, y, w, h, fill, edge, font):
 
 
 def text(p, s, x, y, w, h, fill, edge):
-    if any(ch.isdigit() for ch in s) and (font := digit_font()) is not None:
-        typeset(p, s, x, y, w, h, fill, edge, font)
+    if s.isdigit():
+        typeset(p, s, x, y, w, h, fill, edge)
         return
     n = len(s)
     gw = min(w / n, h * 10 / 16)
@@ -1494,7 +1485,7 @@ def digit(w, h, seed, ch, style='gold'):
                   'ink': (kit.INK, None), 'green': ((60, 96, 60), (24, 40, 24))}[style]
     if style == 'green':
         # Ballot shares sit between the previous plate and the next hat.
-        text(p, ch, .5, 3, w-1, h-8, kit.INK, None)
+        text(p, ch, .5, 3, w-1, min(h-8, 13), kit.INK, None)
     else:
         text(p, ch, 0.5, 0.5, w - 1, h - 1, fill, edge)
     return p.image(threshold=0.5)

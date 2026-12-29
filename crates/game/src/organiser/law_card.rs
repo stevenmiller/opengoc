@@ -1216,6 +1216,7 @@ mod tests {
     /// week's time for all of them, the bribes' money together against the cash (-7), and the week processing
     /// (0x760E00) gives each its share of the week.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_lawyer_takes_several_week_long_jobs() {
         let Some((_, mut s)) = setup() else { return };
         let Some(law) = super::super::lawyer::lawyer(&s) else { return };

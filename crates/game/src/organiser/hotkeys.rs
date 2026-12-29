@@ -558,6 +558,7 @@ mod r79k {
     /// Item 4, Fan: each key opens its verb's new-order card for the shown lieutenant as the clicks Orders /
     /// category / verb do; from the Pool too (Orders closes it, set_pages(0, 2)).
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_verb_keys_week25() {
         let Some((art, mut s)) = setup() else { return };
         let mut f = Frame::new(800, 600);
@@ -601,6 +602,7 @@ mod r79k {
     /// Item 4, Fan: a greyed verb (state 2) takes no key; other pages none; an edit box with the focus takes the
     /// letter.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_verb_keys_refused_week25() {
         let Some((art, mut s)) = setup() else { return };
         let mut f = Frame::new(800, 600);

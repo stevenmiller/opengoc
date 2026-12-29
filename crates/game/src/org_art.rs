@@ -125,13 +125,13 @@ const MEASURED_EXTRAS: [Cutout; 5] = [
 // (sheet: 0 papers, 1 extras, 2 objects; frame; centre from the book's top left corner)
 const NARROW: [(usize, usize, i32, i32); 12] = [
     (0, 1, 440, -196), // the folded daily, above the cover
-    (0, 5, 870, -128), // telephone dial
+    (0, 5, 870, -152), // telephone dial
     (1, 0, -92, 335),  // letters and glasses
     (1, 3, -58, 38),   // tumbler
     (0, 2, 150, -50),  // card and matches
-    (2, 0, 914, 196),  // coffee
-    (0, 3, 858, 382),  // coins
-    (2, 4, 930, 585),  // ashtray
+    (2, 0, 936, 206),  // coffee
+    (0, 3, 848, 418),  // coins
+    (2, 4, 936, 616),  // ashtray
     (2, 1, -32, 510),  // pen
     (1, 4, -66, 632),  // money clip
     (2, 2, 205, 596),  // watch, its chain under the book

@@ -115,25 +115,25 @@ Select a title to read its description, then load it. The helper's `--new` short
 
 | City | Seed | Opening |
 | --- | ---: | --- |
-| Dockside Dues | 3035 | Six hoods, one business and $6,000. All three rivals start at peace with you. |
-| Last Train to Cinder | 3128 | An inland railway town. Two businesses, $3,400, a weak economy and passive rivals. |
+| Dockside Dues | 4077 | Six hoods, one business and $6,000. All three rivals start at peace with you. |
+| Last Train to Cinder | 3190 | An inland railway town. Two businesses, $3,400, a weak economy and passive rivals. |
 | The Gilt Mile | 3242 | A boom, four businesses and $9,700 for each gang. Rivals are aggressive. |
 | Ten at the Table | 3336 | Ten hoods share one business and $5,200. Rival temperaments are random. |
 | Stillwater Bend | 3048 | A river and bridges, no railway. The same starting resources as Dockside Dues. |
-| Long Acre | 3435 | A huge city, strong trade, five businesses, $8,600 and passive rivals. |
-| Ashbelt | 3535 | Another huge city, this time with weak trade, three businesses, $4,500 and aggressive rivals. |
+| Long Acre | 3437 | Strong trade, five businesses, $8,600 and passive rivals. |
+| Ashbelt | 3544 | Weak trade, three businesses, $4,500 and aggressive rivals. |
 
 ### Random cities and sharing
 
-On **New Game**, leave **City seed** blank. In **Game Options**, use the **City** button to switch
-between Standard (40 by 32 blocks) and Huge (80 by 64). Choose the economy, opponents, money, hoods
-and businesses, then press **OK** and **Start Game**. Huge cities take longer to build and play.
+All independent cities measure 40 by 32 blocks. For a random city, leave **City seed** blank on
+**New Game**. In **Game Options**, choose the economy, opponents, money, hoods and businesses,
+then press **OK** and **Start Game**.
 
 The game tries up to twelve random seeds. It checks for four separate headquarters, walking access to
 populated blocks and nearby businesses to expand into. If none pass, try again or pick a scenario.
 
-To share a city, open **Options > Objectives** in the organiser. Note the **city seed** and size.
-Share those, your Game Options and Game Rules, and the version of the pack. To replay, choose the same
+To share a city, open **Options > Objectives** in the organiser. Note the **city seed**.
+Share it, your Game Options and Game Rules, and the version of the pack. To replay, choose the same
 settings and type the number on **New Game** before starting. Use digits only (0 to 4294967295).
 A typed seed gets one check: if it fails, the game tells you rather than substituting a different city.
 A seed starts the city from scratch; load a save to continue a game in progress.

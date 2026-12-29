@@ -84,8 +84,9 @@ impl RuleSwitches {
         self.apply(rules)
     }
 
-    pub fn load(self, bytes: &[u8]) -> CityRules {
-        self.apply(CityRules::read_rules(bytes, missing_witnesses(), self.legacy_g1, self.legacy_ga16))
+    pub fn load(self, bytes: &[u8]) -> (CityRules, bool) {
+        let (rules, recorded) = CityRules::read_saved_rules(bytes, missing_witnesses(), self.legacy_g1, self.legacy_ga16);
+        (self.apply(rules), recorded)
     }
 }
 
@@ -268,6 +269,7 @@ impl FixSet {
             fix_gw6: self.has("GW6"),
             // GL10 (gameplay improvement): an arrest of a hood named by an open police event brings the case to court
             arrest_case: if self.has("GL10") { GL10_SCOPE } else { sim::police_week::ArrestCase::Off },
+            fix_gl12: self.has("GL10") && self.has("GL12"),
             // GL11 (gameplay improvement): the lawyer's Bribe Officials list offers the detectives on the gang's cases
             bribe_detective: self.has("GL11"),
             // week-processing step 8 (sim::goods_ledger), run 35 N6
@@ -438,6 +440,11 @@ mod tests {
         assert_eq!(FixSet::original().week_options().arrest_case, ArrestCase::Off);
         assert_eq!(FixSet::for_game(&a(&["x", "--keep-bug", "GL10"]), None).week_options().arrest_case, ArrestCase::Off);
         assert_eq!(FixSet::for_game(&a(&["x", "--original-bugs"]), None).week_options().arrest_case, ArrestCase::Off);
+        let gl12 = |args: &[&str]| FixSet::for_game(&a(args), None).week_options().fix_gl12;
+        assert!(!gl12(&["x"]));
+        assert!(gl12(&["x", "--fix-bug", "GL12"]));
+        assert!(!gl12(&["x", "--fix-bug", "GL12", "--keep-bug", "GL10"]));
+        assert!(!gl12(&["x", "--original-bugs", "--fix-bug", "GL12"]));
         // GL11 (the lawyer's Bribe Officials list offers the detectives on the gang's cases): on with every fix, off otherwise
         assert!(FixSet::all().week_options().bribe_detective && FixSet::for_game(&a(&["x"]), None).week_options().bribe_detective);
         assert!(!FixSet::original().week_options().bribe_detective);
@@ -641,16 +648,16 @@ mod tests {
         assert!(set.has("GU40") && !set.week_options().ai.ga16);
         let both = CityRules { g1: true, ga16: true, ..CityRules::STANDARD };
         assert_eq!(switches.new_game(CityRules::STANDARD), both);
-        assert_eq!(switches.load(&[]), both);
+        assert_eq!(switches.load(&[]), (both, false));
         let mut fan = None;
         CityRules::STANDARD.append_rules(&mut fan, false, true);
-        assert_eq!(switches.load(&fan.unwrap()), CityRules::STANDARD);
+        assert_eq!(switches.load(&fan.unwrap()), (CityRules::STANDARD, true));
         let mut fan = None;
         both.append(&mut fan);
         let keep = RuleSwitches::parse(&a(&["game", "--keep-bug", "G1,GA16"]), None);
-        assert_eq!(keep.load(&fan.unwrap()), CityRules::STANDARD);
+        assert_eq!(keep.load(&fan.unwrap()), (CityRules::STANDARD, true));
         let old = RuleSwitches::parse(&a(&["game", "--fix-bug", "G1,GA16"]), None);
-        assert_eq!(old.load(&[]), both);
+        assert_eq!(old.load(&[]), (both, false));
     }
 
     /// A named experiment needs an explicit opt-in.

@@ -1305,6 +1305,7 @@ mod tests {
     /// Fan, more than four gangs: the Objectives window has a row for every gang (it indexed past its four row
     /// templates and the game closed).
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn objectives_text_has_a_row_for_each_of_eight_gangs() {
         let Ok(g) = formats::GameDir::locate(&[]) else { return };
         let (setup, leader) = (crate::setup::Setup::default(), crate::setup::Leader::default());

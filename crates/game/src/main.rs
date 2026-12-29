@@ -31,6 +31,29 @@ const BUILD_ID: &str = match option_env!("GX_BUILD_ID") {
 /// OpenGOC-owned per-user settings. No settings are read from or written to the original game's registry key.
 const DISPLAY_KEY: &str = "SOFTWARE\\OpenGOC";
 
+/// Diagnostics to stderr that never panic. std's `eprintln!` panics when the write fails, for example when the
+/// program reading the game's output has closed its end of the pipe; a log line must not end the game. This
+/// `macro_rules!` comes before every `mod` below, so it replaces std's macro in the whole crate.
+macro_rules! eprintln {
+    () => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr());
+    }};
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
+/// Diagnostics to stderr without a newline that never panic (see [`eprintln!`]).
+#[allow(unused_macros)]
+macro_rules! eprint {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = write!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 mod ambient;
 mod playtest;
 mod slab_alloc;
@@ -3658,8 +3681,43 @@ fn install_panic_handler() {
         use std::io::Write;
         let _ = writeln!(std::io::stderr(), "{notice}");
         #[cfg(windows)]
-        platform::win32::message_box(APP_NAME, &notice);
+        if !no_crash_dialog(std::env::var_os("OPENGOC_NO_CRASH_DIALOG").is_some(), std::env::args()) {
+            platform::win32::message_box(APP_NAME, &notice);
+        }
     }));
+}
+
+/// A scripted run (a snapshot, a scripted menu, a benchmark) or `OPENGOC_NO_CRASH_DIALOG` gets the crash log and the
+/// stderr notice but no modal dialog: nobody is there to click it, and an unattended run would wait on it forever.
+fn no_crash_dialog(env_set: bool, args: impl IntoIterator<Item = String>) -> bool {
+    const SCRIPTED: [&str; 4] = ["--png", "--menu-png", "--menu-click", "--bench-frames"];
+    env_set || args.into_iter().any(|a| SCRIPTED.contains(&a.as_str()))
+}
+
+#[cfg(test)]
+mod crash_dialog_tests {
+    use super::no_crash_dialog;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn players_get_the_dialog_and_scripted_runs_do_not() {
+        assert!(!no_crash_dialog(false, args(&["game.exe", "--save", "Week 1.011"])));
+        assert!(no_crash_dialog(true, args(&["game.exe"])));
+        for flag in ["--png", "--menu-png", "--menu-click", "--bench-frames"] {
+            assert!(no_crash_dialog(false, args(&["game.exe", flag, "x"])), "{flag}");
+        }
+    }
+
+    #[test]
+    fn a_closed_stderr_does_not_panic() {
+        // The crate's eprintln!/eprint! ignore write errors; this only checks they expand and run.
+        eprintln!();
+        eprintln!("{} {}", 1, "two");
+        eprint!("{}", 3);
+    }
 }
 
 /// The front end's start attempt loop (`App_start_game` 0x72BA90 from the menu): `launch` shows the menu (or returns a
@@ -3913,6 +3971,10 @@ fn new_game_rules(args: &[String]) -> Result<sim::city_rules::CityRules, String>
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    let requested = edition::Edition::from_args(&args[1..]).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        std::process::exit(2);
+    });
     if args.get(1).is_some_and(|s| s == "--lan-check") {
         if let Err(message) = multiplayer::headless::run(&args) {
             eprintln!("{message}");
@@ -3980,13 +4042,13 @@ fn main() {
         std::fs::File::create_new(out).and_then(|mut f| f.write_all(plans.as_bytes())).unwrap_or_else(|e| fail(format!("{out}: {e}")));
     };
     let headless = ["--png", "--menu-png", "--menu-click", "--save-out", "--plans-out"].iter().any(|n| arg(&args, n).is_some());
-    let edition = edition::Edition::Legacy;
+    let display_toml = std::fs::read_to_string("opengoc.toml").ok();
+    let edition = requested.unwrap_or_else(|| edition::Edition::saved(display_toml.as_deref()));
     // display only (platform::display): the scale mode (fit / integer / stretch), smooth sampling and fullscreen, kept
     // in the port's own registry key (Ctrl+F11 / Shift+F11 / F11 store them), the command-line options over them
     platform::win32::init_display(DISPLAY_KEY, &args);
     // run 79 b: the Fan edition's pixel-art display filter (edition::display_settings, docs/fan_pixel_filter.md);
     // set again below once the menu has settled the edition
-    let display_toml = std::fs::read_to_string("opengoc.toml").ok();
     let set_display = |e: edition::Edition| {
         platform::win32::set_display_settings(edition::display_settings(e, platform::win32::display_settings(), &args, display_toml.as_deref()))
     };
@@ -4072,7 +4134,7 @@ fn main() {
         menu_attempt(
         interactive,
         || {
-            let l = mainmenu::launch(&g, &art, &menu_args, shared_window.as_ref());
+            let l = mainmenu::launch(&g, &art, &menu_args, edition, shared_window.as_ref());
             let (launch, picked) = l?;
             Some(Attempt { launch, picked })
         },
@@ -4109,7 +4171,7 @@ fn main() {
     // (edition.rs, docs/fan_hires.md)
     // run 71 b: a Fan game started without the menu and without `--res` (`--save`, `--new`; not `--png`) takes the
     // menu's stored choice (Desktop on the first run)
-    if edition == edition::Edition::Fan && res.is_none() && arg(&args, "--png").is_none() {
+    if edition.is_fan() && res.is_none() && arg(&args, "--png").is_none() {
         let f = edition::FanScreen::from_code(platform::registry::read_dword(DISPLAY_KEY, edition::VALUE_SCREEN));
         if f.on {
             res = Some(f.res().to_string());
@@ -4117,7 +4179,7 @@ fn main() {
     }
     // "Desktop": the monitor's size (at a whole DPI factor); its window starts fullscreen unless the fullscreen
     // setting is stored or given (`--windowed` / `--fullscreen`)
-    let desktop = edition == edition::Edition::Fan && res.as_deref().is_some_and(|r| r.trim().eq_ignore_ascii_case("desktop"));
+    let desktop = edition.is_fan() && res.as_deref().is_some_and(|r| r.trim().eq_ignore_ascii_case("desktop"));
     let desktop_full = desktop
         && platform::registry::read_dword(DISPLAY_KEY, platform::display::VALUE_FULLSCREEN).is_none()
         && !args.iter().any(|a| a == "--windowed" || a == "--fullscreen");
@@ -4173,7 +4235,7 @@ fn main() {
     // picture is the frame), else the menu's choice, else the stored one (`RS_UI_SCALE`), else Auto. Legacy: always 1.
     let ui_scale = if let Some(k) = hires::forces_ui_1x(view_size) {
         k
-    } else if edition == edition::Edition::Fan {
+    } else if edition.is_fan() {
         let toml = std::fs::read_to_string("opengoc.toml").ok();
         edition::UiScale::parse(&args, toml.as_deref())
             .or_else(|| arg(&args, "--png").map(|_| edition::UiScale::X(1)))
@@ -4917,7 +4979,7 @@ fn main() {
     };
     // GU33 (an OpenGOC improvement, every edition): the wheel scrolls the organiser's clipboard and business type lists
     // and the wheel zoom between the views (owner play-test 2026-12-20 23:03; on unless `--no-wheel-zoom`)
-    if edition == edition::Edition::Fan || wheel_for_mods || fixes::global().has("GU33") || wheel_zoom::enabled() {
+    if edition.is_fan() || wheel_for_mods || fixes::global().has("GU33") || wheel_zoom::enabled() {
         win.enable_wheel();
     }
     let mut wheel_state = WheelState::default();
@@ -5248,11 +5310,11 @@ fn main() {
                     }
                     0x74..=0x77 => ui.log.open(&s, &art, (k & 0xFFFF) as usize - 0x74, (lw, lh)),
                     // run 79 e: F9 in the street view, Fan edition: the street zoom 1x <-> 2x (docs/fan_pixel_filter.md)
-                    0x78 if edition == edition::Edition::Fan && ui.in_street && ui.organiser.is_none() && k & platform::KEY_REPEAT == 0 => {
+                    0x78 if edition.is_fan() && ui.in_street && ui.organiser.is_none() && k & platform::KEY_REPEAT == 0 => {
                         toggle_street_zoom(&s, &mut ui, &art, (w, h));
                     }
                     // run 79 h: F9 in the organiser, Fan edition: the organiser size Original / 1.25x / Fill
-                    0x78 if edition == edition::Edition::Fan && ui.organiser.is_some() && k & platform::KEY_REPEAT == 0 => {
+                    0x78 if edition.is_fan() && ui.organiser.is_some() && k & platform::KEY_REPEAT == 0 => {
                         let z = edition::organiser_size_now().next();
                         edition::set_organiser_size(z);
                         if !platform::registry::write_dwords(DISPLAY_KEY, &[(edition::VALUE_ORGANISER_SIZE, z.code())]) {
@@ -5612,7 +5674,7 @@ fn main() {
             pick_hover(&s, &mut ui, &art, mx, my);
         }
         // edge scrolling: the Fan edition's (the original's views have none)
-        if let Some((mx, my)) = win.cursor_frame_pos().filter(|_| edition == edition::Edition::Fan && ui.rival.is_none()) {
+        if let Some((mx, my)) = win.cursor_frame_pos().filter(|_| edition.is_fan() && ui.rival.is_none()) {
             if (0..w).contains(&mx) && (0..h).contains(&my) {
                 const EDGE: i32 = 6;
                 const STEP: i32 = 12;
@@ -5960,3 +6022,6 @@ impl Perf {
         !self.quit.is_zero() && self.start.elapsed() >= self.quit
     }
 }
+
+#[cfg(test)]
+mod city_audit;

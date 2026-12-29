@@ -12,6 +12,9 @@ name = "editor"
 path = "src/main.rs"
 test = false
 
+[features]
+fan-edition = []
+
 [dependencies]
 editor_core = { path = "../editor_core" }
 formats = { path = "../formats" }

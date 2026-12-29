@@ -68,6 +68,8 @@ pub struct WeekOptions {
     pub detective: crate::crime_events::DetectiveFixes,
     /// BUGS.md GL10 (gameplay improvement): an arrest brings the case to court (`police_week::custody_week_with`).
     pub arrest_case: crate::police_week::ArrestCase,
+    /// GL12 keeps a GL10 arrest from making free partners wanted.
+    pub fix_gl12: bool,
     /// BUGS.md GL11 (gameplay improvement): the lawyer's Bribe Officials list also offers the detectives who work
     /// on a case of the player's gang (`tick::lawyer_orders::gang_case_detectives`). Read by the game's organiser;
     /// the simulation itself is the same with it on or off (the order on a detective is the original's).
@@ -92,7 +94,7 @@ pub struct WeekOptions {
 
 impl Default for WeekOptions {
     fn default() -> Self {
-        WeekOptions { auto_continue: false, ai_turn: true, fix_ga1: false, fix_gn1: false, fix_gl1: false, fix_gl2: false, fix_gl3: false, fix_g4: false, fix_g7: false, fix_k7_record: false, fix_gp5: false, ai: Default::default(), fix_g8: false, fix_gw6: false, fix_ge1: false, detective: Default::default(), arrest_case: crate::police_week::ArrestCase::Off, bribe_detective: false, fix_gw5: false, fix_gp9: false, news_build: true, goods_ledgers: false, clock: None }
+        WeekOptions { auto_continue: false, ai_turn: true, fix_ga1: false, fix_gn1: false, fix_gl1: false, fix_gl2: false, fix_gl3: false, fix_g4: false, fix_g7: false, fix_k7_record: false, fix_gp5: false, ai: Default::default(), fix_g8: false, fix_gw6: false, fix_ge1: false, detective: Default::default(), arrest_case: crate::police_week::ArrestCase::Off, fix_gl12: false, bribe_detective: false, fix_gw5: false, fix_gp9: false, news_build: true, goods_ledgers: false, clock: None }
     }
 }
 
@@ -1706,7 +1708,7 @@ fn event_links(
 pub fn crime_events_week_of(w: &mut World, fbi: bool) -> Option<WeekCounts> {
     let owner = if fbi { w.lists.t22 } else { w.lists.t21 }?;
     let mut c = WeekCounts::default();
-    crime_events_week(w, owner, &mut c, false, false);
+    crime_events_week(w, owner, &mut c, false, false, &[]);
     Some(c)
 }
 
@@ -1720,7 +1722,7 @@ pub fn crime_events_week_of(w: &mut World, fbi: bool) -> Option<WeekCounts> {
 /// to the saved bits. Court cases: chunk 16 (`court_week::has_case`).
 ///
 /// `fix_gw5` (BUGS.md GW5): the deleted events are also dropped from the `+0x9C` lists of the type-0x23 objects.
-pub(crate) fn crime_events_week(w: &mut World, owner: ObjId, c: &mut WeekCounts, fix_gw5: bool, fix_gp9: bool) -> Status {
+pub(crate) fn crime_events_week(w: &mut World, owner: ObjId, c: &mut WeekCounts, fix_gw5: bool, fix_gp9: bool, arrest_only: &[ObjId]) -> Status {
     use crate::crime_events as ce;
     let events: Vec<ObjId> = w.obj(owner).child_list("events").to_vec();
     // The FBI's duplicate test also compares the positions (0x6090F0: x, y, `+4`, `+5`); the police's does not.
@@ -1858,12 +1860,13 @@ pub(crate) fn crime_events_week(w: &mut World, owner: ObjId, c: &mut WeekCounts,
             pp.people[p].on_jury = ce_person(w, pp.ids[p]).on_jury;
         }
         let mut court = ce::Court { gangs: w.gang_bytes(), people: &mut pp.people, civilians: &jury_pool, judges: &mut judges, attorneys: &mut attorneys, investigation: &investigation };
+        let arrest_solve = arrest_only.contains(&evs[k].0);
         let ev = &mut evs[k].1;
         if (0x2C..=0x39).contains(&ev.kind) {
             ce::racket_week(ev, business_at[k], alive[k]);
         }
         if ce::is_updated(ev.kind) {
-            ce::update(ev, &mut court, &mut rng, has_case[k], alive[k]);
+            ce::update_with_arrest(ev, &mut court, &mut rng, has_case[k], alive[k], arrest_solve);
             c.crime_events_updated += 1;
         }
     }
@@ -2265,9 +2268,15 @@ fn week_end(run: &mut Run, opts: &WeekOptions, at_ending: &mut dyn FnMut(&mut Wo
                 None => Status::Stub("needs the police object and the data-file tables (World::with_assets)"),
             }
         });
-        let arrest_case = opts.arrest_case;
-        run.step(0x56D5E0, "police weekly: custody list +0xB8", None, move |w, _| match crate::police_week::custody_week_with(w, false, arrest_case) {
-            Some(_) => Status::Done,
+        // GL12 applies only to events solved here, for this police pass.
+        let mut arrest_only = Vec::new();
+        run.step(0x56D5E0, "police weekly: custody list +0xB8", None, |w, _| match crate::police_week::custody_week_with(w, false, opts.arrest_case) {
+            Some(report) => {
+                if opts.fix_gl12 {
+                    arrest_only = report.arrest_events;
+                }
+                Status::Done
+            }
             None => Status::Skipped,
         });
         run.step(0x573720, "police weekly: new policemen up to g_const_police", None, |w, c| {
@@ -2281,7 +2290,7 @@ fn week_end(run: &mut Run, opts: &WeekOptions, at_ending: &mut dyn FnMut(&mut Wo
             Some(_) => Status::Done,
             None => Status::Skipped,
         });
-        run.step(0x56D5E0, "police +0x29C weekly (vtable +0x50): crime events", None, |w, c| crime_events_week(w, p, c, fix_gw5, fix_gp9));
+        run.step(0x56D5E0, "police +0x29C weekly (vtable +0x50): crime events", None, |w, c| crime_events_week(w, p, c, fix_gw5, fix_gp9, &arrest_only));
         run.step(0x74AF90, "police weekly: 0x74AF90 per detective (last queued order current, goals cleared)", None, |w, _| match crate::police_week::clear_detective_orders(w) {
             // run 29: emulator golden run29_weekly::clear_orders_golden (4 detectives of Week 25.011)
             Some(_) => Status::Done,
@@ -2345,7 +2354,7 @@ fn week_end(run: &mut Run, opts: &WeekOptions, at_ending: &mut dyn FnMut(&mut Wo
             Some(_) => Status::Done,
             None => Status::Skipped,
         });
-        run.step(0x4F4340, "FBI +0x2A0 weekly (vtable +0x50): crime events", None, |w, c| crime_events_week(w, f, c, fix_gw5, fix_gp9));
+        run.step(0x4F4340, "FBI +0x2A0 weekly (vtable +0x50): crime events", None, |w, c| crime_events_week(w, f, c, fix_gw5, fix_gp9, &[]));
         // run 34 I: the end of Fbi_week 0x4F4340 (0x4F4BE8..0x4F4C44), emulator-checked (tests/run34_week_end.rs)
         run.step(0x587930, "FBI weekly: 0x587930 per leader (last queued order current, others than investigations deleted)", None, |w, _| {
             match crate::police_week::clear_leader_orders(w) {

@@ -69,11 +69,11 @@ This condensed revival of Alternate Gothic is used for the painted shop boards.
 SHA-256 `3b0e998c9a0034222394ffecdd383e6948259ad037b95555b139a217629ce1d0`.
 Keep the font outside the repository. Only the rendered pictures go into the pack.
 
-## Organiser numerals (optional art build)
+## Lesson slides text (optional art build)
 
 [Courier Prime Regular](https://github.com/quoteunquoteapps/CourierPrime), copyright 2015 The Courier Prime
 Project Authors, [SIL Open Font License 1.1](https://github.com/google/fonts/blob/8ffebe29130c319ffde1a8846a65a1ca77f26f53/ofl/courierprime/OFL.txt).
-The organiser uses its typewriter figures for counts, badges and numbered slips.
+The front end's lesson slides (`tools/ui_art/lessons.py`) set their text in it. The organiser's figures no longer use it.
 [Build font (TrueType)](https://raw.githubusercontent.com/google/fonts/8ffebe29130c319ffde1a8846a65a1ca77f26f53/ofl/courierprime/CourierPrime-Regular.ttf),
 SHA-256 `72f793376f8e2841656bf21d77a5de010f2929bd6956a22ee848ad0c7eb978af`.
 Keep the font outside the repository. Only rendered pictures go into the pack.

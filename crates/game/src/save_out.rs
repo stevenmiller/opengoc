@@ -109,7 +109,7 @@ fn rotate_backup(path: &std::path::Path, generations: u8, install: Option<&std::
 /// The save file of the live world (`--save-out`, the organiser's Save, the autosave): the chunks and any supported
 /// optional records following them.
 pub fn file_bytes(s: &mut Session) -> Result<Vec<u8>, String> {
-    file_bytes_of(&mut s.world, s.raw.clone(), &mut s.tick)
+    file_bytes_of(&mut s.world, s.raw.clone(), &mut s.tick, s.saved_balance_rules)
 }
 
 /// [`file_bytes`] of a copy of the session's world and tick state: the same bytes the organiser's Save would write at
@@ -118,10 +118,10 @@ pub fn file_bytes(s: &mut Session) -> Result<Vec<u8>, String> {
 /// way, so taking a report cannot change the game being played.
 pub fn file_bytes_copy(s: &Session) -> Result<Vec<u8>, String> {
     let (mut world, mut tick) = (s.world.clone(), s.tick.clone());
-    file_bytes_of(&mut world, s.raw.clone(), &mut tick)
+    file_bytes_of(&mut world, s.raw.clone(), &mut tick, s.saved_balance_rules)
 }
 
-fn file_bytes_of(world: &mut sim::world::World, raw: Vec<formats::chunks::Chunk>, tick: &mut sim::tick::TickState) -> Result<Vec<u8>, String> {
+fn file_bytes_of(world: &mut sim::world::World, raw: Vec<formats::chunks::Chunk>, tick: &mut sim::tick::TickState, saved_balance_rules: bool) -> Result<Vec<u8>, String> {
     let save = world.game_save_with(raw, Some(tick));
     // Fan difficulty per gang (docs/fan_gang_difficulty.md "Save"): its record last (none while every gang follows
     // the game)
@@ -161,13 +161,24 @@ fn file_bytes_of(world: &mut sim::world::World, raw: Vec<formats::chunks::Chunk>
     };
     // under original behaviour a save without the witness record loads as Classic, so a Standard game writes it
     let switches = crate::fixes::rule_switches();
-    world.city_rules.append_rules(&mut fan, crate::fixes::original_mode(), switches.legacy_g1 || switches.legacy_ga16);
+    world.city_rules.append_rules(&mut fan, crate::fixes::original_mode(), saved_balance_rules || switches.legacy_g1 || switches.legacy_ga16);
     if world.city_rules.evaluate_block {
         world.surveys.append(&mut fan);
     }
+    pack_save(world, save, fan.as_deref(), crate::fixes::global().has("GW16"))
+}
+
+fn pack_save(world: &sim::world::World, mut save: formats::save::Save, fan: Option<&[u8]>, keep_block_fields: bool) -> Result<Vec<u8>, String> {
+    // GW16. The original writer (0x54F460) rotates three block bytes relative to the reader
+    // (0x54EE90). Keep the live fields in reader order in this file only. Old files are ambiguous.
+    if keep_block_fields {
+        for (out, live) in save.game.city.blocks.iter_mut().zip(&world.game.city.blocks) {
+            (out.b_69, out.b_6e, out.b_6f) = (live.b_69, live.b_6e, live.b_6f);
+        }
+    }
     // a Fan large city: the Fan V2 layout with its format record (run 82 b, docs/fan_large_city_step4.md); every
     // original-size city as before. Run 82 k (gate P9): each stage freed once the next one is built
-    formats::save::write::save_file_owned(save, fan.as_deref()).map_err(|e| format!("write: {e}"))
+    formats::save::write::save_file_owned(save, fan).map_err(|e| format!("write: {e}"))
 }
 
 #[cfg(test)]
@@ -175,6 +186,38 @@ mod tests {
     use super::{rotate_backup, write, write_atomic};
     use crate::session::Session;
     use std::path::PathBuf;
+
+    /// GW16, #294. Three distinct markers show the old three-save cycle and the corrected order.
+    #[test]
+    fn block_fields_follow_the_selected_writer_across_three_reloads() {
+        let Some(g) = formats::test_game_dir() else { return };
+        let dir = tmp_dir("block_fields");
+        let fields = |s: &Session| {
+            s.world.game.city.blocks.iter().map(|b| (b.b_68, b.b_69, b.b_6e, b.b_6f)).collect::<Vec<_>>()
+        };
+        for keep in [false, true] {
+            let mut s = Session::new_game(&g, "Scene2.dat").unwrap();
+            let b = &mut s.world.game.city.blocks[0];
+            (b.b_69, b.b_6e, b.b_6f) = (1, 3, 5);
+            for turn in 1..=3 {
+                let mut expected = fields(&s);
+                let save = s.world.game_save_with(s.raw.clone(), Some(&mut s.tick));
+                let file = super::pack_save(&s.world, save, None, keep).unwrap();
+                assert!(fields(&s) == expected, "the live block fields changed during save");
+                if !keep {
+                    for (_, v, count, min) in &mut expected {
+                        (*v, *count, *min) = (*min, *v, *count);
+                    }
+                }
+                let path = dir.join(format!("block-{keep}-{turn}.01"));
+                std::fs::write(&path, file).unwrap();
+                s = Session::load(&g, &path.to_string_lossy()).unwrap();
+                assert!(fields(&s) == expected, "block fields after reload {turn}, GW16 {keep}");
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     fn play(s: &mut Session, weeks: u32) {
         for _ in 0..weeks {
@@ -253,6 +296,33 @@ mod tests {
         assert_eq!(back.world.city_rules, CityRules::STANDARD);
         assert_eq!(witness_min(&back.world, &fixes(&["x"])), sim::tick::crime_commit::GL9_WITNESS_MIN);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A launcher without legacy defaults must distinguish two off choices from no choices at all.
+    #[test]
+    fn saving_again_keeps_explicit_skill_and_raid_choices() {
+        use sim::city_rules::{CityRules, Witnesses};
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+        let chunks = formats::chunks::load_packed(&super::file_bytes(&mut s).unwrap()).unwrap();
+        let dir = tmp_dir("saved_choices");
+        for recorded in [false, true] {
+            let mut fan = None;
+            CityRules::STANDARD.append_rules(&mut fan, false, recorded);
+            let path = dir.join(format!("choice-{recorded}.01"));
+            std::fs::write(&path, formats::save::write::write_packed_fan(&chunks, fan.as_deref()).unwrap()).unwrap();
+            let mut loaded = Session::load(&g, &path.to_string_lossy()).unwrap();
+            assert_eq!(loaded.world.city_rules, CityRules::STANDARD);
+            let copy = super::file_bytes_copy(&loaded).unwrap();
+            let saved = super::file_bytes(&mut loaded).unwrap();
+            assert!(copy == saved);
+            let (_, back) = formats::chunks::load_packed_fan(&saved).unwrap();
+            // Return to a launcher which supplies both rules for older saves.
+            let legacy = CityRules::read_rules(back.as_deref().unwrap_or_default(), Witnesses::Standard, true, true);
+            assert_eq!(legacy, CityRules { g1: !recorded, ga16: !recorded, ..CityRules::STANDARD });
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
     }
 
     /// Synthetic backlog: the same 82 low-priority events on an otherwise

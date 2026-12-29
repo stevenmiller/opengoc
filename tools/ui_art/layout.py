@@ -47,6 +47,11 @@ DESK_EXTRAS = (
     (224, 232, 72, 6.6),     # folded bills
 )
 DESK_AT = (112, 84)
+# Middle of the lieutenant card's gauge on its 260 x 158 card: pieces.card paints the cup, pack_layout.py seats the dial.
+CUP = (233.5, 56)
+# The five stance keys of the diplomacy card (25:0), from the card's corner: the left edge of each and their top, as in
+# the layout records at 0x7AEBC8 + 0xD2. pieces.card draws a box the same distance from a key on all four sides.
+STANCE_KEYS = {'800': ((17, 66, 115, 164, 213), 74), '640': ((10, 50, 90, 129, 168), 60)}
 
 # Organiser bank files by their index in the loader's file table (org_art.rs FILES).
 FILES = {0: 'LieutenantsLeftScreen.spr', 1: 'LieutenantsLeftScreen1.spr',
@@ -316,11 +321,27 @@ def rail_key(res, bank, bg, row, cover=None):
     return x-dx-side//2, y-dy-side//2, side
 
 
+# The middle of the column at the binding of the left page, inside its rail pictures (0:82, 0:83, 9:0, 9:1, 13:0, 13:1).
+# The rail, its square keys, the clipboard and the three resource keys all have an even width, so that they can share it.
+COLUMN = {'800': 40, '640': 33}
+
+
+def mode_key(res, row):
+    """Left, top and side of a resource key (hood, vehicle, weapon) in its strip, 16:0."""
+    return (8, 52+32*row+int(row > 0), 24) if res == '640' else (3, 11+41*row, 36)
+
+
+def mode_cover(res, index):
+    """Left and top of the same key in one of its loose covers, 16:1 to 16:6."""
+    first = int(res == '640' and (index-1) % 3 == 0)
+    return (first-SIZES[res, 16, index][2], 2) if res == '640' else (1-SIZES[res, 16, index][2], 1)
+
+
 def round_key(res, first, state):
     """Left, top and side of the round report (35), order (38) and clipboard (99) keys."""
     small = res == '640'
     if first == 99:
-        return (3, 5, 34) if small else (4, 6, 42)
+        return (2, 5, 34) if small else (3, 6, 42)
     # A shared seat measured from the button origin, not the centre of each differently
     # cropped pressed/empty frame. Keep the left rim off the lieutenant's wider card.
     dx, dy = SIZES[res, 0, first+state][2:]

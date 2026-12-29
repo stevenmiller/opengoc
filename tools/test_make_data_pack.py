@@ -62,7 +62,7 @@ class DataPackTests(unittest.TestCase):
     def test_independent_organiser_button_bounds(self):
         import struct
         import pack_layout as layout
-        from ui_art.layout import SIZES, SPRITES
+        from ui_art.layout import SIZES, SPRITES, STANCE_KEYS
 
         data = m.organiser_layout()[len(layout.MAGIC):]
         for width in (640, 800):
@@ -298,17 +298,16 @@ class DataPackTests(unittest.TestCase):
             self.assertEqual(read(gangs+0xCC, "hhBB")[2:], (25, 0))
             panel = rect(*read(gangs+0xCC, "hhBB"))
             keys = [button(gangs+0xD2+0xE*k) for k in range(5)]
+            # The city picture ends above the boxes, which reach three pixels (two at 640) past their keys.
+            self.assertLessEqual(rect(*read(gangs+0xC6, "hhBB"))[3], keys[0][1] - (2 if width == 640 else 3))
             separate(keys)
             for k, key in enumerate(keys):
                 self.assertTrue(panel[0] <= key[0] and key[2] <= panel[2] and panel[1] <= key[1] and key[3] <= panel[3])
                 self.assertEqual(read(gangs+0x118+0xE*k, "hh"), read(gangs+0xD2+0xE*k, "hh"))
-                # Box centres in the printed diplomacy card, not a scaled
-                # guess at the top left of each differently trimmed key.
-                mx = panel[0] + (35.75+49*k)*(panel[2]-panel[0])/263
-                my = panel[1] + 91.25*(panel[3]-panel[1])/128
+                # On the very pixel its painted box is drawn round (pieces.card), whatever its own trim.
+                lefts, y = STANCE_KEYS[str(width)]
                 for face in (key, button(gangs+0x236+0xE*k)):
-                    self.assertAlmostEqual((face[0]+face[2])/2, mx, delta=.5)
-                    self.assertAlmostEqual((face[1]+face[3])/2, my, delta=.5)
+                    self.assertEqual((face[0]-panel[0], face[1]-panel[1]), (lefts[k], y), (width, k))
 
             for sheet, close in ((layout.LAW_R, 0xC8), (layout.POOL, 0x91E), (layout.RECRUIT, 0x92C)):
                 leaf = button(sheet)
@@ -561,6 +560,23 @@ class DataPackTests(unittest.TestCase):
             card = box(lt + 0x16)
             for off in (0x26, 0x90, 0xE4, 0xF2, 0x100, 0x10E, 0x11C):
                 inside(box(lt + off), card, hex(off))
+            # One middle line for the column at the binding: rail, square keys, clipboard, resource keys (owner 2026-12-28).
+            from ui_art import layout as art
+            res = str(width)
+            line = read(lt + 0x7EA, "h")[0] + art.COLUMN[res]
+            for bank, bg in ((0, 82), (0, 83), (9, 0), (13, 0)):
+                left, _, side = art.rail_key(res, bank, bg, 0)
+                self.assertEqual(left + SIZES[res, bank, bg][2] + side/2, art.COLUMN[res], (res, bank, bg))
+            left, _, side = art.round_key(res, 99, 0)
+            self.assertEqual(read(lt + 0x81A, "h")[0] + left + side/2, line, res)
+            left, _, side = art.mode_key(res, 0)
+            self.assertEqual(read(lt + 0x828, "h")[0] + left + side/2, line, res)
+            # The time dial sits in the middle of the cup painted on the card (owner play-test 2026-12-28).
+            from ui_art.layout import CUP
+            dial = box(lt + 0x26)
+            for axis, span in ((0, 260), (1, 158)):
+                seat = card[axis] + CUP[axis]*(card[axis+2]-card[axis])/span
+                self.assertAlmostEqual((dial[axis]+dial[axis+2])/2, seat, delta=.76, msg=width)
             keys = [box(lt + off) for off in (0xE4, 0xF2, 0x100, 0x10E, 0x11C, 0x90)]
             for i, a in enumerate(keys):
                 for b in keys[:i]:
@@ -588,6 +604,13 @@ class DataPackTests(unittest.TestCase):
                     inside(box(layout.RES_LEFT + p), paper, "picture")
                     inside(box(layout.RES_LEFT + k), paper, "arrow")
                     apart(box(layout.RES_LEFT + p), box(layout.RES_LEFT + k), "row")
+
+            # The red frame of the chosen hood reaches five pixels past his portrait on every side.
+            side = 64 if width == 640 else 80
+            for page in (layout.RECRUIT, layout.POOL):
+                for row in range(4):
+                    x, y = read(page + row*0xD6 + 0x12, "hh")
+                    self.assertEqual(box(page + row*0xD6 + 0xC), (x-5, y-5, x+side+5, y+side+5), (width, row))
 
             # Recruit: names end before the pay box on each card.
             for row in range(4):
@@ -633,6 +656,12 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual([words[i] for i in (0x7BD0C8, 0x7BD0DC, 0x7BD0F0, 0x7BD100)],
                          ["No verdict", "Acquitted", "Convicted", "Charges dropped"])
 
+    def test_recruit_cards_name_the_task_and_role(self):
+        import json
+        words = json.loads(m.exe_text())
+        labels = [words[str(i)] for i in (0x7A42C8, 0x7A42E0, 0x7A423C)]
+        self.assertEqual(labels, ["Hire a bookkeeper", "Hire counsel", "Hire a crew member"])
+
     def test_independent_words(self):
         import json
         words = {int(k): v for k, v in json.loads(m.exe_text()).items()}
@@ -641,7 +670,7 @@ class DataPackTests(unittest.TestCase):
         self.assertNotIn(0x79D538, words)
         self.assertEqual(words[0x7BDE94].count("%"), 5)
         settings = "\n".join(words[i] for i in (0x7B5CDA, 0x7B5D08, 0x7B5D38))
-        self.assertEqual([i for i, line in enumerate(settings.splitlines()) if line], [0, 2, 4])
+        self.assertEqual([i for i, line in enumerate(settings.splitlines()) if line], [0, 1, 2])
         description = "\n".join(words[i] for i in (0x7B879C, 0x7B88B9, 0x7B88EC))
         self.assertEqual([i for i, line in enumerate(description.splitlines()) if line], [0, 1, 3])
         for i in range(11):
@@ -1053,6 +1082,14 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual([labels[key] for key in (0x79C6F8, 0x79C6EC, 0x79C68C)],
                          ["Shops and offices", "Factories", "Homes"])
 
+    def test_all_four_municipal_corners_have_capacity(self):
+        records = m.economics_table()
+        corner = sum(m.ECON_GROUPS[:6]) + 11
+        self.assertGreaterEqual(records[corner]["cc"], 4 * 64)
+        records[corner]["cc"] = 3 * 64
+        with self.assertRaisesRegex(ValueError, "municipal corners"):
+            m.validate_economics(records)
+
     def test_economics_rule_shape_names_and_cross_references(self):
         t = m.economics_table()
         m.validate_economics(t)
@@ -1362,11 +1399,12 @@ class DataPackTests(unittest.TestCase):
     def test_street_traffic_cruise_times(self):
         vehicles = self.template_chunk(14)
         # At normal speed, before the occasional extra step in Vehicle_tick.
-        for model in range(5):  # cars, truck, tram
+        # Two civilian cars, the sweep car, truck and tram.
+        for model, (side_ticks, avenue_ticks) in enumerate(((32, 24), (32, 24), (48, 16), (32, 24), (32, 32))):
             local, avenue = vehicles[model * 11 + 4:model * 11 + 6]
             with self.subTest(model=model):
-                self.assertEqual(local * 32, 96)
-                self.assertEqual(avenue * (32 if model == 4 else 24), 96)
+                self.assertEqual(local * side_ticks, 96)
+                self.assertEqual(avenue * avenue_ticks, 96)
 
     def test_vehicle_headings_cover_a_full_turn(self):
         vehicles = self.template_chunk(14)
@@ -1514,6 +1552,20 @@ class DataPackTests(unittest.TestCase):
                 # Unfilled platform cells used to leave black holes below the track.
                 for _, x, y in layout.MODULES["pavement"]:
                     self.assertNotEqual(cells[x][y + grid["cols"] - m.LOC_COLS], 0)
+
+    def test_standing_areas_follow_street_kind_not_look(self):
+        quarters = m.walking_quarters()
+        self.assertEqual(len(quarters), 94 * 4)
+        for i in range(94):
+            n = sum(quarters[i*4:i*4+4])
+            if i < 16:
+                self.assertEqual(n, 2 if i % 8 < 4 else 1)
+            elif i < 20:
+                self.assertEqual(n, 3)
+            elif 0x21 <= i <= 0x28 or i > 0x29:
+                self.assertEqual(n, 0, i)
+            elif i in (0x14, 0x29):
+                self.assertEqual(n, 4)
 
     def test_tram_avenues_use_continuous_track_in_both_street_views(self):
         from blender.buildings import layout

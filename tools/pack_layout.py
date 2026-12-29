@@ -317,28 +317,29 @@ def gangs_page(width, sprite, button, label, put, left, right, top, height):
     for off, frame in ((0xCC, 0), (0x230, 0)):
         pic(GANGS+off, cx, py, 25, frame)
     for off, frame in ((0xC6, 1), (0x22A, 2)):
-        pic(GANGS+off, cx+14, py+7, 25, frame)
-    # Match the centres in pieces.card, including the differing compact
-    # bearings on the stance buttons and informer illustrations.
-    from ui_art.layout import SIZES
-    sw, sh = SIZES[str(width), 25, 0][:2]
+        if width == 640:
+            # The compact picture is as tall as the room above the boxes.
+            put(GANGS+off, "hhBB", cx*width//800+8, py*width//800+1, 25, frame)
+        else:
+            pic(GANGS+off, cx+14, py+7, 25, frame)
+    # The keys sit in the boxes that pieces.card paints; the compact frames have their own bearings.
+    from ui_art.layout import SIZES, STANCE_KEYS
+    lefts, key_y = STANCE_KEYS[str(width)]
     for k in range(5):
-        mx = cx*width//800 + (35.75+49*k)*sw/263
-        my = py*width//800 + 91.25*sh/128
+        x0, y0 = cx*width//800 + lefts[k], py*width//800 + key_y
 
         def seat(frame):
-            w, h, dx, dy = SIZES[str(width), 24, frame]
-            return round(mx-w/2)-dx, round(my-h/2)-dy
+            dx, dy = SIZES[str(width), 24, frame][2:]
+            return x0-dx, y0-dy
 
         for off in (0xD2, 0x118):
             put(GANGS+off+0xE*k, "hh4B3H", *seat(17+k), 24, 17+k, 17+k, 17+k, 0, 0, 0)
         put(GANGS+0x236+0xE*k, "hhBB", *seat(22+2*k), 24, 22+2*k)
-        x, y = seat(16)
-        gap = round(16*width/800)
-        put(GANGS+0x15E+6*k, "hhBB", x, y-gap, 24, 16)
+        x, above, below = (x0-7, y0-13, y0+19) if width == 800 else (x0-(4 if k else 3), y0-10, y0+13)
+        put(GANGS+0x15E+6*k, "hhBB", x, above, 24, 16)
         for g in range(4):
-            put(GANGS+0x17C+0x1E*g+6*k, "hhBB", x, y+gap, 24, 11+g)
-        put(GANGS+0x29A+0x24*k, "hhBB", x, y+gap, 24, 11+k)
+            put(GANGS+0x17C+0x1E*g+6*k, "hhBB", x, below, 24, 11+g)
+        put(GANGS+0x29A+0x24*k, "hhBB", x, below, 24, 11+k)
 
     # The informer's report below the panel.
     pic(GANGS+0x3B0, cx-1, py+132, 25, 3)
@@ -402,7 +403,9 @@ def lieutenant_card(put, frames, width, x0, y0, hood_y, panel_y):
     bw, bh = frames[width, 1, 30]
     fx0, fy0 = at(85, 25)
     fx1, fy1 = at(236, 86)
-    badge = (fx1 - bw - 2, (fy0 + fy1 - bh) // 2)
+    # The dial lies in the nickel cup painted on the card, not inside the name field.
+    from ui_art.layout import CUP
+    badge = (round(x0 + CUP[0]*cw/260 - bw/2), round(y0 + CUP[1]*ch/158 - bh/2))
     sprite(0x26, badge, 1, 30)
     pitch = (fy1 - fy0 - 4) // 3
     for i in range(3):
@@ -585,6 +588,11 @@ def resources(put, frames, width, page_x1, page_y1):
 RECRUIT = 0x7ABDE8
 
 
+def around(v, width):
+    """The place, in 800 pixels, of a frame five bank pixels outside a portrait at `v` (file 1 #55, both sizes)."""
+    return -(-(v * width // 800 - 5) * 800 // width)
+
+
 def recruit(width, sprite, button, label, frames, right, top, height, pane):
     """The Recruit right page, in 800 pixels (the helpers scale them).
 
@@ -602,7 +610,7 @@ def recruit(width, sprite, button, label, frames, right, top, height, pane):
         card = RECRUIT + row * 0xD6
         sprite(card + 6, x, y, 3, 4)
         sprite(card + 0x12, x + 4, y + 1, 3, 1)
-        sprite(card + 0xC, x - 1, y - 4, 1, 55)
+        sprite(card + 0xC, around(x + 4, width), around(y + 1, width), 1, 55)
         sprite(card + 0xA8, x + 4, y + 1, 1, 23)
         # ui_art.pieces.card rules the baselines at 29.5, 54 and 79 per
         # cent of the card height, from 38.5 per cent of its width.
@@ -651,7 +659,7 @@ def pool(width, sprite, button, label, put, frames, right, top, height, pane):
         y = top + 4 + row * pitch
         card = POOL + row * 0xD6
         sprite(card + 6, x, y, 3, 4)
-        sprite(card + 0xC, x - 1, y - 4, 1, 55)
+        sprite(card + 0xC, around(x + 4, width), around(y + 1, width), 1, 55)
         put(card + 0x12, "hh", (x + 4) * width // 800, (y + 1) * width // 800)
         for off in (0x96, 0x9C, 0xA8):
             sprite(card + off, x + 4, y + 1, 1, 23)
@@ -1072,11 +1080,11 @@ def book():
             staff_keys(put, frames, width, rail_x, orders, reports)
         # The painted well (pieces.rail_well) and clipboard face are both
         # inset within their frames. Align the circles, not the frame edges.
-        from ui_art.layout import round_key
+        from ui_art.layout import COLUMN, mode_key, round_key
         x, y, side = round_key(str(width), 99, 0)
         # Allow for the transparent margins of the last report hit box
         # (4 / 3 px) so a clipboard click cannot select that report.
-        seat_x, seat_y = (40, 335) if width == 800 else (33, 268)
+        seat_x, seat_y = COLUMN[str(width)], 335 if width == 800 else 268
         put(LT + 0x81A, "hh4B3H", rail_x + seat_x - x - side//2, scale(top) + seat_y - y - side//2,
             0, 99, 100, 99, 0, 0, 0)
         # Each team tab's clock at the tab's lower right corner, so the lieutenant's face stays in view (report
@@ -1160,7 +1168,9 @@ def book():
         rail(LT+0x7FA, spine, rail_y, 5, 0, 83, 53, 4)
         # Stack resources below the longest staff column. The normal
         # faces are painted into the rail, so move the whole group.
-        rail(LT+0x828, right-83 if width == 800 else right-90, 410 if width == 800 else 359, 6, 16, 0, 1, 3)
+        # On the middle line of the column, like the keys above them.
+        mode_x, _, side = mode_key(str(width), 0)
+        put(LT+0x828, "hh6B3H", rail_x + COLUMN[str(width)] - mode_x - side//2, scale(410 if width == 800 else 359), 6, 16, 0, 1, 4, 3, 0, 0, 0)
         rail(COMMON+0xEE, right+pane-42, top, 5, 2, 41, 20, 4, 20)
         rail(COMMON+0x10E, right+pane-42, top+204, 5, 2, 41, 11, 4, 11)
         # 0x471280: the short recruit strip replaces the foot of the personnel column, not a second map column.

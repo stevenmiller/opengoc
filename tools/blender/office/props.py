@@ -284,6 +284,39 @@ def lamp(p, x, y):
     )
 
 
+def ice(p, x, y, top, size, a, tilt=(.16, -.12)):
+    """A part-melted cube afloat, its corners rounded off and its upper face `top` above the desk.
+
+    Most of it is under the surface. The drink shows through it, clearest at the rim; the heart is frosted with
+    trapped air, and the wet edges towards the lamp shine.
+    """
+    body = M('f3e6cf', .2)
+    tree = body.node_tree
+    shader = tree.nodes['Principled BSDF']
+    shader.inputs['IOR'].default_value = 1.2
+    # White air in the middle, clear ice round it, broken up by a coarse noise.
+    where, noise = tree.nodes.new('ShaderNodeTexCoord'), tree.nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value, noise.inputs['Detail'].default_value = 14, 5
+    reach, mix, ramp = tree.nodes.new('ShaderNodeVectorMath'), tree.nodes.new('ShaderNodeMath'), tree.nodes.new('ShaderNodeMapRange')
+    reach.operation, mix.operation = 'LENGTH', 'MULTIPLY_ADD'
+    mix.inputs[1].default_value = size/100*.55
+    ramp.inputs['From Min'].default_value, ramp.inputs['From Max'].default_value = size/100*.42, size/100*.92
+    ramp.inputs['To Min'].default_value, ramp.inputs['To Max'].default_value = .28, .94
+    link = tree.links.new
+    link(where.outputs['Object'], reach.inputs[0])
+    link(where.outputs['Object'], noise.inputs['Vector'])
+    link(noise.outputs['Fac'], mix.inputs[0])
+    link(reach.outputs['Value'], mix.inputs[2])
+    link(mix.outputs[0], ramp.inputs['Value'])
+    link(ramp.outputs[0], shader.inputs['Transmission Weight'])
+    q = G(p, x, y, top-size/2, a)
+    q.rotation_euler.x, q.rotation_euler.y = tilt
+    B(q, 0, 0, 0, size, size*.94, size, body, size*.17)
+    h, r, wet = size/2, size*.2, M('fff6e4', .1, 0, .3)
+    d = h*.94
+    P(q, [(-h+1.2, d-r, h-1.6), (-h+1.2, -d+r, h-1.6), (-h+r*.5, -d+r*.5, h-1.4), (-h+r, -d+1.2, h-1.6), (h-r, -d+1.2, h-1.6)], .5, wet)
+
+
 def drink(p, x, y):
     g = G(p, x, y)
     C(g, 0, 0, 0, 65, 5, walnut, 2)
@@ -297,9 +330,7 @@ def drink(p, x, y):
     ring(g, 0, 0, 75, 47, 1.1, M("f4e6bf", 0.16, 0.61))
     for i in range(3):
         a = i * 2.094
-        ob = B(g, 20 * cos(a), 20 * sin(a), 48, 26, 27, 21, M("f6cd84", 0.13, 0.5), 4, a + 0.32)
-        ob.rotation_euler.x = 0.25
-        ob.rotation_euler.y = 0.21
+        ice(g, 19 * cos(a), 19 * sin(a), 52, 26, a + 0.32)
 
 
 def area(pos, aim, power, color, size):

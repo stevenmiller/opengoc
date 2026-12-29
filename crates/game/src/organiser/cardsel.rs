@@ -988,7 +988,44 @@ fn go_to_text(w: &World, x: i32, y: i32) -> String {
 impl super::Organiser {
     /// The target lists of this organiser visit (`Organiser_ctor` → 0x5AB500; built at the first use).
     pub(super) fn targets_for(&mut self, s: &Session) -> std::rc::Rc<TargetLists> {
-        self.targets.get_or_insert_with(|| std::rc::Rc::new(TargetLists::build_for(&s.world, s.player(), s.opts.bribe_detective))).clone()
+        self.targets.get_or_insert_with(|| {
+            let mut t = std::rc::Rc::new(TargetLists::build_for(&s.world, s.player(), s.opts.bribe_detective));
+            // Original tracks the visit's grid, even on older port saves with overlapping
+            // orders. Editing one frees their shared tiles (0x5BA630).
+            if crate::fixes::original_mode() {
+                Self::reserve_pending(s, &mut t, None);
+            }
+            t
+        }).clone()
+    }
+
+    /// #307. A plan loaded from a save never ran Confirm (0x5B9C00) in this visit.
+    /// On corrected profiles, subtract the remaining plans on the card's copy so
+    /// Edit cannot also free another team's overlapping order.
+    pub(super) fn order_targets(&mut self, s: &Session, kind: u8) -> std::rc::Rc<TargetLists> {
+        let mut t = self.targets_for(s);
+        if !crate::fixes::original_mode() {
+            Self::reserve_pending(s, &mut t, Some(kind));
+        }
+        t
+    }
+
+    fn reserve_pending(s: &Session, t: &mut std::rc::Rc<TargetLists>, only: Option<u8>) {
+        let w = &s.world;
+        for lt in super::teamname::slots(w, super::player_gang(s)) {
+            for (i, plan) in sim::order_issue::plan_lines(w, lt).iter().enumerate() {
+                if only.is_some_and(|kind| plan.kind != kind) {
+                    continue;
+                }
+                let class = super::reports::card_class(plan.kind);
+                if !matches!(class, 1 | 2 | 4 | 5 | 6 | 8 | 10 | 14 | 15) || (class == 4 && crate::edition::collect_taken()) {
+                    continue;
+                }
+                let Some(head) = plan_head(w, lt, i) else { continue };
+                let held = plan_view_sel(w, t, plan, head);
+                std::rc::Rc::make_mut(t).change_tiles(class, &held, targets::TileChange::Reserve);
+            }
+        }
     }
 
     /// Audit / Bribe Officials send the same mode-5 command as a lieutenant's
@@ -1017,7 +1054,7 @@ impl super::Organiser {
         let class = super::reports::card_class(kind);
         // the card class `+0x2DD0` (run 35 N2: 0x5B9C00's bomb test reads it, also on a Retry Order)
         self.card_class = class;
-        let t = self.targets_for(s);
+        let t = self.order_targets(s, kind);
         let lt = self.lt.or_else(|| self.card_lt(s));
         // Set up business: its panel's box (0x5424B0(1) -> 0x5FBB70) takes the focus only when no other edit box
         // has it (`DAT_007B3B80`: an open clipboard's box, the team name box; run 73 n)
@@ -1330,6 +1367,16 @@ impl super::Organiser {
         let Some(mut c) = self.ord.sel.take() else { return };
         // The viewed plan supplied its quote to 0x5B3440. Edit keeps it until the player picks again.
         if let Some(t) = p.target {
+            // GU46. A saved shopkeeper may no longer be offered by this card. Keep the
+            // old order visible until Edit, then require a valid pick before giving a new one.
+            if !crate::fixes::original_mode() && matches!(c.class, 14 | 19 | 22)
+                && s.world.obj(t).class.type_id() == Some(0x0F)
+                && c.list.is_some_and(|n| self.targets.as_ref().is_some_and(|a| a.lists[n].binary_search(&t).is_err()))
+            {
+                self.ord.picked = None;
+                self.ord.sel = Some(c);
+                return;
+            }
             c.set_person_with_quote(s, Some(t), Some(p.money));
             if matches!(p.kind, 0xF | 0x14 | 0x18 | 0x1A) {
                 // Edit resends the viewed selection, for the last three in person-pick mode (0x5B7140; Recruit
@@ -1351,6 +1398,10 @@ impl super::Organiser {
                 self.card_shrunk(s, a);
             }
             let Some(mut c) = self.ord.sel.take() else { return };
+            // An Intimidate area stores tiles directly. Keep only those still offered this visit.
+            if c.class == 14 && !crate::fixes::original_mode() {
+                plans::gand(&mut c.sel, &c.layer1);
+            }
             c.changed(s);
             self.ord.sel = Some(c);
             return;
@@ -1667,6 +1718,7 @@ mod tests {
     /// Collect protection plans out of the selectable grid and the start selection and keeps their tiles as the
     /// grey layer.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_collect_card_greys_other_teams_blocks() {
         let Some(s) = session() else { return };
         let w = &s.world;

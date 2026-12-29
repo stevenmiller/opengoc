@@ -379,6 +379,7 @@ mod tests {
     /// Week 25.011 (accountant Sidney Bartholomew): the sheet opens only in the Fan edition, sorted by profit; its
     /// figures are the saved tiles' (sim::business_sheet), and opening it changes nothing in the World.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn week25_sheet() {
         let Some(g) = game() else { return };
         let Some(s) = crate::testdata::session(&g, "Week 25.011") else { return; };
@@ -414,6 +415,7 @@ mod tests {
 
     /// The owner's save 2026-11-13 (orange gang, no accountant): the button stays greyed, the sheet does not open.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn no_accountant_no_sheet() {
         let Some(g) = game() else { return };
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../owner_saves/2026-11-13_orange_001.01");

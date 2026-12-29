@@ -40,7 +40,7 @@ def catalogue():
         0x7B5BE8: "Build a fortune of ", 0x7B5C00: "%s.", 0x7B5C50: "Lead after %i weeks.",
         0x7B5CBC: "640 x 480", 0x7B5CC4: "800 x 600", 0x7B5CCC: "1024 x 768",
         # Setup_describe separates the three settings by a blank line.
-        0x7B5CDA: "Screen resolution: %s\n", 0x7B5D08: "Economy: %s\n", 0x7B5D38: "Opponents: %s",
+        0x7B5CDA: "Screen resolution: %s", 0x7B5D08: "Economy: %s", 0x7B5D38: "Opponents: %s",
         0x7B879C: "Open campaign", 0x7B87B0: "Target: %i blocks", 0x7B87FC: "Target: %s",
         0x7B884C: "Deadline: week %i", 0x7B88B9: "Economy: %s\n", 0x7B88EC: "Opponents: %s",
         # Questions, notifications and standings.
@@ -96,7 +96,7 @@ def catalogue():
           [f"outcome{i}" for i in (2, 3, 4, 5, 6, 7, 9, 12, 13, 14, 15)])
     # Keep uncertain categories numbered rather than guessing what they mean.
     group([0x7A3F88, 0x7A3F98, 0x7A3FB4, 0x7A3FC4, 0x7A3FA4], ["Use police", "Go legal", "Seek election", "Quit race", "Return to crime"])
-    group([0x7A42C8, 0x7A42E0, 0x7A423C], ["Bookkeeper", "Counsel", "Crew member"])
+    group([0x7A42C8, 0x7A42E0, 0x7A423C], ["Hire a bookkeeper", "Hire counsel", "Hire a crew member"])
     group([0x7BACD0, 0x7BACDC, 0x7BACE8, 0x7BACFC, 0x7BAD0C], ["Checking books", "Hiding income", "Using police", "Going legal", "Seeking office"])
     # legal::case_status: three active states, then state 3 with verdict 0..3.
     group([0x7BD088, 0x7BD0A0, 0x7BD0B4, 0x7BD0C8, 0x7BD0DC, 0x7BD0F0, 0x7BD100],

@@ -311,12 +311,12 @@ fn launch_scenario(g: &formats::GameDir, s: &Session) -> Result<Session, String>
     let file = l.file.as_deref().ok_or("no launch file")?;
     if g.is_independent() {
         let mut ns = Session::new_game_with(g, file, &l.leader)?;
-        ns.world.city_rules = s.world.city_rules;
+        ns.inherit_city_rules(s);
         ns.world.crt = s.world.crt;
         return Ok(ns);
     }
     let mut ns = Session::load(g, &launch_path(g, file))?;
-    ns.world.city_rules = s.world.city_rules;
+    ns.inherit_city_rules(s);
     if let Some(t) = &l.text {
         ns.world.game.settings.objective = Some(t.bytes().chain([0]).collect());
     }
@@ -376,7 +376,7 @@ pub(super) fn restart(g: &formats::GameDir, s: &Session) -> Result<Session, Stri
     if l.text.is_some() && l.file.is_some() {
         if s.world.tutorial {
             let mut ns = Session::start_tutorial(g, &s.source.to_string_lossy(), &l.leader)?;
-            ns.world.city_rules = s.world.city_rules;
+            ns.inherit_city_rules(s);
             ns.launch_leader = s.launch_leader.clone().or(ns.launch_leader);
             ns.world.crt = s.world.crt.clone();
             return Ok(ns);
@@ -402,7 +402,7 @@ pub(super) fn load_fallback(g: &formats::GameDir, s: &Session, cleared: bool) ->
     if l.text.is_some() && l.file.is_some() {
         if s.world.tutorial && !cleared {
             let mut ns = Session::start_tutorial(g, &s.source.to_string_lossy(), &l.leader)?;
-            ns.world.city_rules = s.world.city_rules;
+            ns.inherit_city_rules(s);
             ns.launch_leader = s.launch_leader.clone().or(ns.launch_leader);
             ns.world.crt = s.world.crt.clone();
             return Ok(ns);
@@ -785,11 +785,11 @@ pub(super) fn warm_slot_recs() {
 
 /// A slot text in draw mode `mode` (`Org_draw_text_rec` 0x6298E0: the record's ink of that mode).
 #[allow(clippy::too_many_arguments)]
-fn slot_text(f: &mut Frame, art: &Art, oa: &org_art::OrgArt, rec: org_rec::Pair<org_rec::TextRec>, mode: usize, ox: i32, oy: i32, t: &str) {
+fn slot_text(f: &mut Frame, art: &Art, oa: &org_art::OrgArt, rec: org_rec::Pair<org_rec::TextRec>, mode: usize, ox: i32, oy: i32, t: &str, spacing: i32) {
     let prev = art.ink.get();
     art.ink.set(Some(oa.ink(rec.r800.ink[mode.min(2)].0)));
     let (x, y) = rec.at(f, ox, oy);
-    f.text(art, x, y, t);
+    f.text_spaced(art, x, y, t, spacing);
     art.ink.set(prev);
 }
 
@@ -804,20 +804,6 @@ pub(super) fn slot_zone(small: bool, t: org_rec::Pair<org_rec::TextRec>, ox: i32
         let r = t.r800;
         (ox + r.x, oy + r.y, r.w + 1, r.h + 1)
     }
-}
-
-/// Days since 1970-01-01 → "dd/mm/yy" (the slot's file date).
-fn civil_date(days: i64) -> String {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{d:02}/{m:02}/{:02}", y % 100)
 }
 
 /// The map window of the 640 set in frame pixels: an edge of the 800 two-page map record `+0x13D4` (0x7AC7A0:
@@ -839,10 +825,10 @@ fn hq(s: &Session) -> Option<(i32, i32)> {
 
 /// Writes the live world as a save (like `--save-out`, save_out.rs: chunk order and flags of the loaded file;
 /// `World::game_save` runs `Week_fix_references` on the live world first, as `Game_save` 0x65D320).
-fn save_to(s: &mut Session, out: &std::path::Path) -> Result<(), String> {
+fn save_to(s: &mut Session, out: &std::path::Path, previous: Option<PathBuf>) -> Result<(), String> {
     // the bytes first, then a temp file and a rename: a failed save never destroys the slot's old file
     let file = crate::save_out::file_bytes(s)?;
-    crate::save_out::write_atomic(out, &file)
+    write_slot_bytes(out, previous, &file)
 }
 
 /// `Organiser_autosave` 0x7041E0 (organiser state 6 after the streets button, ui.md): deletes the slot's previous
@@ -859,31 +845,77 @@ pub(crate) fn autosave(s: &mut Session) -> Result<Option<PathBuf>, String> {
     let week = s.world.week();
     let slot = if week & 1 == 0 { 11 } else { 12 };
     let dir = crate::session::save_dir();
+    let out = dir.join(format!("Week {}.0{slot}", week + 1));
     if crate::session::custom_saves() {
-        let out = dir.join(format!("Week {}.0{slot}", week + 1));
         return save_custom_slot(s, &dir, slot, out).map(Some);
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let own = dir.canonicalize().ok();
+    save_to(s, &out, default_slot_file(&dir, slot)?)?;
+    Ok(Some(out))
+}
+
+/// An interrupted rename can leave two names for a slot. The one displayed
+/// on the panel is not necessarily the one the player wants to replace.
+fn previous_slot_file(dir: &std::path::Path, slot: usize) -> Result<Option<PathBuf>, String> {
+    let mut files = try_files_in(dir, slot).map_err(|e| format!("{}: {e}", dir.display()))?.into_iter();
+    let previous = files.next();
+    if files.next().is_some() {
+        return Err(format!("Multiple files use slot {slot}. Choose a different folder."));
+    }
+    Ok(previous)
+}
+
+fn default_slot_file(dir: &std::path::Path, slot: usize) -> Result<Option<PathBuf>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let own = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
     let install = org_art::game_dir().and_then(|g| g.path("Saved Games").canonicalize().ok());
-    if own.is_some() && own != install {
-        if let Some(prev) = files_in(&dir, slot).into_iter().next() {
-            if prev != dir.join(format!("Week {}.0{slot}", week + 1)) {
-                crate::save_out::backup_before_removal(&prev)?;
+    if install.as_ref() == Some(&own) {
+        return Err("Cannot save in the installation folder.".into());
+    }
+    previous_slot_file(dir, slot)
+}
+
+/// Leave the old slot in place until the new file has been written. The atomic
+/// writer handles the destination itself, including its backup. A case-only
+/// rename on Windows can refer to that same file.
+fn write_slot_bytes(out: &std::path::Path, previous: Option<PathBuf>, bytes: &[u8]) -> Result<(), String> {
+    let exists = out.try_exists().map_err(|e| format!("{}: {e}", out.display()))?;
+    let replaced = previous.filter(|path| path != out && !exists);
+    if let Some(path) = &replaced {
+        crate::save_out::backup_before_removal(path)?;
+    }
+    crate::save_out::write_atomic(out, bytes)?;
+    if let Some(path) = replaced {
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return Ok(());
             }
-            let _ = std::fs::remove_file(prev);
+            // A locked old name would leave two choices for one slot. Roll
+            // back only our new file while the previous one is still there.
+            if path.is_file() && std::fs::read(out).is_ok_and(|v| v == bytes) {
+                std::fs::remove_file(out).map_err(|err| format!("{}: {e}, {}: {err}", path.display(), out.display()))?;
+            }
+            return Err(format!("{}: {e}", path.display()));
         }
     }
-    let out = dir.join(format!("Week {}.0{slot}", week + 1));
-    save_to(s, &out)?;
-    Ok(Some(out))
+    Ok(())
 }
 
 /// The files `*.0<slot>` of one folder.
 fn files_in(d: &std::path::Path, slot: usize) -> Vec<PathBuf> {
+    try_files_in(d, slot).unwrap_or_default()
+}
+
+/// The menu can tolerate a missing folder. A writer needs a complete slot listing.
+fn try_files_in(d: &std::path::Path, slot: usize) -> std::io::Result<Vec<PathBuf>> {
     let ext = format!("0{slot}");
-    let Ok(rd) = std::fs::read_dir(d) else { return Vec::new() };
-    rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(&ext))).collect()
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(d)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|x| x.eq_ignore_ascii_case(&ext)) {
+            files.push(path);
+        }
+    }
+    Ok(files)
 }
 
 /// A hand-picked folder may also contain unrelated files with numeric extensions. Never
@@ -892,11 +924,7 @@ fn save_custom_slot(s: &mut Session, dir: &std::path::Path, slot: usize, out: Pa
     if out.parent() != Some(dir) || dir.canonicalize().as_deref().ok() != Some(dir) {
         return Err("Save folder unavailable or filename outside the selected folder.".into());
     }
-    let mut files = files_in(dir, slot).into_iter();
-    let previous = files.next();
-    if files.next().is_some() {
-        return Err(format!("Multiple files use slot {slot}. Choose a different folder."));
-    }
+    let previous = previous_slot_file(dir, slot)?;
     if let Some(path) = &previous {
         let regular = path.symlink_metadata().is_ok_and(|m| m.is_file());
         if !regular || std::fs::read(path).ok().and_then(|bytes| formats::chunks::load_packed(&bytes).ok())
@@ -905,16 +933,7 @@ fn save_custom_slot(s: &mut Session, dir: &std::path::Path, slot: usize, out: Pa
             return Err(format!("Not replacing an unrecognised file: {}", path.display()));
         }
     }
-    // Preserve the existing slot if the new write fails. For a case-only rename on
-    // Windows the old and new names can refer to the very same file.
-    let replaced = previous.filter(|path| path != &out && !out.exists());
-    if let Some(path) = &replaced {
-        crate::save_out::backup_before_removal(path)?;
-    }
-    save_to(s, &out)?;
-    if let Some(path) = replaced {
-        std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    }
+    save_to(s, &out, previous)?;
     Ok(out)
 }
 
@@ -958,7 +977,7 @@ pub(super) fn trim_save_name(name: &str) -> String {
     b[..end].iter().collect()
 }
 
-/// 0x703F80: the slot's old file deleted (only in the front end's own `Saved Games`, not the install's), the game
+/// 0x703F80: replace the slot in the front end's own `Saved Games`. The game is
 /// written as `Saved Games\<name>.0<slot>` (`name`: the Save panel's name, trailing spaces cut).
 pub(super) fn save_slot(s: &mut Session, k: usize, name: &str) -> Result<PathBuf, String> {
     let dir = crate::session::save_dir();
@@ -966,18 +985,7 @@ pub(super) fn save_slot(s: &mut Session, k: usize, name: &str) -> Result<PathBuf
     if crate::session::custom_saves() {
         return save_custom_slot(s, &dir, k + 1, out);
     }
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let own = dir.canonicalize().ok();
-    let install = org_art::game_dir().and_then(|g| g.path("Saved Games").canonicalize().ok());
-    if own.is_some() && own != install {
-        for prev in files_in(&dir, k + 1) {
-            if prev != out {
-                crate::save_out::backup_before_removal(&prev)?;
-                let _ = std::fs::remove_file(prev);
-            }
-        }
-    }
-    save_to(s, &out)?;
+    save_to(s, &out, default_slot_file(&dir, k + 1)?)?;
     Ok(out)
 }
 
@@ -1582,14 +1590,19 @@ impl Organiser {
                     }
                 }
                 let save = p == OptPanel::Save;
+                let independent = org_art::game_dir().is_some_and(|g| g.is_independent());
+                use crate::mainmenu::DateField;
+                let field = if f.small { DateField::SmallSlot } else { DateField::Slot };
+                // Leave out the extra pixel between glyphs to fit the column.
+                let date_spacing = if independent { -1 } else { 0 };
                 for k in 0..12usize {
                     let files = slot_files(k + 1);
                     // 0x703730: the file's name up to its last '.', a placeholder for none; the date (short date
                     // format of the file's time), empty for none
                     let name = files.first().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| formats::tables::ui_text::exe(0x7BD9FC).into());
                     let date = files.first().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()).map(|t| {
-                        let days = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400) as i64;
-                        civil_date(days)
+                        let seconds = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+                        crate::mainmenu::save_date(seconds, independent, field)
                     });
                     let hover_ok = if save { k < 10 } else { !files.is_empty() };
                     let mode = if self.opts.slot == Some(k) {
@@ -1603,14 +1616,14 @@ impl Organiser {
                         let y = 129 + 26 * k as i32;
                         f.text(art, ox + 191, oy + y + 3, &name);
                         if let Some(d) = &date {
-                            f.text(art, ox + 348, oy + y + 3, d);
+                            f.text_spaced(art, ox + 348, oy + y + 3, d, date_spacing);
                         }
                         self.buttons.push((ox + 185, oy + y - 1, 220, 22, Btn::Pg(PgBtn::Slot(k))));
                         continue;
                     };
-                    slot_text(f, art, oa, r.names[k], mode, ox, oy, &name);
+                    slot_text(f, art, oa, r.names[k], mode, ox, oy, &name, 0);
                     if let Some(d) = &date {
-                        slot_text(f, art, oa, r.dates[k], mode, ox, oy, d);
+                        slot_text(f, art, oa, r.dates[k], mode, ox, oy, d, date_spacing);
                     }
                     if self.opts.slot.is_none() && (!save || k < 10) {
                         for t in [r.names[k], r.dates[k]] {
@@ -1709,6 +1722,72 @@ mod tests {
         }
         assert!(hits > 0);
         println!("compact streets button: box y {y0}..{}, answering rows {:?}..{:?}", y0 + h - 1, rows.first(), rows.last());
+    }
+
+    #[test]
+    fn default_slot_survives_a_failed_replacement_and_rotates_on_retry() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("slot-write-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for (slot, old, next) in [
+            (12, "current.012", "current.012"),
+            (11, "prior.011", "later.011"),
+            (3, "manual.03", "renamed.03"),
+            (4, "mixed.04", "MIXED.04"),
+        ] {
+            let previous = dir.join(old);
+            let out = dir.join(next);
+            fs::write(&previous, b"old").unwrap();
+            let block = dir.join(format!(".{next}.opengoc-part"));
+            fs::create_dir(&block).unwrap();
+            assert!(write_slot_bytes(&out, default_slot_file(&dir, slot).unwrap(), b"replacement").is_err());
+            assert_eq!(fs::read(&previous).unwrap(), b"old");
+            assert_eq!(files_in(&dir, slot).len(), 1);
+            fs::remove_dir(&block).unwrap();
+            write_slot_bytes(&out, default_slot_file(&dir, slot).unwrap(), b"replacement").unwrap();
+            assert_eq!(fs::read(&out).unwrap(), b"replacement");
+            assert_eq!(files_in(&dir, slot).len(), 1);
+            fs::remove_file(out).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn refuse_to_guess_which_of_two_saves_to_replace() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("slot-duplicate-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let a = dir.join("first.03");
+        let b = dir.join("second.03");
+        fs::write(&a, b"one").unwrap();
+        fs::write(&b, b"two").unwrap();
+        // A regular file instead of a directory forces a listing error on every platform.
+        assert!(previous_slot_file(&a, 3).is_err());
+        assert!(default_slot_file(&dir, 3).is_err());
+        assert_eq!(fs::read(&a).unwrap(), b"one");
+        assert_eq!(fs::read(&b).unwrap(), b"two");
+        fs::remove_file(a).unwrap();
+        fs::remove_file(b).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_slot_cannot_leave_a_second_name() {
+        use std::fs;
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("slot-lock-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let old = dir.join("first.01");
+        let out = dir.join("second.01");
+        fs::write(&old, b"original").unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&old).unwrap();
+        assert!(write_slot_bytes(&out, Some(old.clone()), b"new").is_err());
+        assert_eq!(fs::read(&old).unwrap(), b"original");
+        assert!(!out.exists());
+        drop(lock);
+        fs::remove_file(old).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]
@@ -1914,6 +1993,23 @@ mod tests {
         assert!(!r.world.tutorial, "a scenario is not a tutorial");
     }
 
+    #[test]
+    fn scenario_restart_and_failed_load_keep_the_saved_rules() {
+        let Ok(g) = formats::GameDir::locate(&[]) else { return };
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        let Some(entry) = tables.scenarios.first() else { return };
+        let mut s = Session::new_game_with(&g, &entry.title, &crate::setup::Leader::default()).unwrap();
+        // Synthetic saved choices. A separate rule lets us check the values and the presence of the record.
+        s.world.city_rules = sim::city_rules::CityRules { no_tips: true, ..Default::default() };
+        for recorded in [false, true] {
+            s.saved_balance_rules = recorded;
+            for next in [restart(&g, &s).unwrap(), load_fallback(&g, &s, true).unwrap()] {
+                assert_eq!(next.world.city_rules, s.world.city_rules);
+                assert_eq!(next.saved_balance_rules, recorded);
+            }
+        }
+    }
+
     /// Run 35 A play-test: a game loaded from a slot and saved into the same slot under another name lost the slot
     /// (0x703F80 deletes the slot's old file first, and the writer read the loaded file again for its chunk list).
     /// The session keeps the chunk list it was loaded with: the save works with the loaded file gone, and loads.
@@ -1928,7 +2024,7 @@ mod tests {
         let mut s = Session::load(&g, &copy.to_string_lossy()).unwrap();
         std::fs::remove_file(&copy).unwrap();
         let out = dir.join("Other name.05");
-        save_to(&mut s, &out).expect("save without the loaded file");
+        save_to(&mut s, &out, None).expect("save without the loaded file");
         let back = Session::load(&g, &out.to_string_lossy()).expect("the new save loads");
         assert_eq!(back.world.objects.len(), s.world.objects.len());
         let _ = std::fs::remove_dir_all(&dir);

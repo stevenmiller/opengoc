@@ -516,8 +516,14 @@ impl Organiser {
     /// grids. Use the removed order, not the card that happens to be on screen.
     pub(super) fn release_plan_tiles(&mut self, w: &World, p: &oi::PlanLine, head: &RouteHead) {
         if let Some(t) = &mut self.targets {
-            let sel = super::cardsel::plan_view_sel(w, t, p, head);
-            std::rc::Rc::make_mut(t).change_tiles(super::reports::card_class(p.kind), &sel, TileChange::Release);
+            let class = super::reports::card_class(p.kind);
+            let sel = if class == 14 && !crate::fixes::original_mode() {
+                let Some(held) = std::rc::Rc::make_mut(t).intimidate_tiles.remove(&p.id) else { return };
+                held
+            } else {
+                super::cardsel::plan_view_sel(w, t, p, head)
+            };
+            std::rc::Rc::make_mut(t).change_tiles(class, &sel, TileChange::Release);
         }
     }
 
@@ -538,6 +544,11 @@ impl Organiser {
     /// A given plan `id` (an Edit Order's old plan left the list when Edit was pressed, jobcard.rs `view_edit`): the
     /// lieutenant started in the week, the card in viewing mode on the new plan (0x5B3440(plan, 0)).
     fn card_added(&mut self, s: &mut Session, _g: ObjId, lt: ObjId, id: i32, edit_of: Option<i32>, retry: Option<usize>) {
+        if let (Some(c), Some(t)) = (&self.ord.sel, &mut self.targets) {
+            if c.class == 14 && !crate::fixes::original_mode() {
+                std::rc::Rc::make_mut(t).intimidate_tiles.insert(id, c.sel.clone());
+            }
+        }
         self.drop_given_tiles();
         if !s.processing_due {
             sim::tick::week_turn::start_week(&mut s.world, &mut s.tick, lt);

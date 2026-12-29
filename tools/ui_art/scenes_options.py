@@ -48,7 +48,8 @@ def _strongbox(way):
             box(-.42, .42, -1.14, 1.14, .1, '#e8dcb8', .3, .05, .12, stack, glow=.15)
     _pistol((.9, 3.4, 8.2), .052, -112)
     lamp((-9, -10, 17), 2400, '#fff0d8', 1.2)
-    red = ink('#d8241a', .34, glow=.12)
+    # Oxblood lacquer, near the book's own cover: the owner found the signal red too loud here (2026-12-28).
+    red = ink('#7c2219', .6, glow=.7)
     pts = [(-1.75, -7.6), (1.75, -7.6), (1.75, 1.6), (4.5, 1.6), (0, 7.4), (-4.5, 1.6), (-1.75, 1.6)]
     tilt = at(0, -6, -.4, 1, (-14*way, 0, 0))
     plate([(x, way*z) for x, z in pts], -1, 2.2, red, tilt, .5, segments=2, line=.45)
@@ -372,20 +373,62 @@ def signature():
     stroke([(-9.6, 6, -3.4), (0, 6, -2.4), (9.4, 6, -3.0)], .17, '#1a1a26', soft=8)
 
 
+MIST = '#d3cbb5'     # the card's stock at that place (pieces.card, 25:0): the picture ends in it
+
+
 def towers():
-    """Looking up at the skyline in an old photograph."""
-    wall('#efe4c8', glow=.3)
-    halo(-9, 1, 13, '#a08a62', 15.9, .9)
-    for i, (x, w, h, tilt) in enumerate(((-11.4, 4.0, 5.4, -5), (-7.0, 3.6, 3.4, -2), (-3.0, 3.6, 1.6, 2), (.8, 3.4, .2, 5), (4.4, 3.2, -1.4, 8))):
-        root = at(x, 6-i, -7.4, 1, (0, tilt, -28))
-        face, side = ('#c2ab80', '#7d6844') if i % 2 else ('#cfb98e', '#8a734c')
-        box(-w/2, w/2, -6, h+7.4, 0, face, .5, .1, .25, root)
-        flank = at(w/2, .4, 0, 1, (0, 0, 90), root)
-        box(0, 3.0, -6, h+7.4, -.1, side, .5, .1, .25, flank)
-        for z in range(-1, int(h+6)):
-            for q in (-.3, 0, .3):
-                box(q*w-.32, q*w+.32, z, z+.55, -.4, '#5c4a30', .3, 0, 0, root)
-    halo(9, 0, 15, '#f8f0dc', -12, .95)
+    """The gang's turf from a high window, as in an old brown photograph.
+
+    A row of white stone blocks steps down to the right and is lost in the mist: unbroken piers, thin floors,
+    dark flat roofs, cornices that climb to the right, a low block in shadow at the left and light behind.
+    The studio camera is orthographic, so the scene is put into perspective here.
+    """
+    wall(MIST, glow=1.)
+    halo(-2.4, 6, 11, '#fff8e6', 15.9, .95)
+    halo(-17, 6, 11, '#4e3a22', 15.8, 1.)
+    halo(-16, -7, 11, '#1e150c', 15.7, 1.)
+    pitch, eye, focus = radians(-22), Vector((4.0, -19, 25)), 15.5
+    quads = {}
+
+    def shot(x, y, z):
+        x, y, z = x-eye.x, y-eye.y, z-eye.z
+        ahead, up = y*cos(pitch)+z*sin(pitch), z*cos(pitch)-y*sin(pitch)
+        return Vector((focus*x/ahead-1.4, 14-90/ahead, focus*up/ahead+2.0))
+
+    # left, front, width, depth, height, bays, storey, mist, shade
+    for x, y, w, d, h, bays, storey, mist, shade in (
+            (-9.6, 0, 8.0, 6, 21.0, 3, 2.7, 0, 1), (-1.2, 3.6, 6.6, 7, 15.2, 3, 2.4, .05, 1), (6.2, 8.0, 6.4, 8, 11.0, 3, 2.3, .24, 1),
+            (13.6, 12.6, 6.2, 8, 7.2, 3, 2.2, .50, 1), (21.0, 17.4, 6.0, 8, 3.6, 3, 2.2, .78, 1), (-15.6, 3.2, 5.2, 6, 11.4, 2, 2.5, .04, .34)):
+        turn, foot, bay = radians(20), -60, w/bays
+
+        def face(corners, colour):
+            """Corners as (along the front, in front of it, height)."""
+            points = [shot(x+a*cos(turn)-b*sin(turn), y+a*sin(turn)+b*cos(turn), z) for a, b, z in corners]
+            if max(p.z for p in points) > -9:
+                quads.setdefault((colour, mist, shade), []).extend(points)
+
+        def front(a0, a1, z0, z1, out, colour):
+            face([(a0, -out, z0), (a1, -out, z0), (a1, -out, z1), (a0, -out, z1)], colour)
+        face([(0, d, foot), (0, 0, foot), (0, 0, h), (0, d, h)], '#5a4830')
+        face([(w, 0, foot), (w, d, foot), (w, d, h), (w, 0, h)], '#463826')
+        face([(0, 0, h), (w, 0, h), (w, d, h), (0, d, h)], '#3e3020')
+        front(0, w, foot, h, 0, '#34291d')          # the glass, set back between the piers
+        for row in range(1, 26):
+            z = h-1.2-row*storey
+            front(0, w, z, z+.27*storey, .02, '#cbbb96')
+        front(0, w, h-1.2, h, .04, '#eee4cb')
+        for i in range(bays+1):
+            mid, half = i*bay, .17*bay
+            front(max(0, mid-half) if i < bays else w-1.6*half, min(w, mid+half) if i else 1.6*half, foot, h-1.0, .06, '#f6efdc')
+        front(-.25, w+.25, h-.55, h+.25, .3, '#fffcf2')
+
+    def rgb(colour):
+        return [int(colour[i:i+2], 16) for i in (1, 3, 5)]
+    for (colour, mist, shade), points in quads.items():
+        # shadow goes brown, not grey
+        dark = [v*shade*(1 if shade == 1 else warm) for v, warm in zip(rgb(colour), (1.25, 1, .72))]
+        tone = '#'+''.join(f'{round(a+(b-a)*mist):02x}' for a, b in zip(dark, rgb(MIST)))
+        mesh(points, [tuple(range(i, i+4)) for i in range(0, len(points), 4)], ink(tone, .9, glow=1.), None, line=0)
 
 
 def unknown():

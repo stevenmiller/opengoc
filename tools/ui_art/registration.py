@@ -9,7 +9,7 @@ import struct
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
-from . import catalog, layout, verbs
+from . import catalog, edges, layout, verbs
 
 
 def image(record):
@@ -154,8 +154,7 @@ def groups(res, bank):
             gap = int(not small)
             yield bg, 10, 39+6*(bg-35), None, [(left, gap+i*(h+gap), w, h) for i in range(3)]
     if bank == 16:
-        yield 0, 6, 1, None, [(9, 51+32*i+int(i > 0), 26, 26) if small else
-                              (3, 11+41*i, 37, 37) for i in range(3)]
+        yield 0, 6, 1, None, [(x, y, side, side) for x, y, side in (layout.mode_key(res, i) for i in range(3))]
     if bank == 2:
         yield 66, 2, 67, None, [(20, 9+34*i, 32, 32) if small else
                                 (27, 9+43*i, 40, 40) for i in range(11)]
@@ -205,6 +204,10 @@ def register(records, res, bank, colours, origin):
             records[first+i] = cover(highlight(face, red), *at)
             if muted is not None:
                 records[muted+i] = cover(face.point(faded(colours)), *at)
+    # The line that marks a pressed key is hard. Give the round ones their smooth rim back.
+    for i in list(records) if isinstance(records, dict) else range(len(records)):
+        spec, pixels = records[i]
+        records[i] = spec, edges.finish(res, bank, i, spec[:2], pixels, colours)
 
 
 def origins(book, res):

@@ -72,7 +72,7 @@ fn expiring_case_does_not_release_another_cases_prisoner() {
             if first { events.insert(0, expired); } else { events.push(expired); }
             let rep = custody_week_with(&mut w, false, ArrestCase::All).unwrap();
             assert_eq!(rep.solved_by_arrest, 1);
-            crate::week::crime_events_week(&mut w, police, &mut Default::default(), false, fix);
+            crate::week::crime_events_week(&mut w, police, &mut Default::default(), false, fix, &[]);
             assert!(!w.obj(police).child_list("events").contains(&expired));
             let flags = w.obj(p).data.hood_base().unwrap().flags & both;
             let expected = if fix { both } else if first { ce::flag84::WANTED } else { 0 };
@@ -85,7 +85,7 @@ fn expiring_case_does_not_release_another_cases_prisoner() {
 /// A detective dropped one case this week (0x75F940). The prisoner is also
 /// named in a raid. Neither the dismissal nor a new trial is a confession.
 #[test]
-fn arrest_makes_the_raid_partner_wanted_but_not_the_dropped_cases_partner() {
+fn gl12_defers_the_raid_partners_wanted_flag_until_testimony() {
     let Some(dir) = formats::test_game_dir() else { return };
     let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
     let mut base = World::from_save(save, formats::tables::Tables::load(&dir).unwrap());
@@ -108,23 +108,39 @@ fn arrest_makes_the_raid_partner_wanted_but_not_the_dropped_cases_partner() {
             d.weeks_left = 1;
         }
     }
-    for (mode, solved) in [(ArrestCase::Off, false), (ArrestCase::Human, true)] {
+    for (mode, gl12) in [
+        (ArrestCase::Off, false), (ArrestCase::Off, true),
+        (ArrestCase::Human, false), (ArrestCase::Human, true),
+    ] {
+        let solved = mode != ArrestCase::Off;
         let mut w = base.clone();
         let rep = custody_week_with(&mut w, false, mode).unwrap();
         assert_eq!(rep.solved_by_arrest, u32::from(solved));
-        crate::week::crime_events_week(&mut w, police, &mut Default::default(), false, true);
+        let arrests = if gl12 { rep.arrest_events.as_slice() } else { &[] };
+        crate::week::crime_events_week(&mut w, police, &mut Default::default(), false, true, arrests);
         let wanted = |p| w.obj(p).data.hood_base().unwrap().flags & ce::flag84::WANTED != 0;
-        assert_eq!(wanted(raider), solved);
+        assert_eq!(wanted(raider), solved && !gl12);
+        assert_eq!(wanted(prisoner), solved);
+        assert_eq!(state_of(&w, raid) == ce::state::IN_COURT, solved);
         assert!(!wanted(killer));
         assert_eq!(state_of(&w, dropped), ce::state::DROPPED);
         if solved {
-            assert_eq!(state_of(&w, raid), ce::state::IN_COURT);
             let ObjData::CrimeEvent(d) = &w.obj(raid).data else { unreachable!() };
             let id = d.event_id;
             crate::court_week::court_cases_week(&mut w, true);
             let cases = crate::court_week::court_cases(&w);
             let (case, _) = cases.iter().find(|(c, _)| c.police && c.event == id).unwrap();
             assert_eq!(case.state, 0, "new trial, before the first interrogation check");
+            // No investigator here. First the prisoner holds out, then he talks.
+            for (loyalty, expected) in [(u8::MAX, 0), (0, 2)] {
+                hood_base_mut(&mut w.obj_mut(prisoner).data).unwrap().loyalty = loyalty;
+                crate::court_week::court_cases_week(&mut w, true);
+                let cases = crate::court_week::court_cases(&w);
+                let (case, _) = cases.iter().find(|(c, _)| c.police && c.event == id).unwrap();
+                assert_eq!(case.state, expected);
+                let flags = w.obj(raider).data.hood_base().unwrap().flags;
+                assert_eq!(flags & ce::flag84::WANTED != 0, !gl12 || expected == 2);
+            }
         }
     }
 }

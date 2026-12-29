@@ -633,6 +633,35 @@ pub fn move_waypoints(
 mod tests {
     use super::*;
 
+    #[test]
+    fn generated_turns_and_stops_reach_their_lanes_before_the_snap() {
+        let desc = formats::actor_desc::ActorDescription::parse(r#"{"generated":"procedural-v2"}"#).unwrap();
+        let scripts = Maneuvers::from_description(&desc.scripts);
+        let tan = crate::trig::Tables::build().tan;
+        for (m, side, forward) in [
+            (0, 48, 48), (1, -48, 48), (6, 48, 48), (7, -48, 48),
+            (2, 20, 24), (3, -20, 48), (4, -48, 48), (5, 0, 97),
+            (8, 20, 120), (9, -20, 120), (10, -48, 96), (11, 48, 96),
+            (12, -12, 48), (13, 12, 48),
+        ] {
+            let mut v = Mover { dirs: 16, shift: 4, current: 3, ..Default::default() };
+            // A second script prevents drive_script from correcting either coordinate.
+            let turn = Waypoint { kind: 1, pos: PosW::default().to_pos(), b8: m, b9: 0, dx: 0, dy: 0 };
+            v.queue = vec![turn, turn];
+            let mut p = PosW::default();
+            v.script_start(m.into(), &scripts, &tan);
+            for _ in 0..192 {
+                v.drive_script(1, &mut p, 1, &scripts, &tan);
+                if m == 5 && 96 * p.y + p.sy == -48 {
+                    assert!(96 * p.x + p.sx <= -16, "clear the parked car");
+                }
+                if v.queue.len() == 1 { break; }
+            }
+            assert_eq!(v.queue.len(), 1);
+            assert_eq!((96 * p.x + p.sx, -96 * p.y - p.sy), (side, forward), "script {m}");
+        }
+    }
+
     /// A straight run of 5 tiles east and a stride of 8 tiles: (tile changes, end position, stride left, end).
     fn run(game_speed: u8) -> (Vec<(i16, i16)>, Pos, i32, MoveEnd) {
         let mut v = Mover { dirs: 4, ..Default::default() };

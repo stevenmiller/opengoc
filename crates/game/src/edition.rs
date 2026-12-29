@@ -3,7 +3,7 @@
 //!
 //! - **Legacy** (the default): the 1998 game, screens 640×480 / 800×600 / 1024×768 only (`--res 640|800|1024`
 //!   or the main menu's Game Options choice).
-//! - **Fan**: `--edition fan` (or `--fan`, or `edition = "fan"` in `opengoc.toml` in the current directory).
+//! - **Fan** (developer builds with the optional `fan-edition` feature only): `--edition fan` (or `--fan`, or `edition = "fan"` in `opengoc.toml` in the current directory).
 //!   Run 70 i, first slice: `--res WxH` (for example `--res 1920x1080`) opens a screen of any size from 640×480 up
 //!   to [`MAX`]; the street view and the City Plan show more of the city, the toolbars, clock and windows are
 //!   placed from the screen size as the original places them, the organiser stays 800×600, centred. The
@@ -20,6 +20,7 @@
 pub enum Edition {
     #[default]
     Legacy,
+    #[cfg(feature = "fan-edition")]
     Fan,
 }
 
@@ -29,6 +30,50 @@ pub const MAX: (i32, i32) = (7680, 4320);
 pub const MIN: (i32, i32) = (640, 480);
 
 impl Edition {
+    pub fn is_fan(self) -> bool {
+        self != Self::Legacy
+    }
+
+    /// Check explicit requests before opening the menu or locating any game files.
+    pub fn from_args(args: &[String]) -> Result<Option<Self>, &'static str> {
+        let mut choice = None;
+        for (i, arg) in args.iter().enumerate() {
+            let value = match arg.as_str() {
+                "--edition" => args.get(i + 1).ok_or("--edition needs a value")?.as_str(),
+                "--fan" => "fan",
+                _ => match arg.strip_prefix("--edition=") {
+                    Some(value) => value,
+                    None => continue,
+                },
+            };
+            choice = Some(if value.eq_ignore_ascii_case("legacy") {
+                Self::Legacy
+            } else if value.eq_ignore_ascii_case("fan") {
+                #[cfg(not(feature = "fan-edition"))]
+                return Err("This build has no Fan edition.");
+                #[cfg(feature = "fan-edition")]
+                Self::Fan
+            } else {
+                return Err("Unknown edition");
+            });
+        }
+        Ok(choice)
+    }
+
+    pub fn saved(_toml: Option<&str>) -> Self {
+        #[cfg(feature = "fan-edition")]
+        if let Some(value) = _toml.into_iter().flat_map(str::lines)
+            .filter_map(|line| line.split('#').next()?.split_once('='))
+            .filter(|(key, _)| key.trim() == "edition")
+            .map(|(_, value)| value.trim().trim_matches('"')).last()
+        {
+            if value.eq_ignore_ascii_case("fan") {
+                return Self::Fan;
+            }
+        }
+        Self::Legacy
+    }
+
     /// The screen (frame) size for a `--res` value (or the menu's choice): exactly "640" / "800" / "1024" in both
     /// editions (the old table); "WxH" (any size, also "640x480") only in the Fan edition, clamped to
     /// [`MIN`]..[`MAX`]. Anything else (or nothing) is 800×600 as before. The second value is a warning for stderr.
@@ -43,11 +88,12 @@ impl Edition {
         let v = raw.trim().to_ascii_lowercase();
         let wh = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?)));
         match (wh, self) {
+            #[cfg(feature = "fan-edition")]
             (Some((w, h)), Edition::Fan) => {
                 let s = (w.clamp(MIN.0, MAX.0), h.clamp(MIN.1, MAX.1));
                 (s, (s != (w, h)).then(|| format!("--res {w}x{h}: clamped to {}x{}", s.0, s.1)))
             }
-            (Some(_), Edition::Legacy) => ((800, 600), Some(format!("--res {raw}: sizes other than 640 / 800 / 1024 need the Fan edition (--edition fan); using 800x600"))),
+            (Some(_), Edition::Legacy) => ((800, 600), Some(format!("--res {raw}: use --view-size for a larger view; using 800x600"))),
             (None, _) => ((800, 600), Some(format!("--res {raw}: unknown size; using 800x600"))),
         }
     }
@@ -140,7 +186,7 @@ pub fn desktop_frame(mw: i32, mh: i32, dpi: u32) -> (i32, i32) {
 /// `desktop()` reports (none: 1920x1080). Other values (and every Legacy value) are returned as they are.
 pub fn resolve_desktop(edition: Edition, res: Option<String>, desktop: impl FnOnce() -> Option<(i32, i32, u32)>) -> Option<String> {
     match res {
-        Some(r) if edition == Edition::Fan && r.trim().eq_ignore_ascii_case("desktop") => {
+        Some(r) if edition.is_fan() && r.trim().eq_ignore_ascii_case("desktop") => {
             let (w, h) = desktop().map_or((1920, 1080), |(w, h, dpi)| desktop_frame(w, h, dpi));
             Some(format!("{w}x{h}"))
         }
@@ -272,7 +318,7 @@ static RUNNING_FAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 #[allow(dead_code)]
 pub fn set_running(e: Edition) {
-    RUNNING_FAN.store(e == Edition::Fan, std::sync::atomic::Ordering::Relaxed);
+    RUNNING_FAN.store(e.is_fan(), std::sync::atomic::Ordering::Relaxed);
 }
 
 /// This run is the Fan edition ([`set_running`]).
@@ -288,7 +334,7 @@ pub fn gang_difficulty_on(edition: Edition, args: &[String], toml: Option<&str>)
     let off_in_file = toml.is_some_and(|t| {
         t.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "gang_difficulty" && v.trim().trim_matches('"').eq_ignore_ascii_case("false"))
     });
-    edition == Edition::Fan && !off_in_file && !args.iter().any(|a| a == "--no-gang-difficulty")
+    edition.is_fan() && !off_in_file && !args.iter().any(|a| a == "--no-gang-difficulty")
 }
 
 /// Fan edition rule (docs/fan_orders_qol.md, run 82 m): the Collect protection card greys the blocks another
@@ -298,7 +344,7 @@ pub fn collect_taken_on(edition: Edition, args: &[String], toml: Option<&str>) -
     let off_in_file = toml.is_some_and(|t| {
         t.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "collect_taken" && v.trim().trim_matches('"').eq_ignore_ascii_case("false"))
     });
-    edition == Edition::Fan && !off_in_file && !args.iter().any(|a| a == "--no-collect-taken")
+    edition.is_fan() && !off_in_file && !args.iter().any(|a| a == "--no-collect-taken")
 }
 
 /// Fan edition rule (docs/fan_orders_qol.md, run 82 m): the lawyer takes several Bribe Officials / Employ Police
@@ -308,7 +354,7 @@ pub fn lawyer_multi_on(edition: Edition, args: &[String], toml: Option<&str>) ->
     let off_in_file = toml.is_some_and(|t| {
         t.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "lawyer_multi" && v.trim().trim_matches('"').eq_ignore_ascii_case("false"))
     });
-    edition == Edition::Fan && !off_in_file && !args.iter().any(|a| a == "--no-lawyer-multi")
+    edition.is_fan() && !off_in_file && !args.iter().any(|a| a == "--no-lawyer-multi")
 }
 
 /// The Collect protection marks of this run ([`collect_taken_on`]); set once by `main`, off in tests.
@@ -382,7 +428,7 @@ impl OrganiserSize {
 /// `organiser_size = ...` in `opengoc.toml` (the last line wins), else the stored value
 /// ([`VALUE_ORGANISER_SIZE`]), else [`OrganiserSize::DEFAULT`]. Unknown values are ignored.
 pub fn organiser_size(edition: Edition, args: &[String], toml: Option<&str>, stored: Option<u32>) -> OrganiserSize {
-    if edition != Edition::Fan {
+    if !edition.is_fan() {
         return OrganiserSize::Original;
     }
     let mut z = None;
@@ -431,7 +477,7 @@ pub const ORGANISER_ZOOM: f64 = 1.25;
 ///
 /// Integer / Stretch display modes: see docs/fan_hires.md "The organiser size" (`view_layout`).
 pub fn organiser_view(edition: Edition, px: &[u32], w: i32, h: i32, rect: Option<(i32, i32, i32, i32)>, size: OrganiserSize) -> Option<(i32, i32, i32, i32)> {
-    if edition != Edition::Fan || size == OrganiserSize::Original || px.len() != (w.max(0) as usize) * (h.max(0) as usize) {
+    if !edition.is_fan() || size == OrganiserSize::Original || px.len() != (w.max(0) as usize) * (h.max(0) as usize) {
         return None;
     }
     let (x, y, rw, rh) = rect?;
@@ -524,7 +570,7 @@ pub fn street_zoom_value(v: &str) -> Option<i32> {
 /// last zoom the wheel / F9 left), else `None` = automatic ([`street_zoom_auto`]). Unknown values are ignored. The
 /// wheel changes it while playing. Drawing only: the simulation never sees it.
 pub fn street_zoom(edition: Edition, args: &[String], toml: Option<&str>, stored: Option<u32>) -> Option<i32> {
-    if edition != Edition::Fan {
+    if !edition.is_fan() {
         return Some(4);
     }
     let mut z = None;
@@ -591,14 +637,32 @@ pub fn street_zoom_name(q: i32) -> String {
 /// `--smooth`, `display_filter = "..."` in `opengoc.toml`); the Legacy edition never uses it and ignores the
 /// file's line, so it shows its frames exactly as before. Display only: nothing in the game changes.
 pub fn display_settings(edition: Edition, stored: platform::display::Settings, args: &[String], toml: Option<&str>) -> platform::display::Settings {
-    let fan = edition == Edition::Fan;
+    let fan = edition.is_fan();
     let s = if fan { stored.with_toml(toml).with_args(args) } else { stored };
     platform::display::Settings { pixel_art_offered: fan, ..s }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "fan-edition")))]
+#[test]
+fn fan_requests_are_refused_and_preferences_fall_back() {
+    for args in [vec!["--edition", "fan"], vec!["--edition=Fan"], vec!["--fan"]] {
+        let args = args.into_iter().map(String::from).collect::<Vec<_>>();
+        assert_eq!(Edition::from_args(&args), Err("This build has no Fan edition."));
+    }
+    assert_eq!(Edition::saved(Some("edition = \"fan\"")), Edition::Legacy);
+    assert!(!Edition::default().is_fan());
+}
+
+#[cfg(all(test, feature = "fan-edition"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fan_is_opt_in() {
+        assert_eq!(Edition::from_args(&["--edition".into(), "fan".into()]), Ok(Some(Edition::Fan)));
+        assert_eq!(Edition::saved(Some("edition = \"fan\"")), Edition::Fan);
+        assert_eq!(Edition::saved(None), Edition::Legacy);
+    }
 
     /// Run 82 m (docs/fan_orders_qol.md): the Collect protection marks and the lawyer's several orders: Fan on
     /// unless switched off by flag or `opengoc.toml`; Legacy never.

@@ -41,9 +41,10 @@ fn independent_seed_edit_and_size_reach_the_launch() {
     menu.key(8);
     menu.char('5' as u32);
     press_act(&mut menu, Act::Options);
-    press_act(&mut menu, Act::CitySize);
+    assert!(!menu.buttons.iter().any(|b| b.act == Act::CitySize));
+    menu.huge = true; // A stale choice must not reach the launch.
     press_act(&mut menu, Act::OptionsOk);
-    assert!(matches!(press_act(&mut menu, Act::Start), Some(Launch::NewCity { seed: Some(u32::MAX), huge: true, .. })));
+    assert!(matches!(press_act(&mut menu, Act::Start), Some(Launch::NewCity { seed: Some(u32::MAX), huge: false, .. })));
 }
 
 fn draw(m: &Menu, art: &Art) -> Frame {
@@ -57,9 +58,23 @@ fn count(f: &Frame, x: i32, y: i32, w: i32, h: i32, c: u32) -> usize {
 }
 
 #[test]
+fn independent_opponent_text_centres_before_press() {
+    let origin = |down, centred| button_text_origin(64, 16, 58, 12, down, centred);
+    assert_eq!(origin(false, true), (3, 2));
+    assert_eq!(origin(true, true), (4, 3));
+    assert_eq!(origin(false, false), (2, 1));
+    assert_eq!(origin(true, false), (3, 2));
+}
+
+#[test]
 fn date_format() {
-    assert_eq!(short_date(0), "01/01/1970");
-    assert_eq!(short_date(1_761_782_400), "30/10/2025");
+    for slot in [DateField::LoadList, DateField::Slot] {
+        assert_eq!(save_date(1_582_934_400, true, slot), "2020-02-29");
+    }
+    assert_eq!(save_date(1_582_934_400, true, DateField::SmallSlot), "20-02-29");
+    assert_eq!(save_date(0, false, DateField::Slot), "01/01/70");
+    assert_eq!(save_date(0, false, DateField::LoadList), "01/01/1970");
+    assert_eq!(save_date(1_761_782_400, false, DateField::LoadList), "30/10/2025");
 }
 
 /// The main menu: background art, the eight buttons of 0x635480 at (224, 87 + 40 i) 192x24 with their faces.
@@ -161,6 +176,30 @@ fn disabled_button_bevel() {
     assert_eq!(m.btn_focus, None);
     assert!(!m.clicked);
     assert_eq!(m.release(l + 50, t + 10), None);
+}
+
+#[test]
+fn gu49_continue_uses_the_latest_local_autosave() {
+    let own = std::path::Path::new("own");
+    let entry = |dir: &str, slot, ms| SaveEntry {
+        slot, name: String::new(), file: PathBuf::from(dir).join(format!("a.0{slot}")), time: Duration::from_millis(ms),
+    };
+    let pick = |saves: &[SaveEntry], latest| continue_entry(saves, own, latest).map(|e| e.slot);
+    let mut saves = vec![entry("own", 1, 990)];
+    assert_eq!(pick(&saves, true), None);
+    saves.push(entry("own", 11, 800));
+    assert_eq!(pick(&saves, true), Some(11));
+    assert_eq!(pick(&saves, false), None);
+    saves.push(entry("own", 12, 700));
+    assert_eq!(pick(&saves, true), Some(11));
+    assert_eq!(pick(&saves, false), Some(12));
+    for ms in [800, 900] {
+        saves[2] = entry("own", 12, ms);
+        assert_eq!(pick(&saves, true), Some(12));
+    }
+    saves[2] = entry("install", 12, 900);
+    assert_eq!(pick(&saves, true), Some(11));
+    assert_eq!(pick(&saves[2..], true), Some(12));
 }
 
 /// Load Game: the list holds the saves of `Saved Games`, a click selects, Load returns the file.
@@ -988,7 +1027,7 @@ fn save_list_empty_folder_order_and_long_names_use_temporary_files() {
     assert_eq!(saves.iter().map(|save| save.slot).collect::<Vec<_>>(), [1, 2, 3]);
     assert_eq!(saves[0].name, long_name);
     assert!(saves[0].file.starts_with(&own), "user save takes precedence over the install copy");
-    assert!(crate::mainmenu::save_line(&saves[0]).ends_with(&long_name));
+    assert!(crate::mainmenu::save_line(&saves[0], false).ends_with(&long_name));
     assert_eq!((saves[1].name.as_str(), saves[2].name.as_str()), ("Zeta", "Installed"));
     assert!(saves[2].file.starts_with(&install));
     let _ = std::fs::remove_dir_all(&base);
@@ -999,6 +1038,7 @@ fn save_list_empty_folder_order_and_long_names_use_temporary_files() {
 /// choice back; Cancel restores it; the summary shows the size; the launch asks for it. The Legacy page is
 /// unchanged (no fourth button, same picture as before the Fan menu existed is checked by the `--menu-png` runs).
 #[test]
+#[cfg(feature = "fan-edition")]
 fn fan_edition_screen_sizes() {
     use crate::edition::FanScreen;
     let Some((g, art)) = setup() else { return };

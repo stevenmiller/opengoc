@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Review layout contract, using only temporary synthetic frames."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +13,21 @@ from PIL import Image
 
 
 class ReviewTests(unittest.TestCase):
+    def test_fixture_uses_cargo_dependency_directories(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(review, 'run') as run:
+            work = Path(folder)
+            artifacts = [('game', 'release/game.exe'), ('formats', 'release/libformats.rlib'),
+                         ('one', 'release/deps/libone.rlib'), ('two', 'release/build/two/hash/out/libtwo.rlib'),
+                         ('derive', 'release/build/derive/hash/out/derive.dll')]
+            (work/'build.log').write_text('\n'.join(json.dumps({
+                'reason': 'compiler-artifact', 'target': {'name': name},
+                'executable': path if name == 'game' else None, 'filenames': [path],
+            }) for name, path in artifacts), encoding='utf8')
+            review.build(work)
+            command = run.call_args.args[1]
+            for directory in ('release/deps', 'release/build/two/hash/out', 'release/build/derive/hash/out'):
+                self.assertIn(f'dependency={Path(directory)}', command)
+
     def test_desk_props_render_into_the_finished_ui_kit(self):
         work = Path('work')
         with patch.object(review, 'run') as run:

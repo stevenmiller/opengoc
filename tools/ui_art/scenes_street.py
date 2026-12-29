@@ -516,8 +516,18 @@ def thumb(way):
     for i in range(4):
         z = low+way*(1.5-i)*2.7
         stroke([(-.4, -4.4, z), (-6.2, -4.6, z), (-6.9, -2.6, z)], 1.55-.1*(i == 3), lit, root, line=.5, soft=5)
-    joints = curve([(3.0, -2, way*.2), (.6, -2.6, way*4.4), (-.4, -2.6, way*8.0), (-1.6, -2.6, way*10.6)], 8)
-    fuse([cord(joints, lambda t: 3.3-.6*sin(pi*t)-.3*t, lit, line=0), ball(joints[-1], (3.0, 2.6, 2.7), lit, line=0)], .3, lit, root, line=wide(.6), soften=6)
+    # The thumb widens from the wrist into its ball, narrows at the middle joint and ends in a flat, slightly
+    # bent-back pad. Never a round end wider than the joint below it: at 24 pixels that prints as a bulb.
+    joints = curve([(4.4, -1.6, way*-1.2), (2.2, -2.4, way*2.6), (.9, -2.8, way*6.0), (.5, -2.8, way*8.8), (-.5, -2.8, way*11.6)], 8)
+    widths = (3.6, 3.4, 2.5, 2.05, 2.25, 2.15, 1.55)
+
+    def girth(t):
+        i = min(int(t*6), 5)
+        return widths[i]+(widths[i+1]-widths[i])*(t*6-i)
+    fuse([cord(joints, girth, lit, line=0), ball(joints[-1], (1.6, 1.6, 1.15), lit, line=0)], .22, lit, root, line=wide(.55), soften=5)
+    if not o.small:
+        nail = at(.9, -5.0, way*10.3, 1, (0, way*-20, 0), root)
+        blob((0, 0, 0), (.9, .35, 1.35), '#eec39a', nail, glow=.25)
     loft([(5.8, low, 0, 5.4, 5.4), (8.4, low, 0, 5.6, 5.6)], ink('#fffaf0', .7, glow=.25), root, axis='x', line=wide(.5))
     loft([(8.4, low, 0, 6.0, 6.0), (22, low, 0, 7.2, 7.2)], ink('#3a78c0', .7, glow=.15), root, axis='x', line=wide(.5))
 

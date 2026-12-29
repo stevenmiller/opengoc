@@ -3,15 +3,15 @@
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops
 
+import edges
 import key_print
 import layout
 import order_plan as plan
 import verbs
 
 SHEET, ACROSS, SIDE = 'order-keys.png', 10, plan.SIDE
-RING = '#211a16'
 
 
 def _cell(i):
@@ -109,9 +109,6 @@ def picture(shots, res, name, size, state, circular):
     page = key_print.proof(shots[name, cut], plan.cuts(name)[cut][0], size, state == 2, stock=stock)
     if state == 1 and name == 'private':
         page = ImageChops.multiply(page, Image.new('RGB', size, '#c9a36c'))
-    if circular and min(size) < 30:
-        w, h = size
-        ImageDraw.Draw(page).ellipse((0, 0, w-1, h-1), outline=RING if state != 2 else '#8d806a')
     return page
 
 
@@ -199,10 +196,12 @@ def stamp(shots, res, bank, frame, pixels, colours, later=None):
         old = target.crop(rect)
         # A transparent pixel stays transparent, whatever the shape of the well.
         mask = old.point(lambda v: 255 if v else 0)
-        if circular:
-            disc = Image.new('L', inside)
-            ImageDraw.Draw(disc).ellipse((0, 0, inside[0]-1, inside[1]-1), 255)
-            mask = ImageChops.multiply(mask, disc)
+        # A round picture is printed square: edges.finish cuts it to the disc and lays the rim over it.
         page = picture(shots, res, name, inside, state, circular)
+        if circular and (bank, layout.index_800(res, bank, frame)) not in edges.ROUND:
+            # the compact book's shop slip: a ring printed on the paper
+            under = Image.frombytes('P', inside, old.tobytes())
+            under.putpalette([v for rgb in colours for v in rgb])
+            page = edges.inlay(page, under.convert('RGB'), '#3a2f26' if state != 2 else '#94896f')
         target.paste(Image.frombytes('L', inside, key_print.etch(page, colours).translate(later)), rect[:2], mask)
     return target.tobytes()

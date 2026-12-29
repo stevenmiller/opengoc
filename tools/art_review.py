@@ -176,16 +176,20 @@ def build(work):
     log = work/'build.log'
     run(log, ['cargo', 'build', '--locked', '--release', '-p', 'game', '-p', 'formats', '--message-format=json'])
     products = {}
+    dependency_dirs = set()
     for line in log.read_text(encoding='utf8', errors='replace').splitlines():
         if line.startswith('{'):
             item = json.loads(line)
             if item.get('reason') == 'compiler-artifact':
                 products[item['target']['name']] = item
+                # Cargo 1.101 splits dependencies across per-package output directories.
+                dependency_dirs.update(Path(p).parent for p in item['filenames']
+                                       if p.endswith(('.rlib', '.dll', '.so', '.dylib')))
     exe = Path(products['game']['executable'])
     lib = next(Path(p) for p in products['formats']['filenames'] if p.endswith('.rlib'))
     fixture = work/('fixture' + exe.suffix)
-    deps = exe.parent/'deps'
-    run(work/'fixture-build.log', ['rustc', '--edition=2021', '-L', f'dependency={deps}',
+    search = [arg for path in sorted(dependency_dirs) for arg in ('-L', f'dependency={path}')]
+    run(work/'fixture-build.log', ['rustc', '--edition=2021', *search,
                                   '--extern', f'formats={lib}', ROOT/'tools/art_review_damage.rs', '-o', fixture])
     return exe, fixture
 

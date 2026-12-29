@@ -6,6 +6,10 @@ OpenGOC is an independent reimplementation, not a promise of complete parity. It
 
 Choose **New Game → Game Options → Game Rules** for Detectives, Witnesses, AI expansion, rival raids (GA16), new hoods' skills and mix (G1), how far your protection collections reach, the accountant's Evaluate block, and two donation rules (schools and hospitals; rival gangs). These are balance choices saved with the game. Classic and Standard leave GA16, G1, Evaluate block and both donation rules off. Older launcher choices carry over when a save has no setting for them. See [Game Rules](game-rules.md) for details.
 
+## Unreleased
+
+- To keep trials after arrests without automatically making free partners wanted, leave **GL10** on and tick **GL12** in **Advanced → Individual fixes → Police and courts**. GL12 starts off. It leaves existing wanted notices in place. A partner can still become wanted if someone talks or a detective solves the case.
+
 ## Changes in 0.2.17
 
 - Fixed (on by default, each can be turned off with `--keep-bug ID`): one hit on a shopkeeper adds police suspicion once instead of twice (`GP10`); the clipboard's case lists drop the judge and DA of a trial that closed after a sack (`GU44`); a hood stranded with the Kidnap mark and no captor is cleared, also on loading a save (`GZ16`); a gang that splits no longer leaves the breakaway gang with negative money or weapons (`GX16`); and the lawyer calls a case that waits for an investigator "pending" instead of reported (`GU42`).
@@ -75,6 +79,7 @@ Recommended bug fixes are enabled by default. Experimental fixes must be selecte
 - **Experimental** fixes are listed in their own group at the end. They are off unless you tick them, because what the original intended there is not certain. Some, such as `GJ1` (crossing traffic), can change how a whole campaign plays out.
 - Under **Advanced → Individual fixes → Experimental**, tick `GU46` to let a lieutenant target a squealer at a closed shop with Assault, Intimidate or Kill. Bribe works without it.
 - In the same place, tick `GW15` to let a shopkeeper reopen a smashed or burnt shop when repairs finish. This does not reopen shops already repaired or those for sale. It does not change which businesses count as empty for `GO6`.
+- Tick `GW16` before saving to keep each block's building count and minimum land value in the right places. This prevents a reload from distorting later land values. It cannot recover values already lost.
 
 Unticking **Mouse wheel zoom** sends `--no-wheel-zoom`. Scrolling lists is part of the separate GU33 fix for hidden entries.
 
@@ -138,7 +143,8 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | Police and investigation | `GP1` | Correct the witness-withdrawal test used by detectives. |
 | Police and investigation | `GP2` | Check the next witness after removing one from the list. |
 | Police and investigation | `GL9` | Gameplay improvement, not a confirmed original defect, now the **Witnesses** game rule ([Game Rules](game-rules.md); Use original behavior does not change it, a new game under it starts with the Classic preset): a civilian who clearly dislikes a gang more than he fears it (by more than 16 points instead of 64 with Standard) can act as a witness to its crimes. Without it police street-crime cases are almost never solved and only F.B.I. cases reach a trial; with it a few police cases per game do. `--keep-bug GL9` forces the original margin for testing. |
-| Police and investigation | `GL10` | Gameplay improvement, not a confirmed original defect: a prisoner of a gang a person plays who is named by an open police case is tried for it, instead of being let go at the end of the week because no one solved the case. Computer gangs' prisoners are unchanged. |
+| Police and investigation | `GL10` | Gameplay improvement, not a confirmed original defect: a prisoner of a gang a person plays who is named by an open police case is tried for it, instead of being let go at the end of the week because no one solved the case. Computer gangs' prisoners are unchanged. By default the other people on the solved case become wanted too. |
+| Police and investigation | `GL12` | Off by default. With GL10, send the prisoner to trial without making free partners wanted just because of his arrest. Enable with `--fix-bug GL12`. |
 | Police and investigation | `GL11` | Gameplay improvement, not a confirmed original defect: the lawyer's Bribe Officials list also offers the detectives working on a case that names one of your hoods, so you can bribe the one investigating your gang. Prices and refusals are the original's bribe rules. |
 | Police and investigation | `GP4` | Allow police to select a lone plain hood as a target. |
 | Police and investigation | `GP5` | Preserve patrols already assigned when allocating patrols to a multi-gang area. |
@@ -157,6 +163,7 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | Courts and elections | `GL5` | Correct the response used for accepted and refused lawyer bribes. |
 | Courts and elections | `GL6` | Clear an official's payroll status when the lawyer drops the official. |
 | Territory, buildings and saves | `GE1` | Limit the newspaper-office filter to the nearby columns. |
+| Territory, buildings and saves | `GU49` | Continue uses your most recent weekly autosave. Choose Load Game for a manual save. |
 | Territory, buildings and saves | `GX4` | Check the dock group's actual block when testing existing coverage. |
 | Territory, buildings and saves | `GX5` | Give each inner building tile its own map position. |
 | Territory, buildings and saves | `GW5` | Drop deleted crime events from gang-group scene lists. |
@@ -171,6 +178,7 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | Territory, buildings and saves | `GW10` | Return a dropped gangster's own squad to the gang's pool. |
 | Territory, buildings and saves | `GW12` | Remove a hired hood from every other gang's candidate list. |
 | Territory, buildings and saves | `GW15` | Experimental, off by default: a smashed or torched shop opens again once its owner has repaired it. |
+| Territory, buildings and saves | `GW16` | Experimental and off by default. Keep the block fields in their correct order in new saves. |
 | Territory, buildings and saves | `G4` | Check the right rival gangs for a loss in a free game. |
 | Territory, buildings and saves | `G5` | Correct a mistyped entry in the Hall of Fame wealth table. |
 | Territory, buildings and saves | `G7` | Work out a new gang member's fear from the fear setting instead of reusing the hostility one. |

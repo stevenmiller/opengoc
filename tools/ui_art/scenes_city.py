@@ -151,17 +151,32 @@ def police():
     shield()
 
 
+def clenched(root, flesh, lit):
+    """A raised fist from the palm side: little finger at the left, the thumb folded over the first two fingers.
+
+    The thumb grows out of its own mound in the heel of the hand, bends at the knuckle and ends in a round tip.
+    """
+    k.fuse([k.ball((-.4, 0, -3.0), (9.4, 6, 7.8), flesh, line=0), k.ball((.6, 0, -9.0), (6.4, 5, 6.2), flesh, line=0),
+            k.ball((4.6, -2.6, -6.6), (5.0, 4.8, 5.2), flesh, line=0), cord([(.8, 0, -8), (.8, 0, -20)], 5.8, flesh, line=0)],
+           .4, flesh, root, line=wide(.7), soften=10)
+    for x, z, r in ((-7.2, 3.4, 2.3), (-2.9, 4.8, 2.55), (1.9, 5.3, 2.7), (6.7, 4.6, 2.65)):
+        cord(curve([(x, -1, z-2), (x, -4.4, z+2.2), (x, -8.2, z+1.2), (x+.2, -8.8, z-2.8), (x+.3, -6.4, z-5.0)], 8), lambda t, r=r: r-.3*t, lit, root,
+             line=wide(.6))
+    girths = (2.8, 3.0, 2.8, 2.55, 2.5, 2.5, 2.15)
+
+    def girth(t):
+        n = min(int(t*6), 5)
+        return girths[n]+(girths[n+1]-girths[n])*(t*6-n)
+    path = curve([(3.6, -1.6, -8.8), (6.7, -6.2, -6.3), (6.5, -9.9, -3.5), (3.2, -11.8, -2.0), (-.6, -12.0, -1.7)], 8)
+    k.fuse([cord(path, girth, lit, line=0), k.ball((-1.0, -12.0, -1.7), (2.3, 2.1, 2.1), lit, line=0)], .25, lit, root, line=wide(.6), soften=4)
+    if not o.small:
+        k.ball((-1.2, -13.9, -1.5), (1.45, .5, 1.15), ink('#f6d0a8', .5, glow=.3), root, line=0)
+
+
 def fist():
     wall('#3f78a8')
     halo(-4, 6, 20, '#86bce0', 15.9, .9)
-    flesh = ink('#cf8f62', .6, glow=.18)
-    k.fuse([k.ball((0, 0, -3.0), (10.0, 6, 8.0), flesh, line=0), k.ball((.6, 0, -9.6), (6.2, 5, 6.4), flesh, line=0), cord([(.8, 0, -9), (.8, 0, -20)], 5.8, flesh, line=0)],
-           .4, flesh, None, line=wide(.7), soften=10)
-    lit = ink('#e0a878', .6, glow=.2)
-    for i, x in enumerate((-7.4, -2.6, 2.2, 6.8)):
-        z = 5.0-abs(i-1.3)*.9
-        cord(curve([(x, -1, z-2), (x, -4.4, z+2.2), (x, -8.2, z+1.2), (x+.2, -8.8, z-2.8), (x+.3, -6.4, z-5.0)], 8), lambda t: 2.65-.35*t, lit, None, line=wide(.6))
-    cord(curve([(9.4, -3, -6.4), (7.4, -9.4, -4.6), (.6, -11.6, -2.6), (-3.4, -11.6, -2.6)], 8), lambda t: 3.0-.6*t, lit, None, line=wide(.6))
+    clenched(None, ink('#cf8f62', .6, glow=.18), ink('#e0a878', .6, glow=.2))
 
 
 def gun():

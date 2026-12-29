@@ -308,6 +308,9 @@ fn size_label(e: &sim::new_city::LayoutEdit) -> String {
 /// The city size of a `size=` value: `huge`, `original`, or `WxH` blocks (each 1..=255).
 pub fn parse_size(v: &str) -> Option<sim::map_size::MapSize> {
     use sim::map_size::MapSize;
+    if !cfg!(feature = "fan-edition") && v != "original" && v != "40x32" {
+        return None;
+    }
     match v {
         "huge" => Some(MapSize::HUGE),
         "original" => Some(MapSize::ORIGINAL),
@@ -329,7 +332,7 @@ fn parse_layout(e: &mut sim::new_city::LayoutEdit, part: &str) -> Option<()> {
         "cols" | "rows" => {
             let v: Vec<Option<i32>> = vals.split(',').map(num).collect::<Option<_>>()?;
             // run 82 q: 6 values are a large city's avenues
-            if v.len() == sim::new_city::large::AVENUES {
+            if cfg!(feature = "fan-edition") && v.len() == sim::new_city::large::AVENUES {
                 let out = if key == "cols" { &mut e.large.cols } else { &mut e.large.rows };
                 *out = v.try_into().ok()?;
             } else {
@@ -338,7 +341,7 @@ fn parse_layout(e: &mut sim::new_city::LayoutEdit, part: &str) -> Option<()> {
             }
         }
         "size" => e.size = parse_size(vals)?,
-        "secondary" => {
+        "secondary" if cfg!(feature = "fan-edition") => {
             let v: Vec<Option<(i32, i32)>> = vals
                 .split(',')
                 .map(|p| if p == "-" { Some(None) } else { p.split_once('/').and_then(|(x, y)| Some(Some((x.parse().ok()?, y.parse().ok()?)))) })

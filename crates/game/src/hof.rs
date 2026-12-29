@@ -536,6 +536,7 @@ mod tests {
     /// Run 82 j (owner answer Q3): an entry of a Fan Huge game keeps the raw numbers and its city size (80 x 64,
     /// "Huge"); another size reads "W x H".
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn entry_of_huge_city_has_its_size() {
         let Ok(g) = GameDir::locate(&[]) else { return };
         let huge = sim::map_size::MapSize::HUGE;

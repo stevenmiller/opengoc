@@ -3675,6 +3675,8 @@ pub struct CustodyWeek {
     pub tax_events: u32,
     /// Events solved by the arrest of a prisoner they name (GL10, [`ArrestCase`]).
     pub solved_by_arrest: u32,
+    /// GL12 uses object handles because saved event numbers can repeat.
+    pub(crate) arrest_events: Vec<ObjId>,
 }
 
 /// The tax-evasion event 0x25 of the custody step: `CrimeEvent_new` 0x722DF0(0x25) (state 1, age 2, room 0xF,
@@ -3821,6 +3823,7 @@ pub fn custody_week_with(w: &mut World, fbi: bool, arrest_case: ArrestCase) -> O
                         *f |= ce::flag84::WANTED;
                     }
                     rep.solved_by_arrest += 1;
+                    rep.arrest_events.push(e);
                 }
             }
         }

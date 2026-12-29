@@ -1016,6 +1016,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
             },
             // run 80 c fuzz: F9 (the Fan organiser size) and Shift+F11 (the sampling) as the window loop handles them, then
             // the frame's view shown by the presenter in a client of `arg` (WxH, default 1904x1000)
+            #[cfg(feature = "fan-edition")]
             "f9" | "shiftf11" | "present" => {
                 use std::sync::Mutex;
                 static DISP: Mutex<Option<(platform::display::Settings, platform::display::Presenter)>> = Mutex::new(None);

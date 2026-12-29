@@ -1182,6 +1182,10 @@ def economics_table(knobs=None):
                 cc, profit, setup, size = 64, 0, k["econ_price"] * 5, 1
             else:
                 cc, profit, setup, size = 64, k["econ_profit"] // 2, k["econ_price"] * 6, 1
+            # Economy_new reserves four type-0x39 corners. Each needs
+            # one municipal site before 0x553840 lays the pavement ring.
+            if g == 6 and i == 11:
+                cc = 4 * 64
             # profit group: the cheap tiers take the lowest income level (the HQ class), the dear tiers the high levels
             level = PROFIT_LEVEL[tier] if g in (0, 1) else 2
             lv_min = (rec * 11) % 120 if g in (0, 1) else 0
@@ -1225,6 +1229,8 @@ def validate_economics(recs):
             raise ValueError(f"economics group {g} must have exactly 1 record")
     if ECON_GROUPS[5] < 3 or ECON_GROUPS[6] < 3:
         raise ValueError("economics groups 5 and 6 need at least 3 records")
+    if ECON_GROUPS[6] <= 11 or recs[first[6] + 11]["cc"] < 4 * 64:
+        raise ValueError("economics needs room for all four municipal corners")
     if any(m >= ECON_GROUPS[0] for m in LANDMARKS_COMMERCIAL + SIZE3):
         raise ValueError("economics: a commercial record the code names does not exist")
     if any(not ECON_GROUPS[0] <= m < ECON_GROUPS[0] + ECON_GROUPS[1] for m in LANDMARKS_INDUSTRIAL):
@@ -1651,7 +1657,12 @@ def walking_quarters():
     """0x606450 indexes by street kind (not the cosmetic lane look), x half then y half."""
     from blender.buildings.overhead_layout import QUADS
 
-    return bytes(q in QUADS.get(pavement_shape(i), "").split()
+    # 0x711AE0 normalises the apron looks to straight street kinds before
+    # lookup. Keep 0x28 (both road and rail flags) clear for traffic.
+    def surface(i):
+        return None if 0x21 <= i <= 0x24 or i == 0x28 else pavement_shape(i)
+
+    return bytes(q in QUADS.get(surface(i), "").split()
                  for i in range(94) for q in ("tl", "bl", "tr", "br"))
 
 
@@ -1864,7 +1875,6 @@ class CityStart(NamedTuple):
     money: int = 6000
     hoods: int = 6
     businesses: int = 1
-    huge: bool = False
 
 
 # Screen these again after builder or pack changes: staffing and business
@@ -1873,12 +1883,12 @@ CITY_STARTS = [
     CityStart("Dockside Dues", "Harbour.dat",
               ["[A new crew, a busy harbour and a city that pays",
                "whoever asks first. Build a gang from nothing,",
-               "collect what is owed and outlast the rivals.]"], 3035),
+               "collect what is owed and outlast the rivals.]"], 4077),
     CityStart("Last Train to Cinder", "Cinder.dat",
               ["[No docks in Cinder. Follow the tracks to find",
                "customers for your two businesses. The other",
                "crews are quiet, but money is tight.]"],
-              3128, economy=0, opponents=0, money=3400, hoods=7, businesses=2),
+              3190, economy=0, opponents=0, money=3400, hoods=7, businesses=2),
     CityStart("The Gilt Mile", "Gilt.dat",
               ["[Four businesses and a full till put you on",
                "the right side of a boom. Your rivals have",
@@ -1895,15 +1905,15 @@ CITY_STARTS = [
                "to see who runs the other side.]"],
               3048),
     CityStart("Long Acre", "Acre.dat",
-              ["[Five businesses give you a foothold in a huge",
+              ["[Five businesses give you a foothold in this",
                "city. Trade is brisk and the rivals are patient.",
                "How far can you stretch your eight hoods?]"],
-              3435, economy=2, opponents=0, money=8600, hoods=8, businesses=5, huge=True),
+              3437, economy=2, opponents=0, money=8600, hoods=8, businesses=5),
     CityStart("Ashbelt", "Ashbelt.dat",
-              ["[Big city, thin pickings. Three shops must pay",
+              ["[Thin pickings. Three shops must pay",
                "for a crew of eight. Watch the books while",
                "aggressive rivals divide up the streets.]"],
-              3535, economy=0, opponents=2, money=4500, hoods=8, businesses=3, huge=True),
+              3544, economy=0, opponents=2, money=4500, hoods=8, businesses=3),
 ]
 # The table reader joins physical lines. Its ~ marker keeps the three
 # lines separate on the scenario page and in Objectives.
@@ -2015,7 +2025,7 @@ def scenario_template(recipe=CITY_STARTS[0]):
     # blank prototype always has standard dimensions. Chunk 25 supplies
     # the game options; its spare last word selects the large builder.
     settings = words(0, 0, 0, 0, 0, recipe.economy | (recipe.opponents << 8),
-                     recipe.money, recipe.hoods, recipe.businesses, int(recipe.huge))
+                     recipe.money, recipe.hoods, recipe.businesses, 0)
     city = (words(1, recipe.seed, width, height, 0, 0) + bytes([1, 1]) + bytes(8)
             + bytes([1] * 4) + one + bytes(12 + 16 + 32 + 37 * 6 + 41 * 33 * 4)
             + block * (width * height) + words(0))
@@ -2050,10 +2060,13 @@ def scenario_template(recipe=CITY_STARTS[0]):
     # avenues. Streetcars keep a steady pace; trains keep their own speed.
     local = 96 // 32
     road = (local, 96 // 24)
+    # Model 2 carries the four-person sweeps (0x576F50). Give patrols
+    # time to scan side streets and clear the through lanes promptly.
+    patrol = (96 // 48, 96 // 16)
 
     # Raid goods (0x4D25AE) stop at byte 3. Give cars a small boot and
     # the truck four times the load; transit models never carry a raid.
-    models = (model(16, road, 2) * 3 + model(16, road, 8)
+    models = (model(16, road, 2) * 2 + model(16, patrol, 2) + model(16, road, 8)
               + model(4, (local, local)) + model(2, (6, 6)) * 2)
     # place_trams keeps the prototype look. Bank 7 is the tram in our
     # vehicle art and the one street_draw orients along the tracks.

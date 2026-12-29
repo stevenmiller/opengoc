@@ -86,6 +86,10 @@ fn drawings(out: &Path) {
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=GX_DEFAULT_EDITION");
+    if std::env::var("GX_DEFAULT_EDITION").is_ok_and(|s| s.eq_ignore_ascii_case("fan")) {
+        println!("cargo:warning=GX_DEFAULT_EDITION=fan ignored. The default edition is Legacy.");
+    }
     feedback_commit();
     windows_icon::embed("opengoc.ico");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));

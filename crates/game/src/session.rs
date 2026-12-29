@@ -103,6 +103,8 @@ pub struct Session {
     /// organiser's Save and the autosave write with it. Kept in memory, not read again from `source`: a Save into the
     /// slot the game was loaded from deletes that file first (run 35 A: the save then failed and the slot was lost).
     pub raw: Vec<formats::chunks::Chunk>,
+    /// Save metadata only. An explicit G1 and GA16 choice survives a launcher change, even with both off.
+    pub(crate) saved_balance_rules: bool,
     /// Set by a weekly turn that ended the game (gameover.rs; program state 11).
     pub game_over: Option<crate::gameover::GameOver>,
     /// Runtime Hall of Fame rank (`+0x16D4`), initially absent for a new game object.
@@ -255,6 +257,12 @@ fn scheduled<R>(local: &mut Option<Local>, world: &mut World, run: impl FnOnce(&
 }
 
 impl Session {
+    /// Restart and recovery keep the current rules, including the choice to keep G1 and GA16 off.
+    pub(crate) fn inherit_city_rules(&mut self, previous: &Session) {
+        self.world.city_rules = previous.world.city_rules;
+        self.saved_balance_rules = previous.saved_balance_rules;
+    }
+
     pub fn load(g: &GameDir, save: &str) -> Result<Session, String> {
         let path = find_save(g, save).ok_or_else(|| {
             if g.is_independent() {
@@ -287,7 +295,7 @@ impl Session {
 
     fn from_parsed(g: &GameDir, path: PathBuf, parsed: formats::save::Save, fan: Option<Vec<u8>>, tables: Option<formats::tables::Tables>) -> Result<Session, String> {
         // run 82 b (Fan large city step 4): a Fan V2 save (a large city) is refused by the Legacy edition
-        if !g.is_independent() && legacy_refuses(crate::edition::running_fan(), fan.as_deref()) {
+        if legacy_refuses(crate::edition::running_fan() && !g.is_independent(), fan.as_deref()) {
             return Err(format!("{}: {LEGACY_REFUSES_V2}", path.display()));
         }
         // run 82 k (gate P9): only the chunk order and the container flags are kept (the writer serialises every
@@ -310,7 +318,8 @@ impl Session {
         let mut world = World::from_save(parsed, tables).after_game_load().with_assets(assets);
         // the Game Rules of the save; a save without them (older builds, the 1998 game's) gets the mode's default:
         // Standard, or Classic under original behaviour (docs/player/game-rules.md "Saves")
-        world.city_rules = crate::fixes::rule_switches().load(fan.as_deref().unwrap_or(&[]));
+        let (rules, saved_balance_rules) = crate::fixes::rule_switches().load(fan.as_deref().unwrap_or(&[]));
+        world.city_rules = rules;
         if world.city_rules.evaluate_block {
             world.surveys = sim::block_survey::Book::read(fan.as_deref().unwrap_or(&[]), crate::fixes::original_mode());
             if world.surveys.dormant {
@@ -319,8 +328,11 @@ impl Session {
                 }
             }
         }
+        #[cfg(feature = "fan-edition")]
         if let Some(b) = &fan {
             sim::gang_difficulty::load_fan_records(&mut world, b);
+        }
+        if let Some(b) = fan.as_ref().filter(|_| crate::edition::running_fan()) {
             sim::gang_bits::load_fan_records(&mut world, b);
             sim::hold_city::load_fan_records(&mut world, b);
             sim::message_log::load_fan_records(&mut world, b);
@@ -359,7 +371,7 @@ impl Session {
             }
         }
         tick.opts = fixes.tick_options();
-        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: path, raw, game_over: None, hof_rank: None, clock: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch: Default::default(), local: None, wont_pay: None };
+        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: path, raw, saved_balance_rules, game_over: None, hof_rank: None, clock: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch: Default::default(), local: None, wont_pay: None };
         s.launch = crate::session_launch::LaunchBlock::after_saved_load(&s, Default::default());
         Ok(s)
     }
@@ -715,6 +727,60 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Discussion 15. Supply the private save from before the second case opens outside the checkout.
+    #[test]
+    fn gl12_waits_for_testimony_on_the_second_case() {
+        use sim::court_week::{court_cases, linked};
+        use sim::crime_events::{flag84::{ARRESTED, WANTED}, state};
+        use sim::world::{ObjData, ObjId, World};
+
+        let Ok(path) = std::env::var("OPENGOC_GL12_SAVE") else {
+            eprintln!("skipped: set OPENGOC_GL12_SAVE to the private discussion 15 save");
+            return;
+        };
+        let Some(dir) = formats::test_game_dir() else { return };
+        let flags = |w: &World, p: ObjId| w.obj(p).data.hood_base().unwrap().flags;
+        for (gl10, gl12) in [(false, false), (true, false), (true, true)] {
+            let mut s = Session::load(&dir, &path).unwrap();
+            let mut args = vec![String::from("game")];
+            if !gl10 { args.extend(["--keep-bug".into(), "GL10".into()]); }
+            if gl12 { args.extend(["--fix-bug".into(), "GL12".into()]); }
+            let fixes = crate::fixes::FixSet::for_game(&args, None);
+            s.opts = fixes.week_options();
+            s.tick.opts = fixes.tick_options();
+
+            // Find the investigation by its participants, without recording names or save IDs.
+            let w = &s.world;
+            let police = w.lists.t21.unwrap();
+            let matches: Vec<_> = w.obj(police).child_list("events").iter().filter_map(|&e| {
+                let ObjData::CrimeEvent(d) = &w.obj(e).data else { return None };
+                if d.bits_14a & 31 != state::INVESTIGATING || !sim::gang_ai_handlers2::event_has_gang(w, e, s.player()) {
+                    return None;
+                }
+                let people = linked(w, e, "+0x10");
+                let &held = people.iter().find(|&&p| flags(w, p) & ARRESTED != 0)?;
+                let &free = people.iter().find(|&&p| flags(w, p) & (ARRESTED | WANTED) == 0)?;
+                Some((e, d.event_id, held, free))
+            }).collect();
+            let &[(event, id, held, free)] = matches.as_slice() else { panic!("expected one shared investigation") };
+            s.close_week_box();
+            for week in 1..=2 {
+                s.hit_the_streets();
+                assert!((0..30_000).any(|_| s.tick()));
+                sim::fix_refs::week_fix_references(&mut s.world);
+                s.close_week_box();
+                let w = &s.world;
+                let ObjData::CrimeEvent(d) = &w.obj(event).data else { unreachable!() };
+                assert_eq!(d.bits_14a & 31, if gl10 { state::IN_COURT } else { state::INVESTIGATING });
+                let case = court_cases(w).into_iter().find(|(c, _)| c.police && c.event == id);
+                let expected = if week == 1 { 0 } else { 2 }; // questioning, then adjourned
+                assert_eq!(case.map(|(c, _)| c.state), gl10.then_some(expected));
+                assert_ne!(flags(w, held) & ARRESTED, 0);
+                assert_eq!(flags(w, free) & WANTED != 0, gl10 && (!gl12 || week == 2));
+            }
+        }
+    }
 
     #[test]
     fn shared_navigation_is_not_a_simulation_step() {
@@ -1159,7 +1225,7 @@ mod tests {
 
 /// The Legacy edition's answer to a Fan V2 save (a Fan large city, docs/fan_large_city_step4.md; later also more
 /// than 4 gangs, docs/fan_eight_gangs.md).
-pub const LEGACY_REFUSES_V2: &str = "This game was saved by the Fan Edition with a larger city or more gangs; load it in the Fan Edition.";
+pub const LEGACY_REFUSES_V2: &str = "This save uses a larger city or more gangs than this mode supports.";
 
 /// Whether the running edition refuses a save with this Fan block: the Legacy edition and a Fan V2 file (a large
 /// city).

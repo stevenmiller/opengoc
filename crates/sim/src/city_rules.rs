@@ -292,9 +292,9 @@ impl CityRules {
         self.append_rules(fan, witnesses_always, false);
     }
 
-    /// Record both switches even when off if the old launcher would otherwise turn them back on.
-    pub fn append_rules(self, fan: &mut Option<Vec<u8>>, witnesses_always: bool, legacy_on: bool) {
-        if legacy_on || self.g1 || self.ga16 {
+    /// Keep both choices even when off if already recorded or overriding a legacy launcher setting.
+    pub fn append_rules(self, fan: &mut Option<Vec<u8>>, witnesses_always: bool, record_balance: bool) {
+        if record_balance || self.g1 || self.ga16 {
             fan.get_or_insert_with(Vec::new).extend_from_slice(&[Self::TAG_BALANCE, 2, 0, 0, 0, self.g1 as u8, self.ga16 as u8]);
         }
         if (self.detectives, self.expansion) != (Detectives::default(), Expansion::default()) {
@@ -337,7 +337,13 @@ impl CityRules {
     }
 
     /// Older saves left G1 and GA16 to the launcher. A saved choice takes precedence, including off.
-    pub fn read_rules(mut block: &[u8], missing: Witnesses, mut g1: bool, mut ga16: bool) -> Self {
+    pub fn read_rules(block: &[u8], missing: Witnesses, g1: bool, ga16: bool) -> Self {
+        Self::read_saved_rules(block, missing, g1, ga16).0
+    }
+
+    /// Also report whether the save supplied G1 and GA16, so saving again preserves an explicit off.
+    pub fn read_saved_rules(mut block: &[u8], missing: Witnesses, g1: bool, ga16: bool) -> (Self, bool) {
+        let mut balance = None;
         let mut rival_donations = false;
         let mut rival_ai = 0;
         let mut donations = false;
@@ -358,7 +364,7 @@ impl CityRules {
                 (Self::TAG_DONATIONS, 1) => donations = block[0] == 1,
                 (Self::TAG_EVALUATE, 1) => evaluate = block[0] == 1,
                 (Self::TAG, 2) => (d, e) = (block[0], block[1]),
-                (Self::TAG_BALANCE, 2) => (g1, ga16) = (block[0] == 1, block[1] == 1),
+                (Self::TAG_BALANCE, 2) => balance = Some((block[0] == 1, block[1] == 1)),
                 (Self::TAG_HOOD_MIX, 2) => (top, business) = (block[0], block[1]),
                 (Self::TAG_COLLECTION, 1) => collection = block[0],
                 (Self::TAG_WITNESSES, 1) => wit = Some(block[0]),
@@ -374,12 +380,11 @@ impl CityRules {
         r.civic_donations = donations;
         r.evaluate_block = evaluate;
         r = r.with_collection(collection);
-        r.g1 = g1;
-        r.ga16 = ga16;
+        (r.g1, r.ga16) = balance.unwrap_or((g1, ga16));
         if wit.is_none() {
             r.witnesses = missing;
         }
-        r
+        (r, balance.is_some())
     }
 }
 
@@ -441,6 +446,8 @@ mod tests {
                 rules.append_rules(&mut fan, false, true);
                 let bytes = fan.unwrap();
                 assert_eq!(CityRules::read_rules(&bytes, Witnesses::Standard, !g1, !ga16), rules);
+                assert_eq!(CityRules::read_saved_rules(&bytes, Witnesses::Standard, !g1, !ga16), (rules, true));
+                assert_eq!(CityRules::read_saved_rules(&bytes[..bytes.len() - 1], Witnesses::Standard, g1, ga16), (rules, false));
                 assert_eq!(CityRules::read(&bytes[..bytes.len() - 1]), CityRules::STANDARD);
             }
         }

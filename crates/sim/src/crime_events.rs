@@ -324,6 +324,13 @@ fn staff(ev: &mut CrimeEvent, c: &mut Court, log: &mut Vec<Log>) {
 /// `investigator_alive`: `+0x2C` is set and its life state is 0 (state 2 only).
 /// Random numbers: one `rand()` per juror drawn (state 4 only).
 pub fn update(ev: &mut CrimeEvent, c: &mut Court, rng: &mut GameRng, has_case: bool, investigator_alive: bool) -> Vec<Log> {
+    update_with_arrest(ev, c, rng, has_case, investigator_alive, false)
+}
+
+/// With GL12, a GL10 solve still opens court but supplies no evidence against free partners.
+pub(crate) fn update_with_arrest(
+    ev: &mut CrimeEvent, c: &mut Court, rng: &mut GameRng, has_case: bool, investigator_alive: bool, arrest_only: bool,
+) -> Vec<Log> {
     let mut log = Vec::new();
     if let Some(v) = ev.victim {
         if ev.state != state::DROPPED && ev.perps.contains(&v) {
@@ -352,7 +359,9 @@ pub fn update(ev: &mut CrimeEvent, c: &mut Court, rng: &mut GameRng, has_case: b
                 let mut arrested = 0;
                 for &p in &ev.perps {
                     let f = c.people[p].f84;
-                    c.people[p].f84 = f | flag84::WANTED;
+                    if !arrest_only || f & flag84::ARRESTED != 0 {
+                        c.people[p].f84 = f | flag84::WANTED;
+                    }
                     if f & flag84::ARRESTED != 0 {
                         arrested += 1;
                     }
@@ -737,6 +746,27 @@ mod tests {
         assert_eq!(e.jurors, jury);
         assert_eq!(w.judges[0].cases[2], 1);
         assert_eq!(w.attorneys[0].cases[2], 1);
+    }
+
+    #[test]
+    fn gl12_preserves_existing_notices_and_independent_solves() {
+        use flag84::{ARRESTED, WANTED};
+        let mut w = W::new(&[hood(ARRESTED, true, 0), hood(0, true, 0), hood(WANTED, true, 0)],
+            &[false; 24], &[[0; 4]], &[[0; 4]]);
+        let mut court = Court {
+            gangs: 4, people: &mut w.people, civilians: &w.civilians,
+            judges: &mut w.judges, attorneys: &mut w.attorneys, investigation: &|_| 3,
+        };
+        let mut rng = GameRng::new(1);
+        // Two cases name the same people. Only the first was solved by custody.
+        for arrest_only in [true, false] {
+            let mut case = ev(3, state::SOLVED, 3, 3, 0, 0);
+            update_with_arrest(&mut case, &mut court, &mut rng, false, false, arrest_only);
+            assert_eq!(case.state, state::IN_COURT);
+            assert_eq!(court.people[0].f84, ARRESTED | WANTED);
+            assert_eq!(court.people[1].f84, if arrest_only { 0 } else { WANTED });
+            assert_eq!(court.people[2].f84, WANTED);
+        }
     }
 
     #[test]

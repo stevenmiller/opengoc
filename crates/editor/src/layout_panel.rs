@@ -296,6 +296,7 @@ impl LayoutPanel {
 
     /// H (run 82 q): the other city size (original 40 x 32 / Fan Huge 80 x 64), from the seed's draws (every slot's
     /// range changes with the size).
+    #[cfg(feature = "fan-edition")]
     pub fn toggle_size(&mut self) {
         let size = if self.is_large() { MapSize::ORIGINAL } else { MapSize::HUGE };
         self.edit = LayoutEdit { size, ..LayoutEdit::default() };
@@ -538,6 +539,9 @@ impl LayoutPanel {
             log.push((ink, x, y, s));
         };
         text(f, 0xE8E8E8, 20, 30, "New city layout: Up / Down a slot, Left / Right its value, Del the seed's draw, R all draws, H the city size, Enter opens the city, Esc the list.".into());
+        #[cfg(not(feature = "fan-edition"))]
+        text(f, 0xB0B0B0, 20, 44, format!("City size: {}", self.size_text()));
+        #[cfg(feature = "fan-edition")]
         text(f, 0xB0B0B0, 20, 44, format!("City size: {} (H: {})", self.size_text(), if self.is_large() { "original" } else { "huge" }));
         text(f, 0xB0B0B0, 20, 744, "City centre, parks, secondary centres: select the row, then click a block of the preview (a chosen park again: no longer a park).".into());
         let slots = self.slots();

@@ -1,12 +1,22 @@
-# OpenGOC 0.2.17
+# OpenGOC 0.2.18
 
-## What's new in 0.2.17
+## What's new in 0.2.18
 
-- **Mac preview:** one app for Apple silicon and Intel, with saves in Application Support. See [installation and first launch](docs/platforms/macos.md). Real Mac testing is still needed.
+- **Police and courts** now lets you keep arrest trials without making free partners wanted just because someone was arrested. Leave GL10 on and tick GL12 under **Advanced → Individual fixes → Police and courts**. GL12 starts off. Testimony and detective work can still make partners wanted.
+- **Continuing a game** now picks your latest weekly autosave. Slot 12 wins a tie. Turn off GU49 to use slot 12 alone. A failed manual save or autosave keeps the previous file.
+- **Saved choices** for Skills and Rival Raids stay off if you set them that way, even after switching profiles, restarting or recovering from a failed load.
+- **Map orders** keep their targets when you reopen a save. Editing an order no longer puts an unavailable shopkeeper or another team's Intimidate targets back on the list.
+- **Gangs page:** each gang now sits under the tab of its own colour, so your boss no longer shows under the red tab when you picked another colour.
+- **Collections** with GO6 keep the usual random door check when skipping empty shops, so the skip no longer changes unrelated decisions.
+- **Land values** can change after a reload because the original saves three fields in a different order from the one it reads. Enable experimental fix GW16 before saving to preserve those fields. It starts off. Existing saves still load, and earlier changes to land values remain.
+
+## Also in 0.2.17
+
+- **Mac preview (no download yet):** the source now builds one app for Apple silicon and Intel, with saves in Application Support. A ready-made Mac download will follow once it has been tested on a real Mac; until then see [installation and first launch](docs/platforms/macos.md).
 
 ### Multiplayer
 
-- **Choose the game** in the lobby: the host picks a scenario or a generated city (with its seed, and in Independent mode its size). The other player sees the choice. If their PC lacks that scenario, both PCs say so.
+- **Choose the game** in the lobby: the host picks a scenario or a generated city (with its seed). The other player sees the choice. If their PC lacks that scenario, both PCs say so.
 - **Rules in force** are shown in the lobby. The host's Game Rules apply to both players for that game only. The fix settings must match on both PCs; if they differ, the message now lists each differing fix.
 - **Load, Restart and New City** on the organiser's options page now work for the host. The other player presses **Y** to agree or **N** to refuse.
 - **Internet play.** One player hosts; the other joins by the host's address, with no OpenGOC server. The host forwards one TCP port on the router (38421) and allows it in the firewall only while hosting; OpenGOC never changes either. See the guide's new section "Playing over the internet".
@@ -103,7 +113,7 @@ Open **New Game → Game Options → Game Rules**. These choices stay with your 
 
 This mode plays without an original install. It is built from the source, not part of the download. See [Play OpenGOC without an original install](docs/player/independent-mode.md).
 
-- **Seven starts and random cities:** **New Game → Game Options → Scenarios** lists seven fixed cities, including an inland town and two huge cities. For a random city, pick Standard or Huge. The game screens each random city before it starts. To replay or share one, type its seed in the New Game **City seed** box; **Options → Objectives** shows the seed of the city you are in.
+- **Seven starts and random cities:** **New Game → Game Options → Scenarios** lists seven fixed cities, including an inland town. The game screens each random city before it starts. To replay or share one, type its seed in the New Game **City seed** box; **Options → Objectives** shows the seed of the city you are in.
 - **Trains and streetcars** run across a platform, not a gap or a row of houses, and streetcars run on visible tracks. Cars, trucks and streetcars move more slowly in new cities.
 - **Words:** the message log names orders instead of numbers. Job cards tell buying property from collecting dues. Person windows, accounts, audits and court cases, City Plan districts and landmarks, buildings and rackets all have descriptive names.
 - **Fixes:** a missing save no longer searches the install or loads a city template by mistake. The Recruit button says it hires every available hood, and the start-week button says it starts play.

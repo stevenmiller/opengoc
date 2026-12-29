@@ -54,6 +54,11 @@ impl Session {
     }
 
     pub(crate) fn build_city(g: &GameDir, setup: &Setup, leader: &Leader, seed: u32, gang_difficulty: &[u8], size: sim::map_size::MapSize, gangs: usize, clock: Option<fn() -> u32>, replacing: Option<&Session>, template: Option<Session>) -> Result<Session, String> {
+        if (!cfg!(feature = "fan-edition") || g.is_independent())
+            && (size != sim::map_size::MapSize::ORIGINAL || gangs != sim::gang_slots::ORIGINAL_GANGS || !gang_difficulty.is_empty())
+        {
+            return Err("This mode supports standard cities and gangs only.".into());
+        }
         // run 82 k (gate P9): only the base's world, source and chunk list are used; its tick state goes at once
         let Session { world: mut base_world, source: base_source, raw: base_raw, .. } = match template {
             Some(s) => s,
@@ -188,7 +193,7 @@ impl Session {
         // the organiser's Restart (0x7047D0) seeds from again
         world.game.city.g_86d4 = seed;
         let launch = crate::session_launch::LaunchBlock { file: None, text: None, g25a8: setup.to_g25a8(), leader: leader.clone() };
-        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, raw: base_raw, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch, local: None, wont_pay: None })
+        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, raw: base_raw, saved_balance_rules: false, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch, local: None, wont_pay: None })
     }
 }
 
@@ -383,6 +388,7 @@ mod tests {
     /// session, its clock ticks, its save is the Fan V2 layout, and the Fan edition loads it back (the Legacy edition
     /// refuses it).
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn huge_city_session_saves_and_loads() {
         let Ok(g) = GameDir::locate(&[]) else { return };
         let huge = sim::map_size::MapSize::HUGE;
@@ -446,6 +452,7 @@ mod tests {
     /// the Fan block; loading the save brings it back with the rule on (the personalities are the gang objects' own
     /// bytes either way) and leaves it out with the rule off (the Legacy edition: no crash, every gang the game's).
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_gang_difficulty_save_round_trip() {
         let Ok(g) = GameDir::locate(&[]) else { return };
         use sim::gang_difficulty::FOLLOW;

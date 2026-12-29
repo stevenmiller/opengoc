@@ -2,7 +2,7 @@
 //! Stable IDs shared by the launcher, game and command-line tools (docs/BUGS.md).
 //!
 //! **Individual fixes** lists corrections to original mistakes: Recommended ones start on,
-//! Experimental ones start off. **Extras** lists interface conveniences, each with its own
+//! Optional and Experimental ones start off. **Extras** lists interface conveniences, each with its own
 //! default. **Game Rules** are saved balance choices made in the game, not launcher rows.
 //! Their IDs remain valid for tools and old configurations. Mods are separate packages.
 //! Keep registry order and IDs stable for `--keep-bug` and `--fix-bug`.
@@ -58,6 +58,7 @@ pub const EXPERIMENTAL_LABEL: &str = "Experimental";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Recommended,
+    Optional,
     Experimental,
     Extra,
     Rule,
@@ -116,6 +117,11 @@ const fn on(id: &'static str, group: Group, line: &'static str) -> Fix {
     Fix { id, group, line, kind: Kind::Recommended, default_on: true, hidden: false }
 }
 
+/// An opt-in variant listed alongside the fix it modifies.
+const fn optional(id: &'static str, group: Group, line: &'static str) -> Fix {
+    Fix { id, group, line, kind: Kind::Optional, default_on: false, hidden: false }
+}
+
 /// An opt-in fix, off by default.
 const fn experimental(id: &'static str, group: Group, line: &'static str) -> Fix {
     Fix { id, group, line, kind: Kind::Experimental, default_on: false, hidden: false }
@@ -138,6 +144,7 @@ pub const FIXES: &[Fix] = &[
     on("GN1", AiGangs, "Rival gangs measure the distance to another gang's territory correctly."),
     on("GL1", PoliceAndCourts, "A trial that ends without a verdict releases the accused instead of jailing him."),
     on("G4", GameAndSaves, "A free game checks the right rival gangs when it tests for a loss."),
+    on("GU49", GameAndSaves, "Continue loads your most recent weekly autosave."),
     on("G5", Interface, "The Hall of Fame wealth table has its mistyped entry corrected."),
     // Off by default (owner, 2026-12-22): certain, but it changes every new hood's skills from week one (PR 191).
     rule(false, "G1", GangsAndHoods, "New hoods get the skills named by the original display-order character table."),
@@ -258,6 +265,7 @@ pub const FIXES: &[Fix] = &[
     on("GT2", GameAndSaves, "The week can end even if the game clock wraps around during it."),
     rule(true, "GL9", PoliceAndCourts, "The witness bar follows the Game Rules page (a rule, not a player switch)."),
     on("GL10", PoliceAndCourts, "An arrested hood named in an open police case is tried; others on it become wanted."),
+    optional("GL12", PoliceAndCourts, "With GL10, an arrest still leads to trial without making free partners wanted."),
     on("GL11", PoliceAndCourts, "Your lawyer can bribe the detectives working on your gang's cases."),
     extra(true, "GU30", Interface, "The kill card says whether a rival hood is a lieutenant or a gangster."),
     on("GE5", CityAndBuildings, "Court news names the accused and the victim separately."),
@@ -286,6 +294,7 @@ pub const FIXES: &[Fix] = &[
     extra(false, "GU48", Interface, "Change the screen size during a game, on the organiser's Game Options page."),
     on("GZ16", GangsAndHoods, "Hoods no one holds no longer stay marked as kidnapped."),
     experimental("GW15", CityAndBuildings, "A smashed or torched shop opens again once its owner has repaired it."),
+    experimental("GW16", GameAndSaves, "New saves keep each block's building count and minimum land value in the right places."),
     experimental("GU46", GangsAndHoods, "Lieutenants can target squealers at closed shops with Assault, Intimidate and Kill."),
     rule(false, "GTIP", PoliceAndCourts, "No squealer tips: people who dislike a gang no longer tip off the police."),
     experimental("GO6", Economy, "Protection collectors skip businesses marked empty."),
@@ -353,18 +362,27 @@ mod tests {
     }
 
     #[test]
+    fn gl12_is_optional_under_police_and_courts() {
+        let fix = find("GL12").unwrap();
+        assert_eq!(fix.group, Group::PoliceAndCourts);
+        assert_eq!(fix.group_label(), Group::PoliceAndCourts.label());
+        assert!(fix.player_switch() && !fix.on_by_default());
+    }
+
+    #[test]
     fn defaults_and_player_switches() {
         let ids = |kind| FIXES.iter().filter(|f| f.kind == kind).map(|f| f.id).collect::<Vec<_>>();
         assert_eq!(ids(Kind::Rule), ["G1", "GDON", "GA16", "GRDON", "GRBRIBE", "GRCARS", "GL9", "GTIP"]);
         assert_eq!(ids(Kind::Extra), ["GU30", "GU31", "GU32", "GU36", "GU40", "GU43", "GU45", "GU47", "GU48"]);
         let off = FIXES.iter().filter(|f| !f.on_by_default() && !f.experimental()).map(|f| f.id).collect::<Vec<_>>();
-        assert_eq!(off, ["G1", "GDON", "GA16", "GRDON", "GRBRIBE", "GRCARS", "GU40", "GU43", "GU45", "GU47", "GU48", "GTIP"]);
+        assert_eq!(off, ["G1", "GDON", "GA16", "GRDON", "GRBRIBE", "GRCARS", "GL12", "GU40", "GU43", "GU45", "GU47", "GU48", "GTIP"]);
         let book = find("GU47").expect("GU47 stays known to the game");
         assert!(book.is_hidden() && !book.player_switch() && !book.on_by_default());
         assert_eq!(FIXES.iter().filter(|f| f.is_hidden()).map(|f| f.id).collect::<Vec<_>>(), ["GU47"]);
         assert!(ids(Kind::Experimental).contains(&"GU46"));
         assert!(ids(Kind::Experimental).contains(&"GO6"));
         assert!(ids(Kind::Experimental).contains(&"GW15"));
+        assert!(ids(Kind::Experimental).contains(&"GW16"));
         assert!(find("GX18").unwrap().on_by_default());
         assert!(FIXES.iter().filter(|f| f.experimental()).all(|f| !f.on_by_default()));
     }

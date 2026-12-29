@@ -189,10 +189,10 @@ impl Session {
             // pack has all zeroes here and takes the old defaults.
             let words = &base.world.game.settings.g_25a8;
             let mut setup = Setup::default();
-            let mut size = sim::map_size::MapSize::ORIGINAL;
+            let size = sim::map_size::MapSize::ORIGINAL;
             if *words != [0; 10] {
                 if words[5] & 255 > 2 || words[5] >> 8 > 3 || !(3000..=10000).contains(&words[6])
-                    || !(6..=10).contains(&words[7]) || !(1..=10).contains(&words[8]) || words[9] > 1 {
+                    || !(6..=10).contains(&words[7]) || !(1..=10).contains(&words[8]) || words[9] != 0 {
                     return Err(format!("Invalid city options in {file}"));
                 }
                 let options = Setup::from_g25a8(words);
@@ -201,9 +201,6 @@ impl Session {
                 setup.money = options.money;
                 setup.hoods = options.hoods;
                 setup.businesses = options.businesses;
-                if words[9] == 1 {
-                    size = sim::map_size::MapSize::HUGE;
-                }
             }
             let mut s = Self::build_city(g, &setup, leader, seed, &[], size,
                 sim::gang_slots::ORIGINAL_GANGS, None, None, Some(base))?;
@@ -279,7 +276,7 @@ impl Session {
             g, &Setup::from_g25a8(&l.g25a8), &l.leader, seed, &self.world.gang_difficulty,
             sim::map_size::MapSize::ORIGINAL, sim::gang_slots::ORIGINAL_GANGS, self.clock, Some(self), None,
         )?;
-        ns.world.city_rules = self.world.city_rules;
+        ns.inherit_city_rules(self);
         ns.world.game.city.g_86d4 = self.world.game.city.g_86d4;
         ns.launch = l.clone();
         ns.launch_leader = self.launch_leader.clone();

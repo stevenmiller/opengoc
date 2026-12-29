@@ -173,6 +173,9 @@ queue.
 
 The game stores rule changes with your save. If you used **G1** or **GA16** in the old launcher, those choices carry over to Game Rules and to old saves that had no setting of their own. A new choice saved with the game takes priority over the old launcher setting. Keep your old launcher settings when upgrading: a save alone cannot tell us which switches were on. For command-line runs you can still use `--fix-bug G1,GA16` or `--keep-bug G1,GA16`.
 
+If you set both Skills and Raids to Original, a save that records those choices keeps them
+even after you load and save again with another launcher profile.
+
 Without stored choices or old switches, saves load with the
 current mode's default: **Standard** normally, **Classic** when **Use original behavior** is ticked. So a 1998 save
 played with original behaviour keeps the 1998 witness margin, as before. One edge case: a game saved in normal mode
@@ -194,13 +197,10 @@ These are possibilities, not settings you can change on Game Rules today.
 |---|---|---|
 | `GL10`: an arrest of one of your hoods brings his open police case to court | on with the bug fixes | Police & courts |
 | `GL11`: the lawyer can bribe the detective investigating your gang | on with the bug fixes | Police & courts |
-| Gang merger (Fan edition): a bankrupt computer gang is taken over by the strongest gang that pays | Gangs page | Rival gangs |
-| Hold the City win and the "a rival holds the city" loss (Fan edition) | Gangs page | a new "Winning" group |
-| Rival Gangs difficulty per rival (Fan edition) | Rival Gangs page | Rival gangs |
 
 `GL10` and `GL11` are, like the witness margin, gameplay improvements and not confirmed defects of the 1998 game, so
 they are the first candidates; moving them would make them per-game rules saved with the game, as the witnesses
-now are. The Fan edition pages already work per game; they could stay where they are or move as groups.
+now are.
 
 **Other launcher choices:**
 
@@ -212,5 +212,4 @@ now are. The Fan edition pages already work per game; they could stay where they
 | `GU30`, `GU31`, `GU32`, `GU36`: extra information, scaling and longer help | Extras |
 
 **Other new-game and launcher settings: stay where they are.** Economy, Opponents, money, hoods and businesses are
-the 1998 game's own Game Options. The number of gangs and the city size (Fan edition) shape the city rather than
-balance it. The launcher's View size and UI scale are display settings.
+the 1998 game's own Game Options. The launcher's View size and UI scale are display settings.

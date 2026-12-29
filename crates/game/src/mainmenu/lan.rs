@@ -40,8 +40,6 @@ pub(super) enum Action {
     Game,
     /// Host: the typed seed, or a random one, for the generated city.
     Seed,
-    /// Host, Independent mode: a standard or a huge generated city.
-    Size,
 }
 
 /// The text box being typed in.
@@ -301,8 +299,8 @@ impl Panel {
 
     /// Host: the generated city of `seed` (random when none), checked to build on this PC; in Independent mode a
     /// random seed is drawn again until a city passes the checks, a typed one is refused if it fails.
-    fn generated(&self, g: &formats::GameDir, seed: Option<u32>, huge: bool, rules: Option<Vec<u8>>) -> Result<Game, String> {
-        let game = |seed| Game { choice: Choice::City { seed, huge }, rules: rules.clone() };
+    fn generated(&self, g: &formats::GameDir, seed: Option<u32>, rules: Option<Vec<u8>>) -> Result<Game, String> {
+        let game = |seed| Game { choice: Choice::City { seed, huge: false }, rules: rules.clone() };
         if !g.is_independent() {
             return Ok(game(seed.unwrap_or_else(|| lobby::random_seed(0))));
         }
@@ -602,13 +600,13 @@ impl Panel {
                 revision: p.revision,
             }),
             Start => p.start(),
-            Game | Seed | Size if seat == 0 => {
+            Game | Seed if seat == 0 => {
                 let rules = p.offer.game.rules.clone();
                 let titles = p.catalogue.as_ref().map_or(1, |c| c.titles.len().max(1));
-                let (now, huge) = (p.offer.game.choice, p.offer.game.huge());
+                let now = p.offer.game.choice;
                 let next = match (a, now) {
                     (Game, Choice::Scenario(n)) if usize::from(n) + 1 < titles => Ok(lobby::Game { choice: Choice::Scenario(n + 1), rules }),
-                    (Game, Choice::Scenario(_)) => self.generated(g, None, false, rules),
+                    (Game, Choice::Scenario(_)) => self.generated(g, None, rules),
                     (Game, Choice::City { .. }) => Ok(lobby::Game { choice: Choice::Scenario(0), rules }),
                     (Seed, Choice::City { .. }) => {
                         let typed = std::mem::take(&mut self.seed);
@@ -616,10 +614,7 @@ impl Panel {
                             true => None,
                             false => Some(typed.parse::<u32>().map_err(|_| "Use a seed from 0 to 4294967295.")?),
                         };
-                        self.generated(g, seed, huge, rules).map_err(|_| crate::independent_city::BAD_SEED.to_string())
-                    }
-                    (Size, Choice::City { seed, .. }) if g.is_independent() => {
-                        self.generated(g, Some(seed), !huge, rules.clone()).or_else(|_| self.generated(g, None, !huge, rules))
+                        self.generated(g, seed, rules).map_err(|_| crate::independent_city::BAD_SEED.to_string())
                     }
                     _ => return Ok(()),
                 };
@@ -872,9 +867,6 @@ impl Panel {
             button(m, 1, 2, "Change game", Game, !p.pending);
             if city {
                 button(m, 0, 3, if self.seed.is_empty() { "New seed" } else { "Use typed seed" }, Seed, !p.pending);
-                if self.dir.as_ref().is_some_and(formats::GameDir::is_independent) {
-                    button(m, 1, 3, "City size", Size, !p.pending);
-                }
             }
         }
         // below the buttons (the text rows end above them)
@@ -948,8 +940,29 @@ mod tests {
         Some((dir, g))
     }
 
+    // Lobby preparation installs process-wide simulation switches. It must not change the
+    // rules halfway through another test's week, including between an inspector trial and play.
+    fn run_in_fresh_process(name: &str) -> bool {
+        const CHILD: &str = "OPENGOC_LAN_TEST_CHILD";
+        if let Some(active) = std::env::var_os(CHILD) {
+            assert_eq!(active, name);
+            return false;
+        }
+        let test = format!("mainmenu::lan::tests::{name}");
+        let out = crate::editor_build_tests::hidden_command(std::env::current_exe().unwrap())
+            .args([&test, "--exact", "--test-threads", "1", "--nocapture"])
+            .env(CHILD, name)
+            .output().expect("start the lobby test");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "{test}\n{text}\n{errors}");
+        eprint!("{errors}");
+        true
+    }
+
     #[test]
     fn joining_connects_off_the_ui_thread() {
+        if run_in_fresh_process("joining_connects_off_the_ui_thread") { return; }
         let Some((dir, g)) = fixture("lan-join") else {
             return;
         };
@@ -992,6 +1005,7 @@ mod tests {
     /// match neither take the seat nor end hosting; the next player with the new invitation joins.
     #[test]
     fn hosting_survives_silent_wrong_and_mismatched_players() {
+        if run_in_fresh_process("hosting_survives_silent_wrong_and_mismatched_players") { return; }
         let Some((dir, g)) = fixture("lan-keep") else {
             return;
         };
@@ -1109,6 +1123,7 @@ mod tests {
     /// 127.0.0.1. Each page's text is checked, and with `SMOKE_MENU_OUT` set each page is also drawn to a PNG there.
     #[test]
     fn two_menus_walk_from_host_and_join_to_the_game() {
+        if run_in_fresh_process("two_menus_walk_from_host_and_join_to_the_game") { return; }
         let Some(g) = formats::test_game_dir() else {
             eprintln!("skip: needs a game install");
             return;

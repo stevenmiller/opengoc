@@ -2038,8 +2038,12 @@ impl Organiser {
         let tab = self.ui_tab(&s.world);
         let buildings = self.clip.open && self.clip.mode == 1;
         let unattached = tab == super::TAB_UNATTACHED;
-        // The tabs follow gang order, but both clipboard tables use display colours.
-        let slot = crate::gang_colour::slot(&s.world, super::gang_of_tab(tab));
+        // Both clipboard tables use display colours. Only narrow Fan tabs need conversion.
+        let slot = if wide(&s.world) && !unattached {
+            crate::gang_colour::slot(&s.world, self.tab_gang(&s.world))
+        } else {
+            usize::from(tab)
+        };
         let raw = self.clip.raw(s);
         let c = Ctx::new(&s.world, s.player());
         let rows = |index: usize, mode: u8| -> Vec<Item> {
@@ -3086,6 +3090,7 @@ mod render_tests {
         let (Ok(art), Some(mut s)) = (Art::load(&g), crate::testdata::session(&g, "Week 11.011")) else { return };
         let mut o = Organiser::new();
         o.page = crate::organiser::Page::Gangs;
+        o.gang_tab = Some(crate::plan::gang_colour(&s.world, s.player()) as u8);
         let mut f = Frame::new(800, 600);
         o.draw(&mut f, &art, &s);
         assert!(find(&o, Btn::Clip(ClipBtn::Close)).is_none());
@@ -3191,6 +3196,7 @@ mod render_tests {
     /// opens the Buildings lists and a row sets the building and its price ("Cost $%i").
     /// Writes `clipboard_*.png` to the temp dir.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn clipboard_render() {
         let Some((art, mut s)) = setup() else { return };
         if recs().is_none() || crate::organiser::jobcard::recs().is_none() {

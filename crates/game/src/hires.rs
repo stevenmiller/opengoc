@@ -100,6 +100,19 @@ mod tests {
     }
 
     #[test]
+    fn legacy_view_size_and_ui_scale_stay_available() {
+        let args = ["--view-size", "1920x1080", "--ui-scale", "2"].map(String::from);
+        let edition = Edition::from_args(&args).unwrap().unwrap_or_default();
+        assert!(allowed(edition));
+        let frame = frame_size(edition.screen(None).0, parse(&args[1]));
+        assert_eq!(frame, (1920, 1080));
+        let request = crate::uiscale::parse(&args, None);
+        assert_eq!(request, Some(crate::uiscale::Request::X(2)));
+        // GU32 keeps the full frame and falls back to Auto when 2x would leave only 960x540.
+        assert_eq!(crate::uiscale::Scale::choose(frame, request, true).logical, (1280, 720));
+    }
+
+    #[test]
     fn no_flag_keeps_the_editions_size() {
         // with no --view-size the frame is exactly what the edition resolved (640 / 800 / 1024 / the Fan sizes),
         // so every existing render keeps its surface
@@ -119,7 +132,9 @@ mod tests {
         assert_eq!(forces_ui_1x(Some((1920, 1080))), Some(UiScale::X(1)));
         assert_eq!(street_zoom(Some((1920, 1080))), Some(4));
         assert!(active(Some((1920, 1080))));
-        assert!(allowed(Edition::Legacy) && !allowed(Edition::Fan));
+        assert!(allowed(Edition::Legacy));
+        #[cfg(feature = "fan-edition")]
+        assert!(!allowed(Edition::Fan));
     }
 
     /// The street client a larger frame gives, through the same toolbar layout the game uses: the toolbar strip is

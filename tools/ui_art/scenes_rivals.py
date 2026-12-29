@@ -4,6 +4,7 @@ and the newspaper's seals."""
 from functools import partial
 from math import cos, pi, sin
 
+import bpy
 from mathutils import Vector
 import numpy as np
 
@@ -15,7 +16,7 @@ import tab_profile
 from lieutenant import Dress, Look, underboss
 from order_models import arm, at, blob, box, halo, hand, look, person, shape, stroke, trouser, wall, wide
 from scenes_boxes import cap, dollar, round_plate, spike
-from scenes_city import STEEL, revolver, streets
+from scenes_city import STEEL, clenched, revolver, streets
 
 SKIN, WHITE = o.SKIN, o.WHITE
 GANG = {'red': '#d8281a', 'green': '#22a83c', 'blue': '#2f62d0', 'gold': '#f0941c', 'white': '#f6f0e0'}
@@ -182,30 +183,70 @@ def hostile():
     wall('#6e120c')
     halo(0, 2, 18, '#f0641c', 15.9, 1.)
     root = at(-.4, 0, -.6, .92, (0, 12, 0))
-    flesh, lit = ink('#d89a68', .6, glow=.2), ink('#e8b484', .6, glow=.22)
-    fuse([ball((0, 0, -2.6), (9.4, 6, 7.8), flesh, line=0), ball((.6, 0, -8.6), (6.4, 5, 6), flesh, line=0), cord([(.8, 0, -8), (.8, 0, -20)], 5.8, flesh, line=0)], .4,
-         flesh, root, line=wide(.7), soften=10)
-    for i, x in enumerate((-7.0, -2.4, 2.2, 6.6)):
-        z = 5.4-abs(i-1.3)*.9
-        cord(curve([(x, -1, z-2), (x, -4.4, z+2.2), (x, -8.2, z+1.2), (x+.2, -8.8, z-2.8), (x+.3, -6.4, z-5.0)], 8), lambda t: 2.6-.35*t, lit, root, line=wide(.6))
-    cord(curve([(9.0, -3, -6.0), (7.0, -9.4, -4.2), (.6, -11.6, -2.2), (-3.2, -11.6, -2.2)], 8), lambda t: 2.9-.6*t, lit, root, line=wide(.6))
+    clenched(root, ink('#d89a68', .6, glow=.2), ink('#e8b484', .6, glow=.22))
     loft([(-19, .8, 0, 7.6, 7), (-12.6, .8, 0, 7.0, 6.6)], ink('#fbf6ea', .8, glow=.25), root, line=wide(.6))
 
 
+def _fireball(low, high, *stops):
+    """Fire seen through smoke: the ramp runs up from `low` to `high`, cools towards the sides and is torn by a noise."""
+    mat = bpy.data.materials.new('Fireball')
+    mat.use_nodes = True
+    tree = mat.node_tree
+    shader, link = tree.nodes['Principled BSDF'], tree.links.new
+    where, axes, noise, ramp = (tree.nodes.new(n) for n in ('ShaderNodeNewGeometry', 'ShaderNodeSeparateXYZ', 'ShaderNodeTexNoise', 'ShaderNodeValToRGB'))
+    noise.inputs['Scale'].default_value, noise.inputs['Detail'].default_value = .34, 3
+    link(where.outputs['Position'], axes.inputs[0])
+    link(where.outputs['Position'], noise.inputs['Vector'])
+
+    def sum_(a, factor, plus):
+        node = tree.nodes.new('ShaderNodeMath')
+        node.operation = 'MULTIPLY_ADD'
+        link(a, node.inputs[0])
+        node.inputs[1].default_value = factor
+        if isinstance(plus, float):
+            node.inputs[2].default_value = plus
+        else:
+            link(plus, node.inputs[2])
+        return node.outputs[0]
+    side = tree.nodes.new('ShaderNodeMath')
+    side.operation = 'ABSOLUTE'
+    link(axes.outputs['X'], side.inputs[0])
+    heat = sum_(axes.outputs['Z'], 1/(high-low), -low/(high-low)-.38)
+    link(sum_(side.outputs[0], -.030, sum_(noise.outputs['Fac'], .76, heat)), ramp.inputs['Fac'])
+    marks = ramp.color_ramp.elements
+    while len(marks) < len(stops):
+        marks.new(.5)
+    for mark, (at_, colour) in zip(marks, stops):
+        mark.position, mark.color = at_, (*k.linear(colour), 1)
+    link(ramp.outputs['Color'], shader.inputs['Base Color'])
+    link(ramp.outputs['Color'], shader.inputs['Emission Color'])
+    shader.inputs['Emission Strength'].default_value, shader.inputs['Roughness'].default_value = .5, .9
+    shader.inputs['Specular IOR Level'].default_value = 0
+    return mat
+
+
 def war():
-    wall('#5a0e0a')
-    halo(0, 4, 20, '#c8381a', 15.9, 1.)
-    halo(0, -13, 20, '#ffe0a0', 15.8, 1., .55)
-    dark = ink('#5c3428', .8)
-    loft([(-14, 0, 2, 6.4, 5), (-10, 0, 2, 3.6, 3), (-3, 0, 2, 3.0, 2.6), (3, 0, 2, 5.0, 4)], ink('#c88a5c', .8, glow=.25), None, line=wide(.4))
-    cord([(9.0*cos(2*pi*i/36), 2+4*sin(2*pi*i/36), -2.2) for i in range(36)], 1.5, ink('#f2c08c', .8, glow=.3), closed=True, line=wide(.35))
-    for x, z, r, tone in ((-9.4, 3.6, 4.4, dark), (9.4, 3.6, 4.4, dark), (-5.0, 2.8, 4.4, dark), (5.0, 2.8, 4.4, dark), (0, 2.4, 4.6, dark),
-                          (-8.4, 7.4, 4.8, '#e0641c'), (8.4, 7.4, 4.8, '#e0641c'), (-3.4, 9.0, 5.4, '#f08a24'), (3.6, 9.4, 5.4, '#f08a24'), (0, 7.0, 4.8, '#f8b038'),
-                          (-6.4, 10.4, 3.2, '#fbd060'), (6.0, 11.4, 3.0, '#fbd060'), (0, 12.4, 3.4, '#ffe490')):
-        blob((x, 0 if isinstance(tone, str) else 2, z), (r, r*.8, r*.86), tone, line=.35, glow=.35) if isinstance(tone, str) else ball((x, 2, z), (r, r*.8, r*.8), tone,
-                                                                                                                                  None, line=wide(.35))
-    for x, w in ((-10, 7), (9, 8), (0, 9)):
-        blob((x, -4, -14.4), (w, 3, 2.4), '#fff0c8', glow=.7)
+    """The mushroom cloud: a billowing head of fire that cools to smoke where it rolls under, a stem through a ring of vapour, dust below."""
+    wall('#3c0a0c')
+    halo(0, 5, 21, '#a8241a', 15.9, 1.)
+    halo(0, -11, 22, '#ff9a30', 15.8, 1., .16)
+    head = _fireball(-1.5, 13.5, (.10, '#33221f'), (.28, '#6e4236'), (.42, '#b23c12'), (.58, '#f07a16'), (.76, '#ffc23c'), (.93, '#fff3b4'))
+    earth = _fireball(-15.5, -1, (.10, '#7c4a34'), (.40, '#b87450'), (.70, '#eeb684'), (.95, '#ffe6b8'))
+    # the stem flares into the head and into the ground
+    loft([(-14.5, 0, 2, 9.5, 5), (-12.4, 0, 2, 5.6, 4), (-9.6, 0, 2, 3.2, 2.6), (-5, 0, 2, 2.3, 2.0), (-1, 0, 2, 2.7, 2.4), (2.5, 0, 2, 6.0, 4)],
+         earth, None, line=wide(.35))
+    # one head: a flat dark belly, a rolled rim and a dome of many billows
+    lumps = [ball((0, 2.4, 5.4), (11.0, 5.6, 4.6), head, line=0), ball((0, 2.4, 7.6), (9.4, 5.2, 5.2), head, line=0)]
+    lumps += [ball((11.2*cos(a), 1.6-3.6*sin(a), 3.9-.5*sin(a)), (2.9, 2.6, 2.5), head, line=0) for a in (pi*i/8 for i in range(9))]
+    for x, z, r in ((-9.6, 6.6, 2.9), (9.8, 6.4, 2.8), (-7.8, 9.0, 2.9), (7.6, 9.2, 3.0), (-4.6, 11.0, 3.1), (4.2, 11.2, 3.2), (-.2, 12.0, 3.1), (-6.0, 6.6, 3.0), (5.6, 6.8, 3.1),
+                    (-2.2, 8.4, 3.2), (2.4, 8.0, 2.9), (-.2, 5.2, 2.8)):
+        lumps.append(ball((x, -1.0-.14*(11-abs(x)), z), (r, r*.8, r*.92), head, line=0))
+    fuse(lumps, .28, head, None, line=wide(.45), soften=2)
+    # the ring of vapour, seen a little from above, and the dust along the ground
+    cord([(6.6*cos(2*pi*i/36), 2+4.2*sin(2*pi*i/36), -4.2+1.3*sin(2*pi*i/36)) for i in range(36)], .72, ink('#f0c8a0', .9, glow=.35), closed=True, line=wide(.25))
+    dust = [ball((x, -2, z), (w, 2.6, h), earth, line=0) for x, z, w, h in (
+        (-14, -14.6, 4, 2.2), (-10, -14, 3.6, 2.9), (-6.2, -14.4, 3.2, 2.7), (-2.4, -15, 3.2, 2.2), (2, -15, 3.2, 2.2), (6, -14.2, 3.3, 2.9), (10.4, -14, 3.6, 3.0), (14.4, -14.6, 4, 2.2))]
+    fuse(dust, .28, earth, None, line=wide(.35), soften=2)
 
 
 def men(colour):

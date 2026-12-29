@@ -788,13 +788,13 @@ fn boss_lines(g: &formats::save::objects::person::Gang) -> [String; 3] {
 /// The Gangs page's unattached tab ([`Btn::GangTab`] value, the original's tab 4).
 const TAB_UNATTACHED: u8 = 4;
 
-/// The gang of a [`Btn::GangTab`] value other than [`TAB_UNATTACHED`]: 0..3 as they are, 5..=8 gangs 4..7.
-fn gang_of_tab(t: u8) -> usize {
-    if t > TAB_UNATTACHED {
-        usize::from(t) - 1
-    } else {
-        usize::from(t)
+/// 0x74EDA0 fills organiser +0x42BC by display colour (0x666B10). Only the
+/// narrow Fan tabs follow gang order. An unused colour has no active gang.
+fn gang_of_tab(w: &World, t: u8) -> usize {
+    if t == TAB_UNATTACHED || w.gang_count() > sim::gang_slots::ORIGINAL_GANGS {
+        return sim::informer::slot_gang(usize::from(t));
     }
+    (0..w.gang_count()).find(|&g| w.values.g_214[g] == t).unwrap_or(usize::MAX)
 }
 
 /// The tab value at position `pos` of `count` tabs: the original's five (0..3, unattached 4), or with more than
@@ -4941,7 +4941,7 @@ impl Organiser {
         for (pos, st) in states.iter_mut().enumerate() {
             let t = tab_of_pos(pos, count);
             if t != TAB_UNATTACHED {
-                let g = gang_of_tab(t);
+                let g = gang_of_tab(w, t);
                 if g >= n || !sim::week::gang_alive(w, g) {
                     *st = 2;
                 }
@@ -5046,18 +5046,18 @@ impl Organiser {
                 // only these reads; the one pointer into the area, 0x5ECC91 `lea [esi+0x4560]` -> `+0x42D8`, is the
                 // press state of `+0x4560`), so it is the uncleared heap of the organiser (taken as 0): every gang
                 // slot, the player's own too, can be ticked (bug GU14; `--fix-bug GU14`: the own slot index 1, off).
-                let idx = u8::from(k == me && crate::fixes::global().has("GU14"));
-                // The four-gang tabs, stance pointers and information tips use
-                // the record order. Remapping just these pictures to the map
-                // palette can give the same gang two colours on one page.
+                // 0x751820 resolves the tick's colour to the gang before revealing its hoods.
+                let gang = gang_of_tab(w, k as u8);
+                let slot = sim::informer::gang_slot(gang);
+                let idx = u8::from(gang == usize::MAX || (gang == me && crate::fixes::global().has("GU14")));
                 let (x, y, bw, bh) = draw_spr(f, oa, t, idx, ox, oy);
                 if idx == 0 {
-                    self.buttons.push((x, y, bw, bh, Btn::Tick(k as u8)));
+                    self.buttons.push((x, y, bw, bh, Btn::Tick(slot as u8)));
                 }
                 if let Some(&b) = rec.infos.get(k) {
                     crate::org_rec::tip_btn(f, b, (x, y, bw, bh), ox, oy);
                 }
-                if self.ticks[k] {
+                if self.ticks.get(slot) == Some(&true) {
                     draw_spr(f, oa, rec.marks[k], 0, ox, oy);
                 }
             }
@@ -5097,8 +5097,7 @@ impl Organiser {
         }
         draw_spr(f, oa, p.panel, 0, ox, oy);
         draw_spr(f, oa, p.panel_inner, 0, ox, oy);
-        // (the unattached tab: no gang; past every gang slot whatever `sim::informer::UNATTACHED` is)
-        let g = if tab == TAB_UNATTACHED { usize::MAX } else { gang_of_tab(tab) };
+        let g = self.tab_gang(w);
         for (k, &b) in p.stance.iter().enumerate() {
             let (x, y, bw, bh) = draw_btn_b4(f, oa, b, 0, ox, oy);
             if g != me && g < n {
@@ -5140,7 +5139,7 @@ impl Organiser {
             // (our stance `+0x4BB` and their offer `+0x4BF`), so a click never moved our marker.
             let (ours, theirs) = stance_marks(w, me, g);
             draw_spr(f, oa, p.ours[ours], 0, ox, oy);
-            if let Some(m) = p.theirs.get(g) {
+            if let Some(m) = p.theirs.get(usize::from(tab)) {
                 draw_spr(f, oa, m[theirs], 0, ox, oy);
             } else if let Some(m) = p.theirs.first() {
                 // Fan, gangs 4..7 (run 82 aa): gang 0's mark in the gang's colour (the red art remapped)
@@ -5251,10 +5250,7 @@ impl Organiser {
 
     /// The gang of the Gangs page's tab, or `sim::informer::UNATTACHED` for the unattached tab.
     fn tab_gang(&self, w: &World) -> usize {
-        match self.ui_tab(w) {
-            TAB_UNATTACHED => sim::informer::UNATTACHED,
-            t => gang_of_tab(t),
-        }
+        gang_of_tab(w, self.ui_tab(w))
     }
 
     /// The hood list of the Gangs page's tab and skill (all entries, unscrolled).
@@ -6808,6 +6804,7 @@ mod frontend15_tests {
     /// Fan edition (docs/fan_qol.md item 1): the squad rows end in the hood's weekly wage; the Legacy frame is
     /// unchanged and the Fan one differs only inside the squad panel's rows.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_squad_wages() {
         let Some(s) = week25() else { return };
         let l = lts(&s);

@@ -504,7 +504,7 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
             tailored_stats=None, tailored_map=False, pixel_tabs=False, digitized_tabs=None, opus_tabs=None):
     """Writes the kit's pictures into the pack at `root` (after the placeholder pack was generated)."""
     root = Path(root)
-    from . import digitized, insets, key_print, order_print, registration, scene_print, trio
+    from . import digitized, edges, insets, key_print, order_print, registration, scene_print, trio
     shots, orders, scenes = (sitting.load(folder) for sitting in (key_print, order_print, scene_print))
     if pixel_tabs or opus_tabs is not None:
         from . import pixel_tabs as pixel, tab_sitting
@@ -588,6 +588,9 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
         # card. Replace just that print, retaining the kit's palette samples.
         city_key = layout.sprite_name(res, 25, 1)
         pictures[city_key] = insets.skyline(pictures[city_key].size)
+        if res == '640':
+            # It fills the whole height above the boxes: let the card's bright upper rim show through.
+            pictures[city_key].paste((0, 0, 0, 0), (0, 0, pictures[city_key].width, 3))
         stock.pop(city_key, None)
         board = member_board(pictures, res)
         size = (*board.size, 0, 0, *board.size)
@@ -676,6 +679,8 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
                         pixels = scene_print.stamp(scenes, res, f, i, pixels, final)
                     if shots and f == 0:    # the staff keys need the bright yellow that the later scenes bring
                         pixels = key_print.stamp(shots, res, f, i, (sw, sh), pixels, final)
+                    # Last of all: smooth rims for every round key, whoever drew it.
+                    pixels = edges.finish(res, f, i, (sw, sh), pixels, final)
                     records[i] = ((sw, sh, sx, sy, sw, sh), pixels)
             if file == 3 and layout.sprite_name(res, 3, 0) in stock:
                 paper = registration.image(records[0])

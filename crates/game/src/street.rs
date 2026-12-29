@@ -2116,6 +2116,7 @@ mod tests {
     /// [`RED_MARK`]; the colour slots 4..7 get copies with [`FAN_MARK_INDEX`] in its place; no street art uses the
     /// four indexes (so a game of up to four gangs never draws them and the street palette changes nothing there).
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_marks_from_the_red_ones() {
         let Ok(g) = GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]) else { return };
         if !g.has_executable() {

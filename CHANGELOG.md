@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.18
+
+- Gangs page: tabs are matched to each gang's saved colour (as the original's 0x74EDA0 lookup), so the player's boss no longer appears under the red tab after picking another colour (public discussion 15).
+- Added GL12, off by default. With GL10 on, arrests still lead to trials without automatically making free partners wanted.
+- Continue now opens the newer of your two weekly autosaves. Original behaviour keeps the slot 12 rule (GU49).
+- Manual and weekly saves keep the previous file until the replacement succeeds. Saving stops if two files share a slot.
+- Explicit Skills and Rival Raids choices survive a change of launcher profile, a restart or recovery from a failed load.
+- Reopening a save keeps booked map targets reserved. Editing an order respects the current shopkeeper list and other teams' Intimidate orders.
+- Collectors now check the entrance before skipping an empty shop with GO6. This keeps the random choices that follow in step.
+- The experimental GW16 option preserves building counts and minimum land values in new saves. It starts off and cannot repair earlier saves.
+- Legacy is the only edition in player builds. Independent mode now offers seven standard-size starts and standard random cities.
+
 ## 0.2.17
 
 - Place labels on the organiser maps now respond across their full width. Several building windows can stay open, with one window per building. Short gang names and corrected line breaks keep the windows from covering extra space.

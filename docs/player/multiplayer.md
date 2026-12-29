@@ -54,7 +54,7 @@ Each person chooses a gang and colour. Each gang comes with its own leader. The 
 The host chooses what to play. The other player sees the choice but cannot change it.
 
 - **Change game** steps through the scenarios in the host's list, then a generated city, then back to the first scenario. In Independent mode the list is the independent pack's.
-- For a generated city, **New seed** picks a new random seed. To use your own seed, type its digits (the line shows them), then click **Use typed seed**. In Independent mode a seed must pass the same city checks as in single player; a typed seed that fails is refused, and a random one is drawn again until a city passes. **City size** switches between a standard and a huge city (Independent mode only).
+- For a generated city, **New seed** picks a new random seed. To use your own seed, type its digits (the line shows them), then click **Use typed seed**. In Independent mode a seed must pass the same city checks as in single player; a typed seed that fails is refused, and a random one is drawn again until a city passes. All generated cities use the standard size.
 - Each PC uses its own copy of the scenario. If the other PC does not have the chosen scenario, or has a different file under that number, both PCs say so. That player cannot click **Ready to start**, and the host cannot start. Choose another game, or use the same game data on both PCs.
 
 ### Rules in force

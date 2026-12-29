@@ -278,6 +278,21 @@ impl Organiser {
     }
 }
 
+/// Market pictures can overlap and have transparent centres (0x6A1420).
+/// Choose the closest point the organiser accepts for this item.
+#[cfg(test)]
+pub(super) fn centre(o: &Organiser, b: Btn) -> Option<(i32, i32)> {
+    let r = o.buttons.iter().rev().find(|r| r.4 == b)?;
+    let c = (r.0 + r.2 / 2, r.1 + r.3 / 2);
+    if o.hit(c.0, c.1) == Some(b) {
+        return Some(c);
+    }
+    (r.1..r.1 + r.3)
+        .flat_map(|y| (r.0..r.0 + r.2).map(move |x| (x, y)))
+        .filter(|&(x, y)| o.hit(x, y) == Some(b))
+        .min_by_key(|&(x, y)| (x - c.0).pow(2) + (y - c.1).pow(2))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,16 +311,6 @@ mod tests {
         crate::portrait::init(&g);
         crate::names::init(&g);
         Some((Art::load(&g).ok()?, crate::testdata::session(&g, save)?))
-    }
-
-    /// The box centre, for a picture the hit point nearest to it (run 35 N3: pictures are hit by their pixels).
-    fn centre(o: &Organiser, b: Btn) -> Option<(i32, i32)> {
-        let r = o.buttons.iter().rev().find(|r| r.4 == b)?;
-        let c = (r.0 + r.2 / 2, r.1 + r.3 / 2);
-        (r.1..r.1 + r.3)
-            .flat_map(|y| (r.0..r.0 + r.2).map(move |x| (x, y)))
-            .filter(|&(x, y)| o.hit(x, y) == Some(b))
-            .min_by_key(|&(x, y)| (x - c.0).pow(2) + (y - c.1).pow(2))
     }
 
     /// A press at `a`, the held mouse moved to `b` in 2-pixel steps (a draw before each step, as the window loop

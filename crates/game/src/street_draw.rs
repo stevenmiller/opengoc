@@ -1235,11 +1235,26 @@ fn draw_shadow(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it
     }
 }
 
+/// A long idle act can restart LOOK many times without moving. Use a
+/// power of two so its sweep continues across the actor clock's byte wrap.
+pub(crate) const IDLE_SWEEP: usize = 64;
+
+/// The four standing pictures turn the head left and right. Play one
+/// sweep over a glance. Other actions borrowing this pose hold it
+/// still. The simulation frame and the actor's direction stay untouched.
+pub(crate) fn standing_picture(action: u8, frame: usize, frames: usize) -> usize {
+    if action == sim::behaviour::action::LOOK && frames >= 4 {
+        (4 * frame / frames).min(3)
+    } else {
+        0
+    }
+}
+
 /// Picture choices for the optional pack, not animation IDs. All procedural-v1 animations
 /// share one layer sequence, and body_reroll shifts looks left by two (so look % 4
 /// alone would keep picking the suit). Select a representative slot without changing the look.
 /// A pack with several variant rounds per pose block adds a stable choice of round, [`pack_round`].
-fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, frame: usize, round: usize, rounds: usize, running: bool) -> (usize, usize, usize) {
+fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, (frame, frames): (usize, usize), round: usize, rounds: usize, running: bool) -> (usize, usize, usize) {
     use sim::behaviour::action;
     let look = match class {
         0x11 | 0x12 => 1,
@@ -1254,7 +1269,7 @@ fn pack_pose(class: u8, female: bool, action: u8, shooting: bool, flat: bool, fr
         action::WALK | action::RUN | action::FLEE => (0, frame),
         action::USE if shooting => (2, frame),
         8 if shooting => (2, 0),
-        _ => (1, frame),
+        _ => (1, standing_picture(action, frame, frames)),
     };
     let size = crate::street::PEOPLE_POSE_SIZE;
     (look, (pose * rounds + round % rounds.max(1)) * size, frame)
@@ -1515,7 +1530,17 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
                 let round = pack_round(d.f40 as u32, d.f0c, d.class, art.people_variants);
                 // a fall counts the person's own frames, more than some packs' animations have
                 let fr = if (0x17..=0x1F).contains(&d.f11) { usize::from(d.frame) } else { fr };
-                let picked = pack_pose(d.class, female, d.f11, shooting, flat, fr, round, art.people_variants, art.running_people);
+                // An idle act (0x5DDDC0) can restart LOOK many times without
+                // moving. Pace this longer glance by the actor's own clock,
+                // so restarting the short animation never snaps the head back.
+                let phase = if d.f11 == sim::behaviour::action::LOOK && frames.len() >= 4
+                    && matches!(sim::tick::people::head_goal(w, id), Some((14, ..))) {
+                    let tick = w.obj(id).data.actor().map_or(0, |a| a.tick_counter);
+                    (usize::from(tick) % IDLE_SWEEP, IDLE_SWEEP)
+                } else {
+                    (fr, frames.len())
+                };
+                let picked = pack_pose(d.class, female, d.f11, shooting, flat, phase, round, art.people_variants, art.running_people);
                 let acted = if art.acted_people { act_picture(d.f11, body_set(w, d), flat, fr, frames.len()) } else { None };
                 let chalk = art.outlined_people && chalk_line(d.f11, d.life());
                 if let (Some(block), false, false) = (art.blood_block, chalk, burning(w, d)) {
@@ -1718,16 +1743,32 @@ mod marker_tests {
     }
 
     #[test]
+    fn a_standing_person_only_sweeps_once_per_look() {
+        use sim::behaviour::action::{LOOK, SMOKE, STAND};
+        for n in [4, 12, 24, IDLE_SWEEP] {
+            let pictures = |action| {
+                let mut sequence = (0..n).map(|f| standing_picture(action, f, n)).collect::<Vec<_>>();
+                sequence.dedup();
+                sequence
+            };
+            assert_eq!(pictures(LOOK), [0, 1, 2, 3]);
+            assert_eq!(pictures(SMOKE), [0]);
+            assert_eq!(pictures(STAND), [0]);
+        }
+        assert_eq!(standing_picture(LOOK, 0, 1), 0);
+    }
+
+    #[test]
     fn pack_pose_uses_the_action_and_holds_the_final_fall() {
         let p = formats::actor_desc::ActorDescription::parse(r#"{"generated":"procedural-v1"}"#).unwrap();
         let index = |class, female, action, shooting, flat| {
-            let (look, offset, fr) = pack_pose(class, female, action, shooting, flat, 1, 0, 1, false);
+            let (look, offset, fr) = pack_pose(class, female, action, shooting, flat, (1, 4), 0, 1, false);
             let (n, layer) = p.anims[0].dirs[7][fr].layers[0];
             offset + p.sprite_index(look, layer, n, crate::street::PEOPLE_POSE_SIZE).unwrap()
         };
         assert_eq!(index(0x1C, false, 0, false, false), 29);
-        assert_eq!(index(0x11, false, 2, false, false), 128 + 32 + 29);
-        assert_eq!(index(0x10, false, 7, false, false), 128 + 64 + 29);
+        assert_eq!(index(0x11, false, 2, false, false), 128 + 32 + 28);
+        assert_eq!(index(0x10, false, 7, false, false), 128 + 64 + 28);
         assert_eq!(index(0x1C, false, 7, true, false), 256 + 29);
         assert_eq!(index(0x10, true, 0x17, false, false), 508);
         assert_eq!(index(0x10, true, 0xD, false, false), 511);
@@ -1781,7 +1822,7 @@ mod marker_tests {
         assert_eq!(outline_picture(0, 1), 9 * size);
         for round in 0..12 {
             // the tenth block, in the round the fallen body was drawn from
-            let body = pack_pose(0x11, false, 0xD, false, true, 0, round, 12, true).1;
+            let body = pack_pose(0x11, false, 0xD, false, true, (0, 4), round, 12, true).1;
             assert_eq!(outline_picture(round, 12) - body, 6 * 12 * size);
         }
     }
@@ -1831,7 +1872,7 @@ mod marker_tests {
                 assert_eq!(r, pack_round(id, look, 0x10, rounds));
                 seen.insert(r);
                 for pose_action in [0u8, 7, 0x17, 0xD] {
-                    let (slot, offset, _) = pack_pose(0x10, id % 2 == 0, pose_action, false, false, 0, r, rounds, false);
+                    let (slot, offset, _) = pack_pose(0x10, id % 2 == 0, pose_action, false, false, (0, 4), r, rounds, false);
                     assert!(slot < 4 && offset % size == 0);
                     assert!(offset + size <= 4 * rounds * size);
                 }
@@ -1839,11 +1880,11 @@ mod marker_tests {
             assert_eq!(seen.len(), rounds);
         }
         // the first round of a one-round pack is the plain pose layout
-        assert_eq!(pack_pose(0x10, true, 0, false, false, 2, 0, 1, true), (3, 0, 2));
+        assert_eq!(pack_pose(0x10, true, 0, false, false, (2, 4), 0, 1, true), (3, 0, 2));
         // slots by class, as before; the fall pose block sits after all rounds of the others
-        assert_eq!(pack_pose(0x1C, false, 0x17, false, false, 1, 2, 4, true), (0, (3 * 4 + 2) * size, 0));
+        assert_eq!(pack_pose(0x1C, false, 0x17, false, false, (1, 4), 2, 4, true), (0, (3 * 4 + 2) * size, 0));
         for action in [sim::behaviour::action::RUN, sim::behaviour::action::FLEE] {
-            let pose = |flat, running| pack_pose(0x10, true, action, false, flat, 2, 2, 4, running);
+            let pose = |flat, running| pack_pose(0x10, true, action, false, flat, (2, 4), 2, 4, running);
             assert_eq!(pose(false, true), (3, 18 * size, 2));
             assert_eq!(pose(false, false), (3, 2 * size, 2));
             assert_eq!(pose(true, true), (3, 14 * size, 3));
@@ -2027,6 +2068,7 @@ mod marker_tests {
     /// the appended copies, `StreetArt::mark_anim`); without them (any game of up to four gangs) as before, also for
     /// the GX9 breakaway gang 4 (no colour byte: animation 4).
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_gang_markers() {
         let g = formats::GameDir::locate(&[]).unwrap_or_else(|_| formats::GameDir::new(std::path::PathBuf::new()));
         let Some(art) = g.has_executable().then(|| StreetArt::load(&g).ok()).flatten() else { return };
@@ -2722,6 +2764,7 @@ mod in_view_tests {
         let mut n = 0;
         for save in ["Week 25.011", "Week 26.012", "sadasd.01", "sds.02", "huge"] {
             let s = if save == "huge" {
+                if !cfg!(feature = "fan-edition") { continue; }
                 crate::session::Session::new_city_sized(&g, &crate::setup::Setup::default(), &crate::setup::Leader::default(), 1, &[], sim::map_size::MapSize::HUGE)
             } else {
                 crate::session::Session::load(&g, save)

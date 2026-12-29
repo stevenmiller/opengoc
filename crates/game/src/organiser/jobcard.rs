@@ -1189,7 +1189,7 @@ mod tests {
         o.ord_open_kind(s, kind);
         o.card_open(s, kind, None);
         if super::super::reports::card_class(kind) == 2 {
-            let t = o.targets_for(s);
+            let t = o.order_targets(s, kind);
             let c = o.ord.sel.as_mut().unwrap();
             let panel = &mut c.biz.as_mut().unwrap().panel;
             panel.sel = panel.list().iter().position(|e| e.size == 3).unwrap();
@@ -1228,6 +1228,59 @@ mod tests {
         grid_open(o, s, kind);
         let grid = &o.ord.sel.as_ref().unwrap().layer1;
         picked.iter().filter(|&&(x, y)| sim::plans::gbit(grid, x, y)).count()
+    }
+
+    /// #307. Rebuild the organiser around a real pending order without a private save.
+    #[test]
+    fn a_fresh_organiser_keeps_the_other_teams_targets_reserved() {
+        use super::super::{player_gang, reports::lt_slots};
+        if formats::test_game_dir().is_none() {
+            return;
+        }
+        for kind in GRID_KINDS {
+            let (mut s, _, lt) = scene2_orders();
+            let other = lt_slots(&s.world, player_gang(&s))[1];
+            let mut live = grid_visit(&s, lt, kind);
+            let picked = grid_give(&mut live, &mut s, kind, 1, None);
+            let id = oi::plan_lines(&s.world, lt)[live.card_index].id;
+            live.lt = Some(other);
+            assert_eq!(grid_offered(&mut live, &mut s, kind, &picked), 0);
+            let mut fresh = grid_visit(&s, other, kind);
+            assert_eq!(grid_offered(&mut fresh, &mut s, kind, &picked), 0, "order {kind} after reopening");
+            fresh.lt = Some(lt);
+            assert_eq!(grid_offered(&mut fresh, &mut s, kind, &picked), 0, "order {kind} by the same team");
+            // Collect and Adjust share premises, but use independent grids.
+            if matches!(kind, 5 | 7) {
+                let other_kind = if kind == 5 { 7 } else { 5 };
+                assert_eq!(grid_offered(&mut fresh, &mut s, other_kind, &picked), picked.len());
+            }
+            fresh.lt = Some(lt);
+            fresh.ord_click(&mut s, OrdBtn::Cancel(id));
+            fresh.lt = Some(other);
+            assert_eq!(grid_offered(&mut fresh, &mut s, kind, &picked), picked.len());
+        }
+    }
+
+    /// No installation or private save needed. A held block belongs to the plan,
+    /// so a fresh visit must hide it without deleting it from the visit's base grid.
+    #[test]
+    fn pending_explore_does_not_erase_the_unreserved_grid() {
+        use super::super::{player_gang, reports::lt_slots, targets::cells};
+        use sim::plans::{gbit, world::{add_plan, block_area, OrderCard}};
+        let Some(f) = crate::multiplayer::checkpoint::tests::fixture("pending-explore") else { return };
+        let mut s = Session::shared_city(&f.dir).unwrap();
+        let gang = player_gang(&s);
+        let lt = lt_slots(&s.world, gang)[0];
+        let mut o = Organiser::new();
+        let (x, y) = cells(&o.targets_for(&s).grids[0])[0];
+        let mut job = OrderCard::new(0xC);
+        job.area = Some(block_area(&[(x / 5, y / 5)]));
+        let (_, id, _) = s.with_serial(|w, n| add_plan(w, lt, &job, n));
+        let mut fresh = Organiser::new();
+        assert!(!gbit(&fresh.order_targets(&s, 0xC).grids[0], x, y));
+        assert!(gbit(&fresh.targets_for(&s).grids[0], x, y));
+        s.with_serial(|w, n| oi::cancel(w, gang, lt, id, n));
+        assert!(gbit(&fresh.order_targets(&s, 0xC).grids[0], x, y));
     }
 
     /// Public issue #25: all nine tile classes on losing a lieutenant (0x687E10).
@@ -1444,32 +1497,35 @@ mod tests {
         assert!(!gbit(grid, a, b));
     }
 
-    /// A prior visit's plan can trigger the repeat question. The pending copy does
-    /// not take the tiles until Yes confirms it.
+    /// Synthetic setup with two picks before either order is given. A picker opened after
+    /// the first Give can no longer select its site (#307). A pending duplicate
+    /// still takes the tiles from its own visit's grid only after Yes.
     #[test]
     #[ignore = "requires an installed game"]
     fn repeat_order_takes_tiles_only_on_yes() {
         use sim::plans::gbit;
         let (mut s, mut o, lt) = scene2_orders();
         let (x, y) = super::super::targets::cells(&o.targets_for(&s).grids[2])[0];
-        let give = |o: &mut Organiser, s: &mut Session| {
+        let pick = |o: &mut Organiser, s: &mut Session| {
             o.lt = Some(lt);
             o.ord_open_kind(s, 0x12);
             o.card_open(s, 0x12, None);
             let c = o.ord.sel.as_mut().unwrap();
             assert!(c.roof_release(&s.world, x, y, x, y));
             c.changed(s);
-            o.ord_click(s, OrdBtn::Give);
         };
-        give(&mut o, &mut s);
-        assert!(o.ord.view.is_some());
         let mut next = Organiser::new();
+        pick(&mut o, &mut s);
+        pick(&mut next, &mut s);
+        o.ord_click(&mut s, OrdBtn::Give);
+        assert!(o.ord.view.is_some());
         for answer in [3, 2] {
-            give(&mut next, &mut s);
+            next.ord_click(&mut s, OrdBtn::Give);
             assert!(next.box_text().is_some());
             assert!(gbit(&next.targets_for(&s).grids[2], x, y));
             next.top_answer(&mut s, answer);
             assert_eq!(gbit(&next.targets_for(&s).grids[2], x, y), answer == 3);
+            assert_eq!(oi::plan_lines(&s.world, lt).len(), if answer == 3 { 1 } else { 2 });
         }
     }
 
@@ -1679,6 +1735,7 @@ mod render_tests {
     /// of a rival hood enables Confirm, Confirm gives the order (the lieutenant's plans grow), Cancel closes.
     /// Writes `jobcard_*.png` to the temp dir.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn job_card_overlay_render() {
         let Some((art, mut s)) = setup() else { return };
         if recs().is_none() {
@@ -1763,6 +1820,7 @@ mod render_tests {
     /// (0x5B10E0) and change no plan; Previous / Next show the plan's own flags again (0x5B3440); Edit Order carries
     /// the toggled bytes into the new-order card (0x5B5340), whose Confirm writes them (0x5B8DC0).
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn viewed_card_options() {
         let Some((art, mut s)) = setup() else { return };
         if recs().is_none() {
@@ -1821,6 +1879,7 @@ mod render_tests {
     /// ("Cost $%i") and Bribe ("With $%i") from a clipboard pick, and the right click on Manpower.
     /// Writes `jobcard_view*.png` / `jobcard_money*.png` to the temp dir.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn job_card_view_and_money() {
         use crate::organiser::clipboard::ClipBtn;
         let Some((art, mut s)) = setup() else { return };
@@ -2140,6 +2199,7 @@ mod render_tests {
     /// under it hits the clipboard's background (zone 9), on a lieutenant tab the tab; a viewed card's Priority does
     /// not toggle. The Fan edition keeps the port's zones and the toggles.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn card_background_click_through() {
         let Some((art, mut s)) = setup() else { return };
         if recs().is_none() {

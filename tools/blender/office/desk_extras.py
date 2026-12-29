@@ -103,7 +103,7 @@ def smoke(p):
 
 
 def rocks(p):
-    # Cut crystal with a thick foot, amber meniscus and two rounded ice cubes.
+    # Cut crystal with a thick foot, amber meniscus and two melting ice cubes.
     glass = M('dbebdf', .095, .08)
     glass.node_tree.nodes['Principled BSDF'].inputs['Transmission Weight'].default_value = .91
     lathe(p, 0, 0, 0, [(0, 0), (42, 0), (47, 7), (51, 78), (50, 81),
@@ -112,8 +112,7 @@ def rocks(p):
     ring(p, 0, 0, 42, 43, 1.3, M('ff9b28', .22, .17, .6))
     ring(p, 0, 0, 81, 49, 1, M('e5ebdb', .14, .68))
     for x, y, a in [(-16, -10, .3), (14, 13, -.5)]:
-        cube = B(p, x, y, 47, 31, 31, 22, M('fbe0ac', .15, .26), 5, a)
-        cube.rotation_euler.x, cube.rotation_euler.y = .31, -.21
+        t.ice(p, x, y, 49, 34, a)
 
 
 def clip(p):

@@ -122,6 +122,7 @@ enum Source {
     Save(PathBuf),
     City(u32),
     /// A Fan edition new city: Huge or original size, 4..=8 gangs, a difficulty per rival.
+    #[cfg(feature = "fan-edition")]
     Fan(u32),
 }
 
@@ -134,38 +135,44 @@ impl Source {
             Source::Tutorial(p) => format!("tut:{}", file(p)),
             Source::Save(p) => format!("save:{}", file(p)),
             Source::City(n) => format!("city:{n}"),
+            #[cfg(feature = "fan-edition")]
             Source::Fan(n) => format!("fan:{n}"),
         }
     }
 
-    fn start(&self, g: &GameDir, rng: &mut Rng) -> Result<Session, String> {
+    fn start(&self, g: &GameDir, rng: &mut Rng, args: &[String]) -> Result<Session, String> {
         let leader = Leader { female: rng.chance(30), colour: rng.below(4) as u8, ..Leader::default() };
-        match self {
+        let mut session = match self {
             // the title of Data\Scenario.txt, as Load Scenario hands it over (so Restart / New City know it)
             Source::Scenario(p, title) => Session::new_game_with(g, if title.is_empty() { p.to_str().unwrap_or_default() } else { title }, &leader),
             Source::Multiplayer(p) => Session::new_game_with(g, &p.to_string_lossy(), &leader),
             Source::Tutorial(p) => Session::start_tutorial(g, &p.to_string_lossy(), &leader),
-            Source::Save(p) => Session::load(g, &p.to_string_lossy()),
+            // A save already has its own rules. Session::load handles overrides and older saves.
+            Source::Save(p) => return Session::load(g, &p.to_string_lossy()),
             Source::City(n) => {
-                let setup = random_setup(rng);
+                let setup = random_setup(rng, args)?;
                 note(format!("new city seed {n}: {setup:?}"));
-                Session::new_city(g, &setup, &leader, *n)
+                return Session::new_city(g, &setup, &leader, *n);
             }
+            #[cfg(feature = "fan-edition")]
             Source::Fan(n) => {
-                let setup = random_setup(rng);
+                let setup = random_setup(rng, args)?;
                 let size = if rng.chance(50) { sim::map_size::MapSize::HUGE } else { sim::map_size::MapSize::ORIGINAL };
                 let gangs = rng.range(4, 8) as usize;
                 let difficulty: Vec<u8> = (0..gangs).map(|_| if rng.chance(50) { sim::gang_difficulty::FOLLOW } else { rng.below(3) as u8 }).collect();
                 note(format!("new Fan city seed {n}: {size:?} {gangs} gangs difficulty {difficulty:?} {setup:?}"));
-                Session::new_city_gangs(g, &setup, &leader, *n, &difficulty, size, gangs)
+                return Session::new_city_gangs(g, &setup, &leader, *n, &difficulty, size, gangs);
             }
-        }
+        }?;
+        // Scenarios and tutorials start from a file, like a new game in the menu.
+        session.world.city_rules = crate::new_game_rules(args)?;
+        Ok(session)
     }
 }
 
 /// Any choice the New Game / Game Options pages offer.
-fn random_setup(rng: &mut Rng) -> Setup {
-    Setup {
+fn random_setup(rng: &mut Rng, args: &[String]) -> Result<Setup, String> {
+    Ok(Setup {
         objective: rng.below(4) as u8,
         territory: rng.range(100, 500),
         wealth: rng.range(1000, 5000) * 100,
@@ -176,8 +183,19 @@ fn random_setup(rng: &mut Rng) -> Setup {
         money: rng.range(30, 100) * 100,
         hoods: rng.range(6, 10),
         businesses: rng.range(1, 10),
-        rules: Default::default(),
-    }
+        rules: crate::new_game_rules(args)?,
+    })
+}
+
+#[test]
+fn new_city_uses_the_requested_rules_before_creating_hoods() {
+    use sim::city_rules::{Detectives, Expansion, Witnesses};
+    let args = ["--detectives", "80", "--ai-expansion", "slow", "--witnesses", "common"].map(String::from);
+    let setup = random_setup(&mut Rng(1), &args).unwrap();
+    assert_eq!(setup.rules.detectives, Detectives::Many);
+    assert_eq!(setup.rules.expansion, Expansion::Slow);
+    assert_eq!(setup.rules.witnesses, Witnesses::Common);
+    assert!(random_setup(&mut Rng(1), &["--witnesses".into(), "invalid".into()]).is_err());
 }
 
 fn files(g: &GameDir, dir: &str, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
@@ -212,6 +230,7 @@ fn sources(g: &GameDir, seeds: &[u32]) -> Vec<(Source, u32)> {
         for k in 0..10 {
             all.push((Source::City(seed.wrapping_mul(1009).wrapping_add(k)), seed));
         }
+        #[cfg(feature = "fan-edition")]
         for k in 0..4 {
             all.push((Source::Fan(seed.wrapping_mul(2003).wrapping_add(k)), seed));
         }
@@ -733,6 +752,11 @@ impl Run<'_> {
             return;
         }
         let views = ui.organiser.is_none();
+        // As in the window loop, the organiser has already had its hot keys and edits.
+        // A remaining city key (including E) must not reach the streets behind it.
+        if !views && !crate::organiser_takes_key(k) {
+            return;
+        }
         let legend_focus = ui.legend.as_ref().is_some_and(|l| l.has_focus());
         match k {
             0x1B => crate::esc(s, ui),
@@ -1408,10 +1432,14 @@ fn play(g: &GameDir, art: &Art, source: &Source, seed: u32, weeks: usize, dir: P
     let hash = source.name().bytes().fold(u64::from(seed), |h, b| h.wrapping_mul(131).wrapping_add(u64::from(b)));
     let mut rng = Rng(hash);
     note(format!("start {} seed {seed}", source.name()));
+    #[cfg(not(feature = "fan-edition"))]
+    let edition = crate::edition::Edition::Legacy;
+    #[cfg(feature = "fan-edition")]
     let edition = if matches!(source, Source::Fan(_)) { crate::edition::Edition::Fan } else { crate::edition::Edition::Legacy };
     let args: Vec<String> = std::env::var("STRESS_ARGS").unwrap_or_default().split_whitespace().map(str::to_string).collect();
+    crate::fixes::init_rules(&args, None);
     crate::apply_edition(&args, edition, None, true);
-    let mut s = source.start(g, &mut rng).unwrap_or_else(|e| panic!("START: {e}"));
+    let mut s = source.start(g, &mut rng, &args).unwrap_or_else(|e| panic!("START: {e}"));
     // every game starts in the organiser
     s.open_organiser();
     let mut ui = new_ui(g, art);
@@ -1427,7 +1455,7 @@ fn play(g: &GameDir, art: &Art, source: &Source, seed: u32, weeks: usize, dir: P
         // a free game: no target or week that ends it
         s.world.game.settings.g_25a8[0] = 0;
         // no new game turns the Fan edition's merger option on by itself, only a save does
-        s.world.gang_merger.on = edition == crate::edition::Edition::Fan;
+        s.world.gang_merger.on = edition.is_fan();
     }
     let mut run = Run { g, art, s, ui, f: Frame::new(SCREEN.0, SCREEN.1), marks, rng, mouse: (0, 0), dir, saves: 0, actions, survive, tally: Tally::default() };
     let events = number("STRESS_UI", 150);
@@ -1604,6 +1632,9 @@ fn stress_play() {
 fn menu(g: &GameDir, art: &Art, seed: u32, events: usize) -> String {
     use crate::mainmenu::{Launch, Menu};
     let mut rng = Rng(u64::from(seed).wrapping_mul(0x5851_F42D_4C95_7F2D));
+    #[cfg(not(feature = "fan-edition"))]
+    crate::apply_edition(&[], crate::edition::Edition::Legacy, None, true);
+    #[cfg(feature = "fan-edition")]
     crate::apply_edition(&[], if seed % 2 == 0 { crate::edition::Edition::Fan } else { crate::edition::Edition::Legacy }, None, true);
     let mut m = Menu::new(g);
     let mut f = Frame::new(640, 480);
@@ -1707,6 +1738,31 @@ fn each_game_gets_an_empty_folder() {
     for p in [a, b] {
         std::fs::remove_dir_all(p).unwrap();
     }
+}
+
+#[test]
+fn organiser_keys_leave_the_street_clock_alone() {
+    let Some(g) = formats::test_game_dir() else { return };
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_city(&g, &Setup::default(), &Leader::default(), 1).unwrap();
+    s.open_organiser();
+    let mut ui = new_ui(&g, &art);
+    let mut organiser = organiser::Organiser::open();
+    organiser.page = organiser::Page::Accountant;
+    ui.organiser = Some(organiser);
+    let mut run = Run {
+        g: &g, art: &art, s, ui, f: Frame::new(SCREEN.0, SCREEN.1), marks: Vec::new(), rng: Rng(1),
+        mouse: (0, 0), dir: PathBuf::new(), saves: 0, actions: 0, survive: false, tally: Tally::default(),
+    };
+    let time = run.s.tick.clock.time;
+    run.dispatch_key(0x45, false); // E
+    assert_eq!(run.s.tick.clock.time, time);
+    run.dispatch_key(0x50, false); // P
+    assert!(!run.ui.paused);
+    run.ui.organiser = None;
+    run.dispatch_key(0x45, false);
+    assert_ne!(run.s.tick.clock.time, time);
 }
 
 /// Everything [`protect`] is for at once: without it the weekly turn ends the game, with it the game goes on.

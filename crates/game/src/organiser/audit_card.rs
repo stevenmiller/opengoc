@@ -989,6 +989,7 @@ mod tests {
     /// card's lower rows takes the press there (zone 9); a viewed card has no Card zone (its Priority / Wait records are drawn
     /// only). The Fan edition keeps the background and the target row.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn audit_card_click_through() {
         let Some((art, mut s)) = setup() else { return };
         if accountant(&s).is_none() || page_recs().is_none() || super::super::jobcard::recs().is_none() {

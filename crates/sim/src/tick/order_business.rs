@@ -433,6 +433,23 @@ pub(super) fn street_tile_near(w: &mut World, r: &PeopleRun, gi: u8, x: i16, y: 
     crate::behaviour::building_enterable(&mut w.rng, &streets, x, y)
 }
 
+/// Collect at 0x4D8EA0, after checking the order's block grid.
+fn collection_target(w: &mut World, r: &PeopleRun, gang: Option<ObjId>, x: i16, y: i16, skip_empty: bool) -> bool {
+    let Some((bi, k)) = idx(w, x, y) else { return false };
+    // 0x609CF0 can draw a random door even for an unowned shop. Keep that
+    // draw before GO6 rejects an empty shop or the rest of the city changes.
+    if !matches!(kind(w, bi, k), 3 | 9) || !enterable(w, r, x, y) {
+        return false;
+    }
+    let (c, own) = links(w, bi, k);
+    // The controller must be a shopkeeper (class 0x0F, emulator golden order_steps01 p17).
+    if own.is_none() || own != gang || c.is_none_or(|c| class_byte(w, c) != 0x0F) {
+        return false;
+    }
+    let f = flags(w, bi, k);
+    f & 1 == 0 && f & 8 == 0 && f & 2 == 0 && !(skip_empty && empty_shop(w, bi, k))
+}
+
 /// `Order_tile_test` 0x4D8EA0 for order types 7 and 0x12 (other types: false): may the tile (x, y) be worked next?
 fn tile_test(w: &mut World, r: &PeopleRun, p: &Person, ty: u8, x: i16, y: i16) -> bool {
     let o = p.order.as_ref().unwrap();
@@ -442,18 +459,7 @@ fn tile_test(w: &mut World, r: &PeopleRun, p: &Person, ty: u8, x: i16, y: i16) -
             if !gbit(&o.grid_28, i32::from(x / 5), i32::from(y / 5)) {
                 return false;
             }
-            let Some((bi, k)) = idx(w, x, y) else { return false };
-            if !matches!(kind(w, bi, k), 3 | 9) || (fix_go6() && empty_shop(w, bi, k)) || !enterable(w, r, x, y) {
-                return false;
-            }
-            let (c, own) = links(w, bi, k);
-            // the controller must be a shopkeeper (class 0x0F; emulator golden order_steps01 p17)
-            if own.is_none() || own != gang || c.is_none_or(|c| class_byte(w, c) != 0x0F) {
-                return false;
-            }
-            let f = flags(w, bi, k);
-            // 0x411E80 on grid +0x28 (the bit is set already)
-            f & 1 == 0 && f & 8 == 0 && f & 2 == 0
+            collection_target(w, r, gang, x, y, fix_go6())
         }
         EXTORT => {
             if !gbit(&o.grid_28, i32::from(x), i32::from(y)) {
@@ -2091,6 +2097,37 @@ mod no_tips_tests {
             }
         }
         None
+    }
+
+    #[test]
+    fn go6_keeps_the_door_draw_even_when_neither_mode_can_collect() {
+        let Some(w) = scene() else { return };
+        let dir = formats::test_game_dir().unwrap();
+        let loc = formats::locations::parse_locations(&dir.read("Graphics/Map Graphics/locations.dat").unwrap()).unwrap();
+        let doors = loc.records.iter().map(|r| r.b.to_le_bytes().map(|b| b as i8)).collect();
+        let mut w = w.with_assets(crate::world::GameAssets { doors, ..Default::default() });
+        let gang = Some(w.gangs[0].boss);
+        with_run(&mut w, |w, r| {
+            let (x, y, bi, k, _) = free_shop(w, r.d.map).unwrap();
+            // Give the same shop synthetic ownership and vacancy states.
+            for (owned, empty, skip, eligible) in [
+                (false, true, false, false),
+                (false, true, true, false),
+                (true, true, false, true),
+                (true, true, true, false),
+                (true, false, true, true),
+            ] {
+                set_owner(w, bi, k, if owned { gang } else { None });
+                let (TileBody::Kind3 { building, .. } | TileBody::Kind9 { building, .. }) =
+                    &mut w.game.city.blocks[bi].tiles[k].body else { unreachable!() };
+                building.bits_28 = (building.bits_28 & !0x10) | if empty { 0x10 } else { 0 };
+                building.bits_38_b = 0x40;
+                let mut after_door = w.rng;
+                after_door.next();
+                assert_eq!(collection_target(w, r, gang, x, y, skip), eligible);
+                assert_eq!(w.rng.seed, after_door.seed, "owned={owned}, empty={empty}, GO6={skip}");
+            }
+        });
     }
 
     #[test]

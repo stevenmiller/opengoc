@@ -29,6 +29,7 @@ use crate::hof;
 use crate::setup::{money, Leader, Setup};
 use formats::{bmp, spr, GameDir};
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// What the front end hands to the game (launch mode `+0x1048` of `FrontEnd_frame` 0x63BD00).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,8 +189,8 @@ pub struct SaveEntry {
     /// The file name with its extension stripped.
     pub name: String,
     pub file: PathBuf,
-    /// The file's write time (Unix seconds) for the date shown as "[%s] - %s".
-    pub time: u64,
+    /// Time since the Unix epoch. Keep fractions of a second for Continue.
+    pub time: Duration,
 }
 
 /// `FE_save_description` 0x6495F0: the first 0x28 bytes of the save's chunk 25 (the game set-up, game `+0x25A8`)
@@ -242,8 +243,8 @@ pub fn save_description(path: &std::path::Path) -> String {
 }
 
 /// 0x648C40: for slot i = 1..=12 the first file matching `Saved Games\*.0<i>` (so `.011` / `.012` are slots 11 /
-/// 12, the weekly autosaves). Continue Previous Game takes the one found in slot 12 (`+0x1044`; the test at
-/// 0x648EA0 is only the file's write time > 0, no comparison with another file, so any real file passes).
+/// 12, the weekly autosaves). The original takes slot 12 for Continue (`+0x1044`): 0x648E8B skips indices
+/// below 11 and 0x648EA1 only tests for a positive write time. See [`continue_entry`] for GU49.
 /// The original's `Saved Games` is the one its organiser writes to; the port writes to its own `Saved Games` in
 /// the current folder (the install stays read-only, organiser/pages.rs `save_slot` / `autosave`), so a slot is
 /// looked up there first, then in the install's (as the organiser's `slot_files`). Run 60 b (owner report R5):
@@ -259,7 +260,7 @@ pub fn scan_saves(g: &GameDir) -> Vec<SaveEntry> {
 /// named twice is read once).
 pub fn scan_saves_in(dirs: &[PathBuf]) -> Vec<SaveEntry> {
     let mut seen = Vec::new();
-    let folders: Vec<Vec<(String, PathBuf, u64)>> = dirs
+    let folders: Vec<Vec<(String, PathBuf, Duration)>> = dirs
         .iter()
         .filter(|d| {
             let c = d.canonicalize().unwrap_or_else(|_| d.to_path_buf());
@@ -268,12 +269,12 @@ pub fn scan_saves_in(dirs: &[PathBuf]) -> Vec<SaveEntry> {
             new
         })
         .map(|dir| {
-            let mut files: Vec<(String, PathBuf, u64)> = std::fs::read_dir(dir)
+            let mut files: Vec<(String, PathBuf, Duration)> = std::fs::read_dir(dir)
                 .map(|rd| {
                     rd.filter_map(|e| e.ok())
                         .filter(|e| e.path().is_file())
                         .map(|e| {
-                            let t = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                            let t = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
                             (e.file_name().to_string_lossy().into_owned(), e.path(), t)
                         })
                         .collect()
@@ -295,9 +296,8 @@ pub fn scan_saves_in(dirs: &[PathBuf]) -> Vec<SaveEntry> {
     out
 }
 
-/// A Unix time as the short date of `GetDateFormatA(0, DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE)` (shown here as
-/// dd/mm/yyyy; the real format follows the system locale).
-pub fn short_date(t: u64) -> String {
+/// Unix file time to calendar components.
+fn calendar_date(t: u64) -> (i64, i64, i64) {
     let days = (t / 86_400) as i64;
     // civil from days (H. Hinnant)
     let z = days + 719_468;
@@ -309,12 +309,40 @@ pub fn short_date(t: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{d:02}/{m:02}/{y}")
+    (y, m, d)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DateField {
+    LoadList,
+    Slot,
+    SmallSlot,
+}
+
+/// Keep the port's short date approximations for the install (0x703730
+/// and the locale-based front end). The 640 slot only fits eight characters.
+pub(crate) fn save_date(t: u64, independent: bool, field: DateField) -> String {
+    let (y, m, d) = calendar_date(t);
+    match (independent, field) {
+        (true, DateField::SmallSlot) => format!("{:02}-{m:02}-{d:02}", y % 100),
+        (true, _) => format!("{y:04}-{m:02}-{d:02}"),
+        (false, DateField::LoadList) => format!("{d:02}/{m:02}/{y}"),
+        (false, _) => format!("{d:02}/{m:02}/{:02}", y % 100),
+    }
 }
 
 /// The list line "[%s] - %s" (date, name).
-pub fn save_line(e: &SaveEntry) -> String {
-    format!("[{}] - {}", short_date(e.time), e.name)
+pub fn save_line(e: &SaveEntry, independent: bool) -> String {
+    format!("[{}] - {}", save_date(e.time.as_secs(), independent, DateField::LoadList), e.name)
+}
+
+/// GU49. Prefer autosaves in the player's folder to any supplied by the install.
+/// Within one folder use the later write, keeping slot 12 on a tie.
+fn continue_entry<'a>(saves: &'a [SaveEntry], own: &std::path::Path, latest: bool) -> Option<&'a SaveEntry> {
+    if !latest {
+        return saves.iter().find(|e| e.slot == 12);
+    }
+    saves.iter().filter(|e| matches!(e.slot, 11 | 12)).max_by_key(|e| (e.file.parent() == Some(own), e.time, e.slot))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -549,6 +577,7 @@ pub struct Menu {
     list_focus: bool,
     list_drag: Option<i32>,
     pub saves: Vec<SaveEntry>,
+    latest_autosave: bool,
     /// The Load Game page's description of the selected save (0x6495F0), made when the line is selected.
     save_desc: Option<String>,
     scenarios: Vec<(String, String)>,
@@ -790,6 +819,8 @@ impl Menu {
             list_focus: false,
             list_drag: None,
             saves: scan_saves(g),
+            // The first menu precedes fixes::init. Preview the switches without locking in an empty set.
+            latest_autosave: crate::fixes::for_feedback().has("GU49"),
             save_desc: None,
             scenarios,
             tutorials,
@@ -1024,7 +1055,7 @@ impl Menu {
                     let t = texts.map_or(generic[i], |t| t.items[i]);
                     self.button(0xE0, 0x57 + 0x28 * i as i32, 0xC0, 0x18, t, BIG, a);
                 }
-                // +0x102C (an autosave of slot 12) / +0x1028 (any save)
+                // Use the same choice for the button and the click.
                 let cont = self.continue_save().is_some();
                 let any = !self.saves.is_empty();
                 self.enable(Act::Continue, cont);
@@ -1049,7 +1080,7 @@ impl Menu {
                     // The right half of the summary is dark enough for the label and edit.
                     self.label(340, 233, 220, "City seed (blank for random)");
                     self.edits.push(Edit { x: 394, y: 260, w: 112, h: 18, field: Field::Seed });
-                    self.label(340, 295, 220, if self.huge { "Huge city: 80 x 64" } else { "Standard city: 40 x 32" });
+                    self.label(340, 295, 220, "Standard city: 40 x 32");
                 }
             }
             Page::ChangeDetails => {
@@ -1110,10 +1141,10 @@ impl Menu {
                     self.button(0x100, 0x18A, 0x80, 0x18, "Rival Gangs", MID, Act::Rivals);
                 }
                 // run 82 j: the Fan edition's city size, left of Restore Defaults (a free place on the original page)
-                if self.g.is_independent() || self.edition == crate::edition::Edition::Fan {
+                if !self.g.is_independent() && self.edition.is_fan() {
                     self.button(0x40, 0x164, 0x80, 0x18, self.city_label(), MID, Act::CitySize);
                 }
-                if self.edition == crate::edition::Edition::Fan {
+                if self.edition.is_fan() {
                     // run 82 aa: the Fan edition's Gangs page, right of Restore Defaults (a free place on the page)
                     self.button(0x1C0, 0x164, 0x80, 0x18, GANG_LABELS[self.gangs.min(8)], MID, Act::FanGangs);
                 }
@@ -1185,7 +1216,7 @@ impl Menu {
                 self.button(0x40, 0x1B8, 0x80, 0x18, formats::tables::ui_text::exe(0x7B4198), MID, Act::LoadSave);
                 self.button(0x1C0, 0x1B8, 0x80, 0x18, "Cancel", MID, Act::Cancel);
                 self.enable(Act::LoadSave, false);
-                self.list = self.saves.iter().map(save_line).collect();
+                self.list = self.saves.iter().map(|e| save_line(e, self.g.is_independent())).collect();
             }
             Page::Tutorials => {
                 // 0x639D00: `Tutorial.bmp`, the title, Load Tutorial (disabled until a line is picked), Cancel, the
@@ -1279,7 +1310,7 @@ impl Menu {
                 self.label_ink(nx, ny + 0x1E, 0x80, &e.last(), ink(k));
                 let mut stats = format!("Score:\t\t\t{}\nTerritory:\t\t{}\nWealth:\t\t\t{}\nHoods:\t\t\t{}\n", e.score(), e.blocks(), money(e.worth()), e.people());
                 // Fan (run 82 j, owner answer Q3): an entry of a large city says its size under the raw numbers
-                if let Some(c) = e.city_name().filter(|_| self.edition == crate::edition::Edition::Fan) {
+                if let Some(c) = e.city_name().filter(|_| self.edition.is_fan()) {
                     stats.push_str(&format!("City:\t\t\t{c}\n"));
                 }
                 self.text_static(sx, sy, 0xF4, &stats);
@@ -1295,7 +1326,7 @@ impl Menu {
                 self.label_ink(nx, y + 0x10, 0xA0, &format!("\"{}\"", e.nick()), ink(k));
                 self.label_ink(nx, y + 0x1F, 0xA0, &e.last(), ink(k));
                 // Fan (run 82 j): "(Huge)" after the score of a large city's entry
-                let size = e.city_name().filter(|_| self.edition == crate::edition::Edition::Fan).map_or(String::new(), |c| format!("  ({c} city)"));
+                let size = e.city_name().filter(|_| self.edition.is_fan()).map_or(String::new(), |c| format!("  ({c} city)"));
                 self.label(nx, y + 0x2E, 0xA0, &format!("Score: {}{size}", e.score()));
             }
         }
@@ -1306,7 +1337,7 @@ impl Menu {
     fn summary(&self) -> String {
         let s = self.setup.summary();
         // run 82 j: a Huge city (Original: the original's text)
-        let s = if self.huge_shown() && !self.g.is_independent() { format!("{s}\nCity Size=Huge (80x64 blocks)") } else { s };
+        let s = if self.huge_shown() { format!("{s}\nCity Size=Huge (80x64 blocks)") } else { s };
         // run 82 aa: the Fan gang count and Hold the city options (4 gangs, both off: the original's text)
         let s = if self.fan_gangs_shown() && self.gangs != sim::gang_slots::ORIGINAL_GANGS { format!("{s}\nGangs={}", self.gangs) } else { s };
         let s = match (self.fan_gangs_shown(), self.hold_city, self.hold_city_loss) {
@@ -1347,20 +1378,18 @@ impl Menu {
     /// The Fan edition's size choice, when its button shows (the Fan edition; a Fan build in Legacy mode keeps the
     /// choice for later but shows the original page).
     pub fn fan_on(&self) -> Option<crate::edition::FanScreen> {
-        self.fan.filter(|_| self.edition == crate::edition::Edition::Fan)
+        self.fan.filter(|_| self.edition.is_fan())
     }
 
     /// Fan (run 82 j): a Huge city is chosen and the edition is the Fan edition (the one that offers it).
     pub fn huge_shown(&self) -> bool {
-        self.huge && (self.g.is_independent() || self.edition == crate::edition::Edition::Fan)
+        self.huge && !self.g.is_independent() && self.edition.is_fan()
     }
 
     /// The city size button's text.
     fn city_label(&self) -> &'static str {
         if self.huge {
             "City: Huge"
-        } else if self.g.is_independent() {
-            "City: Standard"
         } else {
             "City: Original"
         }
@@ -1368,7 +1397,7 @@ impl Menu {
 
     /// Fan (run 82 aa): Game Options shows the Gangs button (the Fan edition).
     pub fn fan_gangs_shown(&self) -> bool {
-        self.edition == crate::edition::Edition::Fan
+        self.edition.is_fan()
     }
 
     /// The gang count of a new game: the chosen one in the Fan edition, else the original's 4.
@@ -1554,7 +1583,7 @@ impl Menu {
 
     /// Fan (run 81 f): Game Options shows the Rival Gangs button (the Fan edition with the rule on).
     pub fn rivals_shown(&self) -> bool {
-        self.rivals_on && self.edition == crate::edition::Edition::Fan
+        self.rivals_on && self.edition.is_fan()
     }
 
     /// The name of rival `k`: its gang colour (0x46B7C0 gives the rivals the colours other than the leader's, in
@@ -1626,7 +1655,7 @@ impl Menu {
 
     /// The UI scale choice, when its button shows (the Fan edition).
     pub fn ui_on(&self) -> Option<crate::edition::UiScale> {
-        self.ui.filter(|_| self.edition == crate::edition::Edition::Fan)
+        self.ui.filter(|_| self.edition.is_fan())
     }
 
     /// The chosen option of a group is a disabled button (`EnableWindow(…, 0)` in 0x6372C0); the summary static
@@ -1723,9 +1752,9 @@ impl Menu {
         sc.x + sc.h + (pos - lo).clamp(0, hi - lo) * track / (hi - lo).max(1)
     }
 
-    /// The save of Continue Previous Game (`+0x1044`): the last found in slot 12.
+    /// The save of Continue Previous Game (`+0x1044`).
     pub fn continue_save(&self) -> Option<&SaveEntry> {
-        self.saves.iter().rev().find(|e| e.slot > 11)
+        continue_entry(&self.saves, &crate::session::save_dir(), self.latest_autosave)
     }
 
     /// The list box's item under (x, y) in its client area (left of the scrollbar, the integral height).
@@ -2328,14 +2357,14 @@ impl Menu {
                 self.setup.restore_defaults();
                 self.set_sharp_text(false);
                 // run 82 j: the Fan city size: Original
-                if self.g.is_independent() || self.edition == crate::edition::Edition::Fan {
+                if !self.g.is_independent() && self.edition.is_fan() {
                     self.huge = false;
                     let label = self.city_label();
                     for b in self.buttons.iter_mut().filter(|b| b.act == Act::CitySize) {
                         b.text = label;
                     }
                 }
-                if self.edition == crate::edition::Edition::Fan {
+                if self.edition.is_fan() {
                     // run 82 aa: four gangs, Hold the city off
                     (self.gangs, self.hold_city, self.hold_city_loss) = (sim::gang_slots::ORIGINAL_GANGS, false, false);
                     self.gang_merger = true;
@@ -2747,9 +2776,9 @@ impl Menu {
             // with `DrawText(DT_CALCRECT)` and put by `TextOut` at ((w - tw) >> 1, (h - tmHeight) >> 1), one pixel up
             // and left of that when not pressed (`ODS_SELECTED` clear), in the button's DC (clipped to it)
             let small = b.h <= 16;
-            let o = if down { 0 } else { -1 };
-            let tx = b.x + ((b.w - gdi_width_bold(small, b.text)) >> 1) + o;
-            let ty = b.y + ((b.h - gdi_height(small)) >> 1) + o;
+            let centred = self.g.is_independent() && matches!(b.act, Act::Opponents(_));
+            let (dx, dy) = button_text_origin(b.w, b.h, gdi_width_bold(small, b.text), gdi_height(small), down, centred);
+            let (tx, ty) = (b.x + dx, b.y + dy);
             f.set_clip(b.x, b.y, b.x + b.w, b.y + b.h);
             gdi_text_w(f, small, true, tx, ty, b.text, 0x000000);
             f.reset_clip();
@@ -2952,6 +2981,13 @@ fn printed_face_leaves_the_desk_visible_in_every_corner() {
 fn edit_margin() -> i32 {
     let w = gdi_width(false, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
     ((w / 26 + 1) / 2) / 2
+}
+
+/// The independent opponent row has little spare room. Centre its resting text
+/// and keep the one-pixel press movement. Other buttons retain 0x642E40's inset.
+fn button_text_origin(w: i32, h: i32, tw: i32, th: i32, down: bool, centred: bool) -> (i32, i32) {
+    let offset = i32::from(down) - i32::from(!centred);
+    (((w - tw) >> 1) + offset, ((h - th) >> 1) + offset)
 }
 
 /// A raised scrollbar part (`DrawFrameControl(DFC_SCROLL)` / the thumb's `DrawEdge(EDGE_RAISED)`): the face, the
@@ -3511,7 +3547,7 @@ fn focus(music: &mut Option<crate::audio::MusicPlayer>, out: &Option<Option<plat
 /// when returning from a game, gameover.rs) starts with the ending screen and that page. With the launch comes the screen
 /// resolution of Game Options (`App_frontend_leave` 0x72ADD0 reads it from the registry for every launch; here the
 /// menu's set-up, 640 by default), as a `--res` value ([`Picked`]).
-pub fn launch(g: &GameDir, art: &Art, args: &[String], reuse: Option<&platform::win32::Window>) -> Option<(Launch, Picked)> {
+pub fn launch(g: &GameDir, art: &Art, args: &[String], edition: crate::edition::Edition, reuse: Option<&platform::win32::Window>) -> Option<(Launch, Picked)> {
     let arg = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
     let num = |n: &str| arg(n).and_then(|v| v.parse::<u8>().ok());
     let menu = || {
@@ -3519,6 +3555,11 @@ pub fn launch(g: &GameDir, art: &Art, args: &[String], reuse: Option<&platform::
             (None, None) => Menu::new(g),
             (c, p) => Menu::after_game(g, c.unwrap_or(0), p.unwrap_or(0), num("--hof-rank").map(usize::from)),
         };
+        m.edition = edition;
+        if edition.is_fan() {
+            m.fan = Some(crate::edition::FanScreen::DEFAULT);
+            m.ui = Some(crate::edition::UiScale::Auto);
+        }
         m.set_original_mode(crate::fixes::original_mode_for(args));
         m.setup.rules = crate::fixes::rule_switches().new_game(m.setup.rules);
         m
@@ -3629,7 +3670,8 @@ pub fn start(g: &GameDir, l: Launch, seed: Option<u32>, clock: Option<fn() -> u3
                 return crate::independent_city::start(g, &setup, &leader, huge, typed.or(seed), clock).map(Some);
             }
             let seed = seed.unwrap_or_else(clock.unwrap_or(platform::win32::tick_count));
-            return Session::new_city_with_clock(g, &setup, &leader, seed, &[], sim::map_size::MapSize::ORIGINAL, sim::gang_slots::ORIGINAL_GANGS, clock).map(Some);
+            let size = if huge && crate::edition::running_fan() { sim::map_size::MapSize::HUGE } else { sim::map_size::MapSize::ORIGINAL };
+            return Session::new_city_with_clock(g, &setup, &leader, seed, &[], size, sim::gang_slots::ORIGINAL_GANGS, clock).map(Some);
         }
     };
     s.finish_file_launch(clock);

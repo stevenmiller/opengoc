@@ -1352,6 +1352,7 @@ mod tests {
     /// body at y 0x4B) but draws the shared heads object 0x7AFA00, 80 x 80 at 800 x 600 and above (Legacy keeps
     /// that); the Fan window draws the 640 set's 64 x 64 face. Writes `building_window_face_{legacy,fan}.png`.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn fan_header_portrait_64() {
         let Ok(g) = formats::GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]) else { return };
         if !g.has_executable() {

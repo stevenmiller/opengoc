@@ -146,6 +146,7 @@ fn fail(msg: impl std::fmt::Display) -> ! {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    edition::Edition::from_args(&args).unwrap_or_else(|e| fail(e));
     let g = GameDir::locate(&args).unwrap_or_else(|e| fail(e));
     // the replacement art pack, as the game takes it from the environment (game main.rs `asset_source`):
     // `OPENGOC_ASSET_PACK` = the pack folder, `OPENGOC_ASSET_MODE=packonly` = only the pack's pictures (strict), else
@@ -157,6 +158,7 @@ fn main() {
     };
     // run 82 j (Fan large city step 7): the map editor is a Fan edition tool, so it opens a Fan V2 save (a Huge
     // city) the way the Fan edition's loader does (`session::legacy_refuses`); nothing else of the editor reads it
+    #[cfg(feature = "fan-edition")]
     edition::set_running(edition::Edition::Fan);
     let art = Art::load(&g).unwrap_or_else(|e| fail(e));
     let flag = |n: &str| args.iter().any(|a| a == n);
@@ -596,6 +598,7 @@ impl Picker {
                     0x2E | 0x08 => p.use_draw(),
                     0x52 => p.reset(),
                     // H (run 82 q): the city size, original / huge
+                    #[cfg(feature = "fan-edition")]
                     0x48 => p.toggle_size(),
                     0x0D => return Some(p.source()),
                     0x1B => {

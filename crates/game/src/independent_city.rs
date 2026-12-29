@@ -10,7 +10,10 @@ use sim::world::World;
 /// The launch clock belongs to the running game, not to the city recipe.
 pub(crate) fn start(g: &GameDir, setup: &Setup, leader: &Leader, huge: bool, seed: Option<u32>, clock: Option<fn() -> u32>) -> Result<Session, String> {
     use std::hash::{BuildHasher, RandomState};
-    let size = if huge { MapSize::HUGE } else { MapSize::ORIGINAL };
+    if huge {
+        return Err("Independent mode supports standard cities only.".into());
+    }
+    let size = MapSize::ORIGINAL;
     let random = RandomState::new();
     let mut session = choose(seed, |n| random.hash_one(n) as u32, |candidate| {
         let city = Session::new_city_sized(g, setup, leader, candidate, &[], size)?;
@@ -28,7 +31,9 @@ pub(crate) fn replace(g: &GameDir, old: &Session, seed: Option<u32>) -> Result<S
     // The builder scales the territory target by area. Undo that once even
     // after loading a save, whose launch block carries the scaled number.
     setup.territory /= size.area_factor();
-    start(g, &setup, &old.launch.leader, size.is_large(), seed, old.clock)
+    let mut next = start(g, &setup, &old.launch.leader, size.is_large(), seed, old.clock)?;
+    next.inherit_city_rules(old);
+    Ok(next)
 }
 
 const TRIES: usize = 12;
@@ -72,6 +77,7 @@ fn exits(map: &Map, (x, y): Point) -> impl Iterator<Item = Point> + '_ {
 
 pub(crate) fn screen(w: &World) -> Result<(), &'static str> {
     let map = w.place_map_shared();
+    check_tracks(w, &map)?;
     let mut hqs = Vec::new();
     for i in 0..w.gangs.len() {
         // The gang stores the block centre, not the building with the door.
@@ -80,6 +86,31 @@ pub(crate) fn screen(w: &World) -> Result<(), &'static str> {
         hqs.push((i32::from(centre.main.0), i32::from(centre.main.1)));
     }
     check(&map, &hqs)
+}
+
+// Huge cities can draw a horizontal avenue across the river band. The
+// timetable still sends trams across the full width, even over missing track.
+pub(crate) fn check_tracks(w: &World, map: &Map) -> Result<(), &'static str> {
+    let mut checked = std::collections::HashSet::new();
+    for o in &w.objects {
+        let sim::world::ObjData::Tram(tram) = &o.data else { continue };
+        let p = &tram.base.base.pos;
+        let wp = &tram.base.waypoints.first().ok_or("missing tram route")?.head;
+        let horizontal = wp.f_0a != 0;
+        let across = i32::from(if horizontal { p.y } else { p.x });
+        if !checked.insert((horizontal, across)) {
+            continue;
+        }
+        let n = if horizontal { map.tiles_w() } else { map.tiles_h() };
+        for i in 0..n {
+            let (x, y, k) = if horizontal { (i, across, 0x25) } else { (across, i, 0x26) };
+            if !map.tile(x, y).is_some_and(|t| t.kind == 0 && (t.street_kind == k || t.street_kind == 0x27)) {
+                return Err("broken tram track");
+            }
+        }
+    }
+    if checked.is_empty() { return Err("missing tram service"); }
+    Ok(())
 }
 
 fn check(map: &Map, hqs: &[Point]) -> Result<(), &'static str> {

@@ -2522,6 +2522,10 @@ class ArtPackTests(unittest.TestCase):
                         if layout.sprite_name(res, file, i) == see_through:
                             self.assertTrue(all(v == 0 for row in range(sh) for v in record[6][row * sw + sw // 2:(row + 1) * sw]))
                             self.assertNotIn(0, record[6][:sw // 2])
+                        elif (res, file, i) == ('640', 25, 1):
+                            # three rows of the diplomacy picture let the rim of its card show
+                            self.assertEqual({*record[6][:3*sw]}, {0})
+                            self.assertNotIn(0, record[6][3*sw:])
                         else:
                             self.assertNotIn(0, record[6])
             buttons = read_bank(after[pathlib.Path('Graphics', 'Menu', 'Menu Buttons.spr')])
@@ -2759,13 +2763,11 @@ class ArtPackTests(unittest.TestCase):
                     self.assertEqual(pictures[layout.sprite_name(r, 26, index)].getpixel((12, 12))[:3], (1, 2, 3))
                 self.assertEqual(pictures[layout.sprite_name(r, 26, 244)].getpixel((12, 12))[:3], (255, 255, 255))
 
-    def test_typewriter_counts_keep_their_cells(self):
+    def test_counts_keep_their_cells_and_stand_at_one_height(self):
         from ui_art import layout, render
-        if render.pieces.digit_font() is None:
-            self.skipTest('Supply the private Courier Prime build font')
         for res in layout.SETS:
             for bank, start in ((17, 1), (17, 16), (1, 43), (10, 6)):
-                row = set()
+                row, heights = set(), set()
                 for i in range(start, start+10):
                     size = layout.SIZES[res, bank, i][:2]
                     glyph = render.page_sprite(res, bank, i, *size)
@@ -2773,7 +2775,116 @@ class ArtPackTests(unittest.TestCase):
                     self.assertEqual(set(glyph.getchannel('A').tobytes()), {0, 255})
                     self.assertGreater(len(set(glyph.convert('L').tobytes())), 3)
                     row.add(glyph.tobytes())
+                    # Whatever the width of its cell, a 9 is as tall as an 8 and stands on the same line.
+                    left, top, right, foot = glyph.getchannel('A').getbbox()
+                    heights.add((size[1], foot-top))
                 self.assertEqual(len(row), 10)
+                self.assertEqual(len({tall for _, tall in heights}), 1, (res, bank, heights))
+
+    def test_stance_boxes_are_even_round_their_keys(self):
+        # Owner 2026-12-28: the boxes on the diplomacy card stood off centre.
+        from ui_art import layout, render
+        for res in layout.SETS:
+            w, h = layout.SIZES[res, 25, 0][:2]
+            page = render.page_sprite(res, 25, 0, w, h).convert('RGB')
+            kw, kh = layout.SIZES[res, 24, 17][:2]
+            lefts, top = layout.STANCE_KEYS[res]
+            olive = lambda x, y: page.getpixel((x, y))[0]-page.getpixel((x, y))[2] > 45
+            for left in lefts:
+                x, y = left+kw//2, top+kh//2
+                gaps = [next(n for n in range(12) if olive(*at(n))) for at in (
+                    lambda n: (left-1-n, y), lambda n: (left+kw+n, y), lambda n: (x, top-1-n), lambda n: (x, top+kh+n))]
+                self.assertEqual(gaps, [1]*4, (res, left))
+
+    def test_round_keys_melt_into_what_they_lie_on(self):
+        # Owner 2026-12-28: the round keys on the job card had torn edges.
+        from ui_art import edges, layout
+        # the see-through index is a loud colour, as in the book: none of it may show
+        greys = [(255, 0, 255)] + [(v, v, v) for v in range(1, 256)]
+        for index in (1, 6, 11):
+            w, h = layout.SIZES['800', 7, index][:2]
+            hard = bytes(40 if ((x+.5-w/2)/(w/2))**2+((y+.5-h/2)/(h/2))**2 <= 1 else 0 for y in range(h) for x in range(w))
+            soft = edges.finish('800', 7, index, (w, h), hard, greys)
+            card, cover = sum(edges.CARD)/3, edges.disc((w, h)).tobytes()
+            partial = [(c/255, v) for c, v in zip(cover, soft) if 0 < c < 255]
+            self.assertGreater(len(partial), 40)
+            for c, v in partial:
+                # Barely touched: bare card. Otherwise no further from the card's tone than its share of the darkest ink.
+                self.assertEqual(v == 0, c < edges.FLOOR-.01, (index, c, v)) if abs(c-edges.FLOOR) > .01 else None
+                if v:
+                    self.assertLessEqual(card-v, c*card+2, (index, c, v))
+            # The picture inside the rim keeps its own dots.
+            middle = h//2*w
+            self.assertEqual(soft[middle+8:middle+w-8], bytes([40])*(w-16))
+        # A sprite that is not in the list, or is no disc, comes back as it went in.
+        square = bytes([9])*(32*32)
+        self.assertEqual(edges.finish('800', 7, 1, (32, 32), square, greys), square)
+        self.assertEqual(edges.finish('800', 1, 2, (32, 32), square, greys), square)
+
+    def test_the_dial_fills_inside_its_ring_only(self):
+        # Owner 2026-12-28: the red of the meter showed outside the dark ring.
+        from ui_art import edges, layout, render
+        from PIL import Image
+        for res in layout.SETS:
+            for first in (30, 67):
+                for step in (1, 7, 12):
+                    index = first+step - (res == '640' and first == 67)
+                    w, h = layout.SIZES[res, 1, index][:2]
+                    page = render.page_sprite(res, 1, index, w, h)
+                    l, t, r, b = page.getchannel('A').getbbox()
+                    red = [(x, y) for x in range(l, r) for y in range(t, b) if page.getpixel((x, y))[3]
+                           and page.getpixel((x, y))[0] > 150 and page.getpixel((x, y))[1] < 60]
+                    self.assertGreaterEqual(len(red), 3)
+                    far = max(((x+.5-(l+r)/2)**2+(y+.5-(t+b)/2)**2)**.5 for x, y in red)
+                    self.assertLess(far, (r-l)/2-2, (res, index))
+
+    def test_soft_edges_are_mixed_with_a_known_ground_only(self):
+        from ui_art import edges
+        from PIL import Image
+        half = Image.new('RGBA', (3, 1), (0, 0, 0, 255))
+        half.putpixel((1, 0), (0, 0, 0, 77))
+        half.putpixel((2, 0), (0, 0, 0, 20))
+        bare, laid = edges.key(half), edges.key(half, (200, 100, 50))
+        self.assertEqual([bare.getpixel((x, 0))[3] for x in range(3)], [255, 0, 0])
+        self.assertEqual([laid.getpixel((x, 0))[3] for x in range(3)], [255, 255, 0])
+        self.assertEqual(laid.getpixel((1, 0))[:3], (140, 70, 35))
+
+    def test_one_paperclip_everywhere(self):
+        from unittest.mock import patch
+        from ui_art import layout, render
+        for bank, index in ((8, 2), (3, 2), (3, 3), (1, 2), (1, 19), (1, 20), (1, 28), (0, 5)):
+            w, h = layout.SIZES['800', bank, index][:2]
+            with patch.object(render.pieces, 'paperclip', wraps=render.pieces.paperclip) as clip:
+                if (bank, index) == (1, 2):
+                    render.fittings.skill_paper('800', 2)
+                else:
+                    render.page_sprite('800', bank, index, w, h)
+            self.assertEqual(clip.call_count, 1, (bank, index))
+
+    def test_order_counts_sit_in_the_middle_of_their_badge(self):
+        # Owner 2026-12-28, twice: first the 10 stood to the right, then the 1 to the left. The outline and the weight
+        # of the ink must balance round the middle at every size a count prints: the frames of both books, and the
+        # smaller ones that independent mode cuts for its buttons.
+        import numpy as np
+        from ui_art import edges, layout
+        sizes = {layout.SIZES[res, 7, 103][:2] for res in layout.SETS} | {(32, 32), (25, 25)}
+        for w, h in sizes:
+            y, x = np.mgrid[:h, :w]+.5
+            face = np.hypot((x-w/2)/(w/2), (y-h/2)/(h/2)) < .74
+            for n in range(1, 11):
+                ink = np.clip((edges.badge(n, (w, h), edges.CARD)[0].min(2)-70)/150, 0, 1)*face
+
+                def middle(line):
+                    on = np.where(line > .05)[0]
+                    return (on[0]+1-line[on[0]]+on[-1]+line[on[-1]])/2
+                across = (middle(ink.max(0))+(ink*x).sum()/ink.sum())/2
+                self.assertAlmostEqual(across, w/2, delta=.25, msg=(w, h, n))
+                self.assertAlmostEqual(middle(ink.max(1)), h/2, delta=.05, msg=(w, h, n))
+        # The packed frame prints the same badge, even when it arrives already shrunk.
+        greys = [(255, 0, 255)] + [(v, v, v) for v in range(1, 256)]
+        shrunk = bytes(9 if (x+.5-16)**2+(y+.5-16)**2 <= 256 else 0 for y in range(32) for x in range(32))
+        printed = np.frombuffer(edges.finish('800', 7, 103, (32, 32), shrunk, greys), np.uint8).reshape(32, 32)
+        self.assertGreater(printed[10:22, 15:17].min(), 200)
 
     def test_resource_vehicle_states_keep_the_drag_mask(self):
         from unittest.mock import patch
@@ -3543,7 +3654,9 @@ class ArtPackTests(unittest.TestCase):
                 for name, rect, state, circular in wells:
                     self.assertTrue(0 <= rect[0] < rect[2] <= w and 0 <= rect[1] < rect[3] <= h)
                     cut = page.crop(rect).tobytes()
-                    self.assertGreater(len(set(cut)), 1)
+                    # A round one is printed square here; edges.finish gives it its disc and rim.
+                    self.assertGreater(len(set(cut) | {8}), 1 if circular else 2)
+                    self.assertNotEqual(set(cut), {8})
                     if bank in (2, 11):
                         self.assertEqual(prints.setdefault(name, cut), cut)  # one print per order, wherever it hangs
                     page.paste(8, rect)
@@ -4198,7 +4311,8 @@ class ArtPackTests(unittest.TestCase):
             hw = layout.page_sprites(res)[1, 4][0]
             full = render.page_sprite(res, 1, 3, w, h)
             half = render.page_sprite(res, 1, 4, hw, h)
-            empty = render.pieces.star(w, h, 1003, empty=True)
+            with render.edges.on(render.edges.ground(res, 1, 3)):
+                empty = render.pieces.star(w, h, 1003, empty=True)
             self.assertEqual(empty.getchannel('A').tobytes(), full.getchannel('A').tobytes())
             split = (w+1)//2
             left = (0, 0, split, h)
@@ -4294,13 +4408,11 @@ class ArtPackTests(unittest.TestCase):
             for res in layout.SETS:
                 small = res == '640'
                 keys = {i: pic for f, i, pic in render.fittings.round_keys(res) if f == 16}
-                side = 26 if small else 37
                 for row in range(3):
-                    x, y = (9, 52+32*row+int(row > 0)) if small else (3, 11+41*row)
-                    y -= layout.SIZES[res, 16, 0][3]
-                    dx = 1+int(small and row == 0)-layout.SIZES[res, 16, row+1][2]
+                    x, y, side = layout.mode_key(res, row)
+                    dx, dy = layout.mode_cover(res, row+1)
                     # The idle row on the olive rail is grey-olive with dark casts; a pressed cover prints black.
-                    for face, left, top, ink in ((keys[0], x, y, 60), (keys[row+1], dx, 1, 2)):
+                    for face, left, top, ink in ((keys[0], x, y, 60), (keys[row+1], dx, dy, 6)):
                         def sample(u, v):
                             return face.getpixel((left+round(side*u), top+round(side*v)))[:3]
                         for u, v in ((.27, .5), (.73, .4)):
@@ -4314,20 +4426,18 @@ class ArtPackTests(unittest.TestCase):
         from ui_art import layout, render
         for res in layout.SETS:
             keys = {i: pic for f, i, pic in render.fittings.round_keys(res) if f == 16}
-            side = 26 if res == '640' else 37
+            side = layout.mode_key(res, 0)[2]
             expected_rail = Image.new('L', keys[0].size)
             disc = render.fittings.socket(side, circular=True).getchannel('A')
             for row in range(3):
-                xy = (9, 51+32*row+int(row > 0)) if res == '640' else (3, 11+41*row)
-                expected_rail.paste(disc, xy)
+                expected_rail.paste(disc, layout.mode_key(res, row)[:2])
             self.assertEqual(keys[0].getchannel('A').tobytes(), expected_rail.tobytes())
             for i in range(1, 7):
                 self.assertEqual(keys[i].size, layout.SIZES[res, 16, i][:2])
                 # Pressed and disabled overlays replace exactly the idle disc.
-                dx = 1 + int(res == '640' and (i-1) % 3 == 0) - layout.SIZES[res, 16, i][2]
                 mask = keys[i].getchannel('A')
                 expected = Image.new('L', mask.size)
-                expected.paste(render.fittings.socket(side, circular=True).getchannel('A'), (dx, 1))
+                expected.paste(render.fittings.socket(side, circular=True).getchannel('A'), layout.mode_cover(res, i))
                 self.assertEqual(mask.tobytes(), expected.tobytes())
             # The compact first pressed cover starts a pixel to the right.
             if res == '640':
@@ -4398,7 +4508,7 @@ class ArtPackTests(unittest.TestCase):
                 self.assertTrue(a and r > 2*g and r > 2*b)
             for bank, idle, down in ((9, 40, 41), (26, 245, 246)):
                 base = keys[bank, idle]
-                self.assertEqual(base.tobytes(), render.fittings.mark_key(base.size).tobytes())
+                self.assertEqual(base.tobytes(), render.fittings.seated_mark(res, bank, idle).tobytes())
                 self.assertNotEqual(base.tobytes(), keys[bank, down].tobytes())
 
     def test_pay_marks_keep_their_meaning_when_pressed(self):
@@ -4492,10 +4602,12 @@ class ArtPackTests(unittest.TestCase):
 
     def test_plain_squad_note(self):
         from ui_art import layout, render
+        edges = render.edges
         for res in layout.SETS:
             w, h = layout.SIZES[res, 1, 2][:2]
             sheet = render.page_sprite(res, 1, 2, w, h)
-            self.assertEqual(sheet.tobytes(), render.pieces.paper(w, h, 1002, lines=True).tobytes())
+            with edges.on(edges.PAGE):
+                self.assertEqual(sheet.tobytes(), render.pieces.paper(w, h, 1002, lines=True).tobytes())
             w, h = layout.SIZES[res, 0, 21][:2]
             button = render.page_sprite(res, 0, 21, w, h)
             self.assertEqual(button.size, (w, h))

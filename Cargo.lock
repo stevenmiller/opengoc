@@ -89,7 +89,7 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 
 [[package]]
 name = "asset-viewer"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "formats",
  "platform",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "canonical"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "canonical_derive",
  "sha2 0.10.9",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "canonical_derive"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "editor"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "editor_core",
  "fix_registry",
@@ -660,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "editor_core"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "formats",
 ]
@@ -732,7 +732,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "fix_registry"
-version = "0.2.17"
+version = "0.2.18"
 
 [[package]]
 name = "font-types"
@@ -772,7 +772,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "formats"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "canonical",
  "serde",
@@ -805,7 +805,7 @@ dependencies = [
 
 [[package]]
 name = "game"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "canonical",
  "fix_registry",
@@ -882,7 +882,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hello-mod-template"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "mods",
 ]
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "launcher"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "fix_registry",
  "mods",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "mods"
-version = "0.2.17"
+version = "0.2.18"
 
 [[package]]
 name = "ndk"
@@ -1386,7 +1386,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "ab_glyph_rasterizer",
  "minimp3",
@@ -1732,7 +1732,7 @@ dependencies = [
 
 [[package]]
 name = "sim"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "canonical",
  "formats",

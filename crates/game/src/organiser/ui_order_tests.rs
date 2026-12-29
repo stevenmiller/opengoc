@@ -8,6 +8,14 @@ use crate::gfx::{Art, Frame};
 use sim::order_issue as oi;
 use sim::resources as res;
 
+fn scenario_with_lawyer(g: &formats::GameDir) -> Session {
+    let tables = formats::tables::Tables::load(g).unwrap();
+    tables.scenarios.iter().find_map(|sc| {
+        let s = Session::new_game(g, &sc.file).ok()?;
+        lawyer::lawyer(&s).map(|_| s)
+    }).expect("a scenario with a lawyer")
+}
+
 #[test]
 fn lawyer_tab_keeps_the_open_city_plan() {
     let Some(g) = formats::test_game_dir() else {
@@ -18,11 +26,7 @@ fn lawyer_tab_keeps_the_open_city_plan() {
     crate::portrait::init(&g);
     crate::names::init(&g);
     let art = Art::load(&g).unwrap();
-    let tables = formats::tables::Tables::load(&g).unwrap();
-    let mut s = tables.scenarios.iter().find_map(|sc| {
-        let s = Session::new_game(&g, &sc.file).ok()?;
-        lawyer::lawyer(&s).map(|_| s)
-    }).expect("a scenario with a lawyer");
+    let mut s = scenario_with_lawyer(&g);
     let mut o = Organiser::new();
     o.page = Page::Lieutenants;
     o.set_right(2);
@@ -798,9 +802,15 @@ fn discussion15_player_save_trace() {
 
 fn press(o: &mut Organiser, s: &mut Session, f: &mut Frame, art: &Art, b: Btn) -> bool {
     o.draw(f, art, s);
-    let Some(&(x, y, w, h, _)) = o.buttons.iter().rev().find(|r| r.4 == b) else { return false };
-    o.click(s, x + w / 2, y + h / 2);
-    o.release(s, x + w / 2, y + h / 2);
+    let (x, y) = if matches!(b, Btn::Res(_)) {
+        let Some(point) = resdrag::centre(o, b) else { return false };
+        point
+    } else {
+        let Some(&(x, y, w, h, _)) = o.buttons.iter().rev().find(|r| r.4 == b) else { return false };
+        (x + w / 2, y + h / 2)
+    };
+    o.click(s, x, y);
+    o.release(s, x, y);
     true
 }
 
@@ -972,6 +982,44 @@ fn hire_specialist(s: &mut Session, class: Class) -> ObjId {
     let man = ObjId(i as u32);
     actions::attach(&mut s.world, man, gang, "any");
     actions::hire(&mut s.world, gang, man, Hire::Pool).unwrap()
+}
+
+/// #291. The lawyer checks net worth at 0x761B00. Confirming the order ends play
+/// immediately, before the next weekly turn. Only the cash balance is synthetic.
+#[test]
+fn go_straight_checks_net_worth_and_ends_on_confirm() {
+    use super::lawyer::LawBtn;
+    let Some(g) = formats::test_game_dir() else {
+        eprintln!("skipped lawyer order test without installed data");
+        return;
+    };
+    crate::org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut f = Frame::new(800, 600);
+    let mut s = scenario_with_lawyer(&g);
+    let me = s.player();
+    let worth = sim::week::net_worth(&mut s.world.clone(), me);
+    let other_assets = worth.total() - worth.cash;
+    let mut open = |target, available: bool| {
+        sim::week::gang_data_mut(&mut s.world, me).cash = u32::try_from(target - other_assets).unwrap();
+        let mut o = Organiser::new();
+        o.page = Page::Lawyer;
+        assert!(press(&mut o, &mut s, &mut f, &art, Btn::Law(LawBtn::Orders)));
+        assert_eq!(press(&mut o, &mut s, &mut f, &art, Btn::Law(LawBtn::Cat(2))), available);
+        assert!(s.game_over.is_none());
+        assert_eq!(o.law.card.as_ref().map(|c| c.class), available.then_some(0x1B));
+        o
+    };
+    open(249_999, false);
+    let mut o = open(250_000, true);
+    let week = s.world.week();
+    assert!(press(&mut o, &mut s, &mut f, &art, Btn::Acc(accountant::AccBtn::CardConfirm)));
+    assert_eq!(s.game_over.map(|over| over.code), Some(4));
+    assert!(!s.hit_the_streets());
+    assert!(!s.tick());
+    assert_eq!(s.world.week(), week);
 }
 
 /// Issue #31: 0x4766B0 draws the mode switch before the specialist's card.
@@ -1160,6 +1208,7 @@ fn specialist_map_picks_people_and_keeps_the_clipboard() {
 
 /// Issue #32: Audit replaces a stale payroll filter and survives closing just the clipboard.
 #[test]
+#[cfg(feature = "fan-edition")]
 fn audit_clipboard_keeps_its_targets_until_cancel() {
     use super::accountant::AccBtn;
     let Some(g) = formats::test_game_dir() else { return };
@@ -2029,6 +2078,7 @@ fn resource_and_diplomacy_input_audit() {
         o.sell = false;
         for k in 0..count {
             assert!(press(&mut o, &mut s, &mut f, &art, Btn::Res(Res::Pick(k))));
+            assert_eq!((o.buy, o.sell), (Some(k), false), "buy selection for item {k}");
             let gang = player_gang(&s);
             let holder = o.holder.unwrap();
             let mut expected = s.world.clone();

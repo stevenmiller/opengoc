@@ -595,6 +595,13 @@ impl Desk<'_> {
         ((x, top, w, end.min(y + h) - h * 12 / 350 - top), edge)
     }
 
+    /// The place of a ring round `w` pixels of writing in `font` at (x, y): clear of its capitals and its tails.
+    fn round(&self, font: &[Sprite], (x, y): (i32, i32), w: i32) -> (i32, i32, i32, i32) {
+        let edge = |c: u8, foot: bool| font.get(usize::from(c)).map(|g| i32::from(g.y) + if foot { i32::from(g.h) } else { 0 });
+        let (top, foot) = (edge(b'L', false).unwrap_or(0) - 3, edge(b'g', true).unwrap_or(self.line) + 2);
+        (x - 8, y + top, w + 16, foot - top)
+    }
+
     /// The middle of the small letters under the top of a line.
     fn mid(&self) -> i32 {
         self.font.get(usize::from(b'n')).map_or(self.line / 2, |g| i32::from(g.y) + i32::from(g.h) / 2)
@@ -635,18 +642,28 @@ impl Desk<'_> {
     }
 }
 
-/// A ring round a word, as if drawn with a red pencil: it does not quite meet itself.
+/// A ring round a word, as if drawn with a red pencil: it does not quite meet itself. Its ends are full, not pointed,
+/// so that it passes outside the first and last letters.
 fn pencil_ring(f: &mut Frame, ink: u32, (x, y, w, h): (i32, i32, i32, i32)) {
     let (cx, cy) = (f64::from(2 * x + w) / 2.0, f64::from(2 * y + h) / 2.0);
-    let steps = 4 * (w + h);
-    for i in 0..steps {
-        let a = -2.2 + 6.65 * f64::from(i) / f64::from(steps);
-        let r = 1.0 - 0.035 * (a + 2.2);
-        let (px, py) = (cx + a.cos() * f64::from(w) / 2.0 * r, cy + a.sin() * f64::from(h) / 2.0 * (r - 0.06 * (a * 1.7).sin()));
-        f.fill(px.round() as i32, py.round() as i32, 1, 1, ink);
-        if a.sin() > -0.3 {
-            f.fill(px.round() as i32, py.round() as i32 + 1, 1, 1, ink);
+    let full = |v: f64| v.signum() * v.abs().powf(0.6);
+    // the stroke winds in by two pixels on its way round
+    let at = |t: f64| {
+        let a = -2.2 + 6.65 * t;
+        (cx + full(a.cos()) * (f64::from(w) / 2.0 - 2.0 * t), cy + full(a.sin()) * (f64::from(h) / 2.0 - 2.0 * t), a.sin() > -0.3)
+    };
+    let steps = 2 * (w + h);
+    let mut last = at(0.0);
+    for i in 1..=steps {
+        let next = at(f64::from(i) / f64::from(steps));
+        let (dx, dy) = (next.0 - last.0, next.1 - last.1);
+        let dots = dx.abs().max(dy.abs()).ceil().max(1.0);
+        for k in 0..dots as i32 {
+            let part = f64::from(k) / dots;
+            let (px, py) = ((last.0 + dx * part).round() as i32, (last.1 + dy * part).round() as i32);
+            f.fill(px, py, 1, if next.2 { 2 } else { 1 }, ink);
         }
+        last = next;
     }
 }
 
@@ -836,7 +853,7 @@ impl Book {
                 d.leader(f, x, y, title);
             }
             if k == self.section {
-                pencil_ring(f, d.red, (x - 8, y - 4, w + 16, tall + 6));
+                pencil_ring(f, d.red, d.round(if small { d.font } else { big }, (x, y), w));
             }
             self.hits.push((x - gap / 2, y - 4, w + gap, tall + 6, Hit::Section(k)));
             x += w + gap;
@@ -889,7 +906,7 @@ impl Book {
             let second = x + first + d.n(16);
             f.ctext(d.font, d.ink, second, y, &shorten(d.font, &r[1], x + room - second));
             if k == self.row {
-                pencil_ring(f, d.red, (x - 10, y + mid - d.line / 2 - 3, Frame::ctext_width(d.font, &name) + 20, d.line + 8));
+                pencil_ring(f, d.red, d.round(d.font, (x, y), Frame::ctext_width(d.font, &name)));
             }
             self.hits.push((x - 6, y + mid - d.n(9), room, d.n(18), Hit::Row(k)));
         }
@@ -1012,7 +1029,7 @@ impl Book {
             f.ctext(d.font, if hit == chosen { d.red } else { d.names }, x, y, name);
             if hit == chosen {
                 let w = Frame::ctext_width(d.font, name);
-                pencil_ring(f, d.red, (x - 10, y + mid - d.line / 2 - 3, w + 20, d.line + 8));
+                pencil_ring(f, d.red, d.round(d.font, (x, y), w));
             }
             self.hits.push((x - 6, y + mid - d.n(8), w + GAP - 2, d.n(LIST.1), hit));
         }

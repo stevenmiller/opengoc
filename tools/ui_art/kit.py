@@ -10,6 +10,8 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw
 
+import edges
+
 SUPERSAMPLE = 3
 
 # Olive hide, smoked timber, satin brass and dark ink.
@@ -297,15 +299,17 @@ class Pic:
         self.a = self.a + (1 - self.a) * s * strength
 
     def image(self, threshold=None):
-        """Box-filtered to the output size. With a threshold, alpha becomes 0 or 255 (sprite keys)."""
+        """Box-filtered to the output size. With a threshold, alpha becomes 0 or 255 (sprite keys), and a soft edge
+        is mixed with the colour the sprite lies on, where that is known (edges.py)."""
         s, h, w = self.ss, self.h, self.w
         a = self.a.reshape(h, s, w, s).mean(axis=(1, 3))
         rgb = (self.rgb * self.a[..., None]).reshape(h, s, w, s, 3).mean(axis=(1, 3))
         rgb = rgb / np.maximum(a, 1e-6)[..., None]
-        if threshold is not None:
+        if threshold is not None and edges._ground is None:
             a = (a >= threshold).astype(np.float32)
         out = np.dstack([np.clip(rgb, 0, 1) * 255, np.clip(a, 0, 1) * 255])
-        return Image.fromarray(np.round(out).astype(np.uint8), 'RGBA')
+        image = Image.fromarray(np.round(out).astype(np.uint8), 'RGBA')
+        return image if threshold is None or edges._ground is None else edges.key(image)
 
 
 # Pictograms --------------------------------------------------------------------------------------------------------

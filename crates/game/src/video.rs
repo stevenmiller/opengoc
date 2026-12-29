@@ -497,6 +497,7 @@ mod tests {
     /// Run 71 b: the loading video of each screen: the original's own at 640 / 800 / 1024 (top-left), at a Fan
     /// edition size the biggest that fits, centred; `City1024.smk` drawn centred at 1920×1080 leaves the borders black.
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn loading_video_at_fan_sizes() {
         assert_eq!(loading_video(640, 480), ("Video/City640.smk".to_string(), (0, 0)));
         assert_eq!(loading_video(800, 600), ("Video/City800.smk".to_string(), (0, 0)));

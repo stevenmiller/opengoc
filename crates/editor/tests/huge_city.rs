@@ -1,3 +1,4 @@
+#![cfg(feature = "fan-edition")]
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Run 82 j (Fan large city step 7, docs/fan_large_city_step7.md): the editor opens and saves a Fan Huge city
 //! (80 x 64 blocks, Fan V2 layout). The city is made by the editor itself (`editor new:1:size=huge --save-as`),

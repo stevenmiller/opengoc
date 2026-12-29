@@ -83,6 +83,32 @@ fn order_verbs_give_their_own_help_not_the_rooftop_windows() {
     assert_eq!(o.help_at(&art, &s, x + w - 8, y + h / 2), 0x1F5);
 }
 
+/// 0x74EDA0: the boss, roster, clipboard and offer buttons follow the colour of the tab.
+#[test]
+fn gang_tabs_follow_saved_colours() {
+    let Some(g) = formats::test_game_dir() else { return };
+    org_art::init(&g);
+    crate::portrait::init(&g);
+    crate::names::init(&g);
+    let art = Art::load(&g).unwrap();
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    let mut o = Organiser::new();
+    o.page = Page::Gangs;
+    let mut f = Frame::new(800, 600);
+    for (gang, colour) in [2, 3, 1, 0].into_iter().enumerate() {
+        s.world.values.g_214[gang] = colour;
+    }
+    for (tab, gang) in [(0, 3), (2, 0), (1, 2), (3, 1)] {
+        o.fire(&mut s, Btn::GangTab(tab), None, 0, 0);
+        o.draw(&mut f, &art, &s);
+        assert_eq!(o.tab_gang(&s.world), gang);
+        assert_eq!(o.clip.sub, usize::from(tab) + 2);
+        assert_eq!(o.gangs_ids(&s), gangs_hoods(&s.world, gang, s.player(), 0));
+        let offer = if gang == s.player() { Btn::OfferSelf(0) } else { Btn::Offer(gang as u8, 0) };
+        assert!(centre(&o, offer).is_some());
+    }
+}
+
 /// The Gangs page: the five stance buttons give 467..471 on a rival's tab and on the player's own, and the
 /// unattached tab, which the original does not hit-test them on, gives none.
 #[test]
@@ -115,7 +141,7 @@ fn stance_buttons_give_their_own_help_on_every_gang_tab() {
         for (k, x, y, is_own) in buttons {
             assert_eq!(o.help_at(&art, &s, x, y), 467 + k as i32, "tab {tab} stance {k}");
             assert!(has_more(467 + k as i32));
-            assert_eq!(is_own, gang_of_tab(tab) == me);
+            assert_eq!(is_own, usize::from(tab) == crate::plan::gang_colour(&s.world, me));
             if is_own {
                 // 0x74EF40 writes the selected gang's offer slot, including the player's own slot.
                 let mut expected = s.world.clone();

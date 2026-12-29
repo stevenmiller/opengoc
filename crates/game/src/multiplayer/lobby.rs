@@ -14,7 +14,7 @@ use sim::city_rules::CityRules;
 pub enum Choice {
     /// Entry `n` of the local scenario list (`Data\Scenario.txt`, or the independent pack's list).
     Scenario(u16),
-    /// A generated city from this seed. `huge` (80 x 64 blocks) only in Independent mode.
+    /// A generated city from this seed. Old offers can still carry the unsupported size bit.
     City { seed: u32, huge: bool },
 }
 impl Default for Choice {
@@ -63,9 +63,9 @@ impl Game {
             Some(b) => read_rules(b).map(Some).ok_or_else(|| "Invalid Game Rules".into()),
         }
     }
-    /// Whether this PC can play this kind of game at all (a huge city needs Independent mode).
-    pub fn valid(&self, independent: bool) -> bool {
-        self.city_rules().is_ok() && !matches!(self.choice, Choice::City { huge: true, .. } if !independent)
+    /// Keep the size bit in the wire format, but refuse old large-city offers in both modes.
+    pub fn valid(&self, _independent: bool) -> bool {
+        self.city_rules().is_ok() && !self.huge()
     }
     pub fn huge(&self) -> bool {
         matches!(self.choice, Choice::City { huge: true, .. })
@@ -192,7 +192,7 @@ pub fn city(g: &formats::GameDir, game: &Game) -> Result<crate::session::Session
             let s = if g.is_independent() {
                 crate::independent_city::start(g, &setup, &leader, huge, Some(seed), None)?
             } else if huge {
-                return Err("A huge city needs Independent mode".into());
+                return Err("Only standard cities are supported".into());
             } else {
                 Session::build_city(g, &setup, &leader, seed, &[], sim::map_size::MapSize::ORIGINAL, sim::gang_slots::ORIGINAL_GANGS, None, None, None)?
             };
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(has(None, &offer(city, check(None, city).unwrap())), Ok(()));
         assert_eq!(has(None, &offer(city, [0; 32])), Err(Missing::Different));
         assert!(!Game { choice: Choice::City { seed: 1, huge: true }, rules: None }.valid(false));
-        assert!(Game { choice: Choice::City { seed: 1, huge: true }, rules: None }.valid(true));
+        assert!(!Game { choice: Choice::City { seed: 1, huge: true }, rules: None }.valid(true));
         assert!(describe(Some(&cat), Choice::Scenario(1)).ends_with(": B"));
     }
 }

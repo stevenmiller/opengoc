@@ -123,6 +123,7 @@ fn a_building_window_only_shows() {
 
 /// Ctrl+Q, Ctrl+L, Ctrl+S and the Fan edition's order keys.
 #[test]
+#[cfg(feature = "fan-edition")]
 fn hot_keys_do_not_leave_save_load_or_order() {
     let Some((art, mut s)) = scene() else { return };
     let mut f = Frame::new(800, 600);

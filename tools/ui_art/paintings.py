@@ -159,7 +159,10 @@ def gauge(w, h, k, n, small=False):
     if k:
         mask = Image.new('L', face.size)
         d = ImageDraw.Draw(mask)
-        d.pieslice((0, 0, face.width-1, face.height-1), -90, -90 + 360*k/n, fill=255)
+        # The red dial is red outside its ring as well. Take the glass only, up to the bright band inside the ring,
+        # where the two dials are the same.
+        rim = .07*face.width
+        d.pieslice((rim, rim, face.width-1-rim, face.height-1-rim), -90, -90 + 360*k/n, fill=255)
         face.paste(office(dial + 'red', compact), (0, 0), mask)
     image = Image.new('RGBA', (w, h))
     image.paste(face, ((w-face.width)//2, (h-face.height)//2))

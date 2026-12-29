@@ -1088,7 +1088,7 @@ impl Organiser {
             return false;
         }
         let max = clipboard::recs().map_or(24, |r| r.edit.r800.w.max(1) as usize);
-        let t = self.targets_for(s);
+        let t = self.order_targets(s, 9);
         let Some(mut c0) = self.ord.sel.take() else { return false };
         let now = crate::street_balloons::now_ms();
         if c0.biz.as_mut().is_some_and(|b| b.panel.type_char(c, max, now)) {
@@ -1240,7 +1240,7 @@ impl Organiser {
         if !self.card_sel_active() {
             return;
         }
-        let t = self.targets_for(s);
+        let t = self.order_targets(s, 9);
         let Some(mut c) = self.ord.sel.take() else { return };
         match b {
             BizBtn::Tab(i) => {
@@ -1289,7 +1289,7 @@ impl Organiser {
         if !self.card_sel_active() || !self.ord.sel.as_ref().is_some_and(|c| c.class == 2) {
             return false;
         }
-        let t = self.targets_for(s);
+        let t = self.order_targets(s, 9);
         let (max, illegal) = t.lots.max_size();
         // 0x5424B0(1) -> 0x5FBB70: the new box takes the focus only when no other edit box has it (run 73 n)
         let other = self.edit_focus_but_biz();
@@ -2178,6 +2178,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "fan-edition")]
     fn set_up_business_ui_week25_fan() {
         set_up_business_ui_ed("Week 25.011", true);
     }

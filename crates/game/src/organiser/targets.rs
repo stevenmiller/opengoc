@@ -82,6 +82,9 @@ pub struct TargetLists {
     /// Unreserved Explore, Collect and Adjust grids for viewing or cancelling a block plan.
     /// The original shares the last two, but GO6 removes empty shops from Collect only.
     block_masks: [BitGrid; 3],
+    /// Only Intimidate orders given during this visit took tiles from list 0xB. A loaded order
+    /// may have been issued with different GU46 settings, or overlap another team's new order.
+    pub(super) intimidate_tiles: HashMap<i32, BitGrid>,
     /// Our empty lots by the business sizes of Set up business (bizcard.rs).
     pub lots: Lots,
     /// The order verbs' states as 0x5AB220 stored them when the lists were built (organiser `+0x3118`): fixed for
@@ -343,6 +346,11 @@ impl TargetLists {
             1 | 4 | 5 | 6 | 8 | 10 | 14 | 15 => {
                 if let Some(n) = class_list(class, 0) {
                     change.apply(&mut self.grids[n], sel);
+                    if class == 14 && matches!(change, TileChange::Release) {
+                        for held in self.intimidate_tiles.values() {
+                            TileChange::Reserve.apply(&mut self.grids[n], held);
+                        }
+                    }
                 }
             }
             2 => self.change_lots(sel, change),
@@ -879,7 +887,7 @@ impl TargetLists {
         let (centre, other) = lots.unwrap_or_else(|| (tile_grid(w), tile_grid(w)));
         let lots = Lots::build(centre, other, &grids[0x17]);
         let block_masks = [grids[0].clone(), grids[1].clone(), grids[0x16].clone()];
-        let mut t = TargetLists { lists, grids, block_masks, lots, verbs: [[0; 8]; 4] };
+        let mut t = TargetLists { lists, grids, block_masks, intimidate_tiles: HashMap::new(), lots, verbs: [[0; 8]; 4] };
         t.verbs = t.compute_verb_states();
         t
     }
@@ -1576,6 +1584,69 @@ mod tests {
         assert_eq!(dead.lists, before.lists);
     }
 
+    /// #290. The saved order was given with GU46. Edit opens a new card under the current settings.
+    #[test]
+    fn editing_a_saved_order_respects_the_current_shop_targets() {
+        use super::super::Organiser;
+        use sim::plans::world::{add_plan, tile_area, OrderCard};
+        let Some(dir) = formats::test_game_dir() else { return };
+        crate::org_art::init(&dir);
+        crate::names::init(&dir);
+        let mut s = Session::new_game(&dir, "Scene2.dat").unwrap();
+        let me = s.player();
+        let w = &mut s.world;
+        let lt = w.obj(w.gangs[me].boss).child_list("t1f_a")[0];
+        let (id, x, y) = living_shopkeeper(w, me);
+        let (b, k) = sim::tick::building_attack::save_tile(w, x as i16, y as i16).unwrap();
+        let TileBody::Kind3 { building, .. } = &mut w.game.city.blocks[b].tiles[k].body else { panic!() };
+        building.bits_28 |= 0x10;
+        w.obj_mut(id).data.actor_mut().unwrap().bits_24.0[8] |= 1 << me;
+        let mut t = TargetLists::build(w, me);
+        assert!(!gbit(&t.grids[0xB], x, y));
+        for enabled in [false, true] {
+            if enabled {
+                t.include_closed_squealers(&s.world, me);
+            }
+            for n in [0xA, 0xB, 0x14] {
+                assert!(t.lists[n].windows(2).all(|pair| pair[0] < pair[1]), "sorted targets for Edit");
+            }
+            for kind in [0x13, 0x18, 0x1A] {
+                let mut o = Organiser::new();
+                o.targets = Some(std::rc::Rc::new(t.clone()));
+                let mut card = OrderCard::new(kind);
+                card.target = Some(id);
+                (card.pos.x, card.pos.y) = (x as i16, y as i16);
+                let (i, _, _) = s.with_serial(|w, n| add_plan(w, lt, &card, n));
+                o.view_open(&s, lt, i);
+                o.view_edit(&mut s);
+                let edit = o.ord.sel.as_ref().unwrap();
+                assert!(o.targets.as_ref().unwrap().grids[0xB] == t.grids[0xB], "Edit changed the Intimidate grid");
+                assert_eq!((edit.person, edit.confirm), (enabled.then_some(id), enabled), "kind {kind}");
+            }
+        }
+        // A saved area overlaps a different order given this visit. Editing the old order must
+        // keep both the already booked tile and the now ineligible shop off the new card.
+        let mut t = TargetLists::build(&s.world, me);
+        let sites: Vec<_> = cells(&t.grids[0xB]).into_iter().filter(|&(a, b)| {
+            tile_ref(&s.world, a, b).is_some_and(|t| t.kind == 3 && t.a == -1)
+        }).take(3).collect();
+        assert_eq!(sites.len(), 3);
+        t.change_tiles(14, &tile_area(&sites[..1]), TileChange::Reserve);
+        let mut o = Organiser::new();
+        o.targets = Some(std::rc::Rc::new(t));
+        let mut card = OrderCard::new(0x13);
+        card.area = Some(tile_area(&[sites[0], sites[1], sites[2], (x, y)]));
+        let (i, _, _) = s.with_serial(|w, n| add_plan(w, lt, &card, n));
+        o.view_open(&s, lt, i);
+        o.view_edit(&mut s);
+        let edit = o.ord.sel.as_ref().unwrap();
+        for (pos, expected) in [((x, y), false), (sites[0], false), (sites[1], true), (sites[2], true)] {
+            assert_eq!(gbit(&edit.layer1, pos.0, pos.1), expected);
+            assert_eq!(gbit(&edit.sel, pos.0, pos.1), expected);
+        }
+        assert!(edit.confirm);
+    }
+
     /// #18: undo one order, not the whole visit. Also check the centre/single split
     /// and the three larger lot grids without needing installed scenario data.
     #[test]
@@ -1594,6 +1665,7 @@ mod tests {
             lists: vec![vec![]; N_LISTS],
             grids: vec![sites.clone(); N_LISTS],
             block_masks: [sites.clone(), sites.clone(), sites.clone()],
+            intimidate_tiles: HashMap::new(),
             lots: Lots::build(centre, ring, &sites),
             verbs: [[0; 8]; 4],
         };

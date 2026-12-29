@@ -188,3 +188,30 @@ fn a_team_filled_by_personnel_actions_rejects_the_next_drop() {
     assert_eq!(actions::squad_of(&s.world, gang, pool[9]), Some(None));
     assert_eq!(orders(&mut o, &s), before);
 }
+
+#[test]
+fn queued_exploration_updates_the_lieutenant_clock_in_both_modes() {
+    use sim::plans::world::{block_area, give_order, Given, OrderCard};
+    let Some(dir) = crate::pack_table_tests::generated_pack("lt-clock") else { return };
+    let pack = formats::GameDir::without_executable(dir.join("absent")).with_pack(&dir, true).with_independent(vec![]);
+    for g in formats::test_game_dir().into_iter().chain([pack]) {
+        let mut s = Session::new_city(&g, &Default::default(), &Default::default(), 3).unwrap();
+        let gang = player_gang(&s);
+        let lt = s.world.obj(gang).child_list("t1f_a")[0];
+        let p = &sim::week::gang_data(&s.world, s.player()).pos_2d0;
+        let (x, y) = (i32::from(p.x) / 5, i32::from(p.y) / 5);
+        let mut ranks = vec![];
+        for dx in [0, 1, -1, 2, -2] {
+            let mut card = OrderCard::new(12);
+            card.area = Some(block_area(&[(x+dx, y)]));
+            let answer = s.with_serial(|w,n| give_order(w, gang, lt, &card, n));
+            if !matches!(answer, Given::Added { .. }) { break; }
+            let ObjData::T1F(l) = &s.world.obj(lt).data else { unreachable!() };
+            ranks.push((l.plans_a.len(), l.f_174, lt_rank(&s.world, lt)));
+        }
+        eprintln!("independent={} plans, time, clock {ranks:?}", g.is_independent());
+        assert!(ranks.len() >= 2 && ranks.windows(2).all(|p| p[1].0 > p[0].0 && p[1].1 >= p[0].1 && p[1].2 >= p[0].2));
+        assert!(ranks.last().unwrap().2 > ranks[0].2);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

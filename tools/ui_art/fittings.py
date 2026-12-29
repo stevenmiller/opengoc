@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 import catalog
 import decisions
+import edges
 import enamel
 import kit
 import layout
@@ -17,7 +18,7 @@ import verbs
 def socket(side, subject=None, pressed=False, circular=False, *, black=False):
     """Shallow inset squares, raised circular fittings and a red selection lip."""
     n = side * 4
-    face = Image.new('RGBA', (n, n), kit.SECTION)
+    face = Image.new('RGBA', (n, n), edges._ground or kit.SECTION)
     draw = ImageDraw.Draw(face)
     if circular:
         rim = ((0, '#655d49', '#383329'), (4, '#fff6cd', '#897b53'),
@@ -73,13 +74,12 @@ def socket(side, subject=None, pressed=False, circular=False, *, black=False):
         mask = Image.new('L', ivory.size)
         ImageDraw.Draw(mask).ellipse((0, 0, inner-1, inner-1), 255)
     face.paste(ivory, (13, 13), mask)
-    # The bank has one transparent index. Antialias against the actual
-    # rail colour before keying out the corners, not on a black matte.
+    # The bank has one transparent index. The corners already carry the colour the key lies on, so smoothing mixes
+    # the rim with it; edges.finish draws the rim once more after the pictures are stamped.
     face = face.resize((side, side), Image.Resampling.LANCZOS)
     if circular:
-        matte = Image.new('L', (n, n))
-        ImageDraw.Draw(matte).ellipse((0, 0, n-1, n-1), 255)
-        face.putalpha(matte.resize(face.size, Image.Resampling.BOX).point(lambda a: 255 if a else 0))
+        floor = 255*edges.FLOOR if edges._ground else 128
+        face.putalpha(edges.disc(face.size).point(lambda a: 255 if a >= floor else 0))
     return face
 
 
@@ -111,7 +111,8 @@ def rails(res):
         start = 0 if bank in (2, 11) else max(0, x-half)
         # A single strip of stock. Let the lower selectors and the
         # round clipboard clasp sit directly on it, without a second rim.
-        end = min(w, x+half+1)
+        # the same width on either side of its keys, except where the strip runs into the binding
+        end = min(w, x+half+int(bank in (2, 11)))
         falloff = Image.linear_gradient('L').resize((w, h))
         shade = ImageOps.colorize(falloff, '#ad9f80', '#c9bd9d',
                                   mid='#fff3cf', midpoint=118)
@@ -134,33 +135,32 @@ def rails(res):
 
 def round_keys(res):
     """Mode switches, clipboard and resources share the square keys' metalwork."""
-    small = res == '640'
     for first, name in ((35, 'document'), (38, 'exclaim'), (99, 'document')):
         for state in range(2 if first == 99 else 3):
             index = first+state
             w, h = layout.SIZES[res, 0, index][:2]
             x, y, side = layout.round_key(res, first, state)
             key = Image.new('RGBA', (w, h))
-            key.paste(socket(side, name if state < 2 else None, state == 1, True), (x, y))
+            with edges.on(edges.ground(res, 0, index)):
+                key.paste(socket(side, name if state < 2 else None, state == 1, True), (x, y))
             yield 0, index, key
 
-    w, h, _, dy = layout.SIZES[res, 16, 0]
+    w, h = layout.SIZES[res, 16, 0][:2]
     rail = Image.new('RGBA', (w, h))
     # The compact strip overlaps the clipboard. Leave its top and the
     # binding clear. Seat both states on the same pixel, including the
     # extra left bearing of the first compact pressed sprite.
     for row, name in enumerate(('bust_hat', 'car', 'pistol')):
         index = row+1
-        side = 26 if small else 37
-        x, y = (9, 52+32*row+int(row > 0)) if small else (3, 11+41*row)
-        rail.alpha_composite(pieces.grey_olive(socket(side, name, circular=True, black=True)), (x, y-dy))
+        x, y, side = layout.mode_key(res, row)
+        rail.alpha_composite(pieces.grey_olive(socket(side, name, circular=True, black=True)), (x, y))
         for slot, art in ((index, name), (index+3, None)):
-            w, h, sx, _ = layout.SIZES[res, 16, slot]
+            w, h = layout.SIZES[res, 16, slot][:2]
             # Only replace the disc; leave the stock showing around it.
             cover = Image.new('RGBA', (w, h))
             key = socket(side, art, art is not None, circular=True, black=True)
             cover.alpha_composite(key if art is not None else pieces.grey_olive(key),
-                                  (1+int(small and row == 0)-sx, 1))
+                                  layout.mode_cover(res, slot))
             yield 16, slot, cover
     yield 16, 0, rail
 
@@ -170,8 +170,7 @@ def card_controls(res):
     deck = enamel.ART.get('insert-deck')
     if deck is not None:
         card = deck.resize(layout.SIZES[res, 10, 0][:2], Image.Resampling.LANCZOS)
-        card.putalpha(card.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
-        yield 10, 0, card
+        yield 10, 0, edges.key(card, edges.ground(res, 10, 0))
 
     # 0x475570: the large frames navigate the deck; the narrow pair
     # navigates the second card. Leave the two absent end stops invisible.
@@ -193,8 +192,7 @@ def card_controls(res):
                     mark = ImageEnhance.Brightness(mark).enhance(.75)
             image = Image.new('RGBA', (w, h))
             image.paste(mark, (0, (h-height)//2))
-            image.putalpha(image.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
-            yield 9, index, image
+            yield 9, index, edges.key(image, edges.ground(res, 9, index))
 
 
 def mark_key(size, pressed=False, tick=False):
@@ -208,23 +206,28 @@ def mark_key(size, pressed=False, tick=False):
     return key
 
 
+def seated_mark(res, bank, index, pressed=False, tick=False):
+    with edges.on(edges.ground(res, bank, index)):
+        return mark_key(layout.SIZES[res, bank, index][:2], pressed, tick)
+
+
 def close_keys(res):
     # Person card, clipboard, tax panel and dismiss marks. The folded
     # page corners double as map navigation, not standalone X buttons.
     for bank, idle, pressed in ((9, 40, 41), (26, 245, 246), (0, 104, 105),
                                 (7, 0, 5), (7, 55, 54), (7, 62, 63), (22, 29, 31)):
         for index in (idle, pressed):
-            yield bank, index, mark_key(layout.SIZES[res, bank, index][:2], index == pressed)
+            yield bank, index, seated_mark(res, bank, index, index == pressed)
     for bank, index in ((9, 42), (13, 17)):
-        yield bank, index, mark_key(layout.SIZES[res, bank, index][:2])
+        yield bank, index, seated_mark(res, bank, index)
 
 
 def accept_keys(res):
     for bank, idle, pressed in ((0, 101, 102), (7, 4, 9), (7, 59, 60), (22, 28, 30)):
         for index in (idle, pressed):
-            yield bank, index, mark_key(layout.SIZES[res, bank, index][:2], index == pressed, tick=True)
+            yield bank, index, seated_mark(res, bank, index, index == pressed, tick=True)
     for index in (10, 14):
-        key = mark_key(layout.SIZES[res, 7, index][:2], tick=index == 14)
+        key = seated_mark(res, 7, index, tick=index == 14)
         muted = ImageOps.colorize(key.convert('L'), '#766c58', '#ded7c4')
         muted.putalpha(key.getchannel('A'))
         yield 7, index, muted
@@ -311,21 +314,10 @@ def clipboard(res):
 
 
 def wire_clip(side):
-    """A narrow steel clip lying across the corner of the note, long side down to the right."""
+    """The book's paperclip with its soft edge and shadow, to lay over a sheet."""
     clip = kit.Pic(side, side)
-    k = side/40
-
-    def run(x, far, near, r, turn):        # a U-turn of radius r about (x, far)
-        return [(x+r*math.cos(math.radians(a)), far+near*r*math.sin(math.radians(a))) for a in turn]
-    path = [(-1.4, 12)] + run(1.6, 37, 1, 3, range(180, -1, -15)) + run(.7, 4.6, -1, 3.9, range(0, 181, 15)) + [(-3.2, 32)]
-    lean = math.radians(-43)
-    points = [(k*(4.4+u*math.cos(lean)-v*math.sin(lean)), k*(4+u*math.sin(lean)+v*math.cos(lean))) for u, v in path]
-    wire = clip.stroke(points, max(1.4, 1.7*k))
-    clip.shadow(wire, 1, 1.2, .8, .55)
-    clip.paint(clip.stroke(points, max(2.3, 2.6*k)), (74, 72, 74), .85)
-    clip.paint(wire, (166, 169, 176))
-    clip.paint(clip.stroke([(x-.35, y-.35) for x, y in points], .6), (255, 255, 252), .75)
-    return clip.image(threshold=.5)
+    pieces.paperclip(clip, 0, 0, side)
+    return clip.image()
 
 
 def punch(sheet, x, y, r):
@@ -381,6 +373,8 @@ def skill_paper(res, index):
         sheet = lifted_corner(sheet, edge, bottom, curl)
         punch(sheet, edge, round(h*.41), 4 if small else 5)
         sheet.alpha_composite(wire_clip(side), (0, 0))
+        # The clip and its shadow reach past the paper on to the page.
+        sheet = edges.key(sheet, edges.PAGE)
         end = w-5
     else:
         # Print straight on the page below the last portrait. Stop before

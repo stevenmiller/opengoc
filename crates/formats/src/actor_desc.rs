@@ -177,37 +177,46 @@ const DOOR_AHEAD: i32 = 4;
 const DOOR_REAR: i32 = 10;
 const DOOR_FRAMES: usize = 4;
 
-/// One step of the two-stage pull-in (manoeuvre 8): four of them make one tile of 96 sub-units.
-const PULL_IN_STEP: u16 = 24;
-
 /// The 14 vehicle manoeuvres (`sim::tick::vehicle_move::Maneuvers`): 0 turn right (slow), 1 turn left (slow), 2 park,
 /// 3 pull out, 4 U-turn, 5 drive around, 6 / 7 skid right / left, 8 / 9 pull in / out (two-stage), 10 / 11 change to the
 /// left / right lane, 12 / 13 pull out from / in from parked. A step turns the heading by `a` whole headings (one
 /// sixteenth of a turn, negative = left) and then drives `b` sub-units. The drive snaps the vehicle onto the next
-/// way-point's lane when a manoeuvre ends, so only the sketch of the path matters: a right turn is a quarter circle of
-/// four steps with a radius of about a quarter tile (a chord of 9 for 22.5 degrees at radius 24), a left turn the
-/// same with the radius three times as large (it crosses the other lane); a U-turn is eight steps, a lane change an
-/// S of two steps. No step sets a speed: the vehicle keeps the speed it has.
+/// way-point's lane when a manoeuvre ends. Finish on that lane to avoid jumping across the road.
 fn maneuvers_v2() -> Vec<Vec<ScriptStep>> {
     let steps = |v: &[(i8, u16)]| -> Vec<ScriptStep> { v.iter().map(|&(a, b)| ScriptStep { a: a as u8, b, items: Vec::new() }).collect() };
-    let arc = |n: usize, turn: i8, chord: u16| steps(&vec![(turn, chord); n]);
+    // Vehicle_route_corners (0x5F31E0) cuts BOTH approaches short by half a tile.
+    // Vehicle_script_step (0x613B60) measures along the larger axis. At 22.5 degrees
+    // a run of 16 adds floor(16*tan(pi/8)) = 6 on the other axis. Mirror the
+    // segments about the diagonal to travel 6 + 16 + 20 + 6 = 48 on each axis.
+    let corner = |turn| steps(&[(0, 6), (turn, 16), (turn, 20), (turn, 16), (turn, 6)]);
+    // From kerb_lane (0x5F2F60) to lane_by_street_kind (0x614E10):
+    // advance a quarter tile to the middle, finishing four units off the
+    // dividing line. A 45 degree step moves equally on both axes.
+    const TILE: u16 = 96;
+    const QUARTER: u16 = TILE / 4;
+    const KERB: u16 = QUARTER - 4;
+    let park = |turn: i8, run| steps(&[(turn, KERB), (-turn, run - KERB)]);
+    let change = |turn: i8| steps(&[(turn, TILE / 2), (-turn, TILE / 2)]);
     vec![
-        arc(4, 1, 9),
-        arc(4, -1, 27),
-        steps(&[(1, 8), (-1, 8), (0, 6)]),
-        steps(&[(-1, 8), (1, 8)]),
-        arc(8, -1, 12),
-        steps(&[(-1, 10), (1, 10), (1, 10), (-1, 10)]),
-        arc(4, 1, 14),
-        arc(4, -1, 34),
-        // the two-stage pull-in runs over a whole tile (4 x 24 = 96 sub-units): shorter, a detective's car stopped one
-        // tile past its kerb stop, on a block corner, and could not plan a drive from there (docs/status/indep-cars.md)
-        steps(&[(1, PULL_IN_STEP), (-1, PULL_IN_STEP), (1, PULL_IN_STEP), (-1, PULL_IN_STEP)]),
-        steps(&[(-1, 8), (1, 8), (-1, 8), (1, 8)]),
-        steps(&[(-1, 10), (1, 10)]),
-        steps(&[(1, 10), (-1, 10)]),
-        steps(&[(-1, 6), (1, 6), (0, 8)]),
-        steps(&[(1, 6), (-1, 6), (0, 4)]),
+        corner(1),
+        corner(-1),
+        park(2, QUARTER),
+        park(-2, TILE / 2),
+        // Enter the next half tile, reverse and finish one lane to the left.
+        steps(&[(0, 52), (-1, 8), (-1, 9), (-1, 10), (-1, 4), (-1, 10), (-1, 9), (-1, 8), (-1, 4)]),
+        // 0x6121F0 starts the pass on the edge of the occupied tile.
+        // Stay left through its middle and return at the far edge.
+        steps(&[(-2, KERB), (2, TILE - 2 * KERB), (2, KERB), (-2, 1)]),
+        corner(1),
+        corner(-1),
+        // The two-stage stop starts one tile earlier (docs/status/indep-cars.md).
+        steps(&[(0, TILE / 2), (0, TILE / 2), (2, KERB), (-2, QUARTER - KERB)]),
+        steps(&[(-2, KERB), (2, QUARTER - KERB), (0, TILE / 2), (0, TILE / 2)]),
+        change(-2),
+        change(2),
+        // Outer lane offset in Vehicle_drive_script (0x6138A0).
+        steps(&[(-2, QUARTER / 2), (2, QUARTER), (0, QUARTER / 2)]),
+        steps(&[(2, QUARTER / 2), (-2, QUARTER + QUARTER / 2)]),
     ]
 }
 
@@ -336,8 +345,9 @@ mod tests {
             assert_eq!(script.iter().map(|s| s.a as i8).sum::<i8>(), 0, "manoeuvre {n} ends on its first heading");
         }
         assert!(d.scripts.iter().flatten().all(|s| s.b > 0 && s.items.is_empty()));
-        // the two-stage pull-in covers one tile (shorter left detectives' cars on block corners, indep-cars)
-        assert_eq!(d.scripts[8].iter().map(|s| u32::from(s.b)).sum::<u32>(), 96);
+        // A two-stage stop adds a full tile to the one-stage approach.
+        let run = |n: usize| d.scripts[n].iter().map(|s| u32::from(s.b)).sum::<u32>();
+        assert_eq!(run(8) - run(2), 96);
         assert!(ActorDescription::parse(r#"{"generated":"procedural-v3"}"#).is_err());
     }
 

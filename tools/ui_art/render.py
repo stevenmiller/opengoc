@@ -24,6 +24,7 @@ import catalog  # noqa: E402
 import city  # noqa: E402
 import clippings  # noqa: E402
 import decisions  # noqa: E402
+import edges  # noqa: E402
 import enamel  # noqa: E402
 import fittings  # noqa: E402
 import paintings  # noqa: E402
@@ -427,6 +428,11 @@ def page_sprite(res, file, index, w, h, portraits=None):
 
 
 def _page_sprite(res, file, index, w, h, portraits=None):
+    with edges.on(edges.ground(res, file, index)):
+        return _recipe(res, file, index, w, h, portraits)
+
+
+def _recipe(res, file, index, w, h, portraits):
     e = catalog.entry(file, layout.index_800(res, file, index), w, h, res)
     kind, args = e[0], e[1:]
     seed = 1000 * file + layout.index_800(res, file, index)
@@ -494,8 +500,7 @@ def _page_sprite(res, file, index, w, h, portraits=None):
         if args == ('file',) and 'insert-deck' in enamel.ART:
             deck = enamel.ART['insert-deck'].resize((w, h), Image.Resampling.LANCZOS)
             enamel.place(deck, 'scales', int(.70*w), int(.58*h), int(.19*h))
-            deck.putalpha(deck.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
-            return deck
+            return edges.key(deck)
         return stationery.pad(w, h, seed, *args)
     if kind == 'clipping':
         return clippings.page(args[0], w, h, seed, res)
@@ -905,7 +910,9 @@ def render(out, portraits=None, blender='blender'):
         image.save(path)
     for res in layout.SETS:
         w, h = layout.page_sprites(res)[1, 3][:2]
-        pieces.star(w, h, 1003, empty=True).save(out / res / 'star-outline.png')
+        # the empty star must have the very edge of the full one it stands beside
+        with edges.on(edges.ground(res, 1, 3)):
+            pieces.star(w, h, 1003, empty=True).save(out / res / 'star-outline.png')
         card_art.shadow(pictures[layout.sprite_name(res, 0, 28)]).save(out / res / 'jail-shadow.png')
     import key_print
     import order_print

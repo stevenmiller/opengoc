@@ -39,6 +39,8 @@ const FLASH_COLOURS: [u8; 2] = [0xB1, 0xB6];
 
 /// The view's art (game `+0x7B8` loader 0x727DB0, `MapGfx_load_tiles` 0x5C20B0, `Game_ctor` 0x650EE0).
 pub struct RoofArt {
+    /// Generated tracks use the route direction even before the first tick.
+    route_trams: bool,
     pub landmarks: crate::landmarks::Kit,
     /// `mediumroofs.tyl` tile 2i: the plain roof (`+0x7D0`, opaque).
     pub roofs: Vec<Vec<u8>>,
@@ -85,6 +87,7 @@ fn load(g: &formats::GameDir) -> Option<RoofArt> {
         }
     }
     Some(RoofArt {
+        route_trams: g.is_independent(),
         landmarks: crate::landmarks::Kit::load(g),
         variants,
         roofs: plain,
@@ -671,7 +674,15 @@ impl Roof {
                 let (x, y) = cell(tx, ty);
                 for &i in list {
                     let d = &objs.all[i as usize];
-                    let Some((bank, frame, pc)) = object_frame(w, d, street, local, colours) else { continue };
+                    let Some((bank, mut frame, pc)) = object_frame(w, d, street, local, colours) else { continue };
+                    let mut shift = (0, 0);
+                    if let (8, crate::street::Thing::Obj(id)) = (d.class, d.thing) {
+                        let initial = if ra.route_trams && d.dir == 0 && d.dir2 == 0 {
+                            w.obj(id).data.vehicle().and_then(|v| v.waypoints.first())
+                                .and_then(|wp| initial_tram(wp.head.f_0a as i8, wp.head.f_0b as i8))
+                        } else { None };
+                        (frame, shift) = initial.unwrap_or_else(|| (frame, tram_lane_shift(w, id)));
+                    }
                     let (sprite, rgb) = if bank {
                         let alt = match d.thing {
                             crate::street::Thing::Obj(id) if !ra.traffic.is_empty() => traffic_variant(id.0, d.f0c, frame).and_then(|i| ra.traffic.get(i)),
@@ -682,11 +693,8 @@ impl Roof {
                         (art.dots.get(frame), &art.cursor_rgb)
                     };
                     let Some(sp) = sprite else { continue };
-                    let (mut px, mut py) = (x + i32::from(d.sub_x as i8) * CELL / UNITS, y + i32::from(d.sub_y as i8) * CELL / UNITS);
-                    if let (8, crate::street::Thing::Obj(id)) = (d.class, d.thing) {
-                        let (dx, dy) = tram_lane_shift(w, id);
-                        (px, py) = (px + dx, py + dy);
-                    }
+                    let px = x + i32::from(d.sub_x as i8) * CELL / UNITS + shift.0;
+                    let py = y + i32::from(d.sub_y as i8) * CELL / UNITS + shift.1;
                     f.sprite(&crate::gang_colour::palette(rgb, pc), sp, px - ((i32::from(sp.w) + 1) >> 1) - i32::from(sp.x), py - ((i32::from(sp.h) + 1) >> 1) - i32::from(sp.y));
                 }
             }
@@ -1064,6 +1072,20 @@ fn tram_lane_shift(w: &World, id: ObjId) -> (i32, i32) {
     lane_shift(b, n)
 }
 
+// 0x53A520 supplies the direction before 0x621020 sets either facing.
+// As in street_draw, change only the picture. Install art retains 0x756FE0.
+fn initial_tram(dx: i8, dy: i8) -> Option<(usize, (i32, i32))> {
+    let heading = match (dx, dy) {
+        (0, -1) => 0,
+        (1, 0) => 1,
+        (0, 1) => 2,
+        (-1, 0) => 3,
+        _ => return None,
+    };
+    let (dir, _) = sim::tick::tram::facing(heading, 4);
+    Some((tram_frame(dir.into()), lane_shift(heading, 4)))
+}
+
 fn lane_shift(b: u8, n: u8) -> (i32, i32) {
     if b == 0 {
         (-1, 0)
@@ -1202,6 +1224,15 @@ pub fn help(zone: u32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_tram_starts_on_the_same_track_as_its_first_tick() {
+        for (h, (dx, dy)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
+            let dir = sim::tick::tram::facing(h as u8, 4).0;
+            assert_eq!(initial_tram(dx, dy), Some((tram_frame(dir.into()), lane_shift(h as u8, 4))));
+        }
+        assert_eq!(initial_tram(0, 0), None);
+    }
 
     /// Class 8's lane shift of 0x756FE0 by `+0x4A` against the template's facing count (16 here: 0, 4, 8, other).
     #[test]

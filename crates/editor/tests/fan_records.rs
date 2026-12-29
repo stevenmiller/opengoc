@@ -1,3 +1,4 @@
+#![cfg(feature = "fan-edition")]
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Run 82 ah (docs/fan_gang_merger.md): a Fan save's Fan block records (0x22 Hold the city, 0x23 message log filters, 0x24
 //! Gang merger, and other enabled Fan records)
