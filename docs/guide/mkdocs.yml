@@ -1,0 +1,29 @@
+# From the repository root after python -m pip install mkdocs==1.6.1
+# python -m mkdocs build --strict -f docs/guide/mkdocs.yml -d ../guide-preview
+# Open index.html in the output folder. Use a fresh folder since MkDocs cleans it.
+site_name: OpenGOC
+docs_dir: chapters
+use_directory_urls: false
+theme:
+  name: null
+  custom_dir: theme
+plugins: []
+hooks: [reference.py]
+markdown_extensions: [tables, smarty]
+nav:
+  - Getting started: index.md
+  - The city: city.md
+  - Businesses and fronts: business.md
+  - Rackets and protection: protection.md
+  - Hoods: hoods.md
+  - Orders: orders.md
+  - Combat and weapons: combat.md
+  - Police, FBI and courts: law.md
+  - Elections and officials: politics.md
+  - Rivals and diplomacy: rivals.md
+  - Money and the week: week.md
+  - Winning and losing: endings.md
+  - OpenGOC options: options.md
+  - Independent mode: independent.md
+  - Multiplayer: multiplayer.md
+  - Glossary: glossary.md

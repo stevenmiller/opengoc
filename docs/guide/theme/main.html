@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ page.title|e }} · OpenGOC</title>
+<link rel="stylesheet" href="{{ 'book.css'|url }}">
+<body>
+<a class="skip" href="#chapter">Skip to chapter</a>
+<header><a href="{{ 'index.html'|url }}">OpenGOC</a> / Player handbook</header>
+<div class="spread">
+<nav aria-label="Chapters">
+{% for p in nav.pages %}
+<a href="{{ p.url|url }}" {% if p.active %}aria-current="page"{% endif %}><small>{{ '%02d'|format(loop.index) }}</small> {{ p.title|e }}</a>
+{% endfor %}
+</nav>
+<main id="chapter">
+{% for item in page.toc %}
+{% if item.children %}<aside>{% for sub in item.children %}<a href="{{ sub.url }}">{{ sub.title|e }}</a>{% endfor %}</aside>{% endif %}
+{% endfor %}
+{{ page.content }}
+<footer><a href="#chapter">Back to top</a>
+{% if page.next_page %}<a href="{{ page.next_page.url|url }}">{{ page.next_page.title|e }} →</a>{% endif %}</footer>
+</main>
+</div>
+</body></html>
