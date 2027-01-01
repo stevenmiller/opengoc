@@ -7,11 +7,13 @@
 <h3 align="center">An open-source re-implementation of Gangsters: Organized Crime (1998), for Windows and Linux.</h3>
 
 <p align="center">
-  <a href="https://github.com/stevenmiller/opengoc/releases/latest"><img src="https://img.shields.io/github/v/release/stevenmiller/opengoc?color=green&label=latest%20release" alt="Latest release"/></a>
-  <a href="https://github.com/stevenmiller/opengoc/releases"><img src="https://img.shields.io/github/downloads/stevenmiller/opengoc/total?color=green" alt="Downloads"/></a>
+  <a href="https://github.com/OpenGOC/opengoc/releases/latest"><img src="https://img.shields.io/github/v/release/OpenGOC/opengoc?color=green&label=latest%20release" alt="Latest release"/></a>
+  <a href="https://github.com/OpenGOC/opengoc/releases"><img src="https://img.shields.io/github/downloads/OpenGOC/opengoc/total?color=green" alt="Downloads"/></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue" alt="Platforms: Windows and Linux"/>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--or--later-blue" alt="Licence: GPL-3.0-or-later"/></a>
 </p>
+
+> **OpenGOC has moved** to the [OpenGOC organisation](https://github.com/OpenGOC). Old links to `github.com/stevenmiller/opengoc` still bring you here, and the player guide is now at <https://opengoc.github.io/opengoc/>. Launchers from 0.2.18 and earlier no longer show update notices, so download new releases from this page.
 
 ---
 
@@ -19,7 +21,7 @@
 
 | Windows | Linux |
 |---|---|
-| [**Latest release**](https://github.com/stevenmiller/opengoc/releases/latest): `.zip` | [**Latest release**](https://github.com/stevenmiller/opengoc/releases/latest): `linux-x86_64.tar.gz` (early) |
+| [**Latest release**](https://github.com/OpenGOC/opengoc/releases/latest): `.zip` | [**Latest release**](https://github.com/OpenGOC/opengoc/releases/latest): `linux-x86_64.tar.gz` (early) |
 
 **You need your own copy of the original game.** OpenGOC contains none of its files.
 
@@ -55,7 +57,7 @@ OpenGOC is unofficial and is not affiliated with or endorsed by the rights holde
 
 ## 2. Playing on Windows
 
-1. Download the `.zip` from the [latest release](https://github.com/stevenmiller/opengoc/releases/latest).
+1. Download the `.zip` from the [latest release](https://github.com/OpenGOC/opengoc/releases/latest).
 2. Unzip it somewhere writable, outside the game's folder.
 3. Run **OpenGOC.exe**, choose your game's executable with **Browse...**, and press **Play**.
 
@@ -96,7 +98,7 @@ sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 libpulse0 font
 
 ### Step 3: download and start OpenGOC
 
-1. Download `OpenGOC-<version>-linux-x86_64.tar.gz` from the [latest release](https://github.com/stevenmiller/opengoc/releases/latest).
+1. Download `OpenGOC-<version>-linux-x86_64.tar.gz` from the [latest release](https://github.com/OpenGOC/opengoc/releases/latest).
 2. Unpack it and start it with your game folder:
 
 ```sh
@@ -184,7 +186,7 @@ The download does not include mod support for now. Mods are only in builds made 
 - **Could not save:** run OpenGOC from a folder you can write to.
 - **A save or scenario is not listed:** check its name and that it is in a supported folder.
 
-To report a bug, [open an issue](https://github.com/stevenmiller/opengoc/issues) with the version (`game.exe --version`), the steps to reproduce it and the exact error message. If the game crashed, attach the log named in the message box. **Do not attach original game files, extracted assets or saves.**
+To report a bug, [open an issue](https://github.com/OpenGOC/opengoc/issues) with the version (`game.exe --version`), the steps to reproduce it and the exact error message. If the game crashed, attach the log named in the message box. **Do not attach original game files, extracted assets or saves.**
 
 ---
 
