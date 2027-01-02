@@ -996,6 +996,7 @@ fn die(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
 /// 0x517935, 0x425A90 at 0x4264xx, both inlined), before the list removals. The `+0x28` bits 5-6 cleared there
 /// are not modelled (as for the hoods).
 fn killed(p: &mut Person, w: &mut World, _r: &mut PeopleRun) {
+    crate::incidents::death(w, p.id);
     p.body.life = 2;
     let id = p.id;
     if w.tile_base_mut(p.body.pos.x, p.body.pos.y).is_some() {
@@ -1358,6 +1359,7 @@ fn shoot_phase(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: &Street, fo
                 // the target's slot +0x30 (its death; run 35 B: was a stub, busy week Week 25.011 tick 5280: a
                 // detective's shot killed a gangster)
                 r.store(w, p);
+                crate::incidents::wound(w, tid, Some(p.id), crate::incidents::Cause::Gunfire);
                 crate::tick::hood_goals::die(w, r, tid);
                 if let Some(np) = r.load(w, p.id) {
                     *p = np;

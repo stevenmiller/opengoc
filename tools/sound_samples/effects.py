@@ -73,19 +73,24 @@ def alley(rng, dry):
 
 def report(rng, heavy=False):
     t = clock(1.24 if heavy else .84)
-    # Shock front, short downward pressure sweep, then venting gas.
-    freq = rng.uniform(.97, 1.03)*(84 if heavy else 143)
-    body = np.sin(TAU*(freq*t + 4*(1-np.exp(-t/.009))))
-    x = body*env(t, .00045, .051 if heavy else .023)
-    x += 1.1*band(rng, t, 720, 8500)*env(t, .00016, .018 if heavy else .006)
-    x += .88*band(rng, t, 90, 680 if heavy else 1400)*env(t, .0008, .069 if heavy else .026)
+    # Pressure pulse followed by a brief crack and a lower, wider gas roar.
+    # Keep the reflections darker than the direct sound even in a burst.
+    u = t / (rng.uniform(.90, 1.10)*(.0022 if heavy else .00135))
+    x = 2.5*(1-u)*np.exp(-u)
+    x += 1.35*band(rng, t, 1050, 8500)*env(t, .00008, .009 if heavy else .004)
+    x += band(rng, t, 85, 780 if heavy else 1650)*env(t, .00048, .048 if heavy else .023)
+    x += .66*band(rng, t, 65, 230)*env(t, .001, .078 if heavy else .043)
     if heavy:
         put(x, .012, .51*band(rng, t, 120, 2200)*env(t, .001, .065))
         for at, f in [(.49, 437), (.535, 990), (.67, 510), (.689, 1120)]:
             put(x, at, .19*contact(rng, f))
     else:
         put(x, .071, .17*contact(rng, 1450))
-    return alley(rng, np.tanh(1.65*x))
+    dry = np.tanh(1.28*x)
+    reflected = alley(rng, dry) - dry
+    wall = np.convolve(reflected, [.12, .23, .3, .23, .12], mode='same')
+    air = band(rng, t, 220, 2400)*env(t, .046, .19 if heavy else .135)
+    return dry + wall + .21*air
 
 
 def automatic_parts(rng):

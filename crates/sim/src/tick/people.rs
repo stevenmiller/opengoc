@@ -1490,6 +1490,8 @@ pub struct PeopleOptions {
     pub fix_gq4: bool,
     /// BUGS.md GU39: accepting a neutral recruit is not a death or desertion.
     pub fix_gu39: bool,
+    /// BUGS.md GC5: a squad beaten in a street Assault returns to headquarters.
+    pub fix_gc5: bool,
     /// BUGS.md GL9 (a gameplay improvement, not a confirmed original defect): a civilian in sight of a crime becomes
     /// a witness when his hostility minus fear toward the criminal's gang is above this value; `None` = the
     /// original's 64 (`crime_commit::WITNESS_MIN`) unless `witness_by_rule`. Set only by test tools.
@@ -1601,6 +1603,9 @@ pub fn civilian_behave(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         return;
     }
     let kind = p.goals.front().map_or(0, Goal::kind);
+    if kind == 13 && r.opts.fix_gc5 && super::melee::assault_tick(p, w, r) {
+        return;
+    }
     let has = p.has_order();
     let mut ctx = r.ctx(w);
     ctx.own = Some(has);

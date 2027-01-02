@@ -49,10 +49,9 @@ class IndependentTests(unittest.TestCase):
         from sound_samples import build as audio
         self.assertEqual(independent.SOUND_MARKER, audio.MARKER)
         with tempfile.TemporaryDirectory() as root, patch('independent.subprocess.run') as run:
-            independent.build(Path(root) / 'city', 'blender', ffmpeg='/usr/bin/ffmpeg')
+            independent.build(Path(root) / 'city', 'blender', sound=True)
             art = next(call.args[0] for call in run.call_args_list if call.args[0][1].name == 'make_art_pack.py')
-            self.assertEqual(art[art.index('--ffmpeg') - 1:art.index('--ffmpeg') + 2],
-                             ['--sound', '--ffmpeg', '/usr/bin/ffmpeg'])
+            self.assertEqual(art[-2:], ['--sound', '--no-music'])
         with tempfile.TemporaryDirectory() as root:
             pack = Path(root) / 'pack'
             pack.mkdir()

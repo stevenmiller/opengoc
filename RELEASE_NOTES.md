@@ -1,6 +1,26 @@
-# OpenGOC 0.2.18
+# OpenGOC 0.2.19
 
-## What's new in 0.2.18
+## What's new in 0.2.19
+
+- **OpenGOC has moved** to [github.com/OpenGOC/opengoc](https://github.com/OpenGOC/opengoc). Launchers from 0.2.18 and earlier no longer show update notices, so download this release by hand. This one checks the new address.
+- **Mac download (experimental):** the release now includes `OpenGOC-0.2.19-macos.zip`, one app for Apple silicon and Intel Macs. It has not yet been played on a real Mac by the team, so please report what you find. It is not notarized: the first time, right-click the app and choose **Open**. See [installation and first launch](docs/platforms/macos.md).
+- Enable **Incident Book** under **Advanced → Extras** and press **N** to see the week's trouble on one page while the clock waits. Press **Tab** for Rival watch. **F** reveals hidden information only if you enable **Full Intelligence (CHEAT)**. Both options start off and work only in single player. Copy the **Incident Books** folder with your saves to keep the history. The files can contain spoilers even with the cheat off.
+- When you load a save without Incident Book history, the book now counts last week's arrests. People who have been released no longer appear to be in custody.
+- With the Incident Book (GU50) on, you can see what each shop or racket earned and how much reached the gang (#336).
+- **Why won't this shop pay?** In single player, turn on `GU55` under **Advanced → Extras**, then click a shop to see what happened and which orders to try next. If your men might have been turned away at the door, the note just says the shop still isn't paying.
+- Wanted hoods in the recruitment pool show their wanted star again, with or without Use original behavior (#37).
+- During the week, opening an eleventh building window leaves the ten open windows alone. On the organiser map, the first window still shows the new building (#322).
+- With GZ3 on, the original game can load mid-week saves made during an arrest, while a body is on the street or while a street order is running. It may still crash or hang when play resumes, especially during a street order (#323).
+- With GU45 on, the front table fits more shops on each page. Use the two sets of arrows to browse shops and operations separately. Click a column heading to sort.
+- Under **Advanced → Individual fixes → Experimental**, tick **GO7** to pay the land price when buying an empty shop gives you just a lot. It starts off.
+- Under **Advanced → Individual fixes → Experimental**, tick **GC5** to send a squad beaten in a street Assault home for the rest of the week. It starts off.
+- Under **Advanced → Extras**, turn on **Enhanced Diplomacy (GU57)** by mikeyslo to see a rival’s hostility towards you and how much it changed last week. A dash appears until you finish a week after starting or loading a game.
+- The separate **GU56** option by woodk123 and mikeyslo shows the rival’s personality. Hover over the name for its group and description. Both options start off and work only in single player.
+- You can now tell saves from the same day apart by their local date and time on the Save and Load screens and in the main menu Load list.
+- Right-drag either organiser map to scroll all the way to where you let go. You can start near the right edge at 640x480. Pressing an order button leaves the map in place.
+
+## Also in 0.2.18
+
 
 - **Police and courts** now lets you keep arrest trials without making free partners wanted just because someone was arrested. Leave GL10 on and tick GL12 under **Advanced → Individual fixes → Police and courts**. GL12 starts off. Testimony and detective work can still make partners wanted.
 - **Continuing a game** now picks your latest weekly autosave. Slot 12 wins a tie. Turn off GU49 to use slot 12 alone. A failed manual save or autosave keeps the previous file.

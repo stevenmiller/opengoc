@@ -110,31 +110,36 @@ pub fn scrolled(top: usize, rows: usize, n: usize, notches: i32) -> usize {
     (top as i64 - i64::from(notches)).clamp(0, max) as usize
 }
 
-/// GU33: the "first-last" / "of count" lines under the page-down arrow's place (centred on the arrow, in the rows'
+/// GU33: the "first-last" / "of count" lines under the page-down arrow's place (right-aligned in the rows'
 /// normal ink), for the clipboard's lists and the business type panel. `arrows`: the drawn page up / down boxes
 /// (None when not drawn, i.e. disabled). `above`: the top of what is drawn below them (the clipboard's People /
 /// Buildings buttons): the two lines are lifted to end 4 pixels above it (the arrow's box ends 8 transparent
 /// pixels below its arrow, so there is room).
 pub(super) fn page_count(f: &mut Frame, art: &Art, oa: &org_art::OrgArt, cr: &Recs, arrows: [Option<(i32, i32, i32, i32)>; 2], range: (usize, usize, usize), above: Option<i32>) {
     let below = match arrows {
-        [_, Some(d)] => Some((d.0 + d.2 / 2, d.1 + d.3, d.0 + d.2)),
+        [_, Some(d)] => Some((d.1 + d.3, d.0 + d.2)),
         // only page up: the down arrow's place is the record's distance below it
-        [Some(u), None] => Some((u.0 + u.2 / 2, u.1 + u.3 + (cr.down.r800.y - cr.up.r800.y), u.0 + u.2)),
+        [Some(u), None] => Some((u.1 + u.3 + (cr.down.r800.y - cr.up.r800.y), u.0 + u.2)),
         _ => None,
     };
-    let Some((cx, y, right)) = below else { return };
+    let Some((y, right)) = below else { return };
     let (a, b, n) = range;
     art.ink.set(Some(oa.ink(cr.rows[0].r800.ink[0].0)));
     let lh = crate::msgbox::line_height(&art.font);
     let y = above.map_or(y + 4, |b| (y + 4).min(b - 2 * lh - 4));
     let lines = [format!("{a}-{b}"), format!("of {n}")];
-    // a long count ("of 2003") would run onto the clipboard's edge right of the arrows: both lines move left until
-    // the wider one ends 2 pixels right of the arrow's box
-    let wide = lines.iter().map(|t| Frame::text_width(art, t)).max().unwrap_or(0);
-    let shift = (cx + wide / 2 - (right + 2)).max(0);
     for (k, t) in lines.iter().enumerate() {
-        f.text(art, cx - shift - Frame::text_width(art, t) / 2, y + lh * k as i32, t);
+        let x = count_left(f, right, Frame::text_width(art, t));
+        f.text(art, x, y + lh * k as i32, t);
     }
+}
+
+// The book is centred. At 640 the arrow can extend across the seam and only the
+// text origin scales. Subtract the glyph advances in pixels before mapping back.
+fn count_left(f: &Frame, arrow_right: i32, width: i32) -> i32 {
+    let edge = f.map(arrow_right, 0).0.min(f.w / 2).min(f.clip.2);
+    let x = edge - 2 - width;
+    if f.small { org_rec::virt_640(x) } else { x }
 }
 
 /// The People tabs and their sub-tabs (Tooltips.dat 235..270, the ids of the group records; names for the tooltips,
@@ -184,6 +189,22 @@ pub struct Recs {
 }
 
 impl Recs {
+    // Leave room for the last tile above the book edge. Move the records once,
+    // so drawing, split cells, hit boxes and help all use the same positions.
+    fn inset_stacks(&mut self) {
+        self.kinds.rec.r640.y -= 26;
+        self.kinds.rec.r800.y -= 32;
+        for g in self.tabs.iter_mut().chain(self.subs.iter_mut().flatten()) {
+            g.rec.r640.y -= 24;
+            g.rec.r800.y -= 28;
+        }
+        // Keep room for both count lines between the arrows and the mode switch.
+        for arrow in [&mut self.up, &mut self.down] {
+            arrow.r640.y -= 16;
+            arrow.r800.y -= 26;
+        }
+    }
+
     pub fn load(exe: &[u8]) -> Option<Recs> {
         let m = MEMBER;
         let g = |o: u32| Group::load(exe, m, o);
@@ -210,7 +231,13 @@ impl Recs {
 static RECS: OnceLock<Option<Recs>> = OnceLock::new();
 
 pub fn recs() -> Option<&'static Recs> {
-    RECS.get_or_init(|| org_art::exe().and_then(|e| Recs::load(&e))).as_ref()
+    RECS.get_or_init(|| {
+        let mut r = Recs::load(org_art::exe()?)?;
+        if org_art::game_dir().is_some_and(|g| g.is_independent()) {
+            r.inset_stacks();
+        }
+        Some(r)
+    }).as_ref()
 }
 
 /// The clipboard's clickable parts.
@@ -1485,6 +1512,13 @@ impl ClipUi {
         &self.lists[usize::from(self.mode.min(3))]
     }
 
+    fn unattached_notice(&self) -> Option<&'static str> {
+        if !self.list().is_empty() {
+            return None;
+        }
+        Some(if self.mode == 1 { "No buildings listed" } else { "No known hoods" })
+    }
+
     /// The shown list.
     pub fn list(&self) -> &[Item] {
         if let Some(l) = &self.stale {
@@ -2073,6 +2107,21 @@ impl Organiser {
         self.acc.marks.clear();
     }
 
+    // The compact independent clipboard has transparent padding over the stance
+    // buttons. Keep both its click zone and tooltip blocker below their drawn boxes.
+    fn clip_background(&mut self, (x, mut y, w, h): (i32, i32, i32, i32), compact_gangs: bool) {
+        let bottom = y + h;
+        if compact_gangs {
+            for &(_, by, _, bh, action) in &self.buttons {
+                if matches!(action, Btn::Offer(..) | Btn::OfferSelf(_)) {
+                    y = y.max(by + bh);
+                }
+            }
+        }
+        self.buttons.push((x, y, w, bottom - y, Btn::Clip(ClipBtn::Bg)));
+        org_rec::tip_block((x, y, w, bottom - y));
+    }
+
     /// Draws the open clipboard (0x473150) and registers its buttons.
     pub(super) fn clip_draw(&mut self, f: &mut Frame, art: &Art) {
         if !self.clip.open {
@@ -2081,13 +2130,12 @@ impl Organiser {
         let (Some(oa), Some(r)) = (org_art::get(), recs()) else { return };
         let (ox, oy) = (self.ox, self.oy);
         let bg = org_rec::draw_spr(f, oa, r.bg, 0, ox, oy);
-        self.buttons.push((bg.0, bg.1, bg.2, bg.3, Btn::Clip(ClipBtn::Bg)));
         // run 80 j: 0x62A670 tests the sprite's 1-bit mask (0x6A1420), not its box: zone 9 only on its set pixels
         self.pic_mask(f, r.bg, Btn::Clip(ClipBtn::Bg));
         // `Org_hit_clipboard` 0x5903D0 ends with the background (0x62A670, zone 9, no tooltip): nothing under the open
         // clipboard (the squad rows) shows its tooltip
-        org_rec::tip_block(bg);
         let gangs = self.page == super::Page::Gangs;
+        self.clip_background(bg, gangs && f.small && org_art::game_dir().is_some_and(|g| g.is_independent()));
         let group = |me: &mut Self, f: &mut Frame, g: &Group, st: &[u8], what: fn(u8) -> ClipBtn| {
             let boxes = org_rec::draw_group(f, oa, g, st, ox, oy);
             for (i, &(x, y, w, h)) in boxes.iter().enumerate() {
@@ -2137,6 +2185,13 @@ impl Organiser {
         // GU33: "first-last" / "of count" under the page-down arrow's place while the list is longer than a page
         if let Some(range) = self.clip.shown_range().filter(|_| self.clip.gu33()) {
             page_count(f, art, oa, r, arrows, range, kinds_top);
+        }
+        if gangs && self.gang_tab == Some(super::TAB_UNATTACHED) && org_art::game_dir().is_some_and(|g| g.is_independent()) {
+            if let (Some(rec), Some(message)) = (r.rows.first(), self.clip.unattached_notice()) {
+                let (x, y) = rec.at(f, ox, oy);
+                art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
+                f.text(art, x, y, message);
+            }
         }
         let top = self.clip.top;
         // GU33: only the rows wholly on the page (the original's 11th row lies under the page's bottom edge)
@@ -2783,6 +2838,69 @@ pub(super) fn btn_81a() -> Option<Pair<BtnRec>> {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "run alone with OPENGOC_ASSET_PACK pointing to the independent pack"]
+    fn independent_clipboard_stacks_clear_the_book_edge() {
+        let pack = std::env::var_os("OPENGOC_ASSET_PACK").unwrap();
+        let game = formats::GameDir::from_root(std::path::PathBuf::new()).with_pack(pack, false).with_independent(vec![]);
+        org_art::init(&game);
+        let r = recs().unwrap();
+        for (w, h) in crate::screen_size::SIZES {
+            let mut f = Frame::new(w, h);
+            f.small = org_art::select(w, h);
+            let oa = org_art::get().unwrap();
+            let (ox, oy) = ((w - 800).max(0) / 2, (h - 600).max(0) / 2);
+            let edge = f.map(0, oy + 48 + super::super::PAGE_ART_H).1;
+            for g in [&r.kinds, &r.tabs[0], &r.tabs[1], &r.subs[1][0]] {
+                let boxes = org_rec::draw_group(&mut f, oa, g, &[], ox, oy);
+                let &(_, y, bw, bh) = boxes.last().unwrap();
+                let bottom = f.map(0, y + bh).1;
+                assert!(bw > 0 && bh > 0 && bottom <= edge - 4, "{w}, group {}: {bottom} vs {edge}", g.rec.r800.bg);
+            }
+        }
+    }
+
+    #[test]
+    fn count_lines_end_inside_the_page_in_frame_pixels() {
+        for (w, h, scale) in [(640, 480, 1), (800, 600, 1), (1024, 768, 1), (1920, 1080, 2)] {
+            let mut f = Frame::new(w / scale, h / scale);
+            f.small = w == 640;
+            for edge in [f.w / 2, f.w / 2 - 7] {
+                f.clip.2 = edge;
+                for width in [37, 56, 71] {
+                    let x = count_left(&f, 405 + (f.w - 800).max(0) / 2, width);
+                    assert_eq!((f.map(x, 0).0 + width) * scale, (edge - 2) * scale);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_clipboard_leaves_stance_actions_and_tips_exposed() {
+        let mut o = Organiser::new();
+        o.small = true;
+        org_rec::tips_begin();
+        let centres = [69, 109, 149, 188, 228];
+        for (k, cx) in centres.into_iter().enumerate() {
+            let (x, y) = Frame::unmap(cx - 16, 204);
+            let (end, bottom) = Frame::unmap(cx + 16, 232);
+            let r = (x, y, end - x, bottom - y);
+            o.buttons.push((x, y, r.2, r.3, Btn::Offer(1, k as u8)));
+            let id = 467 + k as u16;
+            org_rec::tip_push(org_rec::RecTip { r, id, at: (0, 0), help: id });
+        }
+        o.clip_background((52, 271, 355, 330), true);
+        o.acc.tips = org_rec::tips_end();
+        for (k, cx) in centres.into_iter().enumerate() {
+            for (x, y) in [(cx, 217), (cx - 16, 204), (cx + 15, 204), (cx - 16, 231), (cx + 15, 231)] {
+                assert_eq!(o.hit(x, y), Some(Btn::Offer(1, k as u8)));
+                assert_eq!(o.org_tooltip(x, y).map(|t| t.0), Some(467 + k as u16));
+            }
+            assert_eq!(o.hit(cx, 232), Some(Btn::Clip(ClipBtn::Bg)));
+            assert!(o.org_tooltip(cx, 232).is_none());
+        }
+    }
+
     fn exe() -> Option<Vec<u8>> {
         formats::test_game_dir().and_then(|game| game.read_executable().ok())
     }
@@ -3076,6 +3194,16 @@ mod render_tests {
 
     fn find(o: &Organiser, b: Btn) -> Option<(i32, i32)> {
         o.buttons.iter().rev().find(|x| x.4 == b).map(|&(x, y, w, h, _)| (x + w / 2, y + h / 2))
+    }
+
+    #[test]
+    fn unattached_notice_tracks_the_displayed_list() {
+        let mut clip = ClipUi::default();
+        assert_eq!(clip.unattached_notice(), Some("No known hoods"));
+        clip.lists[0].push(vec![vec![Item::plain(Target::Person(ObjId(1)), "Test".into())]]);
+        assert_eq!(clip.unattached_notice(), None);
+        clip.mode = 1;
+        assert_eq!(clip.unattached_notice(), Some("No buildings listed"));
     }
 
     #[test]

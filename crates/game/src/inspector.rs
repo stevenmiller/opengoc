@@ -71,6 +71,7 @@ const TABS: [&str; 4] = ["1   Order results", "2   Law cases", "3   Try this wee
 struct Screen {
     tab: usize,
     page: usize,
+    wheel_delta: i32,
     gang: usize,
     member: usize,
     tick: u32,
@@ -93,7 +94,30 @@ impl Screen {
             2 => vec!["Open the organiser before the week starts to try your orders.".into()],
             _ => vec!["Finish a week with rival crews in this debug session to watch it here.".into()],
         };
-        Self { tab, page: 0, gang: 0, member: 0, tick: 0, playing: false, lines }
+        Self { tab, page: 0, wheel_delta: 0, gang: 0, member: 0, tick: 0, playing: false, lines }
+    }
+
+    // The modal observer owns these keys. Replay keeps its seek and single-tick controls.
+    fn page_input(&mut self, event: &Event, extended: bool) -> bool {
+        if self.tab == 3 { return false; }
+        let steps = match *event {
+            Event::Wheel(_, _, delta) if extended => {
+                self.wheel_delta = self.wheel_delta.saturating_add(delta);
+                let turns = self.wheel_delta / 120;
+                self.wheel_delta %= 120;
+                -turns
+            }
+            Event::Key(k) if k & platform::KEY_REPEAT == 0 => match k & 0xffff {
+                0x21 => -1,
+                0x22 => 1,
+                0x25 | 0x26 | 0x57 if extended => -1,
+                0x27 | 0x28 | 0x53 if extended => 1,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        self.page = self.page.saturating_add_signed(steps as isize);
+        true
     }
 
     fn playback_key(&mut self, k: u32) {
@@ -153,7 +177,11 @@ impl Screen {
                 }
                 f.text(art, 18, y + 3, text);
             }
-            "1-4 choose view     PgUp / PgDn turn pages     Esc back to game".into()
+            if crate::fixes::global().has("GU52") {
+                "1-4 view    Pages with wheel, arrows, W/S or PgUp/PgDn    Esc back".into()
+            } else {
+                "1-4 choose view     PgUp / PgDn turn pages     Esc back to game".into()
+            }
         };
         f.fill(0, h - 33, w, 33, BAR);
         art.ink.set(Some(PAPER));
@@ -171,6 +199,7 @@ pub(crate) fn prompt(win: &Window, art: &Art, s: &Session, ui: &Ui, size: (i32, 
     win.set_view(None);
     'view: while win.is_open() {
         for e in std::mem::take(&mut pending).into_iter().chain(win.poll_events(false)) {
+            if screen.page_input(&e, crate::fixes::global().has("GU52")) { continue; }
             let k = match e {
                 Event::Closed => break 'view,
                 Event::Key(k) if k & platform::KEY_REPEAT == 0 => k & 0xffff,
@@ -179,8 +208,7 @@ pub(crate) fn prompt(win: &Window, art: &Art, s: &Session, ui: &Ui, size: (i32, 
             match k {
                 0x1B | 0x7B => break 'view,
                 0x31..=0x34 => screen = Screen::open(s, (k - 0x31) as usize),
-                0x21 => screen.page = screen.page.saturating_sub(1),
-                0x22 => screen.page += 1,
+
                 0x0D if screen.tab == 2 && s.processing_due && s.week_box.is_none() => {
                     let outcome = trial(s, |n| {
                         screen.lines = vec![format!("+Trying your orders    /    {n} ticks    /    Esc to cancel")];

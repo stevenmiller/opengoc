@@ -19,9 +19,9 @@
 
 ### Download
 
-| Windows | Linux |
-|---|---|
-| [**Latest release**](https://github.com/OpenGOC/opengoc/releases/latest): `.zip` | [**Latest release**](https://github.com/OpenGOC/opengoc/releases/latest): `linux-x86_64.tar.gz` (early) |
+| Windows | Linux | macOS |
+|---|---|---|
+| [**Latest release**](https://github.com/OpenGOC/opengoc/releases/latest): `.zip` | [**Latest release**](https://github.com/OpenGOC/opengoc/releases/latest): `linux-x86_64.tar.gz` (early) | [**Latest release**](https://github.com/OpenGOC/opengoc/releases/latest): `macos.zip` (experimental, [how to install](docs/platforms/macos.md)) |
 
 **You need your own copy of the original game.** OpenGOC contains none of its files.
 

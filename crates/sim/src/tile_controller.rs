@@ -145,6 +145,10 @@ fn tile_kind_xy(w: &World, bi: usize, k: usize) -> (u8, u16, u16) {
 /// `Tile_set_owner` 0x526570 (virtual `+0xB4`): owner `+0x30` = `gang`.
 pub fn set_owner(w: &mut World, bi: usize, k: usize, gang: Option<ObjId>) {
     let (kind, x, y) = tile_kind_xy(w, bi, k);
+    // Observe before the reset so refreshing an existing owner's bit is not a discovery.
+    if let Some(new) = gang {
+        crate::incidents::discover(w, bi, k, gang_index(w, new), None, crate::incidents::DiscoveryMethod::Control);
+    }
     if let Some(old) = link_mut(w, bi, k).f_30.obj() {
         let g = gang_index(w, old);
         bits28(w, bi, k, |b| b.bits_28 &= !(1u8.checked_shl(u32::from(g)).unwrap_or(0) & 0x0F));
@@ -377,6 +381,8 @@ pub fn set_controller_on(w: &mut World, map: Option<&crate::map::Map>, bi: usize
                 if (1..=10).contains(&w.game.city.blocks[cbi].tiles[ck].base.b_7) {
                     // vt +0x94 (`Tile_set_gang_bit` 0x5256E0): a linked kind-3 / 9 part sets its anchor's (0x6B7840)
                     let (cbi, ck) = crate::tile_sale::virtual_tile(w, cbi, ck);
+                    let manager = (c != Class::Gang).then_some(n);
+                    crate::incidents::discover(w, cbi, ck, g, manager, crate::incidents::DiscoveryMethod::Control);
                     bits28(w, cbi, ck, |b| b.bits_28 |= bit);
                     if crate::buildings::building(&w.game.city.blocks[cbi].tiles[ck].body).is_some() {
                         crate::gang_bits::tile_mark(w, cbi, ck, usize::from(g));

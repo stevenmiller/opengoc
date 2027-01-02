@@ -128,7 +128,7 @@ fn prepare(g: &formats::GameDir) -> Result<Prepared, String> {
     let args: Vec<_> = std::env::args().collect();
     crate::fixes::init(&args, crate::edition::Edition::Legacy);
     let city = Session::shared_city(g)?;
-    let compat = Compatibility::new(&city)?.for_dir(g);
+    let compat = Compatibility::new(&city)?;
     Ok(Prepared { city, compat, catalogue: Catalogue::load(g) })
 }
 /// What a field accepts, and its length.
@@ -193,7 +193,7 @@ fn fixes_line(c: &Compatibility) -> String {
 
 /// List whichever group is shorter, including exceptions to original behaviour. Both PCs have the same registry.
 fn fix_details(enabled: &[String]) -> String {
-    let all = crate::fixes::SWITCHES;
+    let all: Vec<_> = shared_switches().collect();
     if enabled.is_empty() {
         "All fixes off".into()
     } else if enabled.len() == all.len() {
@@ -904,7 +904,8 @@ mod tests {
 
     #[test]
     fn details_show_the_exceptions_and_custom_rules() {
-        let all: Vec<_> = crate::fixes::SWITCHES.iter().map(|id| id.to_string()).collect();
+        let all: Vec<_> = shared_switches().map(str::to_owned).collect();
+        assert!(!all.iter().any(|id| id == "GU50" || id == "GU51"));
         assert_eq!(fix_details(&[]), "All fixes off");
         assert_eq!(fix_details(&all), "All fixes on");
         assert_eq!(fix_details(&all[..1]), format!("On (all others off): {}", all[0]));

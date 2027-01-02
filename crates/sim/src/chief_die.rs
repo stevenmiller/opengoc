@@ -186,6 +186,7 @@ fn report_entry(w: &mut World, kind: u32, new: ObjId) {
 /// The old chief's end: life state 2 (`+0x24 & 0xD7FFFFFF | 0x10000000`), then his vt `+8` (Civilian 0x5DC040,
 /// [`crate::actions::retire`]: life state 3, off the map, game list `+0x24`).
 fn bury(w: &mut World, old: ObjId) {
+    crate::incidents::death(w, old);
     if let Some(a) = w.obj_mut(old).data.actor_mut() {
         a.bits_24b = 2;
     }

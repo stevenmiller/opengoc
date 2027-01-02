@@ -16,12 +16,12 @@
 //!    edge passes the screen width (0x7C0028) the candidate goes back to the first left / right and both top and
 //!    bottom move 10 px down from the last row. Then the walk starts again.
 //! 3. A walk without overlap places the window; after 1000 walks, or when the bottom passes the screen height
-//!    (0x7C002C), there is no place: with 10 windows or no place the oldest window of the kind is reused (its
-//!    slot moved to the end, given the new person / tile, brought to the front; 0x62E830). With 10 windows a
-//!    stack local that is never written (`local_34` / `local_3c`) decides first whether to give up at once:
-//!    disassembly of 0x752BD0 (run 49 f7): the slot `[ESP+0x24]` is written only on the < 10 path (0x752CE7,
-//!    0x752E2C, 0x752E58), so on the 10-window path (0x752F2A) it is stack residue of earlier calls at that depth,
-//!    not decidable from the code; the port reuses the oldest building window (TODO(verify)) and declines an eleventh person.
+//!    (0x7C002C), there is no place: the oldest window of the kind is reused (its slot moved to the end, given the
+//!    new person / tile, brought to the front; 0x62E830). With 10 windows there is no walk, and a stack local that
+//!    only the walk writes (`local_34` / `local_3c`, tested at 0x752B1F / 0x752F2A) still holds what earlier calls
+//!    left at that depth: 0 reuses the oldest window, anything else opens nothing. Measured in the original
+//!    (docs/status/popup-limit.md): over the organiser it is 0, in the week it is not. So with 10 windows the port
+//!    reuses the oldest building window over the organiser and opens nothing in the week, for buildings and people.
 //!
 //! Before that, a person (`+0x40` id) or tile (anchor of the clicked tile, 0x6B... `Tile_anchor`) that already
 //! has a popup gets none (returns 0).
@@ -50,6 +50,9 @@ impl Dims {
         Dims { w3: w(3), w4: w(4), h2: h(2), h4: icons.get(4).map_or(Dims::FALLBACK.h4, |s| i32::from(s.h)), h7: h(7) }
     }
 }
+
+/// The most windows of one kind the popup manager keeps.
+pub const MAX: usize = 10;
 
 /// Popup kind: the person popup (type 6) or the building window (type 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

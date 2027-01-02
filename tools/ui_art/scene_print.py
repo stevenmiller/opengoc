@@ -228,7 +228,7 @@ def picture(shots, res, name, size, state, circular, baize=False):
     if state == 2 and _plans()[base].kinds[base] != 'seal':
         page = ImageOps.colorize(page.convert('L'), '#74654f', '#e0d6bd')
     if _plans()[base].kinds[base] == 'seal' and state == 2:
-        page = Image.blend(page.convert('RGB'), Image.new('RGB', size, '#dedbd0'), .74)
+        page = Image.blend(page.convert('RGB'), Image.new('RGB', size, '#dedbd0'), .48)
     return page
 
 
@@ -243,12 +243,10 @@ def inks(shots, colours, spare, fixed, table, count=6, reach=8):
     return colours, moved
 
 
-def stock(shots, name, form, tone, old):
-    """Print a weapon or car again in the frame its outline came from (enamel.weapon, vehicle).
-
-    Returns the page and where it changed. A row keeps its outline, a cut-out for sale its white or red contour.
-    """
-    w, h = old.size
+def stock(shots, name, form, tone, size):
+    """Use one exposure for both the colours and the drag mask."""
+    import enamel
+    w, h = size
     art = shots[name, 'large']
     art = art.crop(art.getbbox())
     if tone == 'dull':
@@ -257,18 +255,10 @@ def stock(shots, name, form, tone, old):
         art = grey
     elif tone == 'pressed':
         art = ImageEnhance.Brightness(art).enhance(.78)
-    page = old.copy()
-    if form == 'list':
-        room, frame = (w-3, h-3), (w, h)
-    else:
-        room, frame = (w-4, h-4), (w+1, h+1)
-    art = ImageOps.contain(art.convert('RGBa'), room, Image.Resampling.LANCZOS).convert('RGBA')
-    art = art.filter(ImageFilter.UnsharpMask(radius=.8, percent=60, threshold=2))
-    x, y = (frame[0]-art.width-1)//2, (frame[1]-art.height-1)//2
-    cover = Image.new('L', old.size)
-    cover.paste(art.getchannel('A'), (x, y))
-    page.paste(art, (x, y), art)
-    return page, cover.point(lambda v: 255 if v > 24 else 0)
+    if form == 'card':
+        return enamel.sale_cut(art, tone, size, name)
+    shot = ImageOps.contain(art, (w-3, h-3), Image.Resampling.LANCZOS)
+    return enamel.on_stock(enamel.print_cutout(shot, w, h))
 
 
 # Banks outside the book, as scene_plan names them.
@@ -421,18 +411,15 @@ def printed(indices, colours):
     return page.convert('RGB')
 
 
-def stamp(shots, res, bank, frame, pixels, colours):
+def stamp(shots, res, bank, frame, pixels, colours, *, fitted_switch=False):
     size = layout.SIZES[res, bank, frame][:2]
     for sitting in scene_plan.SITTINGS:
         spec = sitting.stock.get(frame) if bank == 16 else None
         if spec and (spec[0], 'large') in shots:
-            old = Image.frombytes('L', size, pixels)
-            coloured = old.convert('P')
-            coloured.putpalette([v for c in colours for v in c])
-            page, changed = stock(shots, *spec, coloured.convert('RGB'))
-            changed = ImageChops.multiply(changed, old.point(lambda v: 255 if v else 0))
-            old.paste(Image.frombytes('L', size, key_print.etch(page, colours)), (0, 0), changed)
-            return old.tobytes()
+            tile = stock(shots, *spec, size)
+            result = Image.new('L', size)
+            result.paste(Image.frombytes('L', size, key_print.etch(tile.convert('RGB'), colours)), mask=tile.getchannel('A'))
+            return result.tobytes()
     wells = [well for well in seats(res).get((bank, frame), ()) if (base_of(well[0]), cut_of(shots, res, well[0])) in shots]
     if not wells:
         return pixels
@@ -448,6 +435,13 @@ def stamp(shots, res, bank, frame, pixels, colours):
             place = target.crop(box).point(lambda v: 255 if v else 0)
             target.paste(Image.frombytes('L', key.size, key_print.etch(key, colours)), box[:2], place)
     for name, rect, state, circular in wells:
+        if fitted_switch and name == 'pointer':
+            # The interactive clipboard is clipped at the foot of the page.
+            # Its printed key is shorter than the full key on the member board.
+            from ui_art.insets import building_switch_box
+            x, y, w, h = building_switch_box(res, frame)
+            x += (w - h) // 2
+            rect = x+2, y+2, x+h-2, y+h-2
         inside = rect[2]-rect[0], rect[3]-rect[1]
         if circular == 'face':
             clean_top(target, rect)

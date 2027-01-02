@@ -311,20 +311,16 @@ mod tests {
         // the digest of a fix list, as `Compatibility::new` makes it (checked by the other side)
         let with = |fixes: &[&str], original: bool| {
             let mut c = base.clone();
-            c.fixes = fixes.iter().map(|s| s.to_string()).collect();
+            (c.fixes, c.rules) = super::super::transport::shared_settings(original, |id| fixes.contains(&id));
             c.original = original;
-            let mut ids = crate::fixes::SWITCHES.to_vec();
-            ids.sort_unstable();
-            let mut bytes = vec![u8::from(original)];
-            for id in ids {
-                bytes.extend(id.as_bytes());
-                bytes.extend([0, u8::from(fixes.contains(&id))]);
-            }
-            c.rules = canonical::hash(&bytes);
             c
         };
         let (a, b) = (with(&["GA1", "GN1"], false), with(&["GL1", "GN1"], false));
         assert_eq!(a.check(&a.clone()), Ok(()));
+        assert_eq!(a.check(&with(&["GA1", "GN1", "GU50"], false)), Ok(()));
+        assert_eq!(a.check(&with(&["GA1", "GN1", "GU50", "GU51"], false)), Ok(()));
+        assert_eq!(a.check(&with(&["GA1", "GN1", "GU55", "GU56", "GU57"], false)), Ok(()));
+        assert!(a.check(&with(&["GA1", "GN1", "GC5"], false)).unwrap_err().contains("GC5"));
         let e = a.check(&b).unwrap_err();
         assert!(e.contains("On only on this PC: GA1.") && e.contains("On only on the other PC: GL1."), "{e}");
         let e = a.check(&with(&["GA1", "GN1"], true)).unwrap_err();

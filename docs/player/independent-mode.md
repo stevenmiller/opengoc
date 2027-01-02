@@ -26,11 +26,11 @@ Leave off `--new` for the main menu, including loading your own saves. Use this 
 
 Checked on a fresh Ubuntu 24.04 under WSL on 2026-12-20, not yet on a laptop. Open a terminal (Ctrl+Alt+T) and run these one block at a time. `sudo` asks for your password.
 
-1. System packages. `build-essential` is the C linker Rust needs, `python3-venv` makes a private Python folder, `ffmpeg` is only for the optional sound. The `lib…` packages are what Blender and the game window load; a normal desktop Ubuntu already has them, and listing them does no harm.
+1. System packages. `build-essential` is the C linker Rust needs. `python3-venv` makes a private Python folder. The `lib…` packages are what Blender and the game window load; a normal desktop Ubuntu already has them, and listing them does no harm.
 
    ```sh
    sudo apt update
-   sudo apt install git curl xz-utils build-essential python3-venv ffmpeg \
+   sudo apt install git curl xz-utils build-essential python3-venv \
        libsm6 libice6 libopengl0 libxt6 libxi6 libxxf86vm1 libxrender1 libxkbcommon0 libxkbcommon-x11-0 libpulse0
    ```
 
@@ -72,7 +72,7 @@ Checked on a fresh Ubuntu 24.04 under WSL on 2026-12-20, not yet on a laptop. Op
    python tools/independent.py ../my-city --game target/release/game --new
    ```
 
-   For music and sound effects, add `--sound` and use a new folder: `python tools/independent.py ../my-city-sound --sound --game target/release/game --new`. A build with sound starts with sound; one without starts muted.
+   For sound effects, add `--sound` and use a new folder: `python tools/independent.py ../my-city-sound --sound --game target/release/game --new`. A build with sound starts with sound; one without starts muted.
 
 6. Play again later, in a new terminal:
 
@@ -84,7 +84,7 @@ Checked on a fresh Ubuntu 24.04 under WSL on 2026-12-20, not yet on a laptop. Op
 
    Add `--new` to skip the menu. Saves are in `~/.local/share/opengoc/Saved Games`.
 
-If something is missing, the script says what to install: no Blender, an old Blender, a missing system library, no FFmpeg for `--sound`, no game program (run `cargo build --release -p game`; on Linux it has no `.exe`), or a `--play` folder without a finished build. A game that cannot open its window names the missing library and the `apt` package.
+If something is missing, the script says what to install: no Blender, an old Blender, a missing system library, no game program (run `cargo build --release -p game`; on Linux it has no `.exe`), or a `--play` folder without a finished build. A game that cannot open its window names the missing library and the `apt` package.
 
 ## Full artwork
 
@@ -115,12 +115,12 @@ Select a title to read its description, then load it. The helper's `--new` short
 
 | City | Seed | Opening |
 | --- | ---: | --- |
-| Dockside Dues | 4077 | Six hoods, one business and $6,000. All three rivals start at peace with you. |
+| Dockside Dues | 7004 | Six hoods, one business and $6,000. All three rivals start at peace with you. |
 | Last Train to Cinder | 3190 | An inland railway town. Two businesses, $3,400, a weak economy and passive rivals. |
-| The Gilt Mile | 3242 | A boom, four businesses and $9,700 for each gang. Rivals are aggressive. |
-| Ten at the Table | 3336 | Ten hoods share one business and $5,200. Rival temperaments are random. |
+| The Gilt Mile | 3245 | A boom, four businesses and $9,700 for each gang. Rivals are aggressive. |
+| Ten at the Table | 3337 | Ten hoods share one business and $5,200. Rival temperaments are random. |
 | Stillwater Bend | 3048 | A river and bridges, no railway. The same starting resources as Dockside Dues. |
-| Long Acre | 3437 | Strong trade, five businesses, $8,600 and passive rivals. |
+| Long Acre | 3440 | Strong trade, five businesses, $8,600 and passive rivals. |
 | Ashbelt | 3544 | Weak trade, three businesses, $4,500 and aggressive rivals. |
 
 ### Random cities and sharing
@@ -142,5 +142,5 @@ A seed starts the city from scratch; load a save to continue a game in progress.
 
 - Single-player scenarios and random cities, the organiser, city view, rival gangs, weekly play, saving and loading. Try `--res 640` or `--res 800` when starting the game manually.
 - The pack has its own economy and encounter rules. Outcomes can differ from an installed game. Do not rely on exchanging saves between modes.
-- Without `--sound` the helper starts muted (placeholder sounds only). `--sound` adds the project's own effects and music ([credits](../art-pack-guide.md#audio-credits-and-use)). No voices, narrated slides, videos or playable tutorials. Hover hints are the project's own short names for each control; the help window shows only OpenGOC's longer notes, so some controls have no help text. Rankings start with project defaults if you have no local scores.
+- Without `--sound` the helper starts muted (placeholder sounds only). `--sound` adds the project's own sound effects ([credits](../art-pack-guide.md#audio-credits-and-use)). Independent mode has no music, so the CD player and music volume controls are unavailable. No voices, narrated slides, videos or playable tutorials. Hover hints are the project's own short names for each control; the help window shows only OpenGOC's longer notes, so some controls have no help text. Rankings start with project defaults if you have no local scores.
 - The interface and art are still being refined. Some pictures are placeholders even with the full build. Not every menu, control or longer game has been tested.

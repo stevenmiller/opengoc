@@ -1000,16 +1000,18 @@ mod chunk20_tests {
         assert!(empty.entries.is_empty() && empty.people.is_empty());
     }
 
-    /// `--fix-bug GZ3`: the same save with the people left out (what every shipped save looks like, and what the
-    /// original's own loader can read), everything else unchanged.
+    /// `--fix-bug GZ3`: the same save with two empty counts per listed marker in place of the people (what the
+    /// original's own loader can read, `formats::save::refs`), everything else unchanged.
     #[test]
-    fn gz3_fix_leaves_the_marker_people_out() {
+    fn gz3_fix_writes_two_empty_counts_per_marker() {
         let mut m = Markers { next_serial: 9, ..Markers::default() };
         m.list.push(Marker { people: vec![ObjId(4), ObjId(9)], ..Marker::default() });
+        m.list.push(Marker { people: vec![ObjId(7)], unlisted: true, ..Marker::default() });
+        m.list.push(Marker { done: true, ..Marker::default() });
         let orig = super::chunk20_with(&m, false, |p| Some(p.0 + 100));
         let fixed = super::chunk20_with(&m, true, |p| Some(p.0 + 100));
         assert_eq!(orig.people, vec![104, 109]);
-        assert!(fixed.people.is_empty(), "the fix writes no people");
+        assert_eq!(fixed.people, vec![0; 4], "two listed markers, also the one without people");
         assert_eq!(orig.entries, fixed.entries, "the markers themselves are unchanged");
         // and the default switch is off: the original's behaviour unless the front end turns it on
         assert!(!super::fix_gz3());
@@ -1021,8 +1023,8 @@ mod chunk20_tests {
 /// from `Save_write_refs` 0x65F460 -> 0x5215D0, the game ids of their people -- each marker's `+0x28` list in order,
 /// flat and **without counts** (the original's own loader 0x5216E0 expects a count here, so the original cannot read
 /// a mid-week save with a marker holding people; the port writes what the writer writes, as the save comparison of
-/// the tick run needs). Between weeks the list is empty and nothing changes. `--fix-bug GZ3` leaves the people out
-/// (the shipped saves' shape, which the original loads).
+/// the tick run needs). Between weeks the list is empty and nothing changes. `--fix-bug GZ3` writes two empty counts
+/// per marker instead, which the original loads.
 fn chunk20_for_save(
     markers: &crate::tick::arrest_marker::Markers,
     game_id: impl Fn(ObjId) -> Option<u32>,
@@ -1036,18 +1038,22 @@ fn chunk20_with(
     game_id: impl Fn(ObjId) -> Option<u32>,
 ) -> formats::save::misc::Chunk20 {
     let mut c = markers.to_saved();
-    if !fix_gz3 {
-        c.people = markers.saved_people(game_id);
-    }
+    c.people = if fix_gz3 {
+        // the reader takes a count and ids twice per marker (lists `+0x28`, `+0x48`), also for one without people
+        vec![0; 2 * c.entries.len()]
+    } else {
+        markers.saved_people(game_id)
+    };
     c
 }
 
 static FIX_GZ3: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `--fix-bug GZ3` (docs/BUGS.md): `Save_write_refs` 0x65F460 -> 0x5215D0 appends the chunk-20 markers' people
-/// without a count while the loader's reader 0x5216E0 expects one, so the original cannot load such a save. The fix
-/// leaves the people out of the file (the shape every shipped save has, and the marker's people are rebuilt from the
-/// persons' own `+0x68` when a file has them). Set at start-up by the front end; the default reproduces the original.
+/// without counts while the loader's reader 0x5216E0 expects two per marker, so the original cannot load a save with
+/// a marker. The fix writes both counts as 0 and no people. With the people counted in, 8 of 14 saves made during an
+/// arrest hung the original in the following week; with empty counts none did (docs/formats/save_state.md). Set at
+/// start-up by the front end; the default reproduces the original.
 pub fn set_fix_gz3(on: bool) {
     FIX_GZ3.store(on, std::sync::atomic::Ordering::Relaxed);
 }

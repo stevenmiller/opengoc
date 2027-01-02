@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A notification only: one bounded GitHub release query, with no installer or downloaded assets.
 
-const RELEASES: &str = "https://github.com/stevenmiller/opengoc/releases/latest";
+const RELEASES: &str = "https://github.com/OpenGOC/opengoc/releases/latest";
 
 /// The fixed public page, never a URL supplied by the response.
 pub fn release_page() -> &'static str {
@@ -130,7 +130,7 @@ mod winhttp {
             }
             let host = wide("api.github.com");
             let connection = Owned::new(WinHttpConnect(session.0, host.as_ptr(), 443, 0))?;
-            let path = wide("/repos/stevenmiller/opengoc/releases/latest");
+            let path = wide("/repos/OpenGOC/opengoc/releases/latest");
             let request = Owned::new(WinHttpOpenRequest(
                 connection.0,
                 null(),

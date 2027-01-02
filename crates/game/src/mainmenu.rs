@@ -23,6 +23,7 @@
 //! system in the running Windows version's style (classic 3-D on 9x / 2000, the visual style of XP and later unless
 //! the program opts out); decided (run 50 f5): the port draws the classic look throughout, no one look to match.
 
+mod credits;
 mod lan;
 use crate::gfx::{Art, Frame};
 use crate::hof;
@@ -190,7 +191,7 @@ pub struct SaveEntry {
     pub name: String,
     pub file: PathBuf,
     /// Time since the Unix epoch. Keep fractions of a second for Continue.
-    pub time: Duration,
+    pub time: Option<Duration>,
 }
 
 /// `FE_save_description` 0x6495F0: the first 0x28 bytes of the save's chunk 25 (the game set-up, game `+0x25A8`)
@@ -202,10 +203,17 @@ pub struct SaveEntry {
 /// Run 82 j (Fan large city step 7): a save of a city other than 40 x 32 blocks (chunk 2's `+8` / `+0xC`, chunk id
 /// 0x82 in the Fan V2 layout) gets a fourth line "City Size=Huge (80x64 blocks)" (or "WxH blocks"); every save of
 /// the original's size reads as before.
-pub fn save_description(path: &std::path::Path) -> String {
-    let Some(chunks) = std::fs::read(path).ok().and_then(|d| formats::chunks::load_packed(&d).ok()) else {
-        return String::new();
+fn save_description(path: &std::path::Path, independent: bool) -> Result<String, &'static str> {
+    let Some((chunks, fan)) = std::fs::read(path).ok().and_then(|d| formats::chunks::load_packed_fan(&d).ok()) else {
+        return Ok(String::new());
     };
+    if let Some(marker) = fan.as_deref().and_then(formats::save::mode::SaveMode::find) {
+        marker.check(independent)?;
+    }
+    Ok(describe_chunks(chunks))
+}
+
+fn describe_chunks(chunks: Vec<formats::chunks::Chunk>) -> String {
     let size = chunks.iter().find(|c| c.id == 2 || c.id == formats::save::CHUNK2_V2).filter(|c| c.data.len() >= 0x10).map(|c| {
         let u = |o: usize| u32::from_le_bytes([c.data[o], c.data[o + 1], c.data[o + 2], c.data[o + 3]]);
         (u(8), u(0xC))
@@ -253,14 +261,23 @@ pub fn save_description(path: &std::path::Path) -> String {
 pub fn scan_saves(g: &GameDir) -> Vec<SaveEntry> {
     let mut dirs = vec![crate::session::save_dir()];
     dirs.extend(crate::session::install_saves(g));
-    scan_saves_in(&dirs)
+    let weekly = crate::session::weekly_dir(&dirs[0], g.is_independent());
+    let mut saves = scan_saves_in(&dirs);
+    if weekly.is_dir() {
+        for entry in scan_saves_in(&[weekly]).into_iter().filter(|e| e.slot >= 11) {
+            saves.retain(|e| e.slot != entry.slot);
+            saves.push(entry);
+        }
+        saves.sort_by_key(|e| e.slot);
+    }
+    saves
 }
 
 /// [`scan_saves`] over the folders `dirs` in order (a slot takes the first folder that has a file for it; a folder
 /// named twice is read once).
 pub fn scan_saves_in(dirs: &[PathBuf]) -> Vec<SaveEntry> {
     let mut seen = Vec::new();
-    let folders: Vec<Vec<(String, PathBuf, Duration)>> = dirs
+    let folders: Vec<Vec<(String, PathBuf, Option<Duration>)>> = dirs
         .iter()
         .filter(|d| {
             let c = d.canonicalize().unwrap_or_else(|_| d.to_path_buf());
@@ -269,12 +286,12 @@ pub fn scan_saves_in(dirs: &[PathBuf]) -> Vec<SaveEntry> {
             new
         })
         .map(|dir| {
-            let mut files: Vec<(String, PathBuf, Duration)> = std::fs::read_dir(dir)
+            let mut files: Vec<(String, PathBuf, Option<Duration>)> = std::fs::read_dir(dir)
                 .map(|rd| {
                     rd.filter_map(|e| e.ok())
                         .filter(|e| e.path().is_file())
                         .map(|e| {
-                            let t = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+                            let t = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
                             (e.file_name().to_string_lossy().into_owned(), e.path(), t)
                         })
                         .collect()
@@ -296,20 +313,10 @@ pub fn scan_saves_in(dirs: &[PathBuf]) -> Vec<SaveEntry> {
     out
 }
 
-/// Unix file time to calendar components.
-fn calendar_date(t: u64) -> (i64, i64, i64) {
-    let days = (t / 86_400) as i64;
-    // civil from days (H. Hinnant)
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d)
+/// The organiser and the front end show the same local clock.
+pub(crate) fn save_stamp(seconds: u64, independent: bool, field: DateField) -> Option<(String, String)> {
+    let local = platform::local_time(seconds)?;
+    Some(format_stamp(local, independent, field))
 }
 
 #[derive(Clone, Copy)]
@@ -321,28 +328,30 @@ pub(crate) enum DateField {
 
 /// Keep the port's short date approximations for the install (0x703730
 /// and the locale-based front end). The 640 slot only fits eight characters.
-pub(crate) fn save_date(t: u64, independent: bool, field: DateField) -> String {
-    let (y, m, d) = calendar_date(t);
-    match (independent, field) {
+fn format_stamp(local: platform::LocalTime, independent: bool, field: DateField) -> (String, String) {
+    let platform::LocalTime { year: y, month: m, day: d, hour, minute } = local;
+    let date = match (independent, field) {
         (true, DateField::SmallSlot) => format!("{:02}-{m:02}-{d:02}", y % 100),
         (true, _) => format!("{y:04}-{m:02}-{d:02}"),
         (false, DateField::LoadList) => format!("{d:02}/{m:02}/{y}"),
         (false, _) => format!("{d:02}/{m:02}/{:02}", y % 100),
-    }
+    };
+    (date, format!("{hour:02}:{minute:02}"))
 }
 
-/// The list line "[%s] - %s" (date, name).
 pub fn save_line(e: &SaveEntry, independent: bool) -> String {
-    format!("[{}] - {}", save_date(e.time.as_secs(), independent, DateField::LoadList), e.name)
+    match e.time.and_then(|t| save_stamp(t.as_secs(), independent, DateField::LoadList)) {
+        Some((date, time)) => format!("[{date} {time}] - {}", e.name),
+        None => e.name.clone(),
+    }
 }
 
 /// GU49. Prefer autosaves in the player's folder to any supplied by the install.
 /// Within one folder use the later write, keeping slot 12 on a tie.
-fn continue_entry<'a>(saves: &'a [SaveEntry], own: &std::path::Path, latest: bool) -> Option<&'a SaveEntry> {
-    if !latest {
-        return saves.iter().find(|e| e.slot == 12);
-    }
-    saves.iter().filter(|e| matches!(e.slot, 11 | 12)).max_by_key(|e| (e.file.parent() == Some(own), e.time, e.slot))
+fn continue_entry<'a>(saves: &'a [SaveEntry], own: &std::path::Path, latest: bool, usable: impl Fn(&SaveEntry) -> bool) -> Option<&'a SaveEntry> {
+    let mut candidates: Vec<_> = saves.iter().filter(|e| e.slot == 12 || (latest && e.slot == 11)).collect();
+    candidates.sort_by_key(|e| (e.file.starts_with(own), e.time.unwrap_or_default(), e.slot));
+    candidates.into_iter().rev().find(|e| usable(e))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -437,6 +446,7 @@ enum Act {
     RulesOk,
     RulesRestore,
     VideoDone,
+    ScrollCredits(isize),
     /// Tutorials page: Load Tutorial (`+0x1B68`), Overview (`+0x1B74`); Overview page: Previous / Next (`+0x1BD0` /
     /// `+0x1BD8`; its Cancel `+0x1BD4` is `Act::Cancel`).
     LoadTutorial,
@@ -541,6 +551,7 @@ pub struct Menu {
     /// The main page's version label (static at (10, 10), 0x80 x 0x2D; the exe's text), None on other pages.
     version: Option<&'static str>,
     backgrounds: std::collections::HashMap<String, bmp::Bmp>,
+    studio_backgrounds: std::collections::HashMap<String, Vec<u32>>,
     /// The background's install-relative path (`--menu-rects`, tools/ui_measure.py).
     bg_path: String,
     rgb: [u32; 256],
@@ -579,8 +590,10 @@ pub struct Menu {
     pub saves: Vec<SaveEntry>,
     latest_autosave: bool,
     /// The Load Game page's description of the selected save (0x6495F0), made when the line is selected.
-    save_desc: Option<String>,
+    save_desc: Option<Result<String, &'static str>>,
     scenarios: Vec<(String, String)>,
+    /// Building a seeded city is costly. Keep only its opening summary, once per selected start.
+    opening_books: std::collections::HashMap<usize, String>,
     /// `Data\Tutorial.txt` (list `+0x103C`).
     pub tutorials: Vec<TutorialEntry>,
     /// The Overview slide show (page 0x12).
@@ -591,6 +604,7 @@ pub struct Menu {
     pub setup: Setup,
     setup_saved: Setup,
     city_seed: String,
+    extra_name_chars: Option<[bool; 128]>,
     /// Run 71 b: the Fan edition's screen choice of Game Options (edition.rs `FanScreen`, the fourth button right of
     /// the original three; `None` in the Legacy edition, whose page is the original's) and its copy for Cancel.
     pub fan: Option<crate::edition::FanScreen>,
@@ -647,10 +661,11 @@ pub struct Menu {
     pub hof_rank: Option<usize>,
     /// The video of the Video page (`Video\Cut\<name>.smk`) and the page after it.
     video: (String, Page),
-    /// Fan "Hold the city" (run 82 ac): the ending code 16 / 17 whose text the Video page shows (0: none), and
-    /// whether the window has played its video and now waits on the text page.
-    fan_ending: u8,
-    fan_ending_text: bool,
+    credits: Option<credits::Roll>,
+    /// Independent or Hold the City ending whose text the Video page shows (0: none).
+    ending_code: u8,
+    /// The window has checked for an optional film and now waits on the text page.
+    film_checked: bool,
     /// Run 35 J: the window plays the videos (video.rs; `--no-video` off: the Video page's stand-in then) and, at the
     /// program's start, the opening videos first (program states 3 / 4; not after a game: `--game-over` /
     /// `--no-intro` from gameover.rs).
@@ -757,6 +772,17 @@ pub fn witness_help(w: sim::city_rules::Witnesses) -> &'static str {
 }
 const SMALL: (usize, usize) = (1, 11);
 
+fn opening_summary(cash: i32, legal: i32, illegal: i32, other: i32, wages: i32) -> String {
+    use crate::setup::money;
+    let net = legal.wrapping_add(illegal).wrapping_add(other).wrapping_sub(wages);
+    let status = match net.cmp(&0) {
+        std::cmp::Ordering::Less => format!("Income {} short of payroll", money(net).trim_start_matches('-')),
+        std::cmp::Ordering::Equal => "Income covers payroll exactly".into(),
+        std::cmp::Ordering::Greater => format!("Income after payroll {}", money(net)),
+    };
+    format!("Starting cash {}\t{status}", money(cash))
+}
+
 /// The gang colours of the Change Details buttons (0x63B5D0 `COLORREF`s 0x0000FF, 0x00FF00, 0xFF0000, 0x0196D7);
 /// the chosen one is shown as 0xC8C8C8.
 const GANG_COLOURS: [u32; 4] = [0xFF0000, 0x00FF00, 0x0000FF, 0xD79601];
@@ -795,6 +821,7 @@ impl Menu {
             lan: None,
             page: Page::Main,
             backgrounds: Default::default(),
+            studio_backgrounds: Default::default(),
             bg_path: String::new(),
             rgb: [0; 256],
             sprites,
@@ -823,6 +850,7 @@ impl Menu {
             latest_autosave: crate::fixes::for_feedback().has("GU49"),
             save_desc: None,
             scenarios,
+            opening_books: Default::default(),
             tutorials,
             overview: Overview::default(),
             wav_request: None,
@@ -830,6 +858,7 @@ impl Menu {
             setup: Setup::default(),
             setup_saved: Setup::default(),
             city_seed: String::new(),
+            extra_name_chars: None,
             fan: None,
             fan_saved: None,
             edition: crate::edition::Edition::Legacy,
@@ -862,8 +891,9 @@ impl Menu {
             hof: hof::Table::load(g),
             hof_rank: None,
             video: (String::new(), Page::Main),
-            fan_ending: 0,
-            fan_ending_text: false,
+            credits: None,
+            ending_code: 0,
+            film_checked: false,
             videos: true,
             intro: false,
             note: String::new(),
@@ -890,11 +920,16 @@ impl Menu {
             _ => Page::Main,
         };
         match crate::gameover::ending_name(code) {
-            Some(name) => m.play(name, next),
+            Some(name) => {
+                if g.is_independent() {
+                    m.ending_code = code;
+                }
+                m.play(name, next);
+            }
             // Fan "Hold the city" endings 16 / 17 (run 82 ac): their own text on the video page
             None => match crate::gameover::fan_ending(code) {
                 Some(e) => {
-                    m.fan_ending = code;
+                    m.ending_code = code;
                     m.play(e.video, next);
                 }
                 None => m.open(next),
@@ -979,6 +1014,13 @@ impl Menu {
         self.bg_path = path.to_string();
         if !self.backgrounds.contains_key(path) {
             if let Some(b) = self.g.read_cat(formats::AssetCategory::UiArt, path).ok().and_then(|d| bmp::parse(&d).ok()) {
+                if let Some(stem) = path.strip_suffix(".bmp") {
+                    if let Ok(Some(bytes)) = self.g.pack_file(&format!("{stem}.rgb")) {
+                        if let Some(pixels) = studio_background(&bytes, b.w, b.h) {
+                            self.studio_backgrounds.insert(path.to_string(), pixels);
+                        }
+                    }
+                }
                 self.backgrounds.insert(path.to_string(), b);
             }
         }
@@ -1018,6 +1060,7 @@ impl Menu {
     /// `FE_clear_page` 0x646400 + the page function.
     pub fn open(&mut self, page: Page) {
         self.page = page;
+        self.credits = None;
         self.version = None;
         self.buttons.clear();
         self.labels.clear();
@@ -1199,6 +1242,11 @@ impl Menu {
                 let ch = self.sprites.get(14).map_or(16, |s| i32::from(s.h) + 3);
                 for (k, t) in texts.into_iter().enumerate() {
                     let y = 0x47 + 0x38 * k as i32;
+                    if self.g.is_independent() && k >= 1 {
+                        let name = ["Music", "VSync", "MMX", "Swap Mouse Buttons"][k - 1];
+                        self.text_static(0xD0, y, 230, &format!("{name} (inactive)"));
+                        continue;
+                    }
                     self.text_static(0x100, y, 200, t);
                     let face = if self.advanced[k] { 13 } else { 14 };
                     self.sprite_button(0xD0, y, cw, ch, face, Act::Check(k));
@@ -1246,12 +1294,23 @@ impl Menu {
                 // the videos run full screen on black (0x6B80A0 player, state 12 / 0x649BB0)
                 self.bg_path.clear();
                 self.rgb = [0; 256];
+                if let Some((title, reason)) = crate::gameover::independent_ending(self.ending_code) {
+                    self.background_path(&crate::video::loading_bitmap(640, matches!(self.ending_code, 10 | 11)));
+                    self.label_ink(0, 372, 640, title, 0xF5CD82);
+                    self.label(0, 395, 640, reason);
+                    self.label_ink(0, 427, 640, "Click or press a key to continue.", 0xD4C4AC);
+                    return;
+                }
                 let name = self.video.0.clone();
                 let printed = self.g.pack_has(Self::CREDITS_ART) && {
                     self.background_path(Self::CREDITS_ART);
                     self.backgrounds.contains_key(&self.bg_path)
                 };
-                self.video_labels(&name, printed);
+                if self.g.is_independent() && name == "Credits" && self.ending_code == 0 {
+                    self.open_credits();
+                } else {
+                    self.video_labels(&name, printed);
+                }
             }
         }
     }
@@ -1260,7 +1319,7 @@ impl Menu {
     // printed desk and on black. Playback and the next page are unchanged.
     fn video_labels(&mut self, name: &str, printed: bool) {
         let title_ink = if printed { 0xF5CD82 } else { 0xFFFFFF };
-        if let Some(e) = crate::gameover::fan_ending(self.fan_ending) {
+        if let Some(e) = crate::gameover::fan_ending(self.ending_code) {
             self.label_ink(0, 0x90, 640, e.title, title_ink);
             self.label(0, 0xB0, 640, &e.text[0]);
             self.label(0, 0xC0, 640, &e.text[1]);
@@ -1462,14 +1521,23 @@ impl Menu {
             "Choose Fixes and Extras in the launcher under Advanced."
         };
         self.text_static(RULES_X, 85, RULES_W, note);
-        self.rule_row(112, "Detectives", [(Act::Detectives(Detectives::Standard), "40 (1998)"), (Act::Detectives(Detectives::More), "60"), (Act::Detectives(Detectives::Many), "80")], Act::Detectives(r.detectives));
-        self.rule_row(136, "Witnesses", [(Act::Witnesses(Witnesses::Rare), "Rare (1998)"), (Act::Witnesses(Witnesses::Standard), "Standard"), (Act::Witnesses(Witnesses::Common), "Common")], Act::Witnesses(r.witnesses));
-        self.text_static(RULES_X, 160, RULES_W, witness_help(r.witnesses));
-        self.rule_row(192, "AI expansion", [(Act::Expansion(Expansion::Slow), "Slow"), (Act::Expansion(Expansion::Normal), "Normal (1998)"), (Act::Expansion(Expansion::Fast), "Fast")], Act::Expansion(r.expansion));
-        self.rule_row(216, "Raids (GA16)", [(Act::RivalRaids(false), "Original (1998)"), (Act::RivalRaids(true), "More targets")], Act::RivalRaids(r.ga16));
-        self.heading(240, "New hoods - skill order and relative frequency for all gangs");
+        let independent = self.g.is_independent();
+        let label = |ours, legacy| if independent { ours } else { legacy };
+        self.rule_row(112, "Detectives", [(Act::Detectives(Detectives::Standard), label("40", "40 (1998)")), (Act::Detectives(Detectives::More), "60"), (Act::Detectives(Detectives::Many), "80")], Act::Detectives(r.detectives));
+        self.rule_row(136, "Witnesses", [(Act::Witnesses(Witnesses::Rare), label("Rare", "Rare (1998)")), (Act::Witnesses(Witnesses::Standard), "Standard"), (Act::Witnesses(Witnesses::Common), "Common")], Act::Witnesses(r.witnesses));
+        let witnesses = match r.witnesses {
+            Witnesses::Rare => "Few passers-by will testify. Police cases rarely go to trial.",
+            Witnesses::Standard => "Passers-by who strongly dislike a gang can testify against it.",
+            Witnesses::Common => "Passers-by can testify if they dislike a gang more than they fear it.",
+        };
+        self.text_static(RULES_X, 160, RULES_W, label(witnesses, witness_help(r.witnesses)));
+        self.rule_row(192, "AI expansion", [(Act::Expansion(Expansion::Slow), "Slow"), (Act::Expansion(Expansion::Normal), label("Normal", "Normal (1998)")), (Act::Expansion(Expansion::Fast), "Fast")], Act::Expansion(r.expansion));
+        self.rule_row(216, label("Rival raids", "Raids (GA16)"), [(Act::RivalRaids(false), label("Fewer targets", "Original (1998)")), (Act::RivalRaids(true), "More targets")], Act::RivalRaids(r.ga16));
+        if !independent || self.hood_mix_available {
+            self.heading(240, "New hoods - skill order and relative frequency for all gangs");
+        }
         if self.hood_mix_available {
-            self.rule_row(256, "Skills (G1)", [(Act::SkillOrder(false), "Original (1998)"), (Act::SkillOrder(true), "By label")], Act::SkillOrder(r.g1));
+            self.rule_row(256, label("Skill order", "Skills (G1)"), [(Act::SkillOrder(false), label("Default", "Original (1998)")), (Act::SkillOrder(true), "By label")], Act::SkillOrder(r.g1));
             if r.g1 {
                 use sim::city_rules::Frequency::{Fewer, Standard, More};
                 self.rule_row(280, "All-rounders", [(Act::TopHoods(Fewer), "Fewer"), (Act::TopHoods(Standard), "Standard"), (Act::TopHoods(More), "More")], Act::TopHoods(r.top_hoods));
@@ -1477,12 +1545,15 @@ impl Menu {
             } else {
                 self.text_static(RULES_X, 284, RULES_W, "Choose By label to use the skill names in the table and adjust how often all-rounders and businessmen appear.");
             }
+        } else if independent {
+            self.heading(258, "Recruit skills");
+            self.text_static(RULES_X, 278, RULES_W, "Independent mode sets the mix of recruit skills for all gangs automatically.");
         } else {
             self.text_static(RULES_X, 276, RULES_W, "Skill order and hood mix require the recognised original skill table.");
         }
         use sim::city_rules::Collection::{Block, Sides, Surrounding};
         self.rule_row(332, "Your collections", [
-            (Act::Collection(Block), "1 block (1998)"),
+            (Act::Collection(Block), label("1 block", "1 block (1998)")),
             (Act::Collection(Sides), "+4 neighbours"),
             (Act::Collection(Surrounding), "+8 neighbours"),
         ], Act::Collection(r.collection));
@@ -1754,7 +1825,9 @@ impl Menu {
 
     /// The save of Continue Previous Game (`+0x1044`).
     pub fn continue_save(&self) -> Option<&SaveEntry> {
-        continue_entry(&self.saves, &crate::session::save_dir(), self.latest_autosave)
+        continue_entry(&self.saves, &crate::session::save_dir(), self.latest_autosave, |entry| {
+            crate::session::slot_mode(&entry.file).is_ok_and(|mode| mode.is_none_or(|ind| ind == self.g.is_independent()))
+        })
     }
 
     /// The list box's item under (x, y) in its client area (left of the scrollbar, the integral height).
@@ -1853,7 +1926,7 @@ impl Menu {
     /// selected (LBN_SELCHANGE), a second press on the selected line loads it (LBN_DBLCLK stand-in).
     pub fn press(&mut self, x: i32, y: i32) -> Option<Launch> {
         self.clicked = false;
-        if self.page == Page::Video {
+        if self.page == Page::Video && self.credits.is_none() {
             return self.act(Act::VideoDone);
         }
         self.pressed = self.button_at(x, y);
@@ -1924,11 +1997,34 @@ impl Menu {
     /// Tutorials, (0x40, 0xE2, 0x200 x 0x80), is drawn from the selection).
     fn select(&mut self, i: usize) {
         self.sel = Some(i);
+        if self.page == Page::Scenarios && self.g.is_independent() {
+            if let Some((title, _)) = self.scenarios.get(i) {
+                self.opening_books.entry(i).or_insert_with(|| {
+                    let Ok(start) = crate::session::Session::new_game_with(&self.g, title, &self.leader) else {
+                        return "Opening finances unavailable".into();
+                    };
+                    // The same signed receipts as the accountant's sheet, before any orders.
+                    let gang = sim::week::gang_data(&start.world, 0);
+                    opening_summary(gang.cash as i32, gang.legal_income as i32, gang.illegal_income as i32,
+                        gang.other_income as i32, gang.wages as i32)
+                });
+            }
+        }
         // Load Game (0x63C090 LBN_SELCHANGE): the static at (0x40, 0xE2, 0x200 x 0x80) shows 0x6495F0's text
-        self.save_desc = (self.page == Page::Load).then(|| self.saves.get(i).map(|e| save_description(&e.file)).unwrap_or_default());
-        self.enable(Act::LoadSave, true);
+        // Keep both modes visible. Only unpack the selected slot, as for its description.
+        self.save_desc = self.saves.get(i).filter(|_| self.page == Page::Load)
+            .map(|e| save_description(&e.file, self.g.is_independent()));
+        self.enable(Act::LoadSave, matches!(self.save_desc, Some(Ok(_))));
         self.enable(Act::LoadScenario, true);
         self.enable(Act::LoadTutorial, true);
+    }
+
+    fn overview_only(&self) -> bool {
+        self.g.is_independent() && self.tutorials.is_empty()
+    }
+
+    fn leave_overview(&mut self) {
+        self.open(if self.overview_only() { Page::Main } else { Page::Tutorials });
     }
 
     /// The narration the window loop should start now (a slide of the Overview just opened).
@@ -2001,6 +2097,18 @@ impl Menu {
             if vk == 27 { self.lan_action(lan::Action::Back); }
             else if vk == 8 { panel.backspace(); self.refresh_lan(); }
             return None;
+        }
+        if self.credits.is_some() {
+            return match vk {
+                27 | 13 => self.act(Act::VideoDone),
+                0x26 => self.act(Act::ScrollCredits(-1)),
+                0x28 => self.act(Act::ScrollCredits(1)),
+                0x21 => self.act(Act::ScrollCredits(-credits::STEP)),
+                0x22 | 32 => self.act(Act::ScrollCredits(credits::STEP)),
+                0x24 => self.act(Act::ScrollCredits(isize::MIN)),
+                0x23 => self.act(Act::ScrollCredits(isize::MAX)),
+                _ => None,
+            };
         }
         if self.page == Page::Video {
             return self.act(Act::VideoDone);
@@ -2078,6 +2186,19 @@ impl Menu {
         })
     }
 
+    // GU54. Only add single-byte printable characters visible in both game fonts.
+    fn enable_name_chars(&mut self, art: &Art) {
+        let mut allowed = [false; 128];
+        for b in b' '..=b'~' {
+            let visible = |font: &[formats::spr::Sprite]| {
+                font.get(b as usize).is_some_and(|g| g.pixels.iter().any(|&p| p != 0))
+            };
+            allowed[b as usize] = b == b' '
+                || (visible(&art.font) && (art.org_font.is_empty() || visible(&art.org_font)));
+        }
+        self.extra_name_chars = Some(allowed);
+    }
+
     /// A pack seed takes decimal digits. For the name edits: 13 characters (`EM_LIMITTEXT` 0xD) of the filter
     /// "A..Za..z" and the accented letters 0xC0..0xFF (`DAT_007b464c`); `EN_CHANGE` copies it to the record.
     pub fn char(&mut self, c: u32) {
@@ -2095,7 +2216,8 @@ impl Menu {
         let seed = self.focus.and_then(|i| self.edits.get(i)).is_some_and(|e| e.field == Field::Seed);
         if seed {
             if !ch.is_ascii_digit() { return; }
-        } else if !(ch.is_ascii_alphabetic() || (0xC0..=0xFF).contains(&c)) {
+        } else if !(ch.is_ascii_alphabetic() || (0xC0..=0xFF).contains(&c)
+            || self.extra_name_chars.as_ref().is_some_and(|set| set.get(c as usize) == Some(&true))) {
             return;
         }
         // `EM_REPLACESEL` of the typed character over the selection: refused past 13 characters (`EM_LIMITTEXT`) and,
@@ -2103,6 +2225,8 @@ impl Menu {
         // rectangle (the control's width less both margins; Windows undoes the change and beeps)
         let (a, b) = self.edit_sel();
         let room = self.focus.and_then(|i| self.edits.get(i)).map_or(0, |e| e.w - 2 * edit_margin());
+        // LeaderDetails copies bytes into a 14-byte field, including the trailing zero.
+        let byte_limit = self.extra_name_chars.is_some();
         let mut at = None;
         if let Some(s) = self.focused_edit() {
             let mut c: Vec<char> = s.chars().collect();
@@ -2110,7 +2234,7 @@ impl Menu {
             c.splice(a..b, [ch]);
             let t: String = c.iter().collect();
             let limit = if seed { 10 } else { 13 };
-            if c.len() <= limit && gdi_width(false, &t) <= room {
+            if c.len() <= limit && (!byte_limit || t.len() <= limit) && gdi_width(false, &t) <= room {
                 *s = t;
                 at = Some(a + 1);
             }
@@ -2134,6 +2258,7 @@ impl Menu {
             Act::Multiplayer => self.open_lan(),
             Act::Lan(action) => self.lan_action(action),
             // 0x63C0B2 page 1, button `+0x1A00`: FE_page_tutorials(0)
+            Act::Tutorial if self.overview_only() => return self.act(Act::Overview),
             Act::Tutorial => self.open(Page::Tutorials),
             // `+0x1B68` (or a double click, LBN_DBLCLK): "Tutorials\<file>" of the selected line to `+0x1074`, the
             // description to `+0x1078`, the leader record `+0x9FC` to `+0x107C`, launch mode 6
@@ -2164,7 +2289,7 @@ impl Menu {
                 if self.overview.idx < self.overview.slides.len() {
                     self.open(Page::Overview);
                 } else {
-                    self.open(Page::Tutorials);
+                    self.leave_overview();
                 }
             }
             Act::HallOfFame => {
@@ -2173,9 +2298,10 @@ impl Menu {
             }
             // 0x649BB0: `Video\Cut\Credits.smk`, then the Main Menu
             Act::Credits => self.play("Credits", Page::Main),
+            Act::ScrollCredits(delta) => self.scroll_credits(delta),
             Act::VideoDone => {
-                self.fan_ending = 0;
-                self.fan_ending_text = false;
+                self.ending_code = 0;
+                self.film_checked = false;
                 let next = self.video.1;
                 self.open(next);
             }
@@ -2290,7 +2416,7 @@ impl Menu {
                 }
                 Page::Scenarios => self.open(Page::NewGame),
                 // `+0x1BD4`: back to the Tutorials page (FE_page_tutorials(1))
-                Page::Overview => self.open(Page::Tutorials),
+                Page::Overview => self.leave_overview(),
                 // Tutorials `+0x1B6C`: FE_page_main_menu(0)
                 _ => self.open(Page::Main),
             },
@@ -2522,10 +2648,18 @@ impl Menu {
             }
             Act::AdvOk => self.open(Page::Options),
             Act::AdvRestore => {
-                self.advanced = [true, true, true, true, false];
+                if self.g.is_independent() {
+                    self.advanced[0] = true;
+                } else {
+                    self.advanced = [true, true, true, true, false];
+                }
                 self.open(Page::Advanced);
             }
-            Act::LoadSave => return self.sel.and_then(|i| self.saves.get(i)).map(|e| Launch::Save(e.file.clone())),
+            Act::LoadSave => {
+                // Enter and double click also arrive here when the button is disabled.
+                self.save_desc.as_ref()?.as_ref().ok()?;
+                return self.sel.and_then(|i| self.saves.get(i)).map(|e| Launch::Save(e.file.clone()));
+            }
             Act::LoadScenario => return self.sel.and_then(|i| self.scenarios.get(i)).map(|s| Launch::Scenario { title: s.0.clone(), leader: self.leader.clone(), rules: self.setup.rules }),
         }
         None
@@ -2593,9 +2727,11 @@ impl Menu {
         f.reset_clip();
         f.fill(0, 0, f.w, f.h, 0);
         if let Some(b) = self.backgrounds.get(&self.bg_path) {
+            let studio = self.studio_backgrounds.get(&self.bg_path);
             for y in 0..b.h.min(f.h as usize) {
                 for x in 0..b.w.min(f.w as usize) {
-                    f.px[y * f.w as usize + x] = self.rgb[usize::from(b.pixels[y * b.w + x])];
+                    let i = y * b.w + x;
+                    f.px[y * f.w as usize + x] = studio.map_or_else(|| self.rgb[usize::from(b.pixels[i])], |pixels| pixels[i]);
                 }
             }
         }
@@ -2629,6 +2765,16 @@ impl Menu {
                     p.detail_tiles(f, &self.rgb, 0x130, 0x84);
                 }
             }
+        }
+        if self.credits.is_some() {
+            f.fill(78, 66, 484, 348, 0x201C19);
+            f.rect(82, 70, 476, 340, 0xAD8651);
+            f.fill(101, 105, 438, 1, 0x896943);
+            f.fill(101, 352, 438, 1, 0x896943);
+        }
+        if self.page == Page::Video && matches!(self.ending_code, 2..=15) {
+            f.fill(36, 356, 568, 102, 0x201C19);
+            f.rect(40, 360, 560, 94, 0xAD8651);
         }
         for l in &self.labels {
             let ink = if art.print_ui && l.ink == 0xFF0000 && matches!(self.page, Page::HallOfFame | Page::TopGangsters) {
@@ -2697,16 +2843,12 @@ impl Menu {
                 // 0x642E40: a face is not the whole button. Extend the bevel to the
                 // hit rectangle, keeping the print kit's cut corners and selection rim.
                 let recessed = down || (!b.enabled && b.look == Look::Text);
-                printed_box(f, l, t, b.w, b.h, dark);
-                printed_box(f, l + 1, t + 1, b.w - 2, b.h - 2, if recessed { shade } else { light });
                 if let (Look::Swatch(colour), Act::Colour(index)) = (b.look, &b.act) {
-                    if *index == self.leader.colour {
-                        printed_box(f, l, t, b.w, b.h, 0xF2CE83);
-                        printed_box(f, l + 1, t + 1, b.w - 2, b.h - 2, dark);
-                    }
-                    printed_box(f, l + 2, t + 2, b.w - 5 + i32::from(down), b.h - 5 + i32::from(down), colour);
+                    printed_swatch(f, l, t, colour, *index == self.leader.colour || down);
                     continue;
                 }
+                printed_box(f, l, t, b.w, b.h, dark);
+                printed_box(f, l + 1, t + 1, b.w - 2, b.h - 2, if recessed { shade } else { light });
                 if let Some(idx) = face {
                     let inset = 1 + i32::from(recessed);
                     if !b.enabled && b.look == Look::Sprite {
@@ -2812,15 +2954,21 @@ impl Menu {
             let desc = match (self.page, self.sel) {
                 (Page::Scenarios, Some(i)) => self.scenarios.get(i).map(|s| s.1.as_str()),
                 (Page::Tutorials, Some(i)) => self.tutorials.get(i).map(|t| t.description.as_str()),
-                (Page::Load, Some(_)) => self.save_desc.as_deref(),
+                (Page::Load, Some(_)) => self.save_desc.as_ref().map(|d| match d { Ok(text) => text.as_str(), Err(reason) => *reason }),
                 _ => None,
             };
             if let Some(d) = desc {
+                let mut y = 0xE2;
                 if self.page == Page::Scenarios && self.g.is_independent() {
                     let height = wrap(d, 0x200).len() as i32 * LINE_H;
-                    shade_panel(f, 58, 221, 524, height + 12);
+                    let books = self.sel.and_then(|i| self.opening_books.get(&i));
+                    shade_panel(f, 58, 221, 524, height + 12 + if books.is_some() { LINE_H + 5 } else { 0 });
+                    if let Some(line) = books {
+                        Self::text_left(f, 0x40, y, 0x200, line, 0xFFD478);
+                        y += LINE_H + 5;
+                    }
                 }
-                Self::text_left(f, 0x40, 0xE2, 0x200, d, 0xFFFFFF);
+                Self::text_left(f, 0x40, y, 0x200, d, 0xFFFFFF);
             }
         }
         if !self.note.is_empty() {
@@ -2962,6 +3110,44 @@ fn printed_box(f: &mut Frame, x: i32, y: i32, w: i32, h: i32, ink: u32) {
         f.fill(x + cut, y + row, w - 2 * cut, 1, ink);
     }
     f.fill(x, y + 2, w, h - 4, ink);
+}
+
+fn studio_background(bytes: &[u8], w: usize, h: usize) -> Option<Vec<u32>> {
+    if bytes.len() != w.checked_mul(h)?.checked_mul(3)? {
+        return None;
+    }
+    Some(bytes.chunks_exact(3).map(|p| u32::from_be_bytes([0, p[0], p[1], p[2]])).collect())
+}
+
+#[test]
+fn studio_background_requires_complete_rgb_rows() {
+    let data = [1, 2, 3, 4, 5, 6];
+    assert_eq!(studio_background(&data, 1, 2).unwrap(), [0x010203, 0x040506]);
+    assert!(studio_background(&data[..5], 1, 2).is_none());
+    assert!(studio_background(&data, 1, 1).is_none());
+}
+
+fn printed_swatch(f: &mut Frame, x: i32, y: i32, colour: u32, selected: bool) {
+    // Leave a pixel of desk on each side of the contiguous 32-pixel hit boxes.
+    printed_box(f, x + 1, y + 1, 30, 30, 0x201C19);
+    printed_box(f, x + 2, y + 2, 28, 28, if selected { 0xF2CE83 } else { 0x63564A });
+    printed_box(f, x + 4, y + 4, 24, 24, colour);
+}
+
+#[test]
+fn every_swatch_has_a_symmetric_rim_and_gap() {
+    let mut f = Frame::new(32, 32);
+    for colour in GANG_COLOURS {
+        for selected in [false, true] {
+            printed_swatch(&mut f, 0, 0, colour, selected);
+            for row in f.px.chunks_exact(32) {
+                assert_eq!(row[0], 0);
+                assert!(row.iter().eq(row.iter().rev()));
+            }
+            assert!(f.px.iter().eq(f.px.iter().rev()));
+            assert_eq!(f.px[16 * 32 + 2] == 0xF2CE83, selected);
+        }
+    }
 }
 
 #[test]
@@ -3300,11 +3486,10 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
     if let Some(l) = menu_video(menu, &win, &mut frame, &mut out, &open_out) {
         return l;
     }
-    let mut music = (!mute_all).then(|| {
-        let mut m = crate::audio::MusicPlayer::new(&menu.g, 0);
+    let mut music = if mute_all { None } else { crate::audio::MusicPlayer::new(&menu.g, 0) };
+    if let Some(m) = &mut music {
         m.start_menu();
-        m
-    });
+    }
     let click_pcm = std::cell::OnceCell::new();
     let mut narration: Option<Narration> = None;
     // the window has the focus (the front end's `+0x18` clear)
@@ -3399,6 +3584,7 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
                     }
                     None
                 }
+                Event::Wheel(_, _, d) if menu.credits.is_some() => menu.act(Act::ScrollCredits(-3 * d.signum() as isize)),
                 Event::Key(k) => menu.key(k & 0xFFFF),
                 Event::Char(c) => {
                     menu.char(c);
@@ -3484,7 +3670,7 @@ pub fn run(menu: &mut Menu, art: &Art, mute: bool, reuse: Option<&platform::win3
 
 /// The Video page with the window (run 35 J, video.rs): its `Video\Cut\<name>.smk` played (Esc / left button end
 /// it), Credits between two `Palette_fade_out(5)` (0x649BB0), then the page after it; the stand-in page stays only
-/// without the file, `--no-video` goes straight on. `Some` for a launch / quit.
+/// without the file. Independent credits and ending text remain available with `--no-video`.
 fn menu_video(
     menu: &mut Menu,
     win: &platform::win32::Window,
@@ -3495,14 +3681,14 @@ fn menu_video(
     if menu.page != Page::Video {
         return None;
     }
+    if menu.film_checked {
+        return None;
+    }
+    menu.film_checked = menu.ending_code != 0 || menu.credits.is_some();
     let name = menu.video.0.clone();
-    // Fan "Hold the city" endings (run 82 ac): the reused video (when videos play), then the ending's text page,
+    // Independent and Hold the City endings: optional video, then the ending text page,
     // which a click or key closes as the stand-in does
-    if menu.fan_ending != 0 {
-        if menu.fan_ending_text {
-            return None;
-        }
-        menu.fan_ending_text = true;
+    if menu.ending_code != 0 {
         if menu.videos {
             if let Some(v) = crate::video::Video::open(&menu.g, &format!("Video/Cut/{name}.smk")) {
                 open_out(out);
@@ -3511,6 +3697,10 @@ fn menu_video(
                 }
             }
         }
+        return None;
+    }
+    // A missing or disabled film leaves the independent credit roll on screen.
+    if menu.credits.is_some() && (!menu.videos || !menu.g.pack_has("Video/Cut/Credits.smk")) {
         return None;
     }
     if !menu.videos {
@@ -3559,6 +3749,10 @@ pub fn launch(g: &GameDir, art: &Art, args: &[String], edition: crate::edition::
         if edition.is_fan() {
             m.fan = Some(crate::edition::FanScreen::DEFAULT);
             m.ui = Some(crate::edition::UiScale::Auto);
+        }
+        // The menu comes before fixes::init: global() here would turn the player's switches off for the whole run.
+        if crate::fixes::for_feedback().has("GU54") {
+            m.enable_name_chars(art);
         }
         m.set_original_mode(crate::fixes::original_mode_for(args));
         m.setup.rules = crate::fixes::rule_switches().new_game(m.setup.rules);

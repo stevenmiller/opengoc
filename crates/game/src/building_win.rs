@@ -4,7 +4,8 @@
 //! (`sim::buildings`): open / close, the construction switch, shut down and sell (both with the original's
 //! "Do you really want …" confirmation, modes 2 / 3). `BuildingWindow.spr` art in the 0x736FA0 frame;
 //! The header and body are the pieces of 0x6B1840 in its order (`sim::building_window::text::build`: the first piece
-//! is the header, the rest the body). GU45 optionally adds the legal business's accounts.
+//! is the header, the rest the body). GU45 optionally adds the legal business's accounts
+//! and GU55 a note on a shop that does not pay the player.
 
 use crate::gfx::{Art, Frame};
 use crate::session::Session;
@@ -148,6 +149,8 @@ pub struct BuildingWin {
     pub look_only: bool,
     /// `--fix-bug GU20` (from `fixes::global()` at the opening): no undrawn round-button zones without the strip.
     fix_gu20: bool,
+    /// GU55: say why a shop does not pay the player, and which orders can change that.
+    show_trouble: bool,
     /// GU45: show the books of a known legal business run by the player.
     show_accounts: bool,
     front_table: Option<fronts::Page>,
@@ -174,6 +177,7 @@ impl BuildingWin {
     pub fn open(s: &mut Session, x: i16, y: i16) -> Option<BuildingWin> {
         let mut b = BuildingWin { x, y, mode: Mode::Normal, wage: 0, wage_changed: false, pay_st: [0; 2], pay_rep: (true, 0, true), view: None, title: String::new(), hits: Vec::new(), tips: Vec::new(), faces: Default::default(), fan: crate::edition::running_fan(), rect: (0, 0, 0, 0), close_box: (0, 0, 0, 0), closed: false, geom: None, resized: false, borders: crate::windrag::Borders::DEFAULT, strip_size: std::cell::Cell::new((96, 24)), opened_over: Vec::new(), born: 0, layer: 0, look_only: false, fix_gu20: crate::fixes::global().has("GU20"),
             show_accounts: !crate::fixes::original_mode() && crate::fixes::global().has("GU45"),
+            show_trouble: !crate::fixes::original_mode() && crate::fixes::global().has("GU55"),
             front_table: None,
             armed: None, masks: Vec::new(), sacked: None };
 
@@ -320,7 +324,12 @@ impl BuildingWin {
             return plain("Nothing here to run, boss.".into()); // front-end text (street / plain tile)
         }
         let (fl, names) = self.fields(s, v);
-        let pieces = bwin::text::build(&fl, s.player() as u8, &names);
+        let mut pieces = bwin::text::build(&fl, s.player() as u8, &names);
+        if self.show_trouble && !w.shared && self.mode == Mode::Normal {
+            if let Some(t) = bwin::protection_trouble(w, v, s.player()) {
+                add_trouble(&mut pieces, &fl, t);
+            }
+        }
         let (mut text, mut cols, mut ends) = (String::new(), Vec::new(), Vec::new());
         let mut shop = None;
         // Keep the stock table last: its pictures are positioned from the bottom of the text.
@@ -1037,6 +1046,30 @@ impl BuildingWin {
     }
 }
 
+/// GU55: the note after the business lines, before the stock table (whose pictures are placed from the end of the text).
+/// The orders named are those the lieutenant's cards offer for such a shop. A rival's claim is only used where the
+/// window already shows it.
+fn add_trouble(pieces: &mut Vec<bwin::text::Piece>, fl: &bwin::text::Fields, t: bwin::Trouble) {
+    use bwin::Trouble::*;
+    let note = match t {
+        NotAsked => "Your men never got here to ask.",
+        NotPaying => "Still not paying you protection.",
+        MissedPayment => "Missed a protection payment.",
+        StoodUp => "Stood up to your men.",
+    };
+    let tip = match t {
+        MissedPayment | StoodUp => "Try Intimidate or Assault.",
+        _ if fl.known && fl.pay.is_some() => "Only Extort can win it from a rival.",
+        NotAsked | NotPaying => "Try Extort, Intimidate or Assault.",
+    };
+    let at = pieces.iter().position(|p| p.text == bwin::text::STOCK_GAP).unwrap_or(pieces.len());
+    let open = at > 1 && !pieces[at - 1].text.ends_with(NL);
+    let lead = if open { "\n" } else { "" };
+    let ink = if matches!(t, NotAsked | NotPaying) { bwin::text::COLOR_NORMAL } else { bwin::text::COLOR_RED };
+    pieces.insert(at, bwin::text::Piece { text: format!("{lead}{note}\n"), color: ink });
+    pieces.insert(at + 1, bwin::text::Piece { text: format!("{tip}\n"), color: bwin::text::COLOR_NORMAL });
+}
+
 /// The same visibility as the player's profit line, using the linked shop's anchor. Read the
 /// saved books (0x626DC0), not a forecast: land and market may have changed since settlement.
 fn shop_accounts(fl: &bwin::text::Fields, tile: &formats::save::city::TileBody, land: u8) -> Option<(String, usize)> {
@@ -1201,6 +1234,73 @@ mod tests {
             return;
         }
         panic!("no known legal front in reference save");
+    }
+
+    /// GU55 on every shop of a real save: the note is the only change, and it stays above the stock table.
+    #[test]
+    fn gu55_note_on_a_shop_that_does_not_pay() {
+        use sim::building_window::{text::STOCK_GAP, Trouble};
+        let Some(g) = formats::test_game_dir() else { return };
+        crate::names::init(&g);
+        crate::portrait::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = crate::session::Session::new_game(&g, "Scene1.dat").unwrap();
+        let me = s.player();
+        let (bw, bh) = (s.world.game.city.blocks_w as i16, s.world.game.city.blocks_h as i16);
+        let (mut scouted, mut unscouted) = (0, 0);
+        for (x, y) in (0..bh * 5).flat_map(|y| (0..bw * 5).map(move |x| (x, y))) {
+            if scouted > 3 && unscouted > 3 {
+                break;
+            }
+            let Some((bi, k)) = sim::building_window::tile_index(&s.world, x, y) else { continue };
+            let t = &s.world.game.city.blocks[bi].tiles[k];
+            if t.kind != 3 || t.a != -1 {
+                continue;
+            }
+            let Some(mut b) = BuildingWin::open(&mut s, x, y) else { continue };
+            b.show_trouble = true;
+            let plain = b.body(&s);
+            let mark = |s: &mut crate::session::Session, v: u16| {
+                let formats::save::city::TileBody::Kind3 { building, .. } = &mut s.world.game.city.blocks[bi].tiles[k].body else { panic!() };
+                building.bits_40_hi = building.bits_40_hi & !(0xF << (4 * me)) | v << (4 * me);
+            };
+            assert_eq!(sim::building_window::protection_trouble(&s.world, b.view.as_ref().unwrap(), me), None, "no mark, no note");
+            mark(&mut s, 2);
+            let v = b.view.clone().unwrap();
+            let Some(why) = sim::building_window::protection_trouble(&s.world, &v, me) else {
+                mark(&mut s, 0);
+                continue;
+            };
+            let (text, cols, _, ends) = b.body_coloured(&s);
+            assert_eq!(text.chars().count(), cols.len());
+            assert_eq!(ends.last(), Some(&text.len()));
+            let (fl, _) = b.fields(&s, &v);
+            *(if fl.known { &mut scouted } else { &mut unscouted }) += 1;
+            let tip = text.find("Try ").or(text.find("Only Extort")).expect("a tip");
+            assert!(why != Trouble::NotAsked || !fl.known);
+            if why == Trouble::NotPaying {
+                assert!(text[..tip].contains("Still not paying you protection."));
+            }
+            assert!(text.find(STOCK_GAP).is_none_or(|stock| tip < stock), "{text:?}");
+            // the rest of the text is the original's
+            let mut rest = text.clone();
+            let start = text.bytes().zip(plain.bytes()).take_while(|(a, b)| a == b).count();
+            rest.replace_range(start..start + text.len() - plain.len(), "");
+            assert_eq!(rest, plain);
+            let mut f = Frame::new(800, 600);
+            b.draw(&mut f, &art, &s);
+            assert!(b.rect.1 + b.rect.3 <= f.h);
+            s.world.shared = true;
+            assert_eq!(b.body(&s), plain, "single player only");
+            s.world.shared = false;
+            b.show_trouble = false;
+            assert_eq!(b.body(&s), plain, "off: the original text");
+            b.show_trouble = true;
+            b.mode = super::Mode::ConfirmSell;
+            assert!(!b.body(&s).contains("Try "));
+            mark(&mut s, 0);
+        }
+        assert!(unscouted > 0 && scouted + unscouted > 3, "{scouted} scouted, {unscouted} not");
     }
 
     /// Headless render of the building window on Week 25.011 (writes `building_window_*.png` to the temp dir for a

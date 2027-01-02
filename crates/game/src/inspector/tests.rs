@@ -3,6 +3,32 @@ use super::*;
 use crate::{crt, gfx::{Art, Frame}, shell_tests::ui};
 use sim::rng::CrtRng;
 
+#[test]
+fn report_paging_leaves_replay_keys_alone() {
+    let mut s = Screen { tab: 0, page: 0, wheel_delta: 0, gang: 0, member: 0, tick: 0, playing: false, lines: vec![] };
+    for tab in 0..3 {
+        s.tab = tab;
+        for (prev, next) in [(0x25, 0x27), (0x26, 0x28), (0x57, 0x53), (0x21, 0x22)] {
+            assert_eq!(s.page_input(&Event::Key(prev), false), prev == 0x21);
+            assert!(s.page_input(&Event::Key(next), true));
+            assert_eq!(s.page, 1);
+            assert!(s.page_input(&Event::Key(prev), true));
+            assert_eq!(s.page, 0);
+        }
+        assert!(!s.page_input(&Event::Wheel(0, 0, -120), false));
+        s.page_input(&Event::Wheel(0, 0, -60), true);
+        assert_eq!(s.page, 0);
+        s.page_input(&Event::Wheel(0, 0, -180), true);
+        assert_eq!(s.page, 2);
+        s.page_input(&Event::Wheel(0, 0, 360), true);
+        assert_eq!(s.page, 0);
+    }
+    s.tab = 3;
+    assert!(!s.page_input(&Event::Key(0x26), true));
+    s.playback_key(0x26);
+    assert_eq!(s.tick, 1);
+}
+
 fn game() -> Option<(formats::GameDir, Art, Session)> {
     let Some(g) = formats::test_game_dir() else {
         eprintln!("skip: needs a game install");

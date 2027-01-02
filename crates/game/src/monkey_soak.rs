@@ -330,7 +330,7 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(given.order_type, Mode::Flee.order_type());
+        assert_eq!(given.mode, Mode::Flee);
         assert!(
             orders.sel.is_empty(),
             "seed {seed} week {week}: order clears selection"

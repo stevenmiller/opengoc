@@ -58,6 +58,7 @@ pub enum Src {
     Veh(u32),
     /// A sprite of `PeopleSprites.dat`.
     People(u32),
+    Flash,
     /// `shadow.spr`.
     Shadow,
     /// A `Damage.dat` frame (bank, frame).
@@ -72,6 +73,7 @@ impl Src {
             Src::Piece(p) => format!("piece {p}"),
             Src::Veh(i) => format!("veh {i}"),
             Src::People(i) => format!("people {i}"),
+            Src::Flash => "flash".to_string(),
             Src::Shadow => "shadow".to_string(),
             Src::Damage(b, f) => format!("damage {b} {f}"),
         }
@@ -151,6 +153,7 @@ fn src_pixels(art: &StreetArt, src: Src) -> Option<&[u8]> {
         Src::Piece(p) => art.pieces.get(p as usize).map(|t| &t.pixels[..]),
         Src::Veh(i) => art.veh.sprites.get(i as usize).map(|s| &s.pixels[..]),
         Src::People(i) => art.people.sprites.get(i as usize).map(|s| &s.pixels[..]),
+        Src::Flash => Some(&FLASH),
         Src::Shadow => Some(&art.shadow.pixels[..]),
         Src::Damage(b, f) => art.damage.get(usize::from(b)).and_then(|b| b.get(usize::from(f))).map(|s| &s.pixels[..]),
     }
@@ -687,6 +690,80 @@ pub fn draw(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, view: &S
     draw_with(c, art, w, sm, view, opts, std::env::var_os("STREET_DEBUG").is_some())
 }
 
+// The generated driving line runs only 20 map units from a parked
+// centre. The kit's bodies are wider, particularly on the diagonal of
+// a pass. Ease the drawing towards the open road for the length of the
+// parked body. Use the same centre for sorting, shadow, body and marker.
+fn passing_offset(heading: u8, parked: u8, dx: i32, dy: i32) -> (i32, i32) {
+    if (heading.wrapping_sub(parked).wrapping_add(2) & 15) > 4 {
+        return (0, 0);
+    }
+    let (nx, ny) = match parked {
+        0 => (-1, 0),
+        4 => (0, -1),
+        8 => (1, 0),
+        12 => (0, 1),
+        _ => return (0, 0),
+    };
+    let across = dx * nx + dy * ny;
+    let along = (dx * ny - dy * nx).abs();
+    if !(1..36).contains(&across) || along >= 84 {
+        return (0, 0);
+    }
+    let shift = (36 - across).min(across) * (84 - along).min(48) / 48;
+    (shift * nx, shift * ny)
+}
+
+fn passing_room(w: &World, objs: &mut Objects) {
+    let road = |d: &Drawable| {
+        let Thing::Obj(id) = d.thing else { return None };
+        if !matches!(d.class, 0xC | 0xD) { return None }
+        w.obj(id).data.vehicle().map(|v| v.f_48[7])
+    };
+    for i in 0..objs.all.len() {
+        let d = &objs.all[i];
+        if !matches!(road(d), Some(1..)) { continue }
+        let mut best = (0, 0);
+        for x in d.x - 1..=d.x + 1 {
+            for y in d.y - 1..=d.y + 1 {
+                let Some(list) = objs.by_tile.get(&(x, y)) else { continue };
+                for &j in list {
+                    let p = &objs.all[j as usize];
+                    if road(p) != Some(0) { continue }
+                    let dx = 96 * i32::from(d.x - p.x) + i32::from(d.sub_x) - i32::from(p.sub_x);
+                    let dy = 96 * i32::from(d.y - p.y) + i32::from(d.sub_y) - i32::from(p.sub_y);
+                    let offset = passing_offset(d.dir, p.dir, dx, dy);
+                    if offset.0.abs() + offset.1.abs() > i32::abs(best.0) + i32::abs(best.1) {
+                        best = offset;
+                    }
+                }
+            }
+        }
+        if best == (0, 0) { continue }
+        let d = &mut objs.all[i];
+        d.sub_x = (i32::from(d.sub_x) + best.0).clamp(0, 95) as u8;
+        d.sub_y = (i32::from(d.sub_y) + best.1).clamp(0, 95) as u8;
+    }
+}
+
+#[test]
+fn parked_clearance_on_each_road_and_approach() {
+    for (dir, x, y) in [(0u8, -1, 0), (4, 0, -1), (8, 1, 0), (12, 0, 1)] {
+        for angle in [-2i8, 0, 2] {
+            let heading = dir.wrapping_add_signed(angle) & 15;
+            for n in -96i32..=96 {
+                let delta = passing_offset(heading, dir, x*20 + y*n, y*20 - x*n);
+                if n.abs() <= 36 { assert_eq!(delta, (16*x, 16*y)); }
+                if n.abs() >= 84 { assert_eq!(delta, (0, 0)); }
+            }
+        }
+        for other in [4, 8, 12] {
+            assert_eq!(passing_offset((dir + other) & 15, dir, x*20, y*20), (0, 0));
+        }
+        assert_eq!(passing_offset(dir, dir, x*40, y*40), (0, 0));
+    }
+}
+
 /// [`draw`]; `all_objects`: the drawables of every tile (`objects_by_tile`, as before run 80 e), else only of the
 /// tiles `collect` reads (the same pixels, test `street_objects_in_view_draw_the_same`).
 fn draw_with(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, view: &StreetView, opts: &DrawOpts, all_objects: bool) -> (Vec<Item>, Objects) {
@@ -703,14 +780,21 @@ fn draw_with(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, view: &
     let (cols, rows) = ((view.w >> 5) + 7, (view.h >> 5) + 5);
     // run 80 e: only the lists of the tiles `collect` reads (the same lists; ~3.4 ms a frame for every tile)
     let t_objects = profile.then(std::time::Instant::now);
-    let objs = if all_objects {
+    let mut objs = if all_objects {
         objects_by_tile(w, &sm.map)
     } else {
         objects_in_rect(w, (sm.map.tiles_w(), sm.map.tiles_h()), collect_rect(sx, sy, cols, rows, view.flip))
     };
+    static GENERATED: std::sync::OnceLock<Vec<Vec<formats::actor_desc::ScriptStep>>> = std::sync::OnceLock::new();
+    if art.ground.is_some() && &art.actor.scripts == GENERATED.get_or_init(formats::actor_desc::maneuvers_v2) {
+        passing_room(w, &mut objs);
+    }
     let objects_ms = t_objects.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
     let t_collect = profile.then(std::time::Instant::now);
-    let items = collect(w, &sm.tiles, &objs, sx, sy, cols, rows, view.flip);
+    let mut items = collect(w, &sm.tiles, &objs, sx, sy, cols, rows, view.flip);
+    if art.ground.is_some() {
+        crate::street::ground_order(&mut items, w, &sm.tiles, &art.loc);
+    }
     let collect_ms = t_collect.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
     if std::env::var_os("STREET_DEBUG").is_some() {
         let mut k = [0usize; 10];
@@ -789,7 +873,12 @@ fn draw_item(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, objs: &
             // 0x5C35D0 case 7: location list `+0x828`[tile `+6`], first grid, no level offset
             let Some(t) = sm.tiles.get(w, x.into(), y.into()) else { return };
             if let Some(&l) = art.loc.lists[2].get(t.b6 as u8 as usize) {
-                draw_location(c, art, l.into(), usize::from(g.flip), it.col, it.row, 0, g, Site::tile(x.into(), y.into()));
+                let grid = if art.ground.is_some() {
+                    rail_grid(y.into(), sm.tiles.h, g.flip)
+                } else {
+                    usize::from(g.flip)
+                };
+                draw_location(c, art, l.into(), grid, it.col, it.row, 0, g, Site::tile(x.into(), y.into()));
             }
         }
         _ => {
@@ -851,6 +940,13 @@ fn pack_tram_facing(dx: i8, dy: i8) -> Option<(u8, u8)> {
 fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: i32, row: i32, level: i32, g: &Geo, site: Site) {
     let Some(l) = art.loc.locations.get(loc) else { return };
     let gr = &l.grids[grid.min(3)];
+    // Slot zero shares pieces with intact floors. Furnish only the
+    // independent pack's intact cuts, never damage or install layouts.
+    let plain_cut = !art.piece_variants.is_empty() && art.loc.lists[..2].iter().any(|ids| {
+        ids.first() == Some(&(loc as u16)) || (art.ground.is_none() && ids.contains(&(loc as u16)))
+    });
+    let variants = if plain_cut { &[][..] } else { &art.piece_variants[..] };
+    let ground = art.ground.as_ref().filter(|_| crate::street::Ground::flat(&art.loc, loc));
     let ncols = gr.rows as i32;
     let n = gr.cols as i32;
     let c0 = if col < 0 { -col } else { 0 };
@@ -870,7 +966,8 @@ fn draw_location(c: &mut Canvas, art: &StreetArt, loc: usize, grid: usize, col: 
             }
             if r > -2 {
                 if let Some(&p) = cells.get(j as usize) {
-                    let p = street_piece(&art.piece_variants, art.shopfronts.as_ref(), p as usize, site);
+                    let p = street_piece(variants, art.shopfronts.as_ref(), p as usize, site);
+                    let p = ground.map_or(p, |bank| bank.piece(p, k as usize, j as usize));
                     draw_piece(c, art, p, sc * 32 - g.ox, r * 32 - (sc & 1) * 16 - g.oy);
                 }
             }
@@ -953,6 +1050,84 @@ fn pack_choice(group: &crate::street::PieceVariants, piece: usize, site: Site) -
     choice
 }
 
+#[cfg(test)]
+pub(super) fn audit_interiors(
+    w: &World, index: &TileIndex, loc: &formats::locations::LocationsDat, rendered: Option<&StreetArt>, start: &str,
+) {
+    use crate::street::PieceVariants;
+
+    // Fresh clones have the generated grids but no Blender pictures.
+    // Exercise the same tile selector with the four columns checked by
+    // test_make_art_pack. A built pack also checks every actual piece.
+    let sample = PieceVariants { ids: vec![0, 1, 2, 3].into(), seed: PieceSeed::Tile };
+    let mut counts = [[0usize; 12]; 2];
+    let mut blocks = std::collections::BTreeMap::new();
+    for y in 0..index.h {
+        for x in 0..index.w {
+            let Some(t) = index.get(w, x, y) else { continue };
+            if !(1..=10).contains(&t.kind) || t.pieces.len() < 2 || t.block_markers != 0
+                || loc.locations[t.pieces[0] as usize].whole_building {
+                continue;
+            }
+            *blocks.entry((x / 5, y / 5)).or_insert(0) += 1;
+            let site = Site::tile(x, y);
+            for (floor, id) in [t.path_e, t.path_10].into_iter().enumerate() {
+                let slot = loc.lists[floor][1..].iter().position(|&i| i == id).unwrap();
+                let choice = pack_choice(&sample, 0, site);
+                if let Some(art) = rendered {
+                    for &p in art.loc.locations[id as usize].grids[0].cells.iter().flatten().filter(|&&p| p != 0) {
+                        let row = &art.piece_variants[p as usize];
+                        assert_eq!(row.ids.len(), 4, "interior {id}, piece {p}");
+                        assert_eq!(pack_piece(&art.piece_variants, p as usize, site), row.ids[choice]);
+                    }
+                }
+                counts[floor][slot * 4 + choice] += 1;
+            }
+        }
+    }
+    for row in counts {
+        let total = row.iter().sum::<usize>();
+        eprintln!("{start} interior counts {row:?}");
+        assert!(row.iter().all(|&n| n > 0 && n * 6 < total), "{start}: {row:?}");
+    }
+    if let Some(art) = rendered {
+        let (&(bx, by), _) = blocks.iter().max_by_key(|(_, n)| **n).unwrap();
+        audit_cut_repaint(w, art, bx * 5 + 2, by * 5 + 2);
+    }
+}
+
+#[cfg(test)]
+fn audit_cut_repaint(w: &World, art: &StreetArt, x: i32, y: i32) {
+    let sm = StreetMap::new(w);
+    for flip in [false, true] {
+        // Move the cut rectangle one pixel across each boundary. Keep
+        // the drawing centred separately so even the far edge and tall
+        // roofs fit. Reusing the previous frame must match a clean draw.
+        let (sx, sy) = StreetView::scroll_for(x * 96 + 48, y * 96 + 48, 800, 960, flip);
+        let view = StreetView { sx, sy: sy + if flip { 160 } else { -160 }, w: 800, h: 960, flip };
+        let mut canvas = Canvas::new(800, 960);
+        let mut seen = Vec::new();
+        for delta in -960..=960 {
+            let camera = StreetView { sy: sy + delta, ..view };
+            let rect = CutRect::of(&camera, true, (45, 10));
+            let ring = rect.ring(x, y);
+            if seen.last() == Some(&ring) { continue; }
+            seen.push(ring);
+            for step in [-1, 0] {
+                let camera = StreetView { sy: camera.sy + step, ..camera };
+                let opts = DrawOpts { cut: true, rect: Some(CutRect::of(&camera, true, (45, 10))), ..Default::default() };
+                draw(&mut canvas, art, w, &sm, &view, &opts);
+                let mut clean = Canvas::new(800, 960);
+                draw(&mut clean, art, w, &sm, &view, &opts);
+                assert!(canvas.px == clean.px && canvas.own == clean.own, "repaint {x},{y} flip={flip} delta={delta}");
+            }
+        }
+        let mut expected = [None, Some(0), Some(1), Some(2), None];
+        if !flip { expected.reverse(); }
+        assert_eq!(seen, expected);
+    }
+}
+
 /// `Kind8_subtype` 0x6FD860: the kind-8 tile's byte `+0x44` (0 for other tiles).
 fn kind8_subtype(w: &World, x: i32, y: i32) -> u8 {
     let c = &w.game.city;
@@ -965,6 +1140,13 @@ fn kind8_subtype(w: &World, x: i32, y: i32) -> u8 {
         Some(formats::save::city::TileBody::Kind8 { b_44, .. }) => *b_44,
         _ => 0,
     }
+}
+
+/// The independent line crosses the city along Y. Its two end faces
+/// exchange places when the camera turns.
+pub(crate) fn rail_grid(y: i32, height: i32, flip: bool) -> usize {
+    let row = if flip { height - 1 - y } else { y };
+    if row == 0 { 2 } else if row == height - 1 { 3 } else { usize::from(flip) }
 }
 
 /// A `locations.tyl` piece: kinds 1 and 4 are drawn (two 32×16 halves; kind 1 keeps a pixel count per half for
@@ -1098,6 +1280,15 @@ fn draw_tile(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, x: i32,
     for &(l, grid, h, ground) in list.iter().rev() {
         let site = Site { shop: if ground { site.shop } else { None }, ..site };
         draw_location(c, art, l, grid, col, row, h, g, site);
+        // Only the independent lot uses the second pair as raised
+        // fences. Older kits repeat the turf in all four views.
+        if art.ground.is_some() && (0x38..=0x43).contains(&l) && grid < 2 {
+            if let Some(loc) = art.loc.locations.get(l) {
+                if loc.grids[grid] != loc.grids[grid + 2] {
+                    draw_location(c, art, l, grid + 2, col, row, h, g, site);
+                }
+            }
+        }
     }
 }
 
@@ -1239,6 +1430,24 @@ fn draw_shadow(c: &mut Canvas, art: &StreetArt, sm: &StreetMap, d: &Drawable, it
 /// power of two so its sweep continues across the actor clock's byte wrap.
 pub(crate) const IDLE_SWEEP: usize = 64;
 
+fn repeated_glance(goal: Option<(u8, u32, u32)>) -> bool {
+    // Stop, watch and idle acts can all restart LOOK at the same spot.
+    matches!(goal, Some((1 | 12 | 14, ..)))
+}
+
+#[test]
+fn stationary_glances_use_the_actor_clock() {
+    for kind in 0..=15 {
+        assert_eq!(repeated_glance(Some((kind, 0, 0))), [1, 12, 14].contains(&kind));
+    }
+    assert!(!repeated_glance(None));
+    let pictures = (0..=255).map(|tick| {
+        gesture_picture(sim::behaviour::action::LOOK, None, false, false,
+            (tick % IDLE_SWEEP, IDLE_SWEEP)).unwrap()
+    }).collect::<Vec<_>>();
+    assert_eq!(pictures.windows(2).filter(|w| w[0] != w[1]).count(), 47);
+}
+
 /// The four standing pictures turn the head left and right. Play one
 /// sweep over a glance. Other actions borrowing this pose hold it
 /// still. The simulation frame and the actor's direction stay untouched.
@@ -1345,6 +1554,112 @@ fn act_picture(action: u8, body: Option<u8>, flat: bool, frame: usize, frames: u
     }
 }
 
+// The independent kit appends a twelve-picture strip for each gesture.
+// Keep the bank order and the selector together.
+const GESTURES: &[&str] = &[
+    "smoke", "scan", "draw", "reach", "guard", "swing", "throw", "kick",
+    "finish", "jab", "hook", "point", "right", "left", "drag", "pursuit",
+    "unpack", "fire", "blazing", "collapse", "lower", "prone", "squat",
+];
+
+pub(crate) fn gesture_order() -> String {
+    let mut order = String::from("walk stand shoot fall run walk1 walk2 run1 run2 outline burn burnfall kneel lie sit");
+    for name in GESTURES {
+        for part in 0..3 {
+            order.push_str(&format!(" {name}{part}"));
+        }
+    }
+    order
+}
+
+// The gesture bank uses the street fire palette. Keep this in the same
+// blit stream as the body so zoom and foreground occlusion apply to both.
+const FLASH: [u8; 25] = [
+    0, 0, 253, 0, 0,
+    0, 254, 255, 254, 0,
+    253, 255, 255, 255, 253,
+    0, 254, 255, 254, 0,
+    0, 0, 253, 0, 0,
+];
+// Barrel ends in the kit's second fire picture, relative to bottom centre.
+const MUZZLE: [(i32, i32); 8] = [
+    (-4, -51), (-17, -54), (-22, -63), (-16, -71),
+    (0, -74), (16, -71), (21, -62), (16, -54),
+];
+
+#[test]
+fn recoil_and_light_only_on_weapon_reports() {
+    for body in 0..=11 {
+        for frame in 0..12 {
+            for action in [7, 8] {
+                let report = action == 7 && sim::patrol::engine::fire_frame(body, action, frame);
+                let phase = (usize::from(frame), 12);
+                let pose = gesture_picture(action, Some(body), true, false, phase).unwrap();
+                assert_eq!(pose.1, usize::from(report));
+                assert_eq!(discharge(action, Some(body), true, phase.0), report);
+                assert!(!discharge(action, Some(body), false, phase.0));
+            }
+        }
+    }
+}
+
+fn discharge(action: u8, body: Option<u8>, shooting: bool, frame: usize) -> bool {
+    shooting && action == sim::behaviour::action::USE
+        && body.is_some_and(|b| sim::patrol::engine::fire_frame(b, action, frame as u8))
+}
+
+fn gesture_picture(action: u8, body: Option<u8>, shooting: bool, flat: bool, (frame, frames): (usize, usize)) -> Option<(usize, usize)> {
+    use sim::behaviour::action::{FLEE, GET_OUT, LOOK, RUN, SMOKE, USE};
+    let f = (frame * 12 / frames.max(1)).min(11);
+    let fire = body == Some(12);
+    let long = matches!(body, Some(1..=3));
+    let (name, picture) = match action {
+        RUN | FLEE | 50 if fire => ("blazing", f),
+        _ if fire && flat => ("collapse", 11),
+        23 if fire => ("collapse", f),
+        _ if flat => return None,
+        SMOKE => ("smoke", f),
+        LOOK => ("scan", f),
+        GET_OUT => (if long { "unpack" } else { "draw" }, f),
+        // Hold aim between reports. Playing the whole strip pumps the
+        // barrel twice even on a single shot.
+        USE if shooting => ("fire", usize::from(discharge(action, body, shooting, frame))),
+        USE => ("reach", f),
+        8 if shooting => ("fire", 0),
+        8 => ("guard", f),
+        9 => ("swing", f),
+        10 => (if long { "unpack" } else { "draw" }, 11 - f),
+        11 => ("throw", f),
+        12 => ("kick", f),
+        14 => ("finish", f),
+        15 => ("jab", f),
+        16 => ("hook", f),
+        17 | 20 => ("lower", f),
+        18 => ("prone", f),
+        19 if f < 7 => ("prone", 11 - f * 11 / 6),
+        19 => ("lower", (11 - f) * 2),
+        27 | 32 => return Some((3, 3)),
+        33 => ("squat", f),
+        34 => ("squat", 11),
+        35 => ("squat", 11 - f),
+        36 => ("point", f),
+        37 => ("point", 11),
+        38 => ("point", 11 - f),
+        39 => ("right", f),
+        40 => ("left", f),
+        41 => ("right", 11 - f),
+        42 => ("left", 11 - f),
+        43 => ("right", 11),
+        44 => ("left", 11),
+        48 => ("prone", 11 - f),
+        49 => ("drag", f),
+        50 => ("pursuit", f),
+        _ => return act_picture(action, body, flat, frame, frames),
+    };
+    let index = GESTURES.iter().position(|&n| n == name)?;
+    Some((SIT + 1 + index * 3 + picture / 4, picture % 4))
+}
+
 /// Whether the original shows the chalk outline instead of the body. The death animation (action 0xD) holds the body
 /// for all its frames but the last, which is the outline; `die_slide` reaches that frame in the tick that kills him
 /// (life state 2, from 1 while he falls), so everybody dead in that action is the outline. The frame number itself
@@ -1429,6 +1744,32 @@ pub(crate) fn pack_variant(id: u32, ty: u16, count: usize) -> usize {
     ((h >> 11) as usize) % (count + 1)
 }
 
+/// In the seven-body saloon bank only the final repaint has a roof sign.
+/// Keep the same choice on both maps, including after a passenger gets out.
+pub(crate) fn traffic_body(id: u32, ty: u16, count: usize, flags: u32) -> usize {
+    let choice = pack_variant(id, ty, count);
+    if (ty, count, choice) == (9, 6, 6) && flags & 4 != 0 {
+        pack_variant(id, ty, count - 1)
+    } else {
+        choice
+    }
+}
+
+#[test]
+fn owned_saloons_never_get_the_roof_sign() {
+    let mut seen = [false; 7];
+    for id in 0..4096 {
+        let plain = pack_variant(id, 9, 6);
+        seen[plain] = true;
+        assert_eq!(traffic_body(id, 9, 6, 0), plain);
+        assert!(traffic_body(id, 9, 6, 0xff) < 6);
+        for (ty, count) in [(9, 0), (9, 5), (18, 4), (14, 6)] {
+            assert_eq!(traffic_body(id, ty, count, 4), pack_variant(id, ty, count));
+        }
+    }
+    assert!(seen.into_iter().all(|v| v));
+}
+
 /// Planted objects have no game id. Use the world tile and slot, not camera coordinates.
 /// Across a four-crown set, each of the eight neighbouring tiles has a different choice.
 fn tree_form(x: i16, y: i16, slot: u16, count: usize) -> usize {
@@ -1456,7 +1797,7 @@ fn vehicle_body(variants: &[(usize, usize)], d: &Drawable, sprite: u16) -> u16 {
     } else if let (1, Thing::Sub(x, y, slot)) = (d.class, d.thing) {
         tree_form(x, y, slot, count)
     } else {
-        pack_variant(id, d.f0c, count)
+        traffic_body(id, d.f0c, count, d.f54)
     };
     if count == 0 || k == 0 || usize::from(sprite) / dirs != ty {
         return sprite;
@@ -1519,6 +1860,7 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
         };
         if let Some(frames) = a.dirs.get(dir) {
             let mut blood = (None, None);
+            let mut flash = None;
             let fr = if usize::from(d.frame) < frames.len() { usize::from(d.frame) } else { 0 };
             let (look, offset, fr) = if art.posed_people {
                 let Thing::Obj(id) = d.thing else { return };
@@ -1530,18 +1872,27 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
                 let round = pack_round(d.f40 as u32, d.f0c, d.class, art.people_variants);
                 // a fall counts the person's own frames, more than some packs' animations have
                 let fr = if (0x17..=0x1F).contains(&d.f11) { usize::from(d.frame) } else { fr };
-                // An idle act (0x5DDDC0) can restart LOOK many times without
-                // moving. Pace this longer glance by the actor's own clock,
-                // so restarting the short animation never snaps the head back.
+                // Pace repeated glances by the actor's clock, so restarting
+                // the short animation never snaps the head back.
                 let phase = if d.f11 == sim::behaviour::action::LOOK && frames.len() >= 4
-                    && matches!(sim::tick::people::head_goal(w, id), Some((14, ..))) {
+                    && repeated_glance(sim::tick::people::head_goal(w, id)) {
                     let tick = w.obj(id).data.actor().map_or(0, |a| a.tick_counter);
                     (usize::from(tick) % IDLE_SWEEP, IDLE_SWEEP)
                 } else {
                     (fr, frames.len())
                 };
                 let picked = pack_pose(d.class, female, d.f11, shooting, flat, phase, round, art.people_variants, art.running_people);
-                let acted = if art.acted_people { act_picture(d.f11, body_set(w, d), flat, fr, frames.len()) } else { None };
+                let acted = if art.gestures {
+                    let body = body_set(w, d);
+                    if !flat && discharge(d.f11, body, shooting, phase.0) {
+                        flash = MUZZLE.get(dir).copied();
+                    }
+                    gesture_picture(d.f11, body, shooting, flat, phase)
+                } else if art.acted_people {
+                    act_picture(d.f11, body_set(w, d), flat, fr, frames.len())
+                } else {
+                    None
+                };
                 let chalk = art.outlined_people && chalk_line(d.f11, d.life());
                 if let (Some(block), false, false) = (art.blood_block, chalk, burning(w, d)) {
                     let at = |n: usize, picture: usize| (((block + n) * art.people_variants + round) * crate::street::PEOPLE_POSE_SIZE, picture);
@@ -1575,6 +1926,11 @@ fn draw_object(c: &mut Canvas, art: &StreetArt, w: &World, sm: &StreetMap, d: &D
                         put(c, &art.people.sprites[i], Src::People(i as u32), ax, ay);
                     }
                 }
+            }
+            if let Some((dx, dy)) = flash {
+                let hit = c.rects.len();
+                c.blit(&FLASH, 5, 5, ax + dx - 2, ay + dy - 2, Src::Flash);
+                c.rects.truncate(hit);
             }
         }
     }
@@ -1756,6 +2112,51 @@ mod marker_tests {
             assert_eq!(pictures(STAND), [0]);
         }
         assert_eq!(standing_picture(LOOK, 0, 1), 0);
+    }
+
+    #[test]
+    fn independent_actions_have_pictures_for_every_slot_heading_and_frame() {
+        let p = formats::actor_desc::ActorDescription::parse(r#"{"generated":"procedural-v2"}"#).unwrap();
+        let blocks = gesture_order().split_whitespace().count();
+        for action in 0..=50 {
+            assert_eq!(p.anims[action].dirs.len(), 8);
+            for body in 0..=12 {
+                for shooting in [false, true] {
+                    for (dir, frames) in p.anims[action].dirs.iter().enumerate() {
+                        for f in 0..frames.len() {
+                            let phase = (f, frames.len());
+                            let action = action as u8;
+                            let (_, offset, picture) = pack_pose(0, false, action, shooting, false, phase, 0, 1, true);
+                            let (block, picture) = if chalk_line(action, 0) {
+                                (9, 0)
+                            } else {
+                                gesture_picture(action, Some(body), shooting, false, phase)
+                                    .unwrap_or((offset / crate::street::PEOPLE_POSE_SIZE, picture))
+                            };
+                            let expected = match action {
+                                0 => block == 0,
+                                1 | 3 if body != 12 => block == 4,
+                                2 => block == 1,
+                                23 if body == 12 => block > SIT,
+                                13 | 23..=32 => block == 3,
+                                46 | 47 => block == 9,
+                                _ => block >= BURN,
+                            };
+                            assert!(expected, "action {action}, body {body}, block {block}");
+                            if !matches!(block, 0 | 4) {
+                                assert!(picture < 4);
+                            }
+                            assert!(block < blocks);
+                            for slot in 0..4 {
+                                let (n, layer) = frames[picture % 4].layers[0];
+                                let index = p.sprite_index(slot, layer, n, crate::street::PEOPLE_POSE_SIZE).unwrap();
+                                assert_eq!(index, slot * 32 + dir * 4 + picture % 4);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

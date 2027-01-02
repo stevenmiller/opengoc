@@ -215,8 +215,8 @@ pub fn next_track(s: &mut MusicSettings, layer: u8, rng: &mut CrtRng) -> u32 {
 }
 
 /// The store file for a CD track (track − 1: the files' `MCDI` table of contents, see the module doc).
-pub fn music_file(g: &GameDir, track: u32) -> PathBuf {
-    g.path_cat(formats::AssetCategory::Music, &format!("Music/{}.mp3", track.saturating_sub(1))).expect("generated music path")
+fn music_file(g: &GameDir, track: u32) -> Option<PathBuf> {
+    g.path_cat(formats::AssetCategory::Music, &format!("Music/{}.mp3", track.saturating_sub(1))).ok()
 }
 
 /// Result of [`positional`]: loudness 0..4999 (for `Data\Log.dat`), distance from the screen centre and the
@@ -399,7 +399,7 @@ pub struct Audio {
     not_valid_voice: std::cell::Cell<Option<VoiceId>>,
     ui_cb: i32,
     /// The CD player (music).
-    music: MusicPlayer,
+    music: Option<MusicPlayer>,
     /// `Sound\Test.wav` of the Volume panel's Test button (0x5EBCF0 zone 0x8B) and its voice.
     test: Option<Pcm>,
     test_voice: Option<VoiceId>,
@@ -679,7 +679,9 @@ impl Audio {
 
     /// Entering the game (`App_start_game` 0x72BA90 -> 0x515CD0): play the current track ([`MusicPlayer::start`]).
     pub fn start_music(&mut self) {
-        self.music.start();
+        if let Some(music) = &mut self.music {
+            music.start();
+        }
     }
 
     /// The volumes of prefs.rs on the game's own output: the mixer's master gain (sound effects, speech, interface
@@ -687,13 +689,17 @@ impl Audio {
     /// instead (prefs.rs).
     pub fn apply_prefs(&mut self) {
         self.out.set_master(crate::prefs::get().sfx_gain());
-        self.music.apply_volume();
+        if let Some(music) = &mut self.music {
+            music.apply_volume();
+        }
     }
 
     /// The CD panel changed the play mode or the track (0x704BA0 → `CD_next_track(1)`): the next track for the
     /// organiser now.
     pub fn restart_music(&mut self) {
-        self.music.restart();
+        if let Some(music) = &mut self.music {
+            music.restart();
+        }
     }
 
     /// One step of 0x702270 / 0x702470 while a game loads: the five construction `.raw` files, three copies each,
@@ -755,7 +761,9 @@ impl Audio {
     /// the next one for `layer` (0 city, 1 organiser; 0x704E10).
     pub fn update(&mut self, layer: u8) {
         self.apply_prefs();
-        self.music.update(layer);
+        if let Some(music) = &mut self.music {
+            music.update(layer);
+        }
     }
 
     /// The window lost / got back the focus: the sound manager's suspend 0x732F50 (every playing buffer stopped
@@ -763,7 +771,9 @@ impl Audio {
     /// 0x641F90), and the CD (`CD_pause` 0x5151F0 / `CD_resume` 0x515240).
     pub fn focus(&mut self, on: bool) {
         self.out.set_paused(!on);
-        self.music.focus(on);
+        if let Some(music) = &mut self.music {
+            music.focus(on);
+        }
     }
 }
 
@@ -887,12 +897,13 @@ pub struct MusicPlayer {
 }
 
 impl MusicPlayer {
-    /// A stopped player in window layer `layer`.
-    pub fn new(g: &GameDir, layer: u8) -> MusicPlayer {
-        MusicPlayer {
+    /// Independent mode has effects only, even with an older pack containing tracks.
+    /// Skip the device, track picker and per-frame polling together.
+    pub fn new(g: &GameDir, layer: u8) -> Option<MusicPlayer> {
+        (!g.is_independent()).then(|| MusicPlayer {
             music: Tracks::Mci(Music::new()), level: crate::prefs::get().music_level(), layer, game: g.clone(),
             started: false, paused: None, silent_tracks: Default::default(), silent_until: None, recording: false,
-        }
+        })
     }
 
     /// A **recording** player ([`Tracks::Rec`]): no MCI device and no files needed; every call is logged
@@ -933,7 +944,7 @@ impl MusicPlayer {
 
     fn play_track(&mut self, track: u32) {
         if !self.silent_tracks.contains(&track) {
-            let path = music_file(&self.game, track);
+            let Some(path) = music_file(&self.game, track) else { return };
             let silent = if self.recording {
                 false
             } else {
@@ -1137,6 +1148,15 @@ mod tests {
     }
 
     #[test]
+    fn independent_has_no_menu_or_game_player() {
+        let root = std::env::temp_dir().join("absent-music-pack");
+        let g = GameDir::without_executable(&root).with_pack(&root, true).with_independent(vec![]);
+        for layer in [0, 1] {
+            assert!(MusicPlayer::new(&g, layer).is_none());
+        }
+    }
+
+    #[test]
     fn placeholder_tracks_keep_time_without_reopening_music() {
         let mut frame = [0; 417];
         frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
@@ -1154,7 +1174,7 @@ mod tests {
         let path = dir.join("1.mp3");
         std::fs::write(&path, bytes).unwrap();
         let g = GameDir::new(&root).with_pack(&root, true);
-        let mut player = MusicPlayer::new(&g, 0);
+        let mut player = MusicPlayer::new(&g, 0).unwrap();
         player.play_track(2);
         let end = player.silent_until.unwrap();
         assert!(player.playing());
@@ -1239,9 +1259,18 @@ mod tests {
         let mut independent = Audio::open_recording(&g).unwrap();
         independent.street_ambient(&session.world, &view, &session.world.sound_events);
         assert!(independent.recorded().iter().any(|p| p.sound == Sound::Sample(0x27) && p.volume_cb > -10000));
+        assert!(independent.music.is_none());
+    }
+
+    #[test]
+    #[ignore = "set OPENGOC_TEST_ART_SOUND_PACK to a normal generated art pack with music"]
+    fn normal_art_pack_plays_music() {
+        let pack = PathBuf::from(std::env::var_os("OPENGOC_TEST_ART_SOUND_PACK").unwrap());
+        let g = GameDir::without_executable(pack.join("absent")).with_pack(&pack, false);
+        assert!(MusicPlayer::new(&g, 0).is_some());
         let mut music = MusicPlayer::new_recording(&g, 0);
         for track in 2..=7 {
-            let path = music_file(&g, track);
+            let path = music_file(&g, track).unwrap();
             assert!(path.starts_with(&pack));
             let bytes = std::fs::read(&path).unwrap();
             assert!(bytes.len() > SILENT_BYTES && !placeholder_music(&bytes));
@@ -1336,7 +1365,7 @@ mod tests {
         });
         let mut m = MusicPlayer::new_recording(&g, 0);
         m.start();
-        assert_eq!(m.recorded(), [TrackCmd::Play(music_file(&g, 2).display().to_string(), crate::prefs::get().music_level())]);
+        assert_eq!(m.recorded(), [TrackCmd::Play(music_file(&g, 2).unwrap().display().to_string(), crate::prefs::get().music_level())]);
         // both ambient settings off: entering the organiser keeps the track (0x738AA0 re-picks only when they differ)
         m.clear_recorded();
         m.update(1);
@@ -1507,7 +1536,7 @@ mod tests {
         assert!(!out.mixer().is_playing(loop_id));
         let mut m = Music::new();
         for _ in 0..3 {
-            m.play(&music_file(&g, 8), 0).unwrap(); // 7.mp3, 12 s, silent
+            m.play(&music_file(&g, 8).unwrap(), 0).unwrap(); // 7.mp3, 12 s, silent
             assert!(m.is_playing());
             m.pause();
             assert!(!m.is_playing());

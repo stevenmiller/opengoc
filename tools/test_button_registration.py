@@ -16,6 +16,19 @@ def bank(res, file):
 
 
 class RegistrationTests(unittest.TestCase):
+    def test_lower_switch_highlight_tracks_the_fitted_rim(self):
+        from ui_art.insets import building_switch_box
+        for res in layout.SETS:
+            frames = bank(res, 26)
+            origin = registration.origins(BOOK, res)
+            registration.register(frames, res, 26, COLOURS, origin)
+            x, y, w, h = building_switch_box(res, 247)
+            ox, oy = origin(8, 1)
+            for index in (249, 251):
+                dx, dy = frames[index][0][2:4]
+                self.assertEqual((dx+ox, dy+oy), (x, y))
+                self.assertEqual(registration.image(frames[index]).getbbox(), (0, 0, w, h))
+
     def test_pressed_faces_register_to_the_normal_art(self):
         for res in layout.SETS:
             origin = registration.origins(BOOK, res)
@@ -40,6 +53,75 @@ class RegistrationTests(unittest.TestCase):
                 once = frames.copy()
                 registration.register(frames, res, file, COLOURS, origin)
                 self.assertTrue(once == frames, (file, res))
+
+    def test_vertical_navigation_centres(self):
+        import struct
+        from ui_art import catalog, render
+
+        # Both job layouts, both case cards, the pool and the wide board.
+        p = pack_layout
+        pairs = [(base+0x6E, base+0x7C) for base in (p.JOB, p.JOB+0x104)]
+        pairs += [(p.LAW+0x1B0, p.LAW+0x1BE), (p.LAW+0x454, p.LAW+0x462),
+                  (p.POOL+0x932, p.POOL+0x940), (p.CLIP+0x1DA, p.CLIP+0x1E8)]
+        for res in layout.SETS:
+            frames = {}
+            for file in registration.NAVIGATION:
+                records = bank(res, file)
+                # Include the compact stock slip and the fixed article buttons.
+                rows = registration.navigation_pairs(res, file)
+                for up, down, _, _ in rows:
+                    for index, direction in ((up, 'up'), (down, 'down')):
+                        w, h = records[index][0][:2]
+                        self.assertEqual(catalog.entry(file, layout.index_800(res, file, index), w, h, res)[1], direction)
+                        mask = render.page_sprite(res, file, index, w, h).getchannel('A')
+                        # The arrowhead is wider than the shaft.
+                        ink = mask.crop(mask.getbbox())
+                        bands = [sum(ink.crop((0, y, ink.width, y+1)).tobytes()) for y in range(ink.height)]
+                        peak = bands.index(max(bands))
+                        self.assertEqual(peak < ink.height/2, direction == 'up')
+                        records[index] = records[index][0], mask.tobytes()
+                registration.register(records, res, file, COLOURS, registration.origins(BOOK, res))
+                frames[file] = records
+                for up, down, top_off, bottom_off in rows:
+                    centres = set()
+                    for index in (up, down, top_off, bottom_off):
+                        if index is None:
+                            continue
+                        spec = records[index][0]
+                        l, _, r, _ = registration.image(records[index]).getbbox()
+                        centres.add(l+r+2*spec[2])
+                        self.assertEqual(l+r, spec[0])
+                    self.assertEqual(len(centres), 1, (res, file, up))
+
+            def button(addr, direction):
+                offset = addr-p.BASE+len(p.MAGIC)-(p.STRIDE if res == '640' else 0)
+                x, y, file, *faces = struct.unpack_from('<hh4B', BOOK, offset)
+                spec = frames[file][faces[0]][0]
+                for i in faces:
+                    self.assertEqual(frames[file][i][0], spec)
+                    self.assertEqual(catalog.entry(file, layout.index_800(res, file, i), *spec[:2], res)[1], direction)
+                w, h, dx, dy = spec[:4]
+                return 2*(x+dx)+w, y+dy, y+dy+h
+
+            # A 1024 desk centres the large book. UI zoom scales the
+            # finished page, including both the picture and the hit area.
+            for prev, nxt in pairs:
+                upper = button(prev, 'up')
+                lower = button(nxt, 'down')
+                self.assertEqual(upper[0], lower[0], (res, prev))
+                self.assertLessEqual(upper[2], lower[1], (res, prev))
+
+    def test_market_keeps_the_rendered_highlight(self):
+        for res in layout.SETS:
+            frames = bank(res, 16)
+            cards = [first+1 for faces in layout.MARKET_FACES.values() for first in faces]
+            for i in cards:
+                spec, pixels = frames[i]
+                frames[i] = spec, bytes([i]) * len(pixels)
+            before = frames.copy()
+            registration.register(frames, res, 16, COLOURS, registration.origins(BOOK, res))
+            for i in cards:
+                self.assertEqual(frames[i], before[i])
 
     def test_inventory_is_not_a_pressed_button(self):
         for res in layout.SETS:

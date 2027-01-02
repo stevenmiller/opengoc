@@ -52,6 +52,20 @@ fn city(label: &str) -> Option<Session> {
 }
 
 #[test]
+fn handshake_checks_save_mode_and_data_even_for_identical_worlds() {
+    let Some(mut s) = city("peer-save-mode") else { return };
+    let host = Compatibility::new(&s).unwrap();
+    assert!(host.independent);
+    s.save_mode.independent = false;
+    let other = Compatibility::new(&s).unwrap();
+    assert!(host.check(&other).unwrap_err().contains("Independent mode"));
+    s.save_mode.independent = true;
+    s.save_mode.data[0] ^= 1;
+    let other = Compatibility::new(&s).unwrap();
+    assert!(host.check(&other).unwrap_err().contains("packs differ"));
+}
+
+#[test]
 fn a_stored_boundary_is_settled_before_the_next_phase_is_read() {
     let (Some(a), Some(b)) = (city("peer-race-a"), city("peer-race-b")) else {
         return;

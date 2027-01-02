@@ -8,6 +8,7 @@ Choose **New Game → Game Options → Game Rules** for Detectives, Witnesses, A
 
 ## Unreleased
 
+- **GC5** in **Advanced → Individual fixes → Experimental** lets a successful street Assault send the defeated squad back to headquarters. They give up their remaining jobs for the week. A knockdown alone is not enough. An armed rival may still shoot back. GC5 starts off.
 - To keep trials after arrests without automatically making free partners wanted, leave **GL10** on and tick **GL12** in **Advanced → Individual fixes → Police and courts**. GL12 starts off. It leaves existing wanted notices in place. A partner can still become wanted if someone talks or a detective solves the case.
 
 ## Changes in 0.2.17
@@ -79,6 +80,7 @@ Recommended bug fixes are enabled by default. Experimental fixes must be selecte
 - **Experimental** fixes are listed in their own group at the end. They are off unless you tick them, because what the original intended there is not certain. Some, such as `GJ1` (crossing traffic), can change how a whole campaign plays out.
 - Under **Advanced → Individual fixes → Experimental**, tick `GU46` to let a lieutenant target a squealer at a closed shop with Assault, Intimidate or Kill. Bribe works without it.
 - In the same place, tick `GW15` to let a shopkeeper reopen a smashed or burnt shop when repairs finish. This does not reopen shops already repaired or those for sale. It does not change which businesses count as empty for `GO6`.
+- Tick `GO7` to pay for one lot when buying an empty business clears the building. If the shop becomes empty after you give the order, the cost can go down. A shop that still passes to you as a business keeps its usual price.
 - Tick `GW16` before saving to keep each block's building count and minimum land value in the right places. This prevents a reload from distorting later land values. It cannot recover values already lost.
 
 Unticking **Mouse wheel zoom** sends `--no-wheel-zoom`. Scrolling lists is part of the separate GU33 fix for hidden entries.
@@ -210,10 +212,11 @@ A Custom choice does not make a new game start with the Classic rules; only **Us
 | Extras | `GU32` | In a wide view (launcher **View size** larger than Native), the interface fills the screen's height: the organiser, windows, toolbar, clock, cursor and loading pictures are enlarged smoothly from a 1024x768-sized layout instead of sitting small in the middle. An OpenGOC improvement (the original had no wide view). |
 | Extras | `GU48` | **Screen size** on the organiser's Game Options page changes the size during a game. An OpenGOC addition: the original only offers it before a game starts. See [View size and UI scale](display-and-audio.md#view-size-and-ui-scale). |
 | Extras | `GU45` | Off by default: a legal business shows its income, costs, land band, market and efficiency, and a front shows its cover. **Front table** compares every pairing. See [how to judge a front](fronts.md). |
+| Extras | `GU55` | Single player only, off by default. Click a shop to see whether your men never reached it or missed a payment, and which orders to try next. The records can look the same for a refusal and a blocked visit. In either case the note says the shop still isn't paying. |
 | Extras | `GU43` | Off by default: on the Recruit page's Hoods tab, click a skill to show the best hoods first. |
 | Extras | `GU40` | Off by default: drag a corner to enlarge the business list, the map legend or the Tagged Characters window. |
 | Audio and save compatibility | `GU2` | Use the installed sound filenames for women's organiser actions. |
-| Audio and save compatibility | `GZ3` | Omit the original-incompatible, uncounted arrest-marker people from saved files. |
+| Audio and save compatibility | `GZ3` | A save made while an arrest is under way can be loaded by the original. It lists no people for the arrest, in the layout the original reads. |
 
 The switch descriptions above summarize the implemented corrections, not a claim that each one's intent has been confirmed by a full playthrough. The technical register identifies which issues are emulator-confirmed, code-read, or still uncertain. In particular, `GZ3` addresses an original save-reader incompatibility; saves made before or without that fix may not have the same cross-version behavior.
 

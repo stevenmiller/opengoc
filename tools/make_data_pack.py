@@ -26,8 +26,7 @@ ranges = 24). Result codes 0 to 4 (4 is the most severe). For range r and slot k
 
 BUSINESS_SUSPICION: 150 rows by 15 columns; cell(row, col) = (row + 2 * col) % 3 (values 0, 1, 2).
 
-INCOME_GROUPS: 64 columns by 16 rows (land value // 16); cell(row, col) = col % 15 for rows 0 to 5 and
-15 + col % 3 for rows 6 to 15 (valid groups 0 to 17).
+INCOME_GROUPS: 16 land value bands, with separate columns for shops and homes.
 
 CART: 16 attack types (ids 0 to 15 in file order), four non-empty result lists each, in file order: miss from
 behind, hit from behind, miss from the front, hit from the front. A result is `id, trigger frame, wait, miss turns,
@@ -53,8 +52,8 @@ carries no licence beyond the project's): 15 groups of male, female and surname 
 has 256 distinct entries (an index is a byte, and 256 covers any saved name pool). For group g, list kind k (0 male,
 1 female, 2 surname) and entry i (0 to 255): the first syllable is ONSET[i % 16] + NUCLEUS[(i // 16 + g + k) % 16],
 the ending is ENDINGS[k][(i + 3 * g) % 6] (male, female) or [(i + 3 * g) % 8] (surname), capitalised. The first
-syllable is different for every i of a list, so the entries are distinct. Nickname i is ADJECTIVES[i % 16] + " " +
-NOUNS[i // 16]. The `provenance` field of the file says so.
+syllable is different for every i of a list, then reviewed substitutions replace whole names in place.
+Nickname i is ADJECTIVES[i % 16] + " " + NOUNS[i // 16]. The `provenance` field of the file says so.
 
 ILLEGAL_ECONOMICS: 15 records (the engine reads exactly 15), for record i (0 to 14): the name is the i-th entry of
 a list of 15 invented names in this file (NAMES15); profit group i % 15; capacity group i % 6; running cost group
@@ -83,14 +82,14 @@ string "0" (none). TODO(verify): the scale of the risk bytes (no reader here).
 
 ECONOMICS, RUNNING_COSTS, EMPTY_LAND_COST (step 8, one block: the three are routed together): a business list of the
 engine's shape (groups of 117, 33, 1, 1, 1, 3, 14 and 1 records; the landmark and three-tile records the code names by
-number), generic period trades of our own as names (TRADES, COMMERCIAL_LANDMARKS, WORKS, OTHER_NAMES), and numbers from
-five knobs (ECONOMY_KNOBS): set-up cost (`econ_price` times a tier price), city capacity (`econ_capacity` buildings of an
+number), independent trades from blender.buildings.roles, and numbers from
+the economy knobs (ECONOMY_KNOBS): set-up cost (`econ_price` times a tier price), city capacity (`econ_capacity` buildings of an
 average trade times a tier weight, times 64), inherent profit (`econ_profit` times a tier weight), protection money
 (`econ_protection`), plus lv windows, profit groups 0 to 14, building references 0 to 7, float = half the set-up cost. The
 structural columns used in play are also written into the scenario. RUNNING_COSTS is 8
 columns by 16 land bands, `cost_fraction` percent of the middling income (the inherent profit of the commercial records of
 that building reference) times (1 + band / 15). EMPTY_LAND_COST is one column, `land_multiple` times the cheapest commercial
-set-up cost times (band + 15) / 15. The knob values were found by playtest (docs/status/stage5-step8.md), not derived.
+set-up cost times a rising fraction of the band.
 
 MARKET_SHARE: 40 entries `number factor`, number owned 1 to 40, every factor 100 (a percentage of the full cost):
 owning more businesses of a type makes no difference. This is the neutral rule, not a balance proposal (a
@@ -152,10 +151,19 @@ fails at generation, not at game start.
 
     python tools/make_data_pack.py <output-directory> [--families HIT_TABLE,DAMAGE_TABLE,...]
     python tools/make_data_pack.py <output-directory> --families CONSTANTS [--knobs fear_level=100,bribe=150]
+
+After changing the city builder or the default pack, build the release game tests
+with cargo test --release -p game --bin game --no-run, then pass the printed
+test executable to --screen-starts. This refreshes independent_seeds.json
+for Python-only builds. Run the pack tests and independent_opening_ledgers
+afterwards to check the whole set and two weeks of payroll.
 """
 import argparse
+import json
 import pathlib
 from typing import NamedTuple
+
+from blender.buildings.roles import ROLES
 
 ROWS = 9
 MAX_RANGES = 32
@@ -174,7 +182,11 @@ SUSPICION_COLS = 15
 SUSPICION_MAX = 2
 
 INCOME_ROWS = 16
-INCOME_COLUMNS = 15  # one per profit group, 0 to 14 (see income_table)
+BASE_GROUPS = 15
+HOUSE_GROUP = BASE_GROUPS
+FIRST_TRADE_GROUP = HOUSE_GROUP + 1
+TRADE_BASE = (12, 10, 8, 6, 4, 2)  # base income column for each price tier
+INCOME_COLUMNS = FIRST_TRADE_GROUP + len(TRADE_BASE)
 INCOME_MAX_COLUMNS = 64
 INCOME_MAX_GROUP = 32767  # the cells are 16 bits
 
@@ -292,7 +304,7 @@ def suspicion_text(rows=None):
 
 
 def income_table(knobs=None):
-    """16 rows (land value bands) by 15 columns (profit groups): the weekly income class of a profit group at a band.
+    """16 land value bands by profit group.
 
     A profit group is 3 * level + r (level 0 to 4, r 0 to 2); the dearer trades have the higher levels. A cell is
     (18 + r) * max(level, 1) * (1 + band / 5) times the income knob `econ_income` percent, so it rises with the land
@@ -302,9 +314,15 @@ def income_table(knobs=None):
     rows = []
     for band in range(INCOME_ROWS):
         row = []
-        for g in range(INCOME_COLUMNS):
+        for g in range(BASE_GROUPS):
             level, r = divmod(g, 3)
             row.append(round(k["econ_income"] / 100 * (18 + r) * max(level, 1) * (1 + band / 5)))
+        # Every crew starts from a house. Give its front enough steady
+        # trade for the starting payroll even in a poor neighbourhood.
+        row.append(round(k["econ_income"] / 100 * (520 + 8 * band)))
+        # With demand matched to supply, twice the base earnings keeps
+        # ordinary quotes near their old median without changing rackets.
+        row.extend(2 * row[g] for g in TRADE_BASE)
         rows.append(row)
     return rows
 
@@ -491,14 +509,48 @@ ADJECTIVES = ["Lucky", "Big", "Quick", "Silent", "Red", "Old", "Lazy", "Sharp", 
               "Dusty", "Brave", "Slim", "Grim"]
 NOUNS = ["Fox", "Hawk", "Bear", "Wolf", "Crow", "Mule", "Pike", "Moth", "Toad", "Lynx", "Boar", "Stag", "Wren", "Ox",
          "Hare", "Crab"]
-NAMES_PROVENANCE = ("Generated by tools/make_data_pack.py, rule names-v1: syllables and nicknames written for this "
+NAMES_PROVENANCE = ("Generated by tools/make_data_pack.py, rule names-v1: syllables, substitutions and nicknames written for this "
                     "project, no external word list and no original data.")
+
+
+# Review complete combinations, including those that sound like jokes when spoken.
+# Replace by spelling within each kind so every occurrence keeps its saved group and index.
+NAME_SUBSTITUTIONS = (
+    {
+        "Banus": "Basil", "Beer": "Bernard", "Benis": "Bennett", "Biner": "Bert",
+        "Bolus": "Boyd", "Boo": "Bruno", "Boron": "Byron", "Danus": "Daniel",
+        "Demo": "Dominic", "Demon": "Desmond", "Doo": "Douglas", "Fanus": "Francis",
+        "Felon": "Felix", "Fenis": "Fred", "Foo": "Frank", "Furer": "Florian",
+        "Ganon": "Gabriel", "Genus": "George", "Goo": "Gordon", "Goon": "Gilbert",
+        "Hanus": "Harold", "Heman": "Herman", "Hoo": "Hugh", "Hoon": "Horace",
+        "Joo": "Joseph", "Koon": "Karl", "Kolon": "Kenneth", "Loo": "Louis",
+        "Loon": "Lionel", "Melon": "Melvin", "Memer": "Milton", "Menus": "Maurice",
+        "Minus": "Martin", "Moan": "Morris", "Moo": "Morgan", "Moron": "Matthew",
+        "Nanus": "Nathan", "Nano": "Neil", "Neo": "Norman",
+        "Panus": "Paul", "Pener": "Percy", "Penis": "Peter", "Penus": "Philip",
+        "Piis": "Pierce", "Poo": "Patrick", "Poon": "Preston", "Puus": "Perry",
+        "Ranus": "Raymond", "Sanus": "Samuel", "Seman": "Simon", "Sinus": "Silas",
+        "Tanus": "Thomas", "Toon": "Edwin", "Vanus": "Vincent", "Wanus": "Walter",
+    },
+    {
+        "Fanie": "Flora", "Furie": "Frances", "Hoora": "Helen", "Horelle": "Hazel",
+        "Horie": "Hattie", "Horora": "Harriet", "Pea": "Pearl", "Peelle": "Phoebe",
+        "Peie": "Prudence", "Penie": "Pauline", "Piie": "Patricia", "Poora": "Polly",
+        "Tuna": "Theresa", "Wiia": "Winnie", "Wiie": "Wilma",
+    },
+    {
+        "Bowell": "Baxter", "Dildale": "Dalton", "Farton": "Finch", "Futon": "Foster",
+        "Heman": "Hayes", "Horson": "Hudson", "Nudale": "Newton", "Pison": "Parker", "Seman": "Sutton",
+        "Turdale": "Turner", "Wanton": "Walsh", "Willey": "Whitney",
+    },
+)
 
 
 def name_entry(g, k, i):
     first = ONSETS[i % 16] + NUCLEI[(i // 16 + g + k) % 16]
     ends = ENDINGS[k]
-    return (first + ends[(i + 3 * g) % len(ends)]).capitalize()
+    name = (first + ends[(i + 3 * g) % len(ends)]).capitalize()
+    return NAME_SUBSTITUTIONS[k].get(name, name)
 
 
 def names_table():
@@ -884,7 +936,7 @@ def streets_text(st=None):
 # The field names and their order are the project's own `GLOBALS` of crates/formats/src/tables/constants.rs, read from
 # that source at run time (this tool lives in the same tree); the rules below address the fields by position.
 CONSTANTS_KNOBS = {  # name: (default, low, high), a mid-difficulty default
-    "population": (1500, 100, 8000),    # civilians
+    "population": (32 * 62, 100, 8000),    # civilians
     "police": (5, 1, 10),               # police strength, 1 weak .. 10 strong
     "money": (5000, 1000, 50000),       # starting money, dollars
     "fear_level": (90, 0, 200),         # base fear level of people (0 none)
@@ -900,7 +952,9 @@ ATTORNEY, JUDGE = 8, 9  # positions among the 13 person types
 # offsets from the level knob, by person type position (authority is less afraid, criminals more hostile)
 # 0x5A2CD0 adds the owner fear roll to hostility. Offset the default
 # level so owners roll a small increment, not a second full level.
-FEAR_OFFSETS = [-90, 10, -20, -10, -40, -50, -50, -60, -20, -40, -30, -10, -10]
+# Civilian_init (0x5D1FB0) also adds fear to hostility. With the default
+# knob, 20 of 96 rolls clear Common and 4 clear Standard (gap > 16).
+FEAR_OFFSETS = [-90, -110, -20, -10, -40, -50, -50, -60, -20, -40, -30, -10, -10]
 HOSTILITY_OFFSETS = [-10, -20, 30, 20, 30, 40, 40, 50, 10, 20, 10, 10, -20]
 SQUEAL_OFFSETS = [-10, 0, -30, -20, 20, 30, 40, 50, 10, 20, 10, 30, 0]
 ATTITUDE_RANGE = 32
@@ -929,10 +983,10 @@ CITY_BLOCKS = 40 * 32
 MONEY_CAP = 1_000_000
 
 
-def constants_limit(name):
+def constants_limit(name, names=None):
     """The engine's pack limit of one number (crates/formats/src/tables/constants.rs `pack_limit`)."""
     fixed = {"civilians": (12, 8 * CITY_BLOCKS), "judges": (1, 32), "attorneys": (1, 32),
-             "police": (1, CITY_BLOCKS // 4), "fbi_agents": (0, 255), "start_hoods": (2, 50),
+             "police": (1, CITY_BLOCKS // 2), "fbi_agents": (0, 255), "start_hoods": (2, 50),
              "start_businesses": (1, 50), "start_explosives": (0, 255), "start_vehicles": (0, 64),
              "start_money": (0, 10 * MONEY_CAP), "election_min_blocks": (1, CITY_BLOCKS),
              "election_cost_divisor": (1, MONEY_CAP), "police_patrol_divisor": (1, MONEY_CAP),
@@ -949,6 +1003,9 @@ def constants_limit(name):
     if name.endswith("_bribe_base"):
         return (0, MONEY_CAP)
     if name.endswith("_base"):
+        # The second fear pair is the civilian increment.
+        if name == (names or constants_names())[FIRST_ATTITUDE + 3]:
+            return (-255, 255)
         return (0, 255)
     if "bribe" in name and name.endswith("_multiplier"):
         return (0, 100_000)
@@ -982,10 +1039,15 @@ def constants_table(knobs=None):
     v[5] = min(50, 1 + k["money"] // 5000)       # starting businesses
     v[6] = (v[3] + 1) // 2                       # starting vehicles
     v[7] = k["money"]                            # money at the start
-    # sweep_squads (0x576F50) can take sixteen teams of four before
-    # area patrols. Apply the strength knob to the remaining pool.
-    v[8] = 16 * 4 + 8 * k["police"]
-    v[9] = k["police"] + 1                       # federal agents
+    # Sweep cars (0x576F50) take up to sixteen teams of four. The mayor
+    # then applies the patrol percentage to at most 100 available officers
+    # (0x577450). Budget that pool separately from guards and case work so
+    # the strength knob does not reduce both the pool and its percentage.
+    # Three relief shifts and a flexible reserve for investigations.
+    v[8] = 16 * 4 + 100 + 3 * 64 + 20 * k["police"]
+    # Allow two simultaneous raids per gang (a leader and up to seven
+    # members, 0x4F6ED0) plus investigators from the same federal pool.
+    v[9] = 4 * 2 * (1 + 7) + k["police"]
     court = k["court"] - 50
     levels = [k["fear_level"], k["hostility_level"], (k["hostility_level"] - k["fear_level"]) // 2 + 40]
     offsets = [FEAR_OFFSETS, HOSTILITY_OFFSETS, SQUEAL_OFFSETS]
@@ -997,10 +1059,14 @@ def constants_table(knobs=None):
             if kind == 1 and t == ATTORNEY:
                 off += court // 4
             at = FIRST_ATTITUDE + (kind * PERSON_TYPES + t) * 2
-            # Only the owner fear roll gets the narrower increment.
-            span = 8 if kind == 0 and t == 0 else ATTITUDE_RANGE
+            span = ATTITUDE_RANGE
+            if kind == 0 and t == 0:
+                span = 8
+            elif kind == 0 and t == 1:
+                span = 96
+            floor, _ = constants_limit(names[at + 1], names)
             v[at] = span
-            v[at + 1] = max(0, min(256 - span, levels[kind] + off))
+            v[at + 1] = max(floor, min(256 - span, levels[kind] + off))
     loyalty = FIRST_ATTITUDE + 3 * PERSON_TYPES * 2
     v[loyalty], v[loyalty + 1] = 128, 100 - k["recruit"] // 2
     for n, w in enumerate(BRIBE_WEIGHTS):
@@ -1023,7 +1089,7 @@ def constants_table(knobs=None):
         20 * k["suspicion_rate"],                # suspicion: base of illegal income
         max(1, 150 - k["suspicion_rate"]),       # suspicion: accountant divisor
         max(1, k["suspicion_rate"] // 10),       # suspicion: increase multiplier
-        PATROL_UNIT // (6 * k["police"]),        # police patrol divisor
+        PATROL_UNIT // (4 * k["police"]),        # police patrol divisor
         60 - k["recruit"] // 2,                  # recruit: intelligence add
         40 - k["recruit"] // 5,                  # recruit: gang size add (average)
         50 - k["recruit"] // 5,                  # recruit: gang size add (highest)
@@ -1036,7 +1102,7 @@ def validate_constants(vals):
     if list(vals) != names:
         raise ValueError(f"constants must be the 138 numbers {names[0]} to {names[-1]} in file order")
     for n, x in vals.items():
-        lo, hi = constants_limit(n)
+        lo, hi = constants_limit(n, names)
         if not lo <= x <= hi:
             raise ValueError(f"constants: {n} is {x}, expected {lo} to {hi}")
     for n in names:
@@ -1074,34 +1140,9 @@ LANDMARKS_COMMERCIAL = (0x1F, 0x43, 0x44)
 LANDMARKS_INDUSTRIAL = (0x7C, 0x8B, 0x8E)
 SIZE3 = (0x4, 0x5, 0xF, 0x13, 0x1A, 0x30, 0x47, 0x49, 0x4F, 0x5F, 0x60, 0x66, 0x67, 0x6E)
 RUNNING_COLUMNS = 8
-INCOME_PG = 15  # profit groups used: 0 to 14, columns of every income table
-TRADES = ("Baker|Butcher|Grocer|Greengrocer|Fishmonger|Dairy|Confectioner|Tobacconist|Chandler|Cooper|Cobbler|Tailor|"
-          "Milliner|Draper|Haberdasher|Hatter|Glover|Saddler|Barber|Apothecary|Bookseller|Stationer|Printer|Newsagent|"
-          "Jeweller|Watchmaker|Pawnbroker|Ironmonger|Hardware Store|Locksmith|Glazier|Upholsterer|Furniture Maker|"
-          "Carpenter|Wheelwright|Coachbuilder|Harness Maker|Gunsmith|Tinsmith|Potter|Florist|Seedsman|Corn Merchant|"
-          "Wine Merchant|Brewer's Tap|Tavern|Coffee House|Tea Room|Oyster Bar|Chop House|Boarding House|Hotel|Laundry|"
-          "Dyer|Umbrella Maker|Music Shop|Piano Maker|Picture Framer|Photographer|Dentist|Chemist|Optician|Undertaker|"
-          "Bank|Insurance Office|Solicitor|Notary|Land Agent|Auctioneer|Coal Merchant|Timber Yard|Stable|Livery|"
-          "Carrier|Cab Rank|Bicycle Shop|Toy Shop|Sweet Shop|Pastry Cook|Pie Shop|Ice Merchant|Cheesemonger|Poulterer|"
-          "Game Dealer|Tripe Dresser|Rag Merchant|Second Hand Shop|Clockmaker|Engraver|Lithographer|Bookbinder|"
-          "Bath House|Barber Surgeon|Midwife|Herbalist|Fortune Teller|Dance Hall|Music Hall|Billiard Room|"
-          "Skittle Alley|Bowling Green|Fishing Tackle|Gun Club|Riding School|Tutor|Copy Clerk|Cutler|Currier|Fruiterer|"
-          "Hosier|Mercer|Pewterer|Turner|Thatcher").split("|")
-COMMERCIAL_LANDMARKS = {0x1F: "Grand Hotel", 0x43: "Harbour Bank", 0x44: "Quayside Hotel"}
-WORKS = ("Iron Foundry|Tannery|Brewery|Distillery|Flour Mill|Saw Mill|Brick Works|Dockyard|Cannery|Cotton Mill|"
-         "Woollen Mill|Dye Works|Soap Works|Candle Works|Glass Works|Pottery Works|Gas Works|Boiler Works|"
-         "Rolling Mill|Wire Works|Nail Works|Cooperage|Press Office|Cement Works|Paper Mill|Radio Studio|"
-         "Lead Works|Copper Works|Tin Works|Chemical Works|Paint Works|Leather Works|Rubber Works").split("|")
-OTHER_NAMES = {2: ["Vacant Plot"], 3: ["Lodging Block"], 4: ["Goods Warehouse"],
-               5: ["Relief Kitchen", "Mission Hall", "Children's Home"],
-               6: ["Town Hall", "Court House", "Fire House", "Federal Office", "Post Office", "City Infirmary",
-                   "Civic Museum", "City Police HQ", "Customs House", "Washhouse", "Railway Depot", "Schoolhouse",
-                   "Market Cross", "Registry Office"],
-               7: ["Row House"]}
 TIER_CAPACITY = [20, 15, 10, 10, 6, 4]   # tenths of the average trade's capacity, by tier (record % 6)
 TIER_PROFIT = [15, 12, 10, 10, 8, 5]     # tenths of the average trade's profit
 TIER_PRICE = [2, 3, 4, 5, 6, 8]          # set-up cost in price units
-PROFIT_LEVEL = [4, 3, 2, 2, 1, 0]        # income level of a profit group by tier (0 is the HQ class)
 
 
 def economy_knobs(knobs=None):
@@ -1123,28 +1164,19 @@ def _phrases(name):
 
 
 def _site_police(group, subtype):
-    # Guard, patrol and station squad ranges. Keep most officers free
-    # for calls. One regular guard at town hall and a patrol and squad
-    # at the chief's office (civic blocks 0x2A and 0x2C).
-    if group == 6 and subtype == 0:
-        return (1, 2, 0, 1, 0, 0)
-    if group == 6 and subtype == 7:
-        return (0, 1, 1, 2, 1, 1)
-    # Police_item_list (0x579AB0) only tracks selected subtypes. Ask
-    # for help near landmarks and civic offices after trouble, not always.
-    if ((group == 0 and subtype in LANDMARKS_COMMERCIAL)
-            or (group == 6 and subtype in (1, 2, 3, 5, 6, 8, 10, 12, 13))):
-        return (0, 1, 0, 1, 0, 0)
-    return (0, 0, 0, 0, 0, 0)
+    role = ROLES[sum(ECON_GROUPS[:group]) + subtype]
+    if not role.beat:
+        return (0, 0, 0, 0, 0, 0)
+    # Police_item_list (0x579AB0) only tracks selected subtypes. Give
+    # these landmarks and civic sites a beat even during quiet weeks,
+    # with room for a second officer after trouble (0x575F40).
+    return (role.guards, role.guards + 1, 1, 2, *role.squads)
 
 
 def _shop_goods(rec):
     # GoodsLedger_recalc_capacity (0x41A1D0) needs legitimate outlets.
-    # Use our commercial record ids so relabelling a trade cannot
-    # disconnect it from the ledger.
-    liquor = rec in (31, 44, 45, 46, 52)        # lodging and drinks
-    stolen = rec in (24, 25, 26, 67, 71, 89)   # valuables and resale
-    notes = rec in (2, 7, 23, 47, 68, 99)      # high cash turnover
+    outlet = ROLES[rec].outlet
+    liquor, stolen, notes = (outlet == kind for kind in ("liquor", "resale", "notes"))
     return [int(liquor), int(stolen), int(notes), 0, int(liquor or stolen or notes)]
 
 
@@ -1153,16 +1185,10 @@ def economics_table(knobs=None):
     k = economy_knobs(knobs)
     recs = []
     first = [sum(ECON_GROUPS[:g]) for g in range(8)]
-    trade_names = iter(TRADES)
     for g, n in enumerate(ECON_GROUPS):
         for i in range(n):
             rec = first[g] + i
-            if g == 0:
-                name = COMMERCIAL_LANDMARKS.get(rec) or next(trade_names)
-            elif g == 1:
-                name = WORKS[i]
-            else:
-                name = OTHER_NAMES[g][i]
+            name = ROLES[rec].name
             tier = rec % 6
             landmark = rec in LANDMARKS_COMMERCIAL or rec in LANDMARKS_INDUSTRIAL
             if g == 0:
@@ -1172,9 +1198,12 @@ def economics_table(knobs=None):
                 setup = k["econ_price"] * TIER_PRICE[tier] * (3 if landmark else 1)
                 size = 8 if rec in LANDMARKS_COMMERCIAL else 3 if rec in SIZE3 else 1
             elif g == 1:
-                cc = 64 * max(1, k["econ_capacity"] * 7 // 10)
+                # Industrial sites occupy a whole block. One trade in six
+                # can support a second plant before storage takes over.
+                plants = 2 if i % 6 == 0 else 1
+                cc = 64 * max(1, k["econ_capacity"] * plants // ECON_GROUPS[1])
                 profit = k["econ_profit"] * 3 * TIER_PROFIT[tier] // 20
-                setup = k["econ_price"] * 8 * TIER_PRICE[tier] // 2
+                setup = k["econ_price"] * 6 * TIER_PRICE[tier]
                 size = 9
             elif g == 7:
                 cc, profit, setup, size = 64 * 480, min(255, k["econ_profit"] * 5 // 2), k["econ_price"], 1  # a house earns what a gang's HQ lives on
@@ -1186,18 +1215,36 @@ def economics_table(knobs=None):
             # one municipal site before 0x553840 lays the pavement ring.
             if g == 6 and i == 11:
                 cc = 4 * 64
-            # profit group: the cheap tiers take the lowest income level (the HQ class), the dear tiers the high levels
-            level = PROFIT_LEVEL[tier] if g in (0, 1) else 2
-            lv_min = (rec * 11) % 120 if g in (0, 1) else 0
+            pg = FIRST_TRADE_GROUP + tier if g in (0, 1) else 6 + rec % 3
+            if g == 7:
+                pg = HOUSE_GROUP
+            # All works can use the freight district, including its
+            # low-value fringe. Retail trades specialise by land band.
+            lv_min = (rec * 11) % 120 if g == 0 else 0
+            lv_max = lv_min + 136 if g == 0 else 255
+            if g == 1:
+                lv_max = 168 + 16 * (i % 5)
+            # Ordinary shops cluster around the base fee. Premium sites
+            # carry a capital surcharge, highest for large factories.
+            fee = k["econ_protection"] * (4, 5, 6)[rec % 3] // 5
+            if g == 1 or landmark:
+                fee = k["econ_protection"] * setup // (4 * k["econ_price"])
             goods = _shop_goods(rec)
             # Room for one truckload of notes at a warehouse, a quarter
             # of that in a shop. Bulky goods share ten crates per unit.
             storage = 8 if g == 4 else 2 if any(goods) else 0
+            # For shops and factories the tier sets a placement limit, not
+            # guaranteed demand. Zero capacity tells the builder to use
+            # actual supply before it books the first week's profits.
+            if g in (0, 1):
+                cc, ccmin, ccmax = 0, 0, cc
+            else:
+                ccmin, ccmax = cc * 7 // 10, cc * 13 // 10
             recs.append({"group": g, "name": name, "goods": goods, "storage": storage, "police": _site_police(g, i),
-                         "pg": 3 * level + rec % 3, "cc": cc, "ccmin": cc * 7 // 10,
-                         "ccmax": cc * 13 // 10, "rcg": rec % RUNNING_COLUMNS, "lvmin": lv_min,
-                         "lvmax": lv_min + 120 if g in (0, 1) else 255, "time": 1 + rec % 5,
-                         "float": setup // 2, "prot": k["econ_protection"] * (5 + 5 * (rec % 3)) // 10, "size": size, "ic": profit // 5,
+                         "pg": pg, "cc": cc, "ccmin": ccmin,
+                         "ccmax": ccmax, "rcg": rec % RUNNING_COLUMNS, "lvmin": lv_min,
+                         "lvmax": lv_max, "time": 1 + rec % 5,
+                         "float": setup // 2, "prot": fee, "size": size, "ic": profit // 5,
                          "sv": 5 + 2 * tier, "ip": profit, "bref": rec % RUNNING_COLUMNS, "setup": setup})
     return recs
 
@@ -1307,14 +1354,14 @@ def running_costs_text(rows=None, knobs=None):
 
 def empty_land_cost_table(knobs=None):
     """16 rows by one column: the land multiple of the cheapest set-up cost of the commercial records whose land value
-    window covers the band's middle, scaled by (band + 15) / 15 as the engine scales a set-up cost by the land band."""
+    window covers the band's middle, starting at a ninth of the land multiple and rising with each band."""
     k = economy_knobs(knobs)
     recs = [r for r in economics_table(knobs) if r["group"] == 0]
     rows = []
     for band in range(16):
         mid = band * 16 + 8
         cheapest = min((r["setup"] for r in recs if r["lvmin"] <= mid <= r["lvmax"]), default=min(r["setup"] for r in recs))
-        rows.append([k["land_multiple"] * cheapest * (band + 15) // 15])
+        rows.append([k["land_multiple"] * cheapest * (band + 1) // 9])
     return rows
 
 
@@ -1666,6 +1713,23 @@ def walking_quarters():
                  for i in range(94) for q in ("tl", "bl", "tr", "br"))
 
 
+def waterfront(i, flip):
+    """Screen edge of the land, looking along the two projected city axes."""
+    if 0x44 <= i <= 0x47:
+        return "quay_" + ("sw", "ne", "nw", "se")[(i - 0x44) ^ int(flip)]
+    if 0x48 <= i <= 0x4F:
+        # A projecting point has land diagonally across the corner.
+        # A recessed inlet has land on both adjoining sides.
+        return ("point_" if i < 0x4C else "inlet_") + "senw"[(i % 4) ^ (2 if flip else 0)]
+    if 0x50 <= i <= 0x53:
+        return ("end_nw", "end_ne", "quay_sw", "quay_se")[(i - 0x50) ^ (3 if flip else 0)]
+    if i in (0x55, 0x56):
+        return "span_" + ("ne", "sw")[(i - 0x55) ^ int(flip)]
+    if 0x57 <= i <= 0x5A:
+        return "pier_" + "nwes"[(i - 0x57) ^ (3 if flip else 0)]
+    return "water"
+
+
 def rendered_locations():
     """Keep the generated record and save IDs but dress them with our rendered modules."""
     from blender.buildings import layout
@@ -1686,17 +1750,49 @@ def rendered_locations():
     # new_city::TileLayer: the railway station uses civic 10 between two
     # category-11 ends. Each render includes the deck and all its supports.
     # The holes around the piers share cells with the pavement below.
-    def station(name):
+    def complete(name, shared=None):
         height = layout.height(name) // 32
-        paving = {(x, y + height - LOC_COLS): p for (x, y), p in module("pavement").items()}
-        return grid(paving | module(name), height)
+        pieces = {}
+        if shared:
+            shift = height - layout.height(shared) // 32
+            pieces = {(x, y + shift): p for (x, y), p in module(shared).items()}
+        return grid(pieces | module(name), height)
 
-    platform = station("station")
-    hall = station("station_hall")
-    steps = station("station_steps")
-    station_views = {LOC_TABLE[8] + 10: [platform, platform],
-                     LOC_TABLE[11] + 12: [hall, steps],
-                     LOC_TABLE[11] + 13: [steps, hall]}
+    platform = complete("station", "pavement")
+    hall = complete("station_hall", "pavement")
+    steps = complete("station_steps", "pavement")
+    whole = {LOC_TABLE[8] + 10: [platform, platform],
+             LOC_TABLE[11] + 12: [hall, steps],
+             LOC_TABLE[11] + 13: [steps, hall]}
+    # The cemetery has two nave tiles and one tower. Its spire replaces
+    # only the middle of the gable, six rows above the ordinary nave.
+    whole[LOC_TABLE[7] + 1] = [complete("steeple", "nave")] * 2
+    whole[LOC_TABLE[11] + 1] = [complete("nave")] * 2
+    # These parts are single-level records too. In particular, a whole
+    # side of an industrial block can consist of three halls.
+    whole[LOC_TABLE[6]] = [complete("hall")] * 2
+    whole[LOC_TABLE[13]] = [grid({(x, y): p for p, x, y in layout.MODULES["lantern"]
+                                  if 2090 <= p <= 2119}, layout.height("lantern") // 32)] * 2
+    # The municipal centre and four arms have porticos. Each corner
+    # shares the six missing cells with the portico render.
+    for civic, part in ((0, 10), (1, 16), (2, 31), (3, 15), (5, 14),
+                        (6, 32), (7, 11), (9, 33), (11, 8), (12, 34)):
+        whole[LOC_TABLE[8] + civic] = [complete("civic")] * 2
+        whole[LOC_TABLE[11] + part] = [complete("corner", "civic")] * 2
+
+    # Small lots have a single saved level. The two-storey house borrows
+    # four cells from the separate floors, then the terrace changes its front.
+    def two_storeys(name, base, upper):
+        pieces = module(name)
+        for floor, shift in ((base, 5), (upper, 3)):
+            for (x, y), p in module(floor).items():
+                pieces.setdefault((x, y + shift), p)
+        return pieces
+
+    house = two_storeys("rowhouse", "flats", "balcony")
+    works = two_storeys("works", "depot", "mill")
+    for n, pieces in enumerate((works, house, house | module("terrace"))):
+        whole[LOC_TABLE[10] + n] = [grid(pieces, layout.height("rowhouse") // 32)] * 2
 
     # Fill missing road cells with the road half of the opposite kerb.
     road = {}
@@ -1729,28 +1825,49 @@ def rendered_locations():
         # new_city::finish can dress an avenue lane with any of five worn looks.
         if i == 0x36 or 0x30 <= i <= 0x34:
             return road
-        if 0x44 <= i <= 0x47:
-            # The four straight banks touch land at -x, +x, -y and +y.
-            side = ("sw", "ne", "nw", "se")[(i - 0x44) ^ int(flip)]
-            return module("water") | module("quay_" + side)
-        if 0x48 <= i <= 0x5A:
-            return module("water")
         if i == 0x29 or 0x37 <= i <= 0x43:
             return module("lawn")
         return module("pavement")
 
     for i, loc in enumerate(d["locations"]):
+        if 0x38 <= i <= 0x43:
+            # lot_fences reserves gaps for the entrances. The first
+            # pair lays turf, the second adds the raised ironwork.
+            # The corners of a recessed return point the same way.
+            sides = ("nw", "ne", "se", "sw") if i < 0x3c else ("w", "n", "e", "s")
+            loc["grids"] = [grid(module("lawn"))] * 2 + [
+                grid(module("fence_" + sides[(i % 4 + turn) % 4])) for turn in (0, 2)]
+            continue
+        if 0x44 <= i <= 0x5A:
+            views = []
+            for flip in (False, True):
+                name = waterfront(i, flip)
+                height = layout.height(name) // 32
+                bed = module("water")
+                # Towers are sparse. Continue the masonry and parapet
+                # through their gaps, with the tower itself on top.
+                if name.startswith("pier_"):
+                    corner = name[-1]
+                    bed.update(module("span_ne" if corner in "ne" else "span_sw"))
+                    # The quay continues under the landing. A span cell
+                    # includes water below its girder and would cut a hole
+                    # in the near wall where both strips claim the cell.
+                    bed.update(module("quay_nw" if corner in "nw" else "quay_se"))
+                elif name.startswith("end_"):
+                    bed.update(module("quay_" + name[-2:]))
+                base = {(x, y + height - LOC_COLS): p for (x, y), p in bed.items()}
+                views.append(grid(base | module(name), height))
+            loc["grids"] = views * 2
+            continue
         if i < LOC_TABLE[1]:
             loc["grids"] = [grid(street(i, flip)) for flip in (False, True)] * 2
             continue
-        if i in station_views:
-            loc["grids"] = station_views[i] * 2
+        if i in whole:
+            loc["grids"] = whole[i] * 2
             loc["whole_building"] = True
             continue
         if i < LOC_RECORDS:
-            if LOC_TABLE[10] <= i < LOC_TABLE[11]:
-                name = "lawn"
-            elif d["records"][i]["bytes"]:
+            if d["records"][i]["bytes"]:
                 name = ("shop", "flats", "bank")[i % 3]
             else:
                 name = "pavement"
@@ -1765,9 +1882,11 @@ def rendered_locations():
             loc["grids"] = [grid({})] * 4
             continue
         elif i in d["lists"][0]:
-            name = "cutaway"
+            # The street camera replaces the top visible floor. Slot zero
+            # is reserved for damage, while intact lots draw slots 1..3.
+            name = ("cutaway", "cutaway_boards", "cutaway_rooms", "cutaway")[d["lists"][0].index(i)]
         elif i in d["lists"][1]:
-            name = "cutbase"
+            name = ("cutbase", "cutbase_boiler", "cutbase", "cutbase_cellar")[d["lists"][1].index(i)]
         else:
             name = "pavement"
         loc["grids"] = [grid(module(name), layout.height(name) // 32)] * 4
@@ -1791,14 +1910,16 @@ def fit_rooftops(d):
     # new_city::finish can replace an avenue lane's plain road with a worn road.
     ground.update({i: 24 for i in range(0x30, 0x35)})
     # lot_fences (0x554D50 / 0x554070) starts at the north edge, then
-    # runs clockwise. The open centre and the type-10 plots are turf too.
+    # runs clockwise. The open centre stays turf beside the small houses.
     plain = art.LAWNS[-1]
     ground.update({0x29: plain, 0x37: plain})
     ground.update(dict(zip(range(0x38, 0x44), art.LAWNS[:-1], strict=True)))
-    ground.update(dict.fromkeys(range(LOC_TABLE[10], LOC_TABLE[11]), plain))
+    ground.update(zip(range(LOC_TABLE[10], LOC_TABLE[11]), (59, 62, 74)))
     # Straight quays, turns, open water and the two sides of the bridge.
     ground.update(zip(range(0x44, 0x50), art.WATER))
-    ground.update({i: 49 for i in range(0x50, 0x55)})
+    # The two diagonal bends with extra end pieces (TileLayer::apply)
+    # continue a straight bank up to the inside corner. Only 0x54 is open.
+    ground.update({0x50: 39, 0x51: 38, 0x52: 37, 0x53: 40, 0x54: 49})
     ground.update(zip(range(0x55, 0x5B), range(50, 56)))
 
     locs = d["locations"]
@@ -1869,7 +1990,7 @@ class CityStart(NamedTuple):
     title: str
     file: str
     lines: list[str]
-    seed: int
+    seed: int = 0
     economy: int = 1
     opponents: int = 1
     money: int = 6000
@@ -1877,44 +1998,46 @@ class CityStart(NamedTuple):
     businesses: int = 1
 
 
-# Screen these again after builder or pack changes: staffing and business
-# placement both affect the draws that decide rival profiles and HQs.
+# Ordinary Python-only builds reuse the last successful screen. The release
+# generator tests those seeds first, then tries successive ones where needed.
+SEED_FILE = pathlib.Path(__file__).with_name("independent_seeds.json")
+SEEDS = json.loads(SEED_FILE.read_text(encoding="ascii"))
 CITY_STARTS = [
     CityStart("Dockside Dues", "Harbour.dat",
-              ["[A new crew, a busy harbour and a city that pays",
-               "whoever asks first. Build a gang from nothing,",
-               "collect what is owed and outlast the rivals.]"], 4077),
+              ["[A busy harbour and three patient rivals give",
+               "your new crew time to find customers. Collect",
+               "what is owed and outlast the other gangs.]"], opponents=0),
     CityStart("Last Train to Cinder", "Cinder.dat",
-              ["[No docks in Cinder. Follow the tracks to find",
-               "customers for your two businesses. The other",
+              ["[No river, bridges or docks. Follow the rails to",
+               "find trade for your two businesses. The other",
                "crews are quiet, but money is tight.]"],
-              3190, economy=0, opponents=0, money=3400, hoods=7, businesses=2),
+              economy=0, opponents=0, money=3400, hoods=7, businesses=2),
     CityStart("The Gilt Mile", "Gilt.dat",
-              ["[Four businesses and a full till put you on",
+              ["[Ten businesses and a full till put you on",
                "the right side of a boom. Your rivals have",
                "just as much money and a taste for trouble.]"],
-              3242, economy=2, opponents=2, money=9700, hoods=9, businesses=4),
+              economy=2, opponents=2, money=9700, hoods=9, businesses=10),
     CityStart("Ten at the Table", "Table.dat",
               ["[Ten mouths to feed on the takings of a single",
                "business. Put the crew to work before payday",
                "and find out which neighbours you can trust.]"],
-              3336, opponents=3, money=5200, hoods=10),
+              opponents=3, money=5200, hoods=10),
     CityStart("Stillwater Bend", "Bend.dat",
               ["[No trains here. Work the streets on your bank",
                "of the river, then send a team across a bridge",
-               "to see who runs the other side.]"],
-              3048),
+               "to see who runs the other side.]"]),
     CityStart("Long Acre", "Acre.dat",
               ["[Five businesses give you a foothold in this",
                "city. Trade is brisk and the rivals are patient.",
                "How far can you stretch your eight hoods?]"],
-              3437, economy=2, opponents=0, money=8600, hoods=8, businesses=5),
+              economy=2, opponents=0, money=8600, hoods=8, businesses=5),
     CityStart("Ashbelt", "Ashbelt.dat",
               ["[Thin pickings. Three shops must pay",
                "for a crew of eight. Watch the books while",
                "aggressive rivals divide up the streets.]"],
-              3544, economy=0, opponents=2, money=4500, hoods=8, businesses=3),
+              economy=0, opponents=2, money=4500, hoods=8, businesses=3),
 ]
+CITY_STARTS = [s._replace(seed=SEEDS[s.file]) for s in CITY_STARTS]
 # The table reader joins physical lines. Its ~ marker keeps the three
 # lines separate on the scenario page and in Objectives.
 SCENARIO_LIST = [(s.title, [line + "~" for line in s.lines[:-1]] + s.lines[-1:], s.file) for s in CITY_STARTS]
@@ -1966,12 +2089,15 @@ def tutorial_text(entries=None):
     return _menu_text("guided starts", TUTORIAL_LIST if entries is None else entries)
 
 
-def scenario_template(recipe=CITY_STARTS[0]):
+def scenario_template(recipe=None):
     """Uncompressed scenario chunks (formats::save), ready for the city builder.
     Empty counted lists, optional pointers, bitmaps and tallies are zero. The
     builder replaces the blank map and uses the objects as class prototypes.
     """
     import struct
+
+    if recipe is None:
+        recipe = CITY_STARTS[0]
 
     def words(*values):
         return struct.pack(f"<{len(values)}I", *values)
@@ -2216,6 +2342,28 @@ def parse_knobs(text):
     return out
 
 
+def omit_generated_music(out):
+    """Only a full independent build converts the copied art pack to effects only."""
+    manifest = out / "manifest.toml"
+    if not manifest.is_file():
+        return
+    if manifest.is_symlink():
+        raise ValueError("Use a local copy of the generated manifest")
+    text = manifest.read_text(encoding="utf-8")
+    if 'id = "opengoc-placeholder"' not in text.splitlines():
+        return
+    music = out / "Music"
+    if music.is_symlink() or music.resolve() != out.resolve() / "Music":
+        raise ValueError("Use a local copy of the generated Music folder")
+    if music.is_dir():
+        for track in range(8):
+            (music / f"{track}.mp3").unlink(missing_ok=True)
+        if not any(music.iterdir()):
+            music.rmdir()
+    text = text.replace(', "music"]', ']').replace("Procedural effects and six compositions", "Procedural effects")
+    manifest.write_text(text, encoding="utf-8")
+
+
 def write_pack(out, families=None, knobs=None):
     """Writes every family, or the named ones; `CONSTANTS` is expanded from `knobs` (the knob sheet defaults when None)."""
     out = pathlib.Path(out)
@@ -2236,6 +2384,11 @@ def write_pack(out, families=None, knobs=None):
             locations = rendered_locations() if (tiles / "street-variants.tsv").is_file() else locations_table()
             if (tiles / "roof-variants.tsv").is_file():
                 fit_rooftops(locations)
+            if (tiles / "street.pal").is_file() and (tiles / "street-variants.tsv").is_file():
+                from blender.vehicles import independent
+                from blender.buildings import street_landmarks
+                street_landmarks.finish(tiles, locations)
+                independent.finish(tiles)
             text = locations_text(locations)
         else:
             text = FAMILIES[fam](knobs=knobs) if fam in KNOB_FAMILIES else FAMILIES[fam]()
@@ -2248,6 +2401,7 @@ def write_pack(out, families=None, knobs=None):
         path.write_bytes(text if isinstance(text, bytes) else text.encode("ascii"))
         written.append(path)
     if not families:
+        omit_generated_music(out)
         # The menu's Overview slides: our own words on the pack's own Tutorials backdrop (skipped without it).
         from ui_art import lessons
         if lessons.write(out):
@@ -2255,13 +2409,77 @@ def write_pack(out, families=None, knobs=None):
     return written
 
 
+def choose_starts(starts, accepts, limit=65536):
+    """Try seeds in order. A failed search must leave the previous list intact."""
+    selected = {}
+    for start in starts:
+        for offset in range(limit):
+            seed = (start.seed + offset) & 0xffffffff
+            if seed in selected.values():
+                continue
+            candidate = start._replace(seed=seed)
+            if all(accepts(candidate, mode) for mode in ("recommended", "original")):
+                selected[start.file] = seed
+                break
+        else:
+            raise RuntimeError(f"{start.file}: no suitable start in {limit} seeds")
+    return selected
+
+
+def screen_starts(executable):
+    """Run the actual city builder in fresh processes with no player settings."""
+    import os
+    import subprocess
+    import tempfile
+
+    exe = executable.resolve(strict=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        write_pack(root)
+        scenarios = (root / target("SCENARIO_STATE")).parent
+        (root / "actors.json").write_text('{"generated":"procedural-v2"}', encoding="ascii")
+
+        def accepts(start, mode):
+            (scenarios / start.file).write_bytes(scenario_template(start))
+            env = dict(os.environ, OPENGOC_SCREEN_FILE=start.file, OPENGOC_SCREEN_FIXES=mode,
+                       OPENGOC_SCREEN_SEED=str(start.seed))
+            run = subprocess.run([exe, "--ignored", "--exact", "pack_table_tests::screen_generated_start",
+                                  "--nocapture"], cwd=root, env=env, capture_output=True)
+            results = [line for line in run.stdout.splitlines() if line.startswith(b"SCREEN ")]
+            if run.returncode or len(results) != 1:
+                raise RuntimeError(f"{start.file} seed {start.seed}: expected one screen result\n"
+                                   + (run.stdout + run.stderr).decode(errors="replace"))
+            result = results[0].decode()
+            print(start.file, start.seed, mode, result, flush=True)
+            if result.startswith("SCREEN reject "):
+                return False
+            if not result.startswith("SCREEN accept "):
+                raise RuntimeError(result)
+            return True
+
+        selected = choose_starts(CITY_STARTS, accepts)
+    if selected != SEEDS:
+        with tempfile.NamedTemporaryFile(dir=SEED_FILE.parent, mode="w", encoding="ascii", delete=False) as f:
+            json.dump(selected, f, indent=2)
+            f.write("\n")
+        pathlib.Path(f.name).replace(SEED_FILE)
+        SEEDS.update(selected)
+        CITY_STARTS[:] = [s._replace(seed=selected[s.file]) for s in CITY_STARTS]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("output", help="pack directory to write into (tables/<ID>.txt, world/names.json, world/streets.json)")
     ap.add_argument("--families", default="", help="comma list of families (default: all)")
+    ap.add_argument("--screen-starts", type=pathlib.Path, metavar="GAME_TEST",
+                    help="screen default starts in both fix modes and update independent_seeds.json")
     ap.add_argument("--knobs", default="", help="CONSTANTS knob sheet, name=number,...: " + ", ".join(
         f"{k} (default {v[0]})" for k, v in {**CONSTANTS_KNOBS, **ECONOMY_KNOBS}.items()))
     args = ap.parse_args()
+    if args.screen_starts:
+        if args.families or args.knobs:
+            ap.error("--screen-starts requires the complete default pack")
+        screen_starts(args.screen_starts)
     for path in write_pack(args.output, [f for f in args.families.split(",") if f], parse_knobs(args.knobs)):
         print(path)
 

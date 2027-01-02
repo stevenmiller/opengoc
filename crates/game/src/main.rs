@@ -143,6 +143,7 @@ mod prefs;
 mod quitbox;
 mod merger_ui;
 mod black_book;
+mod incident;
 mod black_book_icon;
 mod screen_size;
 mod black_book_sketch;
@@ -337,6 +338,7 @@ struct Ui {
     merger: Option<merger_ui::MergerBox>,
     /// GU47: the Little Black Book over the organiser (black_book.rs).
     book: black_book::State,
+    notes: incident::Panel,
     /// The week-processing box (type 0x16, weekproc.rs) while the week's turns run after the organiser closed.
     week_proc: Option<weekproc::WeekProc>,
     /// Run 35 J: a layer switch to show (the window loop): `UI_enter_organiser` 0x738AA0 (true) / the streets button
@@ -871,7 +873,10 @@ fn render(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker]) 
 /// and get bigger. At 1x the pass draws into the frame itself, exactly as before (no layer, no copy).
 fn draw_layer(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, marks: &[Marker], pass: fn(&mut Frame, &Art, &Session, &mut Ui, &[Marker])) {
     // the layer is reused between frames (its allocation was most of the 2x frame cost; `--bench-frames`)
-    uiscale::draw_scaled(f, |layer| pass(layer, art, s, ui, marks));
+    uiscale::draw_scaled(f, |layer| {
+        pass(layer, art, s, ui, marks);
+        incident::Panel::draw(layer, art, s, ui);
+    });
 }
 
 /// The software cursor (cursor.rs) at frame point (x, y): on the UI layer at the scaled size when the UI scale is
@@ -1212,6 +1217,9 @@ fn cursor_at(s: &Session, ui: &mut Ui, art: &Art, w: i32, h: i32, mx: i32, my: i
     let (px, py) = (mx, my);
     let (mx, my) = uiscale::to_logical((mx, my));
     let (w, h) = uiscale::logical_size((w, h));
+    if incident::Panel::hit(s, ui, mx, my) {
+        return cursor::ARROW;
+    }
     let id = if captured(ui) {
         ui.cursor
     } else if let Some(q) = &ui.quit {
@@ -1524,6 +1532,7 @@ fn resize_views(s: &mut Session, ui: &mut Ui, art: &Art, frame: (i32, i32)) {
     // Closing a person popup would also remove the tag from the save.
     if let Some(o) = &mut ui.organiser {
         o.close_buildings_for_resize();
+        o.cancel_map_pan();
     }
     ui.buildings.clear();
     ui.orders.col.close();
@@ -1719,6 +1728,7 @@ fn mod_street_zoom(s: &Session, ui: &mut Ui, art: &Art, (w, h): (i32, i32), (fx,
 /// interface and scale with it; `mouse` is a frame pixel, handed to the mods as a UI-layer point.
 #[cfg(feature = "mods")]
 pub(crate) fn draw_mods(f: &mut Frame, art: &Art, s: &Session, ui: &mut Ui, mouse: (i32, i32)) {
+    if ui.notes.is_open() { return; }
     let mouse = uiscale::to_logical(mouse);
     uiscale::draw_scaled(f, |layer| mods_glue::draw(layer, art, s, ui, mouse));
 }
@@ -1879,6 +1889,10 @@ struct WheelState {
 fn wheel_turn(s: &Session, ui: &mut Ui, art: &Art, (w, h): (i32, i32), (fx, fy): (i32, i32), d: i32, now: u64, ws: &mut WheelState) -> Option<String> {
     let fan = edition::running_fan();
     let zoom = wheel_zoom::enabled();
+    if ui.notes.is_open() {
+        ui.notes.scroll(s, d);
+        return None;
+    }
     // GU33: over the organiser's clipboard or business type panel the wheel scrolls its list (UI-layer point)
     let (ux, uy) = uiscale::to_logical((fx, fy));
     // GU36: over a help window whose text is taller than the screen the wheel scrolls it
@@ -1894,6 +1908,17 @@ fn wheel_turn(s: &Session, ui: &mut Ui, art: &Art, (w, h): (i32, i32), (fx, fy):
         let n = ws.org_acc / 120;
         ws.org_acc -= n * 120;
         ui.book.wheel(ux, uy, n);
+        return None;
+    }
+    // GU52 is independent of map zoom. Respect the same stacking as a click.
+    if ui.tagged.is_some() && fixes::global().has("GU52") && ui.organiser.is_none()
+        && ui.week_proc.is_none() && !ui.left_held && !captured(ui)
+        && matches!(window_at(s, ui, art, ux, uy), Some((Some(windrag::Target::Tagged), ..)))
+    {
+        let t = ui.tagged.as_mut()?;
+        if t.in_list(art, ux, uy) {
+            t.wheel(d);
+        }
         return None;
     }
     if ui.organiser.as_ref().is_some_and(|o| o.biz_panel_shown() || o.clip_is_open()) {
@@ -2244,7 +2269,9 @@ mod chord_tests {
         let Ok(g) = GameDir::locate(&[]) else { return };
         let (Ok(art), Ok(mut s)) = (crate::gfx::Art::load(&g), Session::new_game(&g, "Scene2.dat")) else { return };
         let mut ui = shell_tests::ui(&g, &art, &s, 1);
-        let mut f = Frame::new(800, 600);
+        // a small screen: it is full before ten windows are open
+        let mut f = Frame::new(640, 480);
+        ui.clock.screen = (f.w, f.h);
         let (mut anchors, mut wide) = (Vec::new(), None);
         for (x, y) in (0..200).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| sim::buildings::building_at(&s.world, x as i16, y as i16).is_some()) {
             let a = sim::gang_intel::tile_anchor_own(&s.world, x, y);
@@ -2279,13 +2306,49 @@ mod chord_tests {
             }
             n = len;
         }
-        assert!((2..=10).contains(&n), "{n} windows");
+        assert!((2..popups::MAX).contains(&n), "{n} windows");
         assert!(ui.buildings.iter().all(|b| (i32::from(b.tile().0), i32::from(b.tile().1)) != first), "the first one is reused");
         let last = ui.buildings.last().unwrap().place();
         assert_eq!((last.x, last.y), (place.x, place.y));
         while !s.tick() {}
         close_box(&mut s, &mut ui);
         assert!(ui.organiser.is_some() && ui.buildings.is_empty());
+    }
+
+    /// With ten building windows open 0x752BD0 opens none in the week, from the street or the Rooftop map: the ten
+    /// stay as they are. With one closed the same click opens a window again (docs/status/popup-limit.md).
+    #[test]
+    fn an_eleventh_building_window_does_not_open_in_the_week() {
+        let Ok(g) = GameDir::locate(&[]) else { return };
+        let (Ok(art), Ok(mut s)) = (crate::gfx::Art::load(&g), Session::new_game(&g, "Scene2.dat")) else { return };
+        let mut ui = shell_tests::ui(&g, &art, &s, 1);
+        let mut f = Frame::new(1024, 768);
+        ui.clock.screen = (f.w, f.h);
+        let mut anchors = Vec::new();
+        for (x, y) in (0..200).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| sim::buildings::building_at(&s.world, x as i16, y as i16).is_some()) {
+            let a = sim::gang_intel::tile_anchor_own(&s.world, x, y);
+            if !anchors.contains(&a) {
+                anchors.push(a);
+            }
+        }
+        let tiles = |ui: &Ui| ui.buildings.iter().map(|b| (i32::from(b.tile().0), i32::from(b.tile().1))).collect::<Vec<_>>();
+        let mut open = |s: &mut Session, ui: &mut Ui, (tx, ty): (i32, i32)| {
+            ui.sel = Some(Selection::Place { bx: tx / 5, by: ty / 5, tx, ty });
+            open_building(s, ui, &art);
+            ui.sel = None;
+            draw_ui(&mut f, &art, s, ui, &[]);
+        };
+        for &a in &anchors[..popups::MAX] {
+            open(&mut s, &mut ui, a);
+        }
+        assert_eq!(tiles(&ui), anchors[..popups::MAX], "ten windows fit on this screen");
+        let places = building_places(&ui);
+        let next = anchors[popups::MAX];
+        open(&mut s, &mut ui, next);
+        assert_eq!((tiles(&ui), building_places(&ui)), (anchors[..popups::MAX].to_vec(), places), "nothing opens, nothing changes");
+        ui.buildings.remove(3);
+        open(&mut s, &mut ui, next);
+        assert_eq!((ui.buildings.len(), tiles(&ui).last()), (popups::MAX, Some(&next)), "with nine open it opens");
     }
 
     /// Only the views ask the speed: a building window still takes its press at speed 8 (its update has no speed test).
@@ -2745,6 +2808,7 @@ pub(crate) fn open_week_proc(s: &Session, ui: &mut Ui) {
 /// open behind the organiser would keep pointers into the freed world, so closing them here is a port choice.
 pub(crate) fn new_world_ui(s: &Session, ui: &mut Ui) {
     ui.history = Default::default();
+    ui.notes = Default::default();
     ui.log.new_world(&s.world);
     if let Some(st) = &mut ui.street {
         st.new_world(s);
@@ -2787,6 +2851,10 @@ fn click(s: &mut Session, ui: &mut Ui, art: &Art, marks: &[Marker], fx: i32, fy:
     // bottom uses the frame pixel itself (not the UI pixel's first frame pixel: exact at any UI scale).
     let phys = (fx, fy);
     let (fx, fy) = uiscale::to_logical((fx, fy));
+    if incident::Panel::click(s, ui, fx, fy) {
+        ui.left_held = false;
+        return true;
+    }
     // every left press goes through the double-click latch (0x765550)
     let double = ui.orders.dbl.press(street_balloons::now_ms());
     // the gang-merger dialog is modal (merger_ui.rs)
@@ -3207,14 +3275,14 @@ fn release(s: &mut Session, ui: &mut Ui, art: &Art, fx: i32, fy: i32) {
     if let Some((bx0, by0, bx1, by1)) = ui.roof.as_mut().and_then(|r| r.area_release()) {
         if let (true, Some(lt)) = (ui.overlay.has(plan::Overlay::LieutenantArea), overlays::selected_lieutenant(&s.world)) {
             let n = overlays::paint_area(&mut s.world, lt, bx0, by0, bx1, by1);
-            ui.message = format!("Lieutenant's Area: {n} block(s) toggled");
+            ui.message = format!("Lieutenant's Area: {n} {} toggled", if n == 1 { "block" } else { "blocks" });
         }
     }
     if let Some((ax, ay, cx, cy)) = ui.area_drag.take() {
         if ui.overlay.has(plan::Overlay::LieutenantArea) {
             if let Some(lt) = overlays::selected_lieutenant(&s.world) {
                 let n = overlays::paint_area(&mut s.world, lt, ax.min(cx), ay.min(cy), ax.max(cx), ay.max(cy));
-                ui.message = format!("Lieutenant's Area: {n} block(s) toggled");
+                ui.message = format!("Lieutenant's Area: {n} {} toggled", if n == 1 { "block" } else { "blocks" });
             }
         }
     }
@@ -3259,8 +3327,8 @@ fn building_places(ui: &Ui) -> Vec<popups::Place> {
 
 /// Run 35 N6: as `Popups_add_location` 0x752BD0 the windows stay open side by side (up to 10): a tile that already
 /// has a window gets none, a new one is placed among the open building windows and person popups
-/// ([`popups::place`], at its first draw), with 10 windows or no free place the one opened first is reused (it keeps
-/// its place). A plain
+/// ([`popups::place`], at its first draw), without a free place the one opened first is reused (it keeps its place).
+/// With 10 windows nothing opens in the week; over the organiser the first is reused (organiser/mapwins.rs). A plain
 /// tile (no building, front-end text) only replaces the windows when none shows a building (front end).
 fn open_building(s: &mut Session, ui: &mut Ui, art: &Art) {
     let Some(Selection::Place { tx, ty, .. }) = ui.sel else { return };
@@ -3277,7 +3345,12 @@ fn open_building(s: &mut Session, ui: &mut Ui, art: &Art) {
         }
         ui.buildings.clear();
     }
-    // no free place reuses the oldest building window too, and opens nothing when there is none (0x752F2A)
+    // with ten open 0x752F2A tests a local that only the search for a place sets: 0 would reuse the oldest. In the week
+    // it holds a leftover that is not 0 (popups.rs), so nothing opens
+    if ui.buildings.len() >= popups::MAX {
+        return;
+    }
+    // no free place reuses the oldest building window, and opens nothing when there is none (0x752F2A)
     // (the walk takes the own kind's windows first, then the person popups, each in the order they opened)
     let over: Vec<popups::Place> = building_places(ui).into_iter().chain(ui.persons.places()).collect();
     let open: Vec<Option<popups::Place>> = over.iter().copied().map(Some).collect();
@@ -3286,7 +3359,7 @@ fn open_building(s: &mut Session, ui: &mut Ui, art: &Art) {
         return;
     }
     b.born = ui.buildings.iter().map(|o| o.born).max().unwrap_or(0) + 1;
-    if full || ui.buildings.len() >= 10 {
+    if full {
         // the one opened first, wherever a press has brought it since
         let Some(oldest) = (0..ui.buildings.len()).min_by_key(|&i| ui.buildings[i].born) else { return };
         b.geom = ui.buildings.remove(oldest).geom;
@@ -3757,7 +3830,8 @@ fn show_start_error(args: &[String], detail: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stderr(), "menu: {detail}");
     let text = match detail {
-        independent_city::BAD_SEED | independent_city::NO_CITY => detail,
+        independent_city::BAD_SEED | independent_city::NO_CITY
+        | formats::save::mode::NEED_NORMAL | formats::save::mode::NEED_INDEPENDENT => detail,
         _ => start_error_box_text(),
     };
     let shown = if text.is_empty() { "The game could not be started." } else { text };
@@ -4156,6 +4230,9 @@ fn main() {
         Ok(None) => exit_traced(0),
         Err(_) => exit_traced(1),
     };
+    if s.data_changed && diagnostics::show_message_boxes(&args) {
+        platform::win32::message_box(APP_NAME, formats::save::mode::DATA_WARNING);
+    }
     // every game starts in the organiser (App_start_game opens window type 0xD): its opening runs News_build
     // run 82 ah: the answer to a gang-merger offer without the dialog (`--merger-answer yes|no`; merger_ui.rs)
     merger_ui::set_auto(match arg(&args, "--merger-answer") {
@@ -4308,6 +4385,7 @@ fn main() {
         quit: None,
         merger: None,
         book: black_book::State::default(),
+        notes: Default::default(),
         week_proc: None,
         layer_switch: None,
         leave: None,
@@ -4815,6 +4893,7 @@ fn main() {
         // to the open clipboard after the clicks (keys 0x50E330, typed search 0x50B720)
         for k in arg(&args, "--keys").unwrap_or("").split(',').filter_map(|v| v.strip_prefix("0x").map_or_else(|| v.parse().ok(), |h| u32::from_str_radix(h, 16).ok())) {
             render(&mut frame, &art, &s, &mut ui, &marks);
+            if incident::Panel::key(&mut s, &mut ui, k) { continue; }
             if rival_view::key(&s, &mut ui, k) {
                 rival_view::apply(&mut s, &mut ui);
                 continue;
@@ -4878,7 +4957,7 @@ fn main() {
         println!("clock speed index {} at {},{}, title \"{}\"", ui.clock.index, ui.clock.x, ui.clock.y, ui.message);
         // `--keys` on the views (after the clicks; the clipboard's keys above): `/` help mode, Home / PgUp the City
         // Plan's pick mode
-        if ui.organiser.is_none() {
+        if ui.organiser.is_none() && !ui.notes.is_open() {
             for k in arg(&args, "--keys").unwrap_or("").split(',').filter_map(|v| v.strip_prefix("0x").map_or_else(|| v.parse().ok(), |h| u32::from_str_radix(h, 16).ok())) {
                 match k {
                     0xBF => ui.help = true,
@@ -4892,6 +4971,7 @@ fn main() {
         }
         // the pick mode's rectangle at the `--cursor` / `--hover` point (0x4EB9C0)
         if let Some((x, y)) = arg(&args, "--cursor").or_else(|| arg(&args, "--hover")).and_then(pair) {
+            ui.notes.mouse = uiscale::to_logical((x, y));
             pick_hover(&s, &mut ui, &art, x, y);
             if let Some(p) = ui.plan_pick {
                 println!("plan pick ({}): size {:?}, rectangle at {:?}", if p.rooftop { "rooftop" } else { "street" }, p.size, p.at);
@@ -4979,7 +5059,7 @@ fn main() {
     };
     // GU33 (an OpenGOC improvement, every edition): the wheel scrolls the organiser's clipboard and business type lists
     // and the wheel zoom between the views (owner play-test 2026-12-20 23:03; on unless `--no-wheel-zoom`)
-    if edition.is_fan() || wheel_for_mods || fixes::global().has("GU33") || wheel_zoom::enabled() {
+    if s.journal.is_some() || edition.is_fan() || wheel_for_mods || fixes::global().has("GU33") || fixes::global().has("GU52") || wheel_zoom::enabled() {
         win.enable_wheel();
     }
     let mut wheel_state = WheelState::default();
@@ -5044,11 +5124,10 @@ fn main() {
     }
     // the CD player is its own device: with the sound toggle off (or no sound device) the music still plays when
     // "Enable CD" is on (App_init 0x729EF0 makes the two apart); `--mute` silences both
-    let mut music_only = (sound.is_none() && !mute_arg).then(|| {
-        let mut m = audio::MusicPlayer::new(&g, 1);
+    let mut music_only = if sound.is_none() && !mute_arg { audio::MusicPlayer::new(&g, 1) } else { None };
+    if let Some(m) = &mut music_only {
         m.start();
-        m
-    });
+    }
     let _timer = platform::win32::TimerResolution::new();
     let tick_len = Duration::from_millis(30);
     let mut next_tick = Instant::now();
@@ -5076,6 +5155,7 @@ fn main() {
         multiplayer::window::begin();
     }
     'game: while win.is_open() {
+        let frame_start = Instant::now();
         // `--drive FILE` (drive.rs, a test aid): the script's presses and keys of this frame, as window events
         drive::game(&win, &s, &ui, &art, &frame);
         // a multiplayer game goes on without the focus: the other player's game waits for this one (two windows on
@@ -5102,6 +5182,12 @@ fn main() {
         }
         let mut events = polled.unwrap_or_else(|| win.poll_events(!active)).into_iter();
         while let Some(e) = events.next() {
+            // A modal screen or a lost focus can swallow button-up. Drop the anchor without moving the map.
+            if matches!(e, Event::Focus(false)) || ui.notes.is_open() || ui.book.is_open() || ui.quit.is_some() {
+                if let Some(o) = &mut ui.organiser {
+                    o.cancel_map_pan();
+                }
+            }
             if let Event::Mouse(x, y, held) = e {
                 last_mouse = win.to_frame(x, y);
                 buttons_held = held & 3;
@@ -5114,6 +5200,30 @@ fn main() {
             }
             if let (Event::Char(_), true) = (&e, std::mem::take(&mut skip_char)) {
                 continue;
+            }
+            // The notebook is modal. Do not send its keys, character events, drags or releases to the city.
+            if ui.notes.is_open() {
+                match e {
+                    Event::Key(k) => {
+                        incident::Panel::key(&mut s, &mut ui, k);
+                        skip_char = true;
+                        continue;
+                    }
+                    Event::Click(x, y, right) => {
+                        buttons_pressed = 0;
+                        if right {
+                            incident::Panel::key(&mut s, &mut ui, 0x1B);
+                        } else {
+                            let (ux, uy) = uiscale::to_logical(win.to_frame(x, y));
+                            incident::Panel::click(&mut s, &mut ui, ux, uy);
+                        }
+                        if let Some(a) = &sound { a.click(); }
+                        continue;
+                    }
+                    Event::Wheel(_, _, d) => { ui.notes.scroll(&s, d); continue; }
+                    Event::Char(_) | Event::Mouse(..) | Event::Release(..) | Event::Middle(..) | Event::Move(..) => continue,
+                    _ => {}
+                }
             }
             if matches!(e, Event::Key(k) if k & 0xffff == 0x7B && k & platform::KEY_REPEAT == 0)
                 && !mp && buttons_held == 0 && inspector::available(&s, &ui)
@@ -5136,6 +5246,9 @@ fn main() {
                         buttons_held = 0;
                         buttons_pressed = 0;
                         ui.left_held = false;
+                        if let Some(o) = &mut ui.organiser {
+                            o.cancel_map_pan();
+                        }
                     }
                     continue;
                 }
@@ -5210,6 +5323,7 @@ fn main() {
                 }
                 // `--debug-info`: Tab / Shift+Tab a rival's plans, Esc back from them (rival_view.rs)
                 Event::Key(k) if rival_view::key(&s, &mut ui, k) => skip_char = true,
+                Event::Key(k) if incident::Panel::key(&mut s, &mut ui, k) => skip_char = true,
                 // GU47: the open book takes every key and what is typed (the character of the Esc that closed it too)
                 Event::Key(k) if black_book::key(&mut ui, k) => skip_char = !ui.book.is_open(),
                 Event::Char(c) if black_book::typed(&mut ui, c) => {}
@@ -5443,15 +5557,13 @@ fn main() {
                     0x08 if edition::running_fan() && !ui.organiser.as_ref().is_some_and(|o| o.edit_focus()) => ui.clock.normal(&mut s),
                     _ => {}
                 },
-                // the organiser's Rooftop window (right page 4 / the spread) scrolls with the right-button drag too
+                // A right Click below starts a pan. Only that map gets the moves and final mouse position.
                 Event::Mouse(..) if ui.book.is_open() => {}
                 Event::Mouse(x, y, b) if ui.organiser.is_some() => {
                     // the organiser is on the UI layer: its drags move by UI-layer points ([`uiscale`])
                     let (fx, fy) = uiscale::to_logical(win.to_frame(x, y));
                     if let Some(o) = &mut ui.organiser {
-                        o.right_drag(b & 2 != 0, fx, fy);
-                        // its City Plan windows too (0x4EB4E0; run 58 c, owner play-test M1)
-                        o.plan_right_drag(&s.world, b & 2 != 0, fx, fy);
+                        o.move_map_pan(&s.world, b & 2 != 0, fx, fy);
                     }
                 }
                 // the Rooftop view's right-button drag scrolls it (slot 19 0x753C80, rooftop.rs)
@@ -5507,6 +5619,9 @@ fn main() {
                     // took the right clicks on the job card's Manpower button where one lay (owner report 2026-11-11 R4)
                     if right && ui.book.is_open() {
                     } else if right && ui.organiser.as_mut().is_some_and(|o| o.right_click(ux, uy)) {
+                    } else if right && ui.quit.is_none() && !ui.left_held
+                        && !ui.help_win.as_ref().is_some_and(|h| h.zone(ux, uy).is_some())
+                        && ui.organiser.as_mut().is_some_and(|o| o.begin_map_pan(&art, ux, uy)) {
                     } else if right && ui.organiser.is_none() && (ui.in_street || ui.roof.is_some()) && ui.persons.right_click(&art, &s, ux, uy) {
                     } else if right && ui.organiser.is_none() && right_log_button(&s, &mut ui, &art, ux, uy) {
                     } else if right && {
@@ -5570,7 +5685,7 @@ fn main() {
             }
         }
         // the organiser's D+A+R+T cheat (0x5E4500, cheats.rs) and the views' Space latch (view_keys.rs), each frame
-        if active && ui.organiser.is_some() {
+        if active && ui.organiser.is_some() && !ui.notes.is_open() {
             let p = s.player();
             cheats::dart(&mut s.world, p, cheats::dart_keys());
         }
@@ -5593,7 +5708,7 @@ fn main() {
         view_keys::space_poll();
         // a scrolling key held over the street view: the key table is read every frame (0x708190), not at Windows' repeats
         if ui.street.as_ref().is_some_and(|st| st.key_down) {
-            let keys = active && ui.in_street && ui.organiser.is_none();
+            let keys = active && ui.in_street && ui.organiser.is_none() && !ui.notes.is_open();
             let dir = view_keys::scroll_held(|k| keys && view_keys::vk_held(k as i32));
             let mouse = dir.is_some() && view_has_mouse(&s, &ui, &art, last_mouse);
             if let Some(st) = &mut ui.street {
@@ -5602,7 +5717,7 @@ fn main() {
         }
         // the Set up business panel's Down / PgDn / Up / PgUp (0x5420B0): the key table is read every frame while the
         // organiser is the hovered window, so a held key moves the chosen row once a frame (run 73 n)
-        if let (true, Some(o)) = (active && !ui.book.is_open(), &mut ui.organiser) {
+        if let (true, Some(o)) = (active && !ui.notes.is_open() && !ui.book.is_open(), &mut ui.organiser) {
             let (ux, uy) = uiscale::to_logical(last_mouse);
             if o.biz_panel_shown() && !o.keys_covered(&art, ux, uy) {
                 for vk in [0x28u32, 0x22, 0x26, 0x21] {
@@ -5622,7 +5737,7 @@ fn main() {
         // `UI_frame` 0x62D850 (0x62E022..0x62E04A): both mouse buttons down in one frame (held or pressed since the
         // last one) at speed 8 or 10 (game `+0x16D8` >= 5) -> `Clock_week_reset_speed` 0x74E470 (index 0, speed 1).
         // Missing before run 82 l (player report: the clicks did not stop the fast clock as in the original).
-        if chord_resets_speed(buttons_held | std::mem::take(&mut buttons_pressed), s.world.game.city.g_16d8) {
+        if !ui.notes.is_open() && chord_resets_speed(buttons_held | std::mem::take(&mut buttons_pressed), s.world.game.city.g_16d8) {
             ui.clock.normal(&mut s);
         }
         if let (true, Some(o), Some(p)) = (ui.left_held, &mut ui.organiser, win.cursor_frame_pos()) {
@@ -5637,7 +5752,7 @@ fn main() {
         // no squad row is (0x5E6C20 clears record `+0x21` every frame); without the focus the game stops and the
         // hover stays as it was
         // the per-frame window hover and drags take UI-layer points ([`uiscale`]): every window is drawn there
-        if let (Some(o), Some((mx, my)), false) = (&mut ui.organiser, win.cursor_frame_pos(), ui.book.is_open()) {
+        if let (Some(o), Some((mx, my)), false) = (&mut ui.organiser, win.cursor_frame_pos(), ui.notes.is_open() || ui.book.is_open()) {
             let (ux, uy) = uiscale::to_logical((mx, my));
             o.hover_window(ux, uy, lw, lh);
         }
@@ -5669,12 +5784,12 @@ fn main() {
         let ms = started.elapsed().as_millis() as u64;
         ui.blink = ms / 1000 % 2 == 0;
         ui.ms = ms;
-        if let Some((mx, my)) = win.cursor_frame_pos() {
+        if let Some((mx, my)) = win.cursor_frame_pos().filter(|_| !ui.notes.is_open()) {
             tips_at(&s, &mut ui, &art, w, h, mx, my, ms);
             pick_hover(&s, &mut ui, &art, mx, my);
         }
         // edge scrolling: the Fan edition's (the original's views have none)
-        if let Some((mx, my)) = win.cursor_frame_pos().filter(|_| edition.is_fan() && ui.rival.is_none()) {
+        if let Some((mx, my)) = win.cursor_frame_pos().filter(|_| !ui.notes.is_open() && edition.is_fan() && ui.rival.is_none()) {
             if (0..w).contains(&mx) && (0..h).contains(&my) {
                 const EDGE: i32 = 6;
                 const STEP: i32 = 12;
@@ -5790,7 +5905,7 @@ fn main() {
         // simulation (the sim thread 0x729D90 -> 0x729DD0, started by App_start_game 0x72BA90): below speed 10 one
         // Game_tick per 30 ms; at speed 10 ("full speed") Game_tick back to back for 400 ms, then a 5-ms sleep
         // (multiplayer: the peer runs the shared game's ticks, multiplayer/window.rs)
-        let can_tick = |ui: &Ui, s: &Session| !mp && !ui.paused && ui.organiser.is_none() && ui.picking.is_none() && ui.week_proc.is_none() && !s.processing_due && s.week_box.is_none();
+        let can_tick = |ui: &Ui, s: &Session| !mp && !ui.notes.is_open() && !ui.paused && ui.organiser.is_none() && ui.picking.is_none() && ui.week_proc.is_none() && !s.processing_due && s.week_box.is_none();
         let now = Instant::now();
         // Fan large city (run 82 f, `sim::tick::lod`): the residents around the street view's centre tick every slow tick
         s.tick.lod.view = if ui.in_street { ui.street.as_ref().map(|st| { let (x, y) = st.view.centre(); (x / 96, y / 96) }) } else { None };
@@ -5903,6 +6018,7 @@ fn main() {
         // the UI layer follows the display's sampling as Shift+F11 changes it ([`uiscale::smooth`])
         uiscale::set_smooth(platform::win32::display_settings().smooth);
         platform::sharptext::set_shown(win.enlargement(w as u32, h as u32));
+        ui.notes.mouse = uiscale::to_logical(last_mouse);
         render_live(&mut frame, &art, &mut s, &mut ui, &marks);
         if mp {
             multiplayer::window::draw(&mut frame, &art);
@@ -5949,8 +6065,16 @@ fn main() {
             title_week = s.shown_week();
             win.set_title(&format!("{APP_NAME} - {} - week {title_week}", s.source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
         }
-        // 0x729DD0: `Sleep(5)` after a full-speed burst
-        platform::win32::sleep_ms(if burst { 5 } else { 15 });
+        // While panning the organiser, budget about 8 ms for the whole frame including the draw.
+        // Keep the normal delay elsewhere and the 0x729DD0 full-speed burst delay.
+        let delay = if burst {
+            5
+        } else if !mp && ui.organiser.as_ref().is_some_and(|o| o.map_panning()) {
+            8u128.saturating_sub(frame_start.elapsed().as_millis()).max(1) as u32
+        } else {
+            15
+        };
+        platform::win32::sleep_ms(delay);
         if let Some(p) = &mut perf {
             p.mark(4);
             if p.frame_end(&s) {
@@ -6025,3 +6149,6 @@ impl Perf {
 
 #[cfg(test)]
 mod city_audit;
+
+#[cfg(test)]
+mod weekplay_tests;

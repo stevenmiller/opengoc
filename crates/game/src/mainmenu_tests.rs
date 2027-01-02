@@ -21,6 +21,43 @@ fn click(m: &mut Menu, x: i32, y: i32) -> Option<Launch> {
 }
 
 #[test]
+fn starting_pressure_uses_signed_receipts_and_payroll() {
+    assert_eq!(opening_summary(1234, 80, -30, 10, 90), "Starting cash $1,234\tIncome $30 short of payroll");
+    assert!(opening_summary(0, 80, -30, 10, 60).contains("exactly"));
+    assert!(opening_summary(0, 80, -30, 10, 40).contains("Income after payroll $20"));
+}
+
+#[test]
+fn independent_advanced_preserves_inactive_preferences() {
+    let mut menu = independent_menu();
+    menu.advanced = [false, false, false, false, true];
+    menu.open(Page::Advanced);
+    assert_eq!(menu.buttons.iter().filter(|b| matches!(b.act, Act::Check(_))).count(), 1);
+    assert!(menu.buttons.iter().any(|b| matches!(b.act, Act::Check(0))));
+    click(&mut menu, 210, 300);
+    assert!(menu.advanced[4]);
+    menu.act(Act::AdvRestore);
+    assert_eq!(menu.advanced, [true, false, false, false, true]);
+}
+
+fn independent_menu() -> Menu {
+    let root = std::env::temp_dir().join("absent-menu-pack");
+    let g = GameDir::new(&root).with_pack(&root, true).with_independent(vec![]);
+    Menu::new(&g)
+}
+
+#[test]
+fn independent_rules_explain_effects_and_fixed_skills() {
+    let mut menu = independent_menu();
+    menu.open(Page::GameRules);
+    assert!(menu.labels.iter().any(|l| l.text == "Rival raids"));
+    assert!(menu.labels.iter().any(|l| l.text.contains("Independent mode")));
+    assert!(menu.labels.iter().all(|l| !l.text.contains("test game")));
+    menu.act(Act::RivalRaids(true));
+    assert!(menu.setup.rules.ga16);
+}
+
+#[test]
 fn independent_seed_edit_and_size_reach_the_launch() {
     let Some((g, _)) = setup() else { return };
     let mut menu = Menu::new(&g);
@@ -68,13 +105,15 @@ fn independent_opponent_text_centres_before_press() {
 
 #[test]
 fn date_format() {
-    for slot in [DateField::LoadList, DateField::Slot] {
-        assert_eq!(save_date(1_582_934_400, true, slot), "2020-02-29");
+    let stamp = |independent, field, hour, minute| {
+        format_stamp(platform::LocalTime { year: 2020, month: 2, day: 29, hour, minute }, independent, field)
+    };
+    for field in [DateField::LoadList, DateField::Slot] {
+        assert_eq!(stamp(true, field, 0, 3), ("2020-02-29".into(), "00:03".into()));
     }
-    assert_eq!(save_date(1_582_934_400, true, DateField::SmallSlot), "20-02-29");
-    assert_eq!(save_date(0, false, DateField::Slot), "01/01/70");
-    assert_eq!(save_date(0, false, DateField::LoadList), "01/01/1970");
-    assert_eq!(save_date(1_761_782_400, false, DateField::LoadList), "30/10/2025");
+    assert_eq!(stamp(true, DateField::SmallSlot, 9, 7), ("20-02-29".into(), "09:07".into()));
+    assert_eq!(stamp(false, DateField::Slot, 13, 45), ("29/02/20".into(), "13:45".into()));
+    assert_eq!(stamp(false, DateField::LoadList, 23, 59), ("29/02/2020".into(), "23:59".into()));
 }
 
 /// The main menu: background art, the eight buttons of 0x635480 at (224, 87 + 40 i) 192x24 with their faces.
@@ -182,9 +221,9 @@ fn disabled_button_bevel() {
 fn gu49_continue_uses_the_latest_local_autosave() {
     let own = std::path::Path::new("own");
     let entry = |dir: &str, slot, ms| SaveEntry {
-        slot, name: String::new(), file: PathBuf::from(dir).join(format!("a.0{slot}")), time: Duration::from_millis(ms),
+        slot, name: String::new(), file: PathBuf::from(dir).join(format!("a.0{slot}")), time: Some(Duration::from_millis(ms)),
     };
-    let pick = |saves: &[SaveEntry], latest| continue_entry(saves, own, latest).map(|e| e.slot);
+    let pick = |saves: &[SaveEntry], latest| continue_entry(saves, own, latest, |_| true).map(|e| e.slot);
     let mut saves = vec![entry("own", 1, 990)];
     assert_eq!(pick(&saves, true), None);
     saves.push(entry("own", 11, 800));
@@ -200,9 +239,98 @@ fn gu49_continue_uses_the_latest_local_autosave() {
     saves[2] = entry("install", 12, 900);
     assert_eq!(pick(&saves, true), Some(11));
     assert_eq!(pick(&saves[2..], true), Some(12));
+    // Missing or pre-epoch times stay tied with zero for Continue, but have no display date.
+    saves[1] = entry("own", 11, 0);
+    saves[2] = entry("own", 12, 0);
+    saves[2].name = "Example".into();
+    saves[2].time = None;
+    assert_eq!(pick(&saves, true), Some(12));
+    assert_eq!(save_line(&saves[2], false), "Example");
+    assert!(save_line(&saves[1], true).starts_with('['));
+    saves[2].time = Some(Duration::MAX);
+    assert_eq!(save_line(&saves[2], true), "Example");
 }
 
 /// Load Game: the list holds the saves of `Saved Games`, a click selects, Load returns the file.
+#[test]
+fn load_list_selects_the_file_even_when_the_label_is_clipped() {
+    let mut m = independent_menu();
+    m.saves = (1..=2).map(|slot| SaveEntry {
+        slot, name: "W".repeat(120), file: PathBuf::from(format!("example.0{slot}")),
+        time: Some(Duration::from_secs(1_700_000_000)),
+    }).collect();
+    m.open(Page::Load);
+    click(&mut m, LIST.0 + 5, LIST.1 + 4);
+    assert_eq!(m.sel, Some(0));
+    m.key(0x28);
+    assert_eq!(m.key(0x0D), Some(Launch::Save(m.saves[1].file.clone())));
+}
+
+#[test]
+fn continue_skips_the_other_mode_and_a_damaged_week() {
+    use formats::save::{mode::SaveMode, write::write_packed_fan};
+    let dir = std::env::temp_dir().join(format!("continue-mode-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let chunks = [formats::chunks::Chunk { id: 25, flags: 0, data: (0..=255).collect() }];
+    let weekly = |name: &str, mode: Option<bool>| {
+        let records = mode.map(|independent| {
+            let mut bytes = Vec::new();
+            SaveMode::new(independent, &0u8, &0u8).append(&mut bytes);
+            bytes
+        });
+        let path = dir.join(name);
+        std::fs::write(&path, write_packed_fan(&chunks, records.as_deref()).unwrap()).unwrap();
+        path
+    };
+    let mut m = independent_menu();
+    m.latest_autosave = true;
+    let older = weekly("first.011", None);
+    let newer = weekly("second.012", Some(false));
+    m.saves = scan_saves_in(std::slice::from_ref(&dir));
+    m.saves[0].time = Some(Duration::from_secs(1));
+    m.saves[1].time = Some(Duration::from_secs(2));
+    let pick = |m: &mut Menu| m.act(Act::Continue);
+    assert_eq!(pick(&mut m), Some(Launch::Save(older.clone())));
+    m.latest_autosave = false;
+    assert_eq!(pick(&mut m), None, "the original only considers slot 12");
+    m.latest_autosave = true;
+    std::fs::write(&newer, b"unfinished").unwrap();
+    assert_eq!(pick(&mut m), Some(Launch::Save(older.clone())));
+    weekly("first.011", Some(false));
+    assert_eq!(pick(&mut m), None);
+    weekly("second.012", Some(true));
+    assert_eq!(pick(&mut m), Some(Launch::Save(newer.clone())));
+    for file in [older, newer] { std::fs::remove_file(file).unwrap(); }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn load_list_explains_a_foreign_slot_and_keeps_legacy_slots_available() {
+    use formats::save::mode::{SaveMode, NEED_NORMAL};
+    let dir = std::env::temp_dir().join(format!("save-mode-list-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let mut marker = Vec::new();
+    SaveMode::new(false, &0u8, &0u8).append(&mut marker);
+    let chunks = [formats::chunks::Chunk { id: 1, flags: 0, data: (0..=255).collect() }];
+    for (file, fan) in [("foreign.01", Some(marker.as_slice())), ("older.02", None)] {
+        std::fs::write(dir.join(file), formats::save::write::write_packed_fan(&chunks, fan).unwrap()).unwrap();
+    }
+    let mut m = independent_menu();
+    m.saves = scan_saves_in(std::slice::from_ref(&dir));
+    assert_eq!(m.saves.len(), 2);
+    m.open(Page::Load);
+    m.select(0);
+    assert_eq!(m.save_desc, Some(Err(NEED_NORMAL)));
+    assert_eq!(m.key(0x0D), None);
+    assert_eq!(m.act(Act::LoadSave), None);
+    m.select(1);
+    assert_eq!(m.key(0x0D), Some(Launch::Save(dir.join("older.02"))));
+    for entry in m.saves {
+        std::fs::remove_file(entry.file).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+}
+
 #[test]
 fn load_page_picks_a_save() {
     let Some((g, art)) = setup() else { return };
@@ -288,6 +416,31 @@ fn new_game_options_and_short_game() {
     }
     m.press(0x50, 0x26 + 4);
     assert_eq!(click(&mut m, 0x40 + 10, 0x1B8 + 10), Some(Launch::Scenario { title: m.scenarios[0].0.clone(), rules: Default::default(), leader: m.leader.clone() }));
+}
+
+#[test]
+fn leader_fields_accept_visible_symbols_and_fit_saved_names() {
+    let Some((g, mut art)) = setup() else { return };
+    let mut m = Menu::new(&g);
+    m.open(Page::ChangeDetails);
+    art.font[b'!' as usize].pixels.fill(0);
+    m.enable_name_chars(&art);
+    for i in 0..3 {
+        m.focus = Some(i);
+        m.focused_edit().unwrap().clear();
+        m.caret = 0;
+        m.anchor = 0;
+        for ch in "A 7-!\n\u{2603}iiiiiiiiii".chars() { m.char(ch as u32); }
+        assert_eq!(m.focused_edit().unwrap(), "A 7-iiiiiiiii");
+    }
+    let s = crate::session::Session::new_city(&g, &m.setup, &m.leader, 41).unwrap();
+    let bytes = crate::save_out::file_bytes_copy(&s).unwrap();
+    let (save, _) = formats::save::parse_fan(&bytes).unwrap();
+    let loaded = sim::world::World::from_save(save, formats::tables::Tables::load(&g).unwrap());
+    let d = sim::week::gang_data(&loaded, 0);
+    for name in [d.first_name, d.nick_name, d.second_name] {
+        assert_eq!(&name, b"A 7-iiiiiiiii\0");
+    }
 }
 
 /// Change Details: the name edits take typed letters (13 at most, letters only), the arrows step the face, a colour
@@ -679,11 +832,56 @@ fn game_rules_original_behaviour_starts_with_classic() {
 }
 
 #[test]
+fn independent_endings_explain_the_result_even_without_a_film() {
+    let empty = std::env::temp_dir().join("no-ending-assets");
+    let g = GameDir::new(&empty).with_pack(empty.join("pack"), true).with_independent(vec![]);
+    for code in 2..=15 {
+        let mut m = Menu::after_game(&g, code, 2, None);
+        assert_eq!(m.page, Page::Video);
+        assert_eq!(m.bg_path, crate::video::loading_bitmap(640, matches!(code, 10 | 11)));
+        assert_eq!(m.labels.len(), 3);
+        for label in &m.labels {
+            assert!(!label.text.is_empty() && !label.text.contains("outcome") && !label.text.contains("Film"));
+            assert_eq!(wrap(&label.text, 540).len(), 1);
+        }
+        assert_ne!(m.labels[0].text, m.video.0);
+        m.act(Act::VideoDone);
+        assert_eq!(m.page, Page::HallOfFame);
+        assert_eq!(m.ending_code, 0);
+    }
+}
+
+#[test]
+fn independent_credits_scroll_without_a_film_and_reopen_at_the_top() {
+    let mut m = independent_menu();
+    m.videos = false;
+    m.act(Act::Credits);
+    assert_eq!(m.page, Page::Video);
+    let first = m.labels[1].text.clone();
+    assert_eq!(first, "Project contributors");
+    assert!(m.labels.iter().any(|l| l.text == "Fonts"));
+    click(&mut m, 470, 380);
+    assert_ne!(m.labels[1].text, first);
+    m.key(0x23);
+    assert!(!m.buttons[2].enabled);
+    m.key(0x24);
+    assert_eq!(m.labels[1].text, first);
+    m.key(0x28);
+    assert_ne!(m.labels[1].text, first);
+    click(&mut m, 320, 380);
+    assert_eq!(m.page, Page::Main);
+    m.act(Act::Credits);
+    assert_eq!(m.labels[1].text, first);
+    m.key(27);
+    assert_eq!(m.page, Page::Main);
+}
+
+#[test]
 fn credits_and_ending_rows_match_with_the_printed_desk() {
     let Some((g, _)) = setup() else { return };
     let mut m = Menu::new(&g);
     for code in [0, 16, 17] {
-        m.fan_ending = code;
+        m.ending_code = code;
         let mut rows = |printed| {
             m.labels.clear();
             m.video_labels("Test", printed);
@@ -825,6 +1023,18 @@ fn independent_overview_uses_the_pack_slides() {
     assert_eq!(slides.len(), 2);
     assert_eq!(slides[1], ("Graphics\\Menu\\Lessons\\Lesson2.bmp".to_string(), NO_NARRATION.to_string()));
     assert!(overview_slides(&g, 1).is_none());
+    let mut menu = Menu::new(&g);
+    menu.act(Act::Tutorial);
+    assert_eq!(menu.page, Page::Overview);
+    menu.act(Act::Cancel);
+    assert_eq!(menu.page, Page::Main);
+    menu.act(Act::Tutorial);
+    menu.act(Act::Next);
+    menu.act(Act::Next);
+    assert_eq!(menu.page, Page::Main);
+    menu.tutorials.push(TutorialEntry { title: "Practice".into(), description: String::new(), file: "lesson".into() });
+    menu.act(Act::Tutorial);
+    assert_eq!(menu.page, Page::Tutorials);
     if let Some((install, _)) = setup() {
         let mut m = Menu::new(&install);
         m.g = g.clone();
@@ -862,7 +1072,7 @@ fn load_game_description() {
     let p = g.path("Saved Games/Week 25.011");
     let Ok(d) = std::fs::read(&p) else { return };
     let set = formats::save::header::parse_settings(&formats::chunks::load_packed(&d).unwrap().into_iter().find(|c| c.id == 25).unwrap().data).unwrap();
-    let t = save_description(&p);
+    let t = save_description(&p, false).unwrap();
     let first = t.lines().next().unwrap();
     match set.g_25a8[0] & 0xFF {
         0 => assert_eq!(first, formats::tables::ui_text::exe(0x7B879C)),
@@ -876,13 +1086,13 @@ fn load_game_description() {
     let opp = crate::setup::OPPONENTS[((set.g_25a8[5] >> 8 & 0xFF) as usize).min(3)];
     assert!(t.contains(&formats::tables::ui_text::fill(0x7B88B9, eco)), "{t}");
     assert!(t.contains(&formats::tables::ui_text::fill(0x7B88EC, opp)), "{t}");
-    assert_eq!(save_description(&g.path("Saved Games/no such file.01")), "");
+    assert_eq!(save_description(&g.path("Saved Games/no such file.01"), false).unwrap(), "");
     // selecting the line on the page makes the text
     let mut m = Menu::new(&g);
     m.open(Page::Load);
     if let Some(i) = m.saves.iter().position(|e| e.file == p) {
         m.select(i);
-        assert_eq!(m.save_desc.as_deref(), Some(t.as_str()));
+        assert_eq!(m.save_desc.as_ref(), Some(&Ok(t.clone())));
     }
     println!("{t}");
 }
@@ -1027,7 +1237,9 @@ fn save_list_empty_folder_order_and_long_names_use_temporary_files() {
     assert_eq!(saves.iter().map(|save| save.slot).collect::<Vec<_>>(), [1, 2, 3]);
     assert_eq!(saves[0].name, long_name);
     assert!(saves[0].file.starts_with(&own), "user save takes precedence over the install copy");
-    assert!(crate::mainmenu::save_line(&saves[0], false).ends_with(&long_name));
+    let local = platform::local_time(saves[0].time.unwrap().as_secs()).unwrap();
+    let line = save_line(&saves[0], false);
+    assert!(line.ends_with(&format!(" {:02}:{:02}] - {long_name}", local.hour, local.minute)));
     assert_eq!((saves[1].name.as_str(), saves[2].name.as_str()), ("Zeta", "Installed"));
     assert!(saves[2].file.starts_with(&install));
     let _ = std::fs::remove_dir_all(&base);

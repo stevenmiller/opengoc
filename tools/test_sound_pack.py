@@ -13,6 +13,19 @@ from sound_samples import bank, build, effects, rag, songbook
 
 
 class BankTests(unittest.TestCase):
+    def test_reports_have_a_sharp_attack_and_darker_decay(self):
+        for name in ('pistol', 'shotgun', 'burst'):
+            samples = effects.render(name)
+            np.testing.assert_array_equal(samples, effects.render(name))
+            x = samples.astype(float) / 32768
+            self.assertLess(np.max(np.abs(x)), .9)
+            attack = x[:round(.015*effects.RATE)]
+            tail = x[-round(.65*effects.RATE):-round(.45*effects.RATE)]
+            self.assertGreater(attack.std(), 3*tail.std())
+            self.assertGreater(tail.std(), .0005)
+            self.assertGreater(np.diff(attack).std()/attack.std(),
+                               np.diff(tail).std()/tail.std())
+
     def test_recorded_blast_and_window_break(self):
         blast = effects.render('blast')
         self.assertEqual(hashlib.sha256(blast.tobytes()).hexdigest(),

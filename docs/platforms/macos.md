@@ -9,7 +9,8 @@ The Mac build starts the game directly, without the Windows mod manager or its u
 1. On Windows, install the original game you own. Copy **the whole installed folder** to
    a folder on your Mac, keeping the executable and all subfolders together. An installer
    or a shortcut is not sufficient. Keep the copy separate from the app and its settings.
-2. Unzip `OpenGOC-macos.zip` and drag `OpenGOC.app` to Applications.
+2. Download `OpenGOC-<version>-macos.zip` from the [latest release](https://github.com/OpenGOC/opengoc/releases/latest),
+   unzip it and drag `OpenGOC.app` to Applications. One app runs on Apple silicon and Intel Macs.
 3. The build is ad-hoc signed, not notarized. Only open a build you trust. The first time,
    right-click the app in Finder, choose **Open**, then confirm **Open**. If Gatekeeper
    does not offer that choice, try opening the app once, then go to **System Settings →

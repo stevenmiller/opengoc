@@ -1969,7 +1969,9 @@ impl App {
                 SendMessageW(fx.extras_tab, BM_SETCHECK, usize::from(fx.page == Page::Extras), 0);
                 set_text(fx.help, match fx.page {
                     Page::Fixes => "Fixes correct mistakes. Experimental fixes are off by default. Hover over a row for details. Original behavior and Reset apply to both pages.",
-                    Page::Extras => "Extras add interface conveniences without changing the rules. Hover over a row for details. Original behavior and Reset apply to both pages.",
+                    Page::Extras if self.state.fixes.is_on(fix_registry::FULL_INTELLIGENCE) =>
+                        "CHEAT enabled. Press F in the Incident Book for debugging context. This reveals information your gang would not normally have.",
+                    Page::Extras => "Extras leave the game rules alone. Full Intelligence is a cheat for debugging. Hover over a row for details.",
                 });
                 enable(fx.reset, selection != Selection::Recommended);
                 if fx.sync_rows(&self.state.fixes) {
@@ -2151,7 +2153,11 @@ impl App {
     fn fix_infotip(&self, item: i32) -> Option<String> {
         let fx = self.fx.as_ref()?;
         let row = fx.rows.get(usize::try_from(item).ok()?)?;
-        row.fix.map(|f| format!("{}: {}", f.id, f.line))
+        let f = row.fix?;
+        if f.id == fix_registry::FULL_INTELLIGENCE {
+            return Some("Full Intelligence (CHEAT) also enables the Incident Book. Press F to reveal unknown attackers, police files and who found your HQ. This gives an unfair advantage and helps with debugging unexpected events. It does not change the simulation.".into());
+        }
+        Some(format!("{}: {}", f.id, f.line))
     }
 
     fn save_and_close(&mut self) {
@@ -3222,6 +3228,21 @@ pub fn fixes_screens(dir: &Path, dpi: u32) -> Result<Vec<String>, String> {
     // SAFETY: live off-screen tabs and list. Exercise the same notifications as a click.
     unsafe { SendMessageW(extras_tab, BM_CLICK, 0, 0) };
     shot(fixes, "extras-recommended.png", &mut lines);
+    let book = row_index(fix_registry::INCIDENT_BOOK).ok_or("Incident Book missing")? as i32;
+    let cheat = row_index(fix_registry::FULL_INTELLIGENCE).ok_or("Full Intelligence missing")? as i32;
+    // SAFETY: both rows belong to the live, unfiltered Extras list.
+    unsafe {
+        check("incident extras are off by default", !list_checked(list, book) && !list_checked(list, cheat), &mut lines);
+        list_set_check(list, book, Some(true));
+        check("the book does not enable the cheat", !list_checked(list, cheat) && fix_args() == ["--fix-bug", "GU50"], &mut lines);
+        list_set_check(list, cheat, Some(true));
+        check("the cheat is saved and sent with the book", fix_args() == ["--fix-bug", "GU50,GU51"]
+            && LauncherSettings::load(&settings_path).fixes_on == ["GU50", "GU51"], &mut lines);
+        SendMessageW(list, LVM_ENSUREVISIBLE, cheat as usize, 0);
+        shot(fixes, "extras-intelligence.png", &mut lines);
+        list_set_check(list, book, Some(false));
+        check("closing the book setting clears the cheat", !list_checked(list, cheat) && fix_args().is_empty(), &mut lines);
+    }
     let wheel = row_index(crate::fixes::WHEEL.id).ok_or("Extras is missing Mouse wheel zoom")? as i32;
     let no_wheel = || {
         with_app(|a| a.state.launch_plan(LaunchMode::Vanilla).map(|p| p.args.iter().any(|x| x == crate::launch::NO_WHEEL_ZOOM)).unwrap_or(false))

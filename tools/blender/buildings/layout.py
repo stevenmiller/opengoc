@@ -280,6 +280,21 @@ runs('viaduct', '- - 234 012345 012345 12345 2345 235 235 3', 3055)
 runs('viaduct_span', '- 2 234 0345 01245 123 3', 3086)
 
 
+# Independent grids have no neighbouring half-cell stencils. Reserve
+# complete strips in the unused tail of the 8192-record base bank.
+# Keep these separate from MODULES so they never train the shared palette.
+def solid_strip(first, rows):
+    return tuple((first + 6*r + c, c, r) for r in range(rows) for c in range(6))
+
+
+SILHOUETTES = {
+    'steeple': solid_strip(7600, 10),
+    'viaduct': solid_strip(7660, 8),
+    'approach': solid_strip(7710, 8),
+    'stop': solid_strip(7760, 8),
+}
+
+
 # Alternate whole renders for a tile. Keep these out of MODULES: they
 # supply new pack-only records, never a second owner of a location ID.
 VARIED = dict.fromkeys(('quay_nw', 'quay_ne', 'quay_sw', 'quay_se', 'lawn'), 8)
@@ -292,6 +307,7 @@ VARIED.update(dict.fromkeys(ROOFS, 8))
 # different cells of the same road and must stay cover-free.
 ROAD_VARIANTS = ('kerb_w-1', 'bend_w-1', 'inside_n', 'bend_s', 'bend_e')
 VARIED.update(dict.fromkeys(ROAD_VARIANTS, 4))
+VARIED.update(dict.fromkeys(CUTS, 4))
 
 
 # The combined row houses borrow cells from the free-standing bases and

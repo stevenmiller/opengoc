@@ -676,7 +676,8 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
                     if orders:
                         pixels = order_print.stamp(orders, res, f, i, pixels, order_colours, last)
                     if scenes:
-                        pixels = scene_print.stamp(scenes, res, f, i, pixels, final)
+                        pixels = scene_print.stamp(scenes, res, f, i, pixels, final,
+                                                   fitted_switch=f == 26 and i in (247, 249, 251))
                     if shots and f == 0:    # the staff keys need the bright yellow that the later scenes bring
                         pixels = key_print.stamp(shots, res, f, i, (sw, sh), pixels, final)
                     # Last of all: smooth rims for every round key, whoever drew it.
@@ -750,6 +751,12 @@ def replace(root, folder, framed_bank, portraits=None, buildings=None, font_metr
     for path in sorted(paths):
         picture = backdrops.get(path.name, page)
         path.write_bytes(bmp(w, h, menu_colours, screened(picture, menu_colours, {*swatches, *folds})))
+        # Keep the BMP for its shared control palette. The printed menu can
+        # show the studio backdrop without magnifying the dither pattern.
+        if path.name in backdrops:
+            path.with_suffix('.rgb').write_bytes(picture.convert('RGB').tobytes())
+        else:
+            path.with_suffix('.rgb').unlink(missing_ok=True)
     records = [((bw, bh, 0, 0, bw, bh), indexed(image, menu_colours, True))
                for (bw, bh, _), image in zip(layout.MENU_BUTTONS, buttons)]
     records = [(size, scene_print.stamp_street(scenes, 'menu', i, size[:2], pixels, menu_colours)) for i, (size, pixels) in enumerate(records)]

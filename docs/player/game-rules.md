@@ -9,6 +9,13 @@
 
 **Use original behavior** turns off both launcher pages and starts a new game on Classic. **Reset to recommended** restores the defaults on both pages. Neither rewrites a saved game.
 
+## Diplomacy extras
+
+In **Advanced → Extras**, you can turn on either of these single-player options. Both start off.
+
+- **Rival personalities (GU56)** shows a computer rival’s personality. Hover over the name for a description and the profile group. A Random opponent can belong to any group.
+- **Enhanced Diplomacy (GU57)** shows how hostile that rival is towards you. Higher numbers mean more hostility. A red plus means relations worsened last week, a green minus means they improved, and zero means no change. A dash appears until you complete a week after starting or loading a game. The history stays out of your save.
+
 ## Where to find it
 
 **New Game → Game Options → Game Rules** (the button above OK). Choose a preset or set each rule yourself, then
@@ -209,6 +216,7 @@ now are.
 | Every confirmed defect fix (the G*, GA*, GB*, GP*, GU* ... rows of the bug register), for example `GP1` / `GP2` (the detective's witness test) and `GL1` (trials with no verdict) | the 1998 game is wrong there |
 | `GU34`: a held level arrow stops at Zero / Very high | a control that runs past its end, not balance |
 | `GU33`, `GU35`: show missing list entries | Fixes |
+| `GU56`, `GU57` for rival personalities and hostility | Extras |
 | `GU30`, `GU31`, `GU32`, `GU36`: extra information, scaling and longer help | Extras |
 
 **Other new-game and launcher settings: stay where they are.** Economy, Opponents, money, hoods and businesses are

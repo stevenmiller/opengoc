@@ -23,6 +23,36 @@ pub mod win32;
 /// Backend-neutral name for the window/event contract. Kept alongside `win32` for source compatibility.
 pub use win32 as window;
 
+/// The local date and time at a file's last write, including daylight saving.
+pub struct LocalTime {
+    pub year: i32,
+    pub month: i32,
+    pub day: i32,
+    pub hour: i32,
+    pub minute: i32,
+}
+
+pub fn local_time(unix_seconds: u64) -> Option<LocalTime> {
+    let seconds = libc::time_t::try_from(unix_seconds).ok()?;
+    let mut result = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // Both calls write to our own buffer. Only read it on success.
+    #[cfg(windows)]
+    let ok = unsafe { libc::localtime_s(result.as_mut_ptr(), &seconds) == 0 };
+    #[cfg(unix)]
+    let ok = unsafe { !libc::localtime_r(&seconds, result.as_mut_ptr()).is_null() };
+    if !ok {
+        return None;
+    }
+    let t = unsafe { result.assume_init() };
+    Some(LocalTime {
+        year: t.tm_year.checked_add(1900)?,
+        month: t.tm_mon + 1,
+        day: t.tm_mday,
+        hour: t.tm_hour,
+        minute: t.tm_min,
+    })
+}
+
 /// Modifier bits or-ed into [`win32::Event::Key`] codes (virtual-key code in the low 16 bits).
 pub const KEY_CTRL: u32 = 1 << 16;
 pub const KEY_SHIFT: u32 = 1 << 17;

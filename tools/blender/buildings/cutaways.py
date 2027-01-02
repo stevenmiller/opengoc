@@ -149,11 +149,104 @@ def ladder(m, u, v, z, height, lean):
 # ---- upper floors: the wall top is at 12 and the skirting of the storey below at 0 ---------
 
 TOP = 12
+STREET, HEAD, FLOOR = -16, 0, -34
+
+
+def furnished(m, seed, low, plan):
+    """Keep the original perimeter and vary only the room inside it."""
+    basement = low < STREET
+    masonry(m, STREET if basement else -4, HEAD if basement else TOP, low, seed)
+    z = -16 if basement else 1
+    if basement:
+        m.box('joint', 7, 7, z-2, 82, 82, 2)
+        for i in range(8):
+            for j in range(8):
+                m.box(('lead', 'granite', 'joint')[(i*j+plan) % 3], 8+i*10, 8+j*10, z, 9.6, 9.6, .4)
+    else:
+        planks(m, z, 7, 7, 89, 89, seed)
+
+    def table(u, v, w, d):
+        for a in (u+1, u+w-4):
+            for b in (v+1, v+d-4):
+                m.box('timber_dark', a, b, z, 3, 3, 9)
+        beam(m, u, v, z+9, w, d, 2)
+        m.box('chalk', u+4, v+3, z+11.4, 7, 6, .4)
+        m.box('wine', u+w-7, v+4, z+11.4, 3, 3, 4)
+
+    def crate(u, v):
+        m.box('timber', u, v, z, 15, 14, 12)
+        for a in (u+1, u+12):
+            m.box('timber_pale', a, v-.2, z, 2, 14.4, 13)
+        for b in range(4):
+            m.box('oak', u+3, v+b*3.5, z+12, 9, 3, .6)
+
+    def rug(u, v, w, d, ink):
+        for inset, colour in enumerate((ink, 'sand', ink)):
+            a = inset*2
+            m.box(colour, u+a, v+a, z+.6+inset*.2, w-2*a, d-2*a, .2)
+
+    if plan == 0:  # dining room
+        rug(20, 24, 56, 44, 'tile')
+        table(28, 39, 40, 15)
+        for u in (32, 55):
+            for v in (29, 56):
+                beam(m, u, v, z+1, 9, 9, 6)
+    elif plan == 1:  # dispatch office
+        for u in (18, 53):
+            table(u, 53, 26, 13)
+            beam(m, u+8, 40, z, 10, 10, 7)
+        beam(m, 12, 22, z, 50, 6, 10, 'oak')
+    elif plan == 2 and basement:  # washhouse
+        for u in (22, 41, 60):
+            barrel(m, u, 58, z, 8, 10)
+            m.box('smoke', u-5, 53, z+10.2, 10, 10, .2)
+            m.box('zinc', u-4, 55, z+10.4, 6, 1, .2)
+        table(14, 20, 32, 15)
+        crate(62, 23)
+    elif plan == 2:  # sleeping quarters
+        rug(23, 41, 45, 17, 'smoke')
+        for v in (16, 61):
+            beam(m, 18, v, z, 39, 18, 6)
+            m.box('sand', 19, v+1, z+6, 37, 16, 2)
+            m.box('tile', 30, v, z+6, 25, 18, 3)
+            for u in (33, 36, 51):
+                m.box('wheat', u, v, z+9, 1, 18, .3)
+            m.box('chalk', 21, v+3, z+8, 6, 12, 2)
+    elif plan == 3:  # cooperage
+        for u in (21, 36, 51):
+            for v in (49, 65):
+                barrel(m, u, v, z, 6, 14)
+        table(35, 18, 41, 14)
+    elif plan == 4:  # warehouse aisle
+        for u in (16, 58):
+            for v in (20, 37, 54):
+                crate(u, v)
+        barrel(m, 41, 68, z)
+    elif plan == 5:  # packing bench
+        table(19, 54, 54, 16)
+        for u, v in ((17, 18), (34, 18), (17, 34)):
+            crate(u, v)
+        barrel(m, 65, 32, z, 6, 13)
+    elif plan == 6:  # carpet shop
+        for u, ink in ((15, 'tile'), (39, 'smoke'), (63, 'oak')):
+            rug(u, 24, 18, 48, ink)
+    elif plan == 7:  # reading room
+        table(24, 22, 16, 51)
+        table(55, 22, 16, 51)
+        for v in (26, 42, 58):
+            beam(m, 43, v, z, 9, 9, 6)
+    else:  # counter with stores behind
+        beam(m, 13, 38, z, 55, 8, 12, 'oak')
+        beam(m, 60, 46, z, 8, 22, 12, 'oak')
+        crate(20, 57)
+        barrel(m, 47, 65, z, 6, 13)
 
 
 def joists(m):
     """The boards are gone: heavy amber timbers over the dark of the floor below."""
     low = -13
+    if m.variant:
+        return furnished(m, 'joists', low, m.variant-1)
     masonry(m, -4, TOP, low, 'joists')
     m.box('tar', 6, 6, low-1, 84, 84, 1.2)
     # A little lath and fallen plaster in the bays, kept far down in the shade.
@@ -180,6 +273,8 @@ def joists(m):
 def boards(m):
     """A whole boarded floor, with the head of a stair by the right-hand wall."""
     floor = 1
+    if m.variant:
+        return furnished(m, 'boards', floor-14, m.variant+2)
     masonry(m, -4, TOP, floor-14, 'boards')
     well = 62, 54, 88, 76
     planks(m, floor, 7, 7, 89, 89, 'boards', (well,))
@@ -201,6 +296,11 @@ def boards(m):
 def rooms(m):
     """A boarded floor with the stubs of two partitions and a doorway between them."""
     floor = 1
+    if m.variant:
+        furnished(m, 'rooms', floor-6, m.variant+5)
+        beam(m, 81, 16, floor, 6, 65, 10, 'oak')
+        beam(m, 11, 78, floor, 76, 6, 10, 'oak')
+        return
     masonry(m, -4, TOP, floor-6, 'rooms')
     planks(m, floor, 7, 7, 89, 89, 'rooms')
     rng = Random('stubs')
@@ -221,11 +321,10 @@ def rooms(m):
 
 # ---- basements: the pavement is at -16 and the wall top just above the first course -------
 
-STREET, HEAD, FLOOR = -16, 0, -34
-
-
 def flight(m):
     """A long stair climbs from the cellar floor to the missing hall above it."""
+    if m.variant:
+        return furnished(m, 'flight', FLOOR, m.variant+2)
     masonry(m, STREET, HEAD, FLOOR, 'flight')
     m.box('lead', 6, 6, FLOOR-1, 84, 84, 1.2)
     rng = Random('damp')
@@ -256,6 +355,8 @@ def flight(m):
 def cellar(m):
     """A gravel floor between stone piers, with a fallen timber and old pipework."""
     floor = -26
+    if m.variant:
+        return furnished(m, 'cellar', floor, m.variant-1)
     masonry(m, STREET, HEAD, floor, 'cellar')
     m.box('joint', 6, 6, floor-1, 84, 84, 1.2)
     rng = Random('gravel')
@@ -282,6 +383,8 @@ def cellar(m):
 
 def boiler(m):
     """A riveted boiler on brick cradles, its flue and pipes going up where the floor was."""
+    if m.variant:
+        return furnished(m, 'boiler', FLOOR+4, m.variant+5)
     masonry(m, STREET, HEAD, FLOOR+4, 'boiler')
     floor = FLOOR+4
     m.box('lead', 6, 6, floor-1, 84, 84, 1.2)

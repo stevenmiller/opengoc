@@ -141,10 +141,10 @@ impl FixSet {
         }
     }
 
-    /// Every implemented correction, experimental ones included (`--fix-bugs`, `fix_bugs = "all"`).
+    /// A blanket request for fixes leaves private intelligence, shop hints and both diplomacy extras off.
     pub fn all() -> FixSet {
         FixSet {
-            ids: SWITCHES.iter().map(|s| s.to_string()).collect(),
+            ids: SWITCHES.iter().filter(|&&s| !matches!(s, fix_registry::FULL_INTELLIGENCE | "GU55" | "GU56" | "GU57")).map(|s| s.to_string()).collect(),
         }
     }
 
@@ -165,9 +165,8 @@ impl FixSet {
                 ids.extend(split_ids(&w[1]));
             }
         }
-        let all = args.iter().any(|a| a == "--fix-bugs") || ids.remove("ALL");
-        if all {
-            ids.extend(SWITCHES.iter().map(|s| s.to_string()));
+        if ids.remove("ALL") || args.iter().any(|a| a == "--fix-bugs") {
+            ids.extend(Self::all().ids);
         }
         FixSet { ids }
     }
@@ -299,6 +298,7 @@ impl FixSet {
         o.people.fix_gq10 = self.has("GQ10");
         o.people.fix_gq4 = self.has("GQ4");
         o.people.fix_gu39 = self.has("GU39");
+        o.people.fix_gc5 = self.has("GC5");
         // GL9: on = the witness bar follows the game's Game Rules witnesses (`CityRules::witnesses`, Standard 16
         // unless the player chose otherwise); off (`--keep-bug GL9`, `FixSet::original()`) = the original's 64
         o.people.witness_by_rule = self.has(GL9);
@@ -346,6 +346,7 @@ pub fn init(args: &[String], _edition: crate::edition::Edition) {
     sim::building_construct::set_fix_inner_pos(f.has("GX5"));
     sim::plans::set_fix_go1(f.has("GO1"));
     sim::tick::order_business::set_fix_go6(f.has("GO6"));
+    sim::tick::order_business::set_fix_go7(f.has("GO7"));
     sim::vehicle_route::set_fix_gr4(f.has("GR4"));
     sim::election_week::set_fix_gl4(f.has("GL4"));
     sim::tick::hood_goals::set_fix_gb6(f.has("GB6"));
@@ -390,7 +391,10 @@ pub fn init(args: &[String], _edition: crate::edition::Edition) {
     sim::world::set_fix_gz3(f.has("GZ3"));
     sim::business_week::set_fix_g9(f.has("G9"));
     sim::news::set_fix_ge6(f.has("GE6"));
-    let _ = GLOBAL.set(f);
+    // A second menu pick sets the same switches again. Anything else means that global() was read too early.
+    if GLOBAL.set(f.clone()).is_err() && global() != &f {
+        eprintln!("warning: the fix switches were read before they were set; this game runs without some of them");
+    }
 }
 
 /// The switches of this run (empty before [`init`], i.e. in tests).
@@ -492,6 +496,9 @@ mod tests {
         assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU39"]), None).tick_options().people.fix_gu39);
         assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).tick_options().people.fix_gu39);
         assert!(FixSet::for_game(&a(&["x", "--original-bugs", "--fix-bug", "GU39"]), None).tick_options().people.fix_gu39);
+        assert!(FixSet::for_game(&a(&["x", "--no-wheel-zoom"]), None).has("GU52"));
+        assert!(!FixSet::for_game(&a(&["x", "--keep-bug", "GU52"]), None).has("GU52"));
+        assert!(!FixSet::for_game(&a(&["x", "--original-bugs"]), None).has("GU52"));
         // GU36 (the help window's longer OpenGOC text)
         assert!(FixSet::all().has("GU36") && FixSet::for_game(&a(&["x"]), None).has("GU36"));
         assert!(!FixSet::original().has("GU36"));
@@ -660,6 +667,31 @@ mod tests {
         assert_eq!(old.load(&[]), (both, false));
     }
 
+    #[test]
+    fn full_intelligence_requires_a_named_switch() {
+        let private = fix_registry::FULL_INTELLIGENCE;
+        for set in [
+            FixSet::recommended(), FixSet::original_behaviour(), FixSet::all(),
+            FixSet::for_game(&a(&["game", "--fix-bug", "GU50"]), None),
+            FixSet::for_game(&a(&["game", "--fix-bugs"]), Some("fix_bugs = \"all\"")),
+            FixSet::for_game(&a(&["game", "--fix-bug", "GU50,GU51", "--keep-bug", "GU51"]), None),
+        ] {
+            assert!(!set.has(private));
+        }
+        assert!(FixSet::for_game(&a(&["game", "--fix-bugs", "--fix-bug", "gu51"]), None).has(private));
+        assert!(FixSet::for_game(&[], Some("fix_bugs = \"GU50,GU51\"")).has(private));
+    }
+
+    #[test]
+    fn gc5_reaches_the_people_tick_only_when_enabled() {
+        let enabled = |args: &[&str]| FixSet::for_game(&a(args), None).tick_options().people.fix_gc5;
+        assert!(!enabled(&["game"]));
+        assert!(!enabled(&["game", "--original-bugs"]));
+        assert!(enabled(&["game", "--fix-bug", "GC5"]));
+        assert!(enabled(&["game", "--original-bugs", "--fix-bug", "gc5"]));
+        assert!(!enabled(&["game", "--fix-bugs", "--keep-bug", "GC5"]));
+    }
+
     /// A named experiment needs an explicit opt-in.
     #[test]
     fn defaults_unchanged_by_the_registry() {
@@ -717,6 +749,10 @@ mod tests {
     #[test]
     fn game_defaults_to_fixes_and_exposes_original_modes() {
         let all = FixSet::all();
+        for id in ["GU55", "GU56", "GU57"] {
+            assert!(!all.has(id) && !FixSet::recommended().has(id));
+            assert!(FixSet::for_game(&a(&["game", "--fix-bug", id]), None).has(id));
+        }
         // original behaviour: no bug fix; GL9 stays on (the witness bar is the game's Game Rules choice)
         let original = FixSet::original_behaviour();
         assert_eq!(original.ids().collect::<Vec<_>>(), [GL9]);

@@ -67,10 +67,12 @@ fn big_building(p: &mut Person, w: &mut World, me: u8) -> bool {
     };
     let Some((mx, my, b44)) = main else { return false };
     let stealth = super::hood_goals::hood(&w.obj(p.id).data).map_or(0, |h| h.skills[4]);
-    if mx != x || my != y || u32::from(stealth) + u32::from(b44) <= 0x3C {
+    let threshold = 0x3Cu8;
+    if mx != x || my != y || u32::from(stealth) + u32::from(b44) <= u32::from(threshold) {
         return false;
     }
-    set_gang_bit(w, bi, k, me);
+    let method = crate::incidents::DiscoveryMethod::Front { x: i32::from(x), y: i32::from(y), stealth, rating: b44, threshold };
+    set_gang_bit(w, bi, k, me, p.id, method);
     let (c, _) = links(w, bi, k);
     mark_controller(p, w, c, me);
     true
@@ -162,7 +164,7 @@ pub fn explore_step(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             let (x, y) = (p.body.pos.x, p.body.pos.y);
             if let Some((bi, k)) = idx(w, x, y) {
                 if (1..12).contains(&kind(w, bi, k)) {
-                    set_gang_bit(w, bi, k, me);
+                    set_gang_bit(w, bi, k, me, p.id, crate::incidents::DiscoveryMethod::Explore);
                     // virtual +0xA8: kinds 6 / 7 ask their anchor tile (0x52D030 / 0x55ED70; golden r_k6c)
                     let c = controller_at(w, r.d.map, x, y);
                     mark_controller(p, w, c, me);
@@ -181,5 +183,107 @@ pub fn explore_step(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
             let o = p.order.as_mut().unwrap();
             set_order_flags(o, f | 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use crate::incidents::{DiscoveryMethod as Via, Recorder};
+    use crate::tick::building_attack::map_pos;
+    use crate::world::{Ref, TileLink};
+    use canonical::Encode;
+    use formats::save::city::TileBody;
+
+    /// Two controlled addresses in the same block. Set the link and threshold inputs
+    /// explicitly so the test does not depend on the scenario's skill or business rolls.
+    fn setup() -> (World, usize, usize, Person) {
+        let dir = formats::GameDir::locate(&[]).expect("test asset copy");
+        let save = formats::save::parse(&dir.read("Scenarios/Scene1.dat").unwrap()).unwrap();
+        let mut w = World::from_save(save, formats::tables::Tables::load(&dir).unwrap()).after_game_load();
+        let hq = &crate::week::gang_data(&w, 0).pos_2d0;
+        let (bi, centre) = idx(&w, hq.x, hq.y).unwrap();
+        assert_eq!(centre, 12);
+        let k = w.game.city.blocks[bi].tiles.iter().position(|t| matches!(t.kind, 3 | 9) && t.a == -1).unwrap();
+        let owner = Ref::To(w.gangs[0].boss);
+        for i in [centre, k] {
+            w.tile_links.retain(|l| (l.block as usize, l.tile as usize) != (bi, i));
+            w.tile_links.push(TileLink { block: bi as u32, tile: i as u8, f_2c: owner, f_30: owner });
+            crate::buildings::building_mut(&mut w.game.city.blocks[bi].tiles[i].body).unwrap().bits_28 &= 0xF0;
+        }
+        let (x, y) = map_pos(&w, bi, k);
+        let TileBody::Kind2 { k2, .. } = &mut w.game.city.blocks[bi].tiles[centre].body else { panic!() };
+        (k2.rec_56.a, k2.rec_56.b, k2.b_44) = (x as _, y as _, 50);
+        let id = w.obj(w.gangs[1].boss).child_list("t1f_a")[0];
+        let mut p = Person::load(&w, id).unwrap();
+        (p.body.pos.x, p.body.pos.y) = (x, y);
+        let mut order = super::super::people::new_order(&mut w.order_serial);
+        order.f_10 = EXPLORE;
+        p.order = Some(order);
+        (w, bi, k, p)
+    }
+
+    #[test]
+    #[ignore = "requires the scenario and tables"]
+    fn discovery_keeps_the_first_visitor_and_only_a_successful_front_check() {
+        let (base, bi, k, p) = setup();
+        let run = |mut w: World, mut p: Person| {
+            let map = w.place_map_shared();
+            let (x, y) = map_pos(&w, bi, k);
+            rivals_ok(&mut w, &map, &mut p, x, y);
+            let second = w.gangs[1].boss;
+            set_gang_bit(&mut w, bi, k, 1, second, Via::Explore);
+            super::super::hood_goals::hood_mut(&mut w.obj_mut(p.id).data).unwrap().skills[4] = 10;
+            assert!(!big_building(&mut p, &mut w, 1));
+            w.game.city.g_16dc = w.game.city.g_16dc.wrapping_add(1);
+            super::super::hood_goals::hood_mut(&mut w.obj_mut(p.id).data).unwrap().skills[4] = 11;
+            assert!(big_building(&mut p, &mut w, 1));
+            assert!(big_building(&mut p, &mut w, 1));
+            // Losing the address later in this same tick must not rewrite its discovery.
+            crate::tile_controller::set_owner(&mut w, bi, 12, None);
+            assert!(!gang_bit(&w, bi, 12, 1));
+            let mut enc = canonical::Encoder::new();
+            w.encode(&mut enc);
+            enc.finish()
+        };
+        let mut recorder = Recorder::default();
+        let expected = run(base.clone(), p.clone());
+        let visitor = p.id;
+        let tick = base.game.city.g_16dc;
+        let (x, y) = map_pos(&base, bi, k);
+        assert_eq!(expected, recorder.capture(|| run(base, p)));
+        let got: Vec<_> = recorder.drain_discoveries().collect();
+        assert_eq!(got.len(), 2);
+        assert!(got.iter().all(|d| d.slot == 1 && d.target_gang == 0 && d.actor.as_ref().unwrap().id == visitor));
+        assert!(!got[0].hq && got[1].hq);
+        assert_eq!(got[0].tick, tick);
+        assert_eq!(got[1].tick, tick.wrapping_add(1));
+        assert_eq!(got[0].method, Via::Approach { order: Some(EXPLORE) });
+        assert_eq!(got[1].method, Via::Front { x: i32::from(x), y: i32::from(y), stealth: 11, rating: 50, threshold: 60 });
+    }
+
+    #[test]
+    #[ignore = "requires the scenario and tables"]
+    fn discovery_distinguishes_publicity_and_control_and_excludes_protection() {
+        use formats::save::report::{Entry, EntryData};
+        let (mut w, bi, k, p) = setup();
+        let (x, y) = map_pos(&w, bi, k);
+        let mut recorder = Recorder::default();
+        let event = Entry { kind: 14, v0: 0, data: EntryData::Plain { d: x as u16, e: y as u16 } };
+        w.game.report.entries = vec![event.clone(), event];
+        recorder.capture(|| crate::news::learn_report_buildings(&mut w, true));
+        let items: Vec<_> = recorder.drain_discoveries().collect();
+        assert!(!items.is_empty());
+        assert!(items.iter().all(|d| d.actor.is_none() && d.method == Via::Newspaper { construction: true }));
+        assert_eq!(items.iter().filter(|d| d.slot == items[0].slot).count(), 1);
+        let new = w.gangs[1].boss;
+        recorder.capture(|| crate::tile_controller::set_controller(&mut w, bi, k, Some(new)));
+        let items: Vec<_> = recorder.drain_discoveries().collect();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].hq && items[0].actor.is_none());
+        assert_eq!(items[0].method, Via::Control);
+        w.tile_links.iter_mut().find(|l| (l.block as usize, l.tile as usize) == (bi, k)).unwrap().f_2c = Ref::Null;
+        recorder.capture(|| set_gang_bit(&mut w, bi, k, 2, p.id, Via::Explore));
+        assert_eq!(recorder.drain_discoveries().count(), 0);
     }
 }

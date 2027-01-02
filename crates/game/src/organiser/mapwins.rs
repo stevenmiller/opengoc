@@ -322,9 +322,9 @@ impl Organiser {
 
     /// `Popups_add_location` 0x752BD0 for map tile (tx, ty): its building window beside the open ones. A tile that has
     /// one gets none; with ten windows, or no free place on the screen, the oldest one shows the tile, where it is, in
-    /// front (popups.rs).
+    /// front (popups.rs). Measured in the original with ten open: 108 of 108 clicks here; in the week none opens.
     pub(super) fn building_open(&mut self, s: &mut Session, tx: i32, ty: i32) {
-        use crate::popups::{place, Dims, Kind, Place};
+        use crate::popups::{place, Dims, Kind, Place, MAX};
         let Some(mut b) = BuildingWin::open(s, tx as i16, ty as i16) else { return };
         if self.wins.building(b.tile()).is_some() {
             return;
@@ -337,7 +337,7 @@ impl Organiser {
         b.opened_over = self.wins.buildings.iter().map(BuildingWin::place).map(|p| Place { x: p.x - ox, y: p.y - oy, ..p }).collect();
         let over: Vec<Option<Place>> = b.opened_over.iter().copied().map(Some).collect();
         let (w, h) = self.wins.screen;
-        let full = over.len() >= 10 || (w > 0 && place(Kind::Location, &over, (w - ox, h - oy), self.wins.dims.unwrap_or(Dims::FALLBACK)).is_none());
+        let full = over.len() >= MAX || (w > 0 && place(Kind::Location, &over, (w - ox, h - oy), self.wins.dims.unwrap_or(Dims::FALLBACK)).is_none());
         if full && !over.is_empty() {
             let old = self.wins.buildings.remove(0);
             (b.geom, b.resized) = (old.geom, old.resized);
@@ -666,6 +666,10 @@ impl Organiser {
         self.wins.covered = self.wins_at(art, mx, my);
         self.held(mx, my);
         self.wins.covered = false;
+    }
+
+    pub(crate) fn front_table_open(&self) -> bool {
+        self.wins.buildings.iter().any(BuildingWin::front_table_open)
     }
 
     /// A window is under frame (mx, my).

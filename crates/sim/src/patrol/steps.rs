@@ -615,6 +615,7 @@ pub fn chase_step(p: &mut Person, w: &mut World, r: &mut PeopleRun, st: &Street)
             // 0x1F is 0x4C7700 / Hood_die 0x6F84B0 / 0x496FF0 in their vtables, the dies of `hood_goals::die`)
             if let Some(t) = t {
                 r.store(w, p);
+                crate::incidents::wound(w, t, Some(p.id), crate::incidents::Cause::Unknown);
                 crate::tick::hood_goals::die(w, r, t);
                 if let Some(np) = r.load(w, p.id) {
                     *p = np;

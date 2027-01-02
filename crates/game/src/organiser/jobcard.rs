@@ -181,6 +181,10 @@ pub fn rows(s: &Session, lt: ObjId, kind: u8, target: Option<oi::Target>) -> [St
     r
 }
 
+pub(super) fn area_label(count: u32) -> String {
+    if count == 1 { "1 cell".into() } else { format!("{count} cells") }
+}
+
 fn viewed_order_rows(s: &Session, who: ObjId, p: &oi::PlanLine, head: Option<&RouteHead>) -> [String; 4] {
     // 0x5B3F18 -> 0x5B82F0: a confirmed setup names the planned business. The tile's
     // news text can still describe a previous occupant of the lot (public issue #28).
@@ -192,7 +196,7 @@ fn viewed_order_rows(s: &Session, who: ObjId, p: &oi::PlanLine, head: Option<&Ro
         rows(s, who, p.kind, plan_target(&s.world, p))
     };
     if text[2].is_empty() && p.area_cells > 0 {
-        text[2] = format!("{} cells", p.area_cells);
+        text[2] = area_label(p.area_cells);
     }
     match p.kind {
         5 => text[3] = super::cardsel::level_row(p.money).unwrap_or_default().into(),
@@ -290,11 +294,7 @@ impl Organiser {
                 }
             }
             if let Some(g) = &c.go_to {
-                let width = if f.small { r.rows[1].r640.w } else { r.rows[1].r800.w };
-                let lines = wrap_text(art, g, width);
-                for k in 0..3 {
-                    rws[k + 1] = lines.get(k).cloned().unwrap_or_default();
-                }
+                wrap_destination(f, art, r, &mut rws, g);
             }
         }
         if self.skill_tips { crate::order_skills::Topic::Order(kind).label(f, r.rows[1], ox, oy); }
@@ -355,13 +355,13 @@ impl Organiser {
     }
 
     /// The price of the picked target (0x5B7AD0 / 0x5B8920): Buy premises = tile vt +0xE0 of the player's gang
-    /// ([`sim::gang_ai_handlers6::tile_value`], with the legal business's side effect as in the original), Bribe =
+    /// ([`sim::tick::order_business::premises_price`], with the optional GO7 land price), Bribe =
     /// the person's vt +0x64 ([`sim::tick::lawyer_orders::bribe_price`]). A zero price keeps the card's money.
     pub(super) fn price_target(&mut self, s: &mut Session) {
         let (kind, _) = oi::CARD_KINDS[self.ord.kind];
         self.ord.priced = false;
         let v = match (kind, self.ord.picked) {
-            (6, Some(Target::Building { x, y, .. })) => sim::gang_ai_handlers6::tile_value(&mut s.world, i32::from(x), i32::from(y)),
+            (6, Some(Target::Building { x, y, .. })) => sim::tick::order_business::premises_price(&mut s.world, i32::from(x), i32::from(y)),
             (17, Some(Target::Person(p))) => sim::tick::lawyer_orders::bribe_price(&s.world, p, s.player() as u8),
             _ => 0,
         };
@@ -606,7 +606,11 @@ impl Organiser {
         btn(self, f, r.next, if i + 1 >= plans.len() { 2 } else { 0 }, Some(OrdBtn::View(1)));
         btn(self, f, r.prev, if i == 0 { 2 } else { 0 }, Some(OrdBtn::View(-1)));
         let head = super::cardsel::plan_head(&s.world, lt, i);
-        let rws = viewed_order_rows(s, self.ord.person.unwrap_or(lt), p, head);
+        let mut rws = viewed_order_rows(s, self.ord.person.unwrap_or(lt), p, head);
+        if matches!(p.kind, 0 | 0x1E) && matches!(plan_target(&s.world, p), Some(Target::Building { kind: 0, .. })) {
+            let text = format!("{} {}", rws[1], rws[2]);
+            wrap_destination(f, art, r, &mut rws, &text);
+        }
         let prev_ink = art.ink.get();
         if self.skill_tips { crate::order_skills::Topic::Order(p.kind).label(f, r.rows[1], ox, oy); }
         for (rec, t) in r.rows.iter().zip(rws) {
@@ -647,7 +651,7 @@ impl Organiser {
 }
 
 /// The target of a plan: its person, else the building at its place (`pos +0x14`, x >= 0), else none (area).
-fn plan_target(w: &World, p: &oi::PlanLine) -> Option<Target> {
+pub(super) fn plan_target(w: &World, p: &oi::PlanLine) -> Option<Target> {
     if let Some(t) = p.target {
         return Some(Target::Person(t));
     }
@@ -662,6 +666,14 @@ fn plan_target(w: &World, p: &oi::PlanLine) -> Option<Target> {
     // `Map_tile_at` (run 34 AC: by the block's tile order, not the tiles' position bytes)
     let kind = c.blocks.get((usize::from(y) / 5) * c.blocks_w as usize + usize::from(x) / 5)?.tiles.get(usize::from(y % 5) * 5 + usize::from(x % 5))?.kind;
     Some(Target::Building { x, y, kind })
+}
+
+fn wrap_destination(f: &Frame, art: &Art, r: &Recs, rows: &mut [String; 4], text: &str) {
+    let width = if f.small { r.rows[1].r640.w } else { r.rows[1].r800.w };
+    let mut lines = wrap_text(art, text, width).into_iter();
+    for row in &mut rows[1..] {
+        *row = lines.next().unwrap_or_default();
+    }
 }
 
 /// 0x6A3910: the text broken into lines no wider than `width` (at spaces; a word wider than the line stands alone).
@@ -737,6 +749,12 @@ pub fn give_sample(code: i32) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirmed_area_uses_singular_only_for_one() {
+        assert_eq!(area_label(1), "1 cell");
+        assert_eq!(area_label(2), "2 cells");
+    }
 
     /// Owner report 2026-11-10 P5: 0x5B1D70 enables Private (`+0x2DB6`) only on Smash up / Torch / Bomb and
     /// Repeat (`+0x2DB7`) only on Collect protection / Guard business / Patrol.
@@ -1672,6 +1690,90 @@ mod tests {
 mod render_tests {
     use super::*;
     use crate::organiser::reports::RepBtn;
+
+    /// Run alone per asset source. The scale, layout and art caches are process-wide.
+    #[test]
+    #[ignore = "requires a complete pack or install and exclusive UI scale"]
+    fn scripted_order_destinations() {
+        use crate::organiser::{cardsel, reports};
+        use crate::uiscale::{self, Scale};
+        let pack = std::env::var_os("OPENGOC_ASSET_PACK");
+        let mode = std::env::var("OPENGOC_ASSET_MODE").ok();
+        let dir = crate::game_directory(&[], mode.as_deref(), pack.as_deref()).unwrap();
+        let g = crate::asset_source(dir, pack, mode.as_deref(), None).unwrap();
+        org_art::prepare_layout(&g).unwrap();
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        let art = Art::load(&g).unwrap();
+        let scene = formats::tables::Tables::load(&g).unwrap().scenarios[0].file.clone();
+        let size = (1920, 1200);
+        let old = uiscale::runtime();
+        for scale in [Scale::new(size, 1), Scale::auto(size), Scale::new(size, 2)] {
+            uiscale::set_runtime(scale);
+            let mut f = Frame::new(size.0, size.1);
+            // Start each case with the whole squad available.
+            for (cat, verb, kind) in [(1, 4, 0), (1, 0, 1), (3, 1, 24), (1, 3, 15), (3, 4, 26)] {
+                let mut s = Session::new_game(&g, &scene).unwrap();
+                let mut ui = crate::shell_tests::ui(&g, &art, &s, scale.k);
+                let mut marks = crate::plan::markers(&s.world);
+                let mut play = |s: &mut Session, ui: &mut crate::Ui, text: &str| {
+                    crate::playscript::run_text(&g, &art, s, ui, &mut f, &mut marks, text).unwrap();
+                };
+                play(&mut s, &mut ui, &format!("org lieutenants\nframes 2\npress Rep(Orders)\npress Rep(Cat({cat}))\npress Rep(Verb({verb}))"));
+                let o = ui.organiser.as_ref().unwrap();
+                let lt = o.lt.unwrap();
+                let before = oi::plan_lines(&s.world, lt).len();
+                let n = o.card_pick_near(&s).unwrap();
+                let tile = o.ord.sel.as_ref().unwrap().layer1_cells()[n];
+                play(&mut s, &mut ui, "pick near");
+                let c = ui.organiser.as_ref().unwrap().ord.sel.as_ref().unwrap();
+                assert!(c.confirm && c.sel_cells().contains(&tile), "{scale:?} kind {kind} missed {tile:?}");
+                assert_eq!(reports::VERB_KINDS[cat][verb], kind);
+                let person = c.person;
+                if kind == 26 {
+                    // Kill can require weapons. Assault below checks the issued person plan.
+                    assert!(person.is_some());
+                    continue;
+                }
+                let picked = c.go_to.clone().or_else(|| c.rows[1].clone()).unwrap();
+                play(&mut s, &mut ui, "press Ord(Give)\nframes 2");
+                let lines = oi::plan_lines(&s.world, lt);
+                assert_eq!(lines.len(), before + 1, "{scale:?} kind {kind}");
+                let p = &lines[before];
+                assert_eq!((p.kind, p.area_cells, p.target), (kind, u32::from(kind == 15), person));
+                let head = cardsel::plan_head(&s.world, lt, before).unwrap();
+                let shown = viewed_order_rows(&s, lt, p, Some(head));
+                match kind {
+                    0 => {
+                        assert_eq!((i32::from(p.x), i32::from(p.y)), tile);
+                        assert_eq!(format!("{} {}", shown[1], shown[2]), picked);
+                    }
+                    1 => {
+                        assert_eq!((i32::from(p.x), i32::from(p.y)), cardsel::anchor(&s.world, tile.0, tile.1));
+                        assert!(!shown[2].is_empty());
+                        assert_eq!(shown[2], sim::news::Ctx::new(&s.world, crate::names::all()).building_phrase(p.x.into(), p.y.into(), 1));
+                    }
+                    24 => {
+                        assert!(person.is_some());
+                        assert_eq!(shown[2], picked);
+                    }
+                    15 => assert!(sim::plans::gbit(&head.grid_28, tile.0, tile.1)),
+                    _ => unreachable!(),
+                }
+                // Every order uses the same target row, including the specialist cards.
+                if let Some(target) = plan_target(&s.world, p) {
+                    for &k in &CLASS_CRIME {
+                        let label = &rows(&s, lt, k, Some(target))[2];
+                        assert!(!label.trim().is_empty() && !label.contains('#') && !label.contains("kind ") && !label.contains("Unknown"), "{k}: {label}");
+                        assert!(!label.as_bytes().windows(3).any(|b| b[0].is_ascii_digit() && b[1] == b',' && b[2].is_ascii_digit()), "{k}: {label}");
+                    }
+                }
+            }
+        }
+        uiscale::set_runtime(old);
+    }
 
     fn setup() -> Option<(Art, Session)> {
         let g = formats::GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]).ok()?;

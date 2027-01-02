@@ -112,10 +112,24 @@ def floor_image(path, module):
         return raw.resize(size, Image.Resampling.LANCZOS)
 
 
+def pier_outline(module):
+    """Keep only raised stone where the landing overlaps the road behind it."""
+    u, v = layout.surfaces.corner(module[-1], 12, 12)
+    centre = layout.height(module) - 80 + (u-v)/2
+    for x in range(layout.WIDTH):
+        dx = abs(x+.5-u-v)
+        edge = layout.height(module)-80-min(x+.5, 191.5-x)/2
+        yield min([edge] + [centre-z-h-(size-dx)/2
+                            for _, size, z, h in layout.surfaces.PIER_COURSES if dx < size])
+
+
 def clipped_cells(image, module, shapes):
+    outline = list(pier_outline(module)) if module.startswith('pier_') else None
     for piece, x, y in layout.cells(module):
         box = x, y, x+32, y+32
         clip = mask(shapes[piece])
+        if outline:
+            clip = bytes(m if y+i//32+.5 >= outline[x+i%32] else 0 for i, m in enumerate(clip))
         alpha = image.crop(box).getchannel('A').tobytes()
         if piece in SILHOUETTE:
             clip = bytes(m if a >= 128 else 0 for m, a in zip(clip, alpha))
@@ -168,10 +182,12 @@ def pieces(source, colours, shapes):
     varied = varied_lawn(source)
     # Keep the original four roofs in the training atlas. A previous kit
     # has none of the extra renders; a partial update would split shared caps.
-    renders, roofs = [], []
+    renders, roofs, interiors = [], [], []
     for row in layout.renders():
         _, module, variant = row
-        if module in layout.ROOFS and variant >= 4:
+        if module in layout.CUTS and variant:
+            interiors.append(row)
+        elif module in layout.ROOFS and variant >= 4:
             roofs.append(row)
         elif varied or module != 'lawn' or not variant:
             renders.append(row)
@@ -236,6 +252,11 @@ def pieces(source, colours, shapes):
             pixels = bytes(i & m for i, m in zip(indexed.crop(box).tobytes(), visible))
         yield piece, variant, pixels
     yield from mapped_pieces(source, colours, shapes, roofs, INKS, 'roof')
+    # Older render folders have just the six plain floors. Keep their
+    # palette and require complete sets once any furnishing is present.
+    if any((source / f'{name}.png').is_file() for name, _, _ in interiors):
+        yield from mapped_pieces(source, colours, shapes, interiors, INKS, 'interior')
+    yield from independent_strips(source, colours, shapes)
 
 
 def join_caps(data, whole):
@@ -290,6 +311,50 @@ def roof_columns():
             paired = module == 'pitched' or (module == 'mansard' and piece < 2300)
             yield piece, [roof_choice(style, scheme, paired) if paired or module == 'mansard' else scheme
                           for style in STYLES for scheme in range(len(SCHEMES))]
+
+
+def rail_end(deck, near):
+    """Terminate the repeated deck across the track, keeping the column."""
+    from PIL import ImageDraw
+    image = deck.copy()
+    draw = ImageDraw.Draw(image)
+    if near:
+        draw.polygon([(102, 144), (186, 102), (186, 0), (192, 0), (192, 320), (102, 320)], 0)
+        # Riveted end plate seen from the approaching street.
+        draw.polygon([(102, 144), (186, 102), (186, 168), (102, 210)], '#342f29')
+        for z in (0, 4, 60, 65):
+            draw.line((102, 144+z, 186, 102+z), '#776956', 2)
+        for x in range(104, 186, 20):
+            y = 195-x//2
+            draw.line((x, y+5, x, y+59), '#594e42', 3)
+            draw.line((x, y+5, x+18, y+50), '#231f1b', 2)
+            draw.line((x, y+59, x+18, y-4), '#615547', 2)
+        for x in range(106, 186, 8):
+            y = 195-x//2
+            for z in (8, 56):
+                draw.point((x, y+z), '#aea28e')
+    else:
+        draw.polygon([(0, 0), (90, 0), (90, 54), (6, 96), (6, 320), (0, 320)], 0)
+    return image
+
+
+def independent_strips(source, colours, shapes):
+    # The mixed kit borrows diagonal cuts from neighbouring modules.
+    # Here the render itself defines the whole outline, including the
+    # tips of the spire, cornices and open space under the ironwork.
+    palette = Image.new('P', (1, 1))
+    palette.putpalette([c for i in INKS for c in colours[i]])
+    deck = floor_image(source / 'viaduct.png', 'viaduct')
+    images = {'steeple': floor_image(source / 'steeple.png', 'steeple'),
+              'viaduct': deck, 'approach': rail_end(deck, False), 'stop': rail_end(deck, True)}
+    for name, image in images.items():
+        indexed = image.convert('RGB').quantize(palette=palette, dither=Image.Dither.NONE)
+        indexed = indexed.point(INKS + [0]*(256-len(INKS)), 'L')
+        indexed.paste(0, (0, 0, *image.size), image.getchannel('A').point(lambda a: 255 if a < 128 else 0))
+        for p, c, r in layout.SILHOUETTES[name]:
+            x, y = 32*c, 32*r+16*(1-c%2)
+            shapes[p] = 'full'
+            yield p, 0, indexed.crop((x, y, x+32, y+32)).tobytes()
 
 
 def replace(tiles, colours, source, shapes, damage_pngs=None, shopfront_pngs=None):

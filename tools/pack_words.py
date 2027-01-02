@@ -4,6 +4,8 @@ reader IDs (including record addresses, not their string pointers)."""
 
 
 def catalogue():
+    from pack_tooltips import ACCOUNTANT
+
     words = {
         # Property, crime and leader fields.
         0x7BC94C: "No one manages this site.", 0x7BC97C: "Manager not identified.",
@@ -17,8 +19,27 @@ def catalogue():
         0x7BC92C: " (cover)",
         0x7BBCC4: "Close the doors for good?", 0x7A2804: "a criminal charge",
         0x7A2884: "unpaid taxes", 0x7A2860: "bribery allegations", 0x7A28A4: "illicit trade",
+        # Crime headlines use the same anonymous subject for either generic role.
+        # Keep the building and street in separate slots, as in the news reader.
+        0x7A266C: "One", 0x7A2670: "One", 0x7A2610: "Lawyer",
+        0x7A29DC: "%s killed %s", 0x7A29CC: "%s killed %s %s",
         0x7A1268: "Robin", 0x7A12A0: "Quay", 0x7A12D8: "Skipper",
         0x7B2960: "WATERWAY", 0x7B296C: "RAIL LINE",
+        # News places follow an incident. The newspaper expands initial "the" to "at the".
+        0x7B3028: "the corner of %s and %s",
+        0x7B2A08: "on %s at %s", 0x7B2A14: "on %s between %s and %s",
+        0x7B2A2C: "where %s meets %s", 0x7B2FD8: "inside the block bounded by %s, %s, %s and %s",
+        0x7B2974: "where %s meets %s by the %s railway",
+        0x7B29A0: "on %s between %s and %s by the %s railway",
+        0x7B29CC: "along the %s railway through %s", 0x7B29E8: "along the %s railway between %s and %s",
+        0x7B2A68: "near %s and %s by the %s river",
+        0x7B2A84: "on %s between %s and %s by the %s river",
+        0x7B2AAC: "the %s river crossing on %s", 0x7B2AC8: "along the %s river between %s and %s",
+        0x7B2B68: "the corner of %s and %s by the %s river",
+        0x7B2C34: "by the %s river between %s, %s, %s and %s",
+        0x7B2F38: "on the %s railway bridge near %s", 0x7B2F54: "on the %s railway bridge",
+        0x7B2F6C: "on the %s bridge near %s", 0x7B2F80: "on the %s bridge",
+        0x7B2F90: "in %s park between %s, %s, %s and %s",
         0x7B2938: "NW", 0x7B2940: "NE", 0x7B294C: "SW", 0x7B2958: "SE",
         # Front door, setup and saved sessions. Buttons and short field names use the standard words any game's
         # menus use (owner decision 2026-12-23); sentences and descriptions stay our own.
@@ -28,7 +49,7 @@ def catalogue():
         0x7B4448: "Next", 0x7B4534: "Top", 0x7B4554: "Are you sure?",
         0x7B458C: "Gang Leader", 0x7B4598: "Change Details", 0x7B45A8: "Game Options",
         0x7B45B8: "Start Game", 0x7B45FC: "First Name", 0x7B4608: "Nickname",
-        0x7B4614: "Last Name", 0x7B4620: "Gang Color", 0x7B47E4: "Screen Resolution",
+        0x7B4614: "Last Name", 0x7B4620: "Gang Colour", 0x7B47E4: "Screen Resolution",
         0x7B4800: "Opponents", 0x7B481C: "Businesses", 0x7B483C: "Short Game",
         0x7B488C: "Aggressive", 0x7B48A0: "Restore Defaults", 0x7B48B4: "Advanced Options",
         0x7B4A7C: "Load Scenario", 0x7B4AF4: "Short Games", 0x7B4B10: "Territory",
@@ -50,8 +71,8 @@ def catalogue():
         0x7BDA28: "This save cannot be opened.", 0x7BDAC8: "Could not write the save.",
         0x7BDC30: "Building streets...", 0x7BDC8C: "Rebuilding streets...",
         0x7BDBD8: "Automatic save failed.", 0x7BDBC8: "Writing...", 0x7A5704: "Run the week?",
-        0x7A557C: "Put this recruit in command?", 0x7A55C0: "Replace your bookkeeper?",
-        0x7A55F8: "Replace your counsel?", 0x7BD9FC: "Campaign",
+        0x7A557C: "Put this recruit in command?", 0x7A55C0: "Replace your accountant?",
+        0x7A55F8: "Replace your lawyer?", 0x7BD9FC: "Empty",
         0x7A4418: "%s '%s' %s runs it. Proceed?", 0x7A4450: "%s %s runs it. Proceed?",
         0x7BDE38: "City brief", 0x7BDE48: "Campaign standings\n", 0x7BDE78: "Influence\n",
         0x7BDF24: "Claim %i blocks\n", 0x7BDF5C: "Blocks held\n",
@@ -67,7 +88,7 @@ def catalogue():
         0x7A4078: "Choose someone", 0x7A4088: "Level 0", 0x7A4094: "Level 1",
         0x7A40A0: "Level 2", 0x7A40B0: "Level 3", 0x7A40BC: "Level 4",
         0x7A417C: "Area selected", 0x7A41B0: "Set the target", 0x7A4230: "New hand",
-        0x7A43C4: "Issue this order again?", 0x7A2604: "Bookkeeper", 0x7A2618: "Squad leader",
+        0x7A43C4: "Issue this order again?", 0x7A2604: ACCOUNTANT, 0x7A2618: "Squad leader",
         0x79AEDC: "Not known", 0x79C1C8: "Active", 0x79C204: "In custody", 0x79C210: "Held",
         0x79CB14: "(A recruit)", 0x79CAE8: "(A squad leader)", 0x79CAF8: "(A crew member)",
         0x79D290: "No selection", 0x79CFC0: "Severe", 0x79BFDC: "Intelligence", 0x79B914: "Not present",
@@ -96,26 +117,26 @@ def catalogue():
           [f"outcome{i}" for i in (2, 3, 4, 5, 6, 7, 9, 12, 13, 14, 15)])
     # Keep uncertain categories numbered rather than guessing what they mean.
     group([0x7A3F88, 0x7A3F98, 0x7A3FB4, 0x7A3FC4, 0x7A3FA4], ["Use police", "Go legal", "Seek election", "Quit race", "Return to crime"])
-    group([0x7A42C8, 0x7A42E0, 0x7A423C], ["Hire a bookkeeper", "Hire counsel", "Hire a crew member"])
+    group([0x7A42C8, 0x7A42E0, 0x7A423C], ["Hire an accountant", "Hire a lawyer", "Hire a crew member"])
     group([0x7BACD0, 0x7BACDC, 0x7BACE8, 0x7BACFC, 0x7BAD0C], ["Checking books", "Hiding income", "Using police", "Going legal", "Seeking office"])
     # legal::case_status: three active states, then state 3 with verdict 0..3.
     group([0x7BD088, 0x7BD0A0, 0x7BD0B4, 0x7BD0C8, 0x7BD0DC, 0x7BD0F0, 0x7BD100],
           ["Questioning", "Hearing underway", "Adjourned", "No verdict", "Acquitted", "Convicted", "Charges dropped"])
     # City Plan block labels (plan::block_label); the clipboard reuses the three district labels.
+    from blender.buildings.roles import CIVIC, ROLES
     group([0x79C68C, 0x79C698, 0x79C6B0, 0x79C6C0, 0x79C6CC, 0x79C6E0, 0x79C6EC, 0x79C6F8,
            0x79C71C, 0x79C730, 0x79C740, 0x79C750, 0x79C75C, 0x79C768, 0x79C77C, 0x79C78C, 0x79C79C,
            0x79C7B0, 0x79C7CC, 0x79C7D8, 0x79C7E8, 0x79C7F8, 0x79C814],
-          ["Homes", "Radio Studio", "Customs House", "Press Office", "Registry Office", "Goods Warehouse",
-           "Factories", "Shops and offices", "Railway Depot", "Rail bridge", "Rail crossing", "Town Hall", "City Infirmary",
-           "City Police HQ", "Fire House", "Post Office", "Market Cross", "Grand Hotel", "Court House", "Washhouse",
-           "Site 53", "Federal Office", "Children's Home"])  # TODO(verify): block 0x35 has no new-city builder.
+          ["Homes", ROLES[142].name, CIVIC[8].name, ROLES[139].name, CIVIC[13].name, ROLES[152].name,
+           "Factories", "Shops and offices", CIVIC[10].name, "Rail bridge", "Rail crossing", CIVIC[0].name,
+           CIVIC[5].name, CIVIC[7].name, CIVIC[2].name, CIVIC[4].name, CIVIC[12].name, ROLES[31].name,
+           CIVIC[1].name, CIVIC[9].name, "Site 53", CIVIC[3].name, ROLES[155].name])  # TODO(verify): block 0x35 has no new-city builder.
     group([0x7A2554, 0x7A2564, 0x7A257C, 0x7A2594], ["Trade news", "Police desk", "Good works", "Civic news"])
     group([0x79AF2C, 0x79AF38, 0x79AF50, 0x79AF64, 0x79AF78, 0x79AF90, 0x79AFA8, 0x79AFB4, 0x79AFD4],
-          ["Share", "Local power", "Wealth", "Blocks", "Turf", "Team count", "Percent", "Allegiance", "Heat level"])
+          ["Share", "Local power", "Wealth", "Blocks", "Turf", "Hoods", "Percent", "Allegiance", "Heat level"])
     # Text embedded in layout records: use the record ID, never dereference a pointer.
-    # The people's ratings carry the ordinary single words the original uses (owner decision 2026-12-23).
-    skills = ["Intelligence", "Organization", "Business", "Firearms", "Fists", "Knives", "Arson",
-              "Explosives", "Intimidation", "Driving", "Stealth"]
+    # Use the same labels as the independent skill hints.
+    from pack_tooltips import SKILLS as skills
     for start in (0x7AA8E0, 0x7AB460 + 0x4B4, 0x7ABDE8 + 0x4B4):
         group(range(start, start + 11 * 24, 24), skills)
     group([0x79BFFC, 0x79C00C, 0x79C018, 0x79C03C, 0x79C048], skills[1:4] + skills[7:9])

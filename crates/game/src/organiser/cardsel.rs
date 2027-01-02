@@ -589,7 +589,7 @@ impl CardSel {
             if k == 1 {
                 self.rows[1] = Some(formats::tables::ui_text::exe(0x7A41B0).into());
             } else {
-                self.go_to = Some(go_to_text(w, x, y));
+                self.go_to = Some(format!("Go to {}", street_text(w, x, y)));
             }
         } else {
             self.rows[1] = Some(Ctx::new(w, s.player()).building_name(x, y));
@@ -605,7 +605,7 @@ impl CardSel {
                     return 0;
                 }
                 let (ax, ay) = Ctx::new(&s.world, s.player()).fwd(x, y);
-                sim::gang_ai_handlers6::tile_value(&mut s.world, ax, ay)
+                sim::tick::order_business::premises_price(&mut s.world, ax, ay)
             });
             if self.price != 0 {
                 self.rows[2] = Some(format!("Cost ${}", self.price));
@@ -691,7 +691,7 @@ impl CardSel {
         // 0x19) too; the order is Bribe 0x11, `tick::order_business::bribe_step`), and the cost panel `+0x3141`
         // (price and the gang's cash, `Org_draw_common_left` 0x471280) comes on for every picked person, also
         // with price 0.
-        self.rows[1] = Some(crate::names::person(&s.world, p).unwrap_or_else(|| format!("person #{}", p.0)));
+        self.rows[1] = Some(super::orders::target_text(s, Some(sim::order_issue::Target::Person(p))));
         self.person_needed = false;
         if matches!(self.class, 0xD | 0x19 | 7) {
             self.cost = true;
@@ -973,7 +973,7 @@ fn place_donation(w: &World, x: i32, y: i32) -> i32 {
 
 /// 0x5B7AD0's street text: "Go to " + `Loc_describe` 0x70A8A0 of the tile in title case (0x596490), a leading
 /// "on " cut.
-fn go_to_text(w: &World, x: i32, y: i32) -> String {
+pub(super) fn street_text(w: &World, x: i32, y: i32) -> String {
     let kinds: Vec<u32> = w.game.city.blocks.iter().map(|b| b.v_64).collect();
     let loc = sim::news::location(&sim::news::LocInput::of(w, &kinds), x, y).unwrap_or_default();
     let mut b = loc.into_bytes();
@@ -982,7 +982,7 @@ fn go_to_text(w: &World, x: i32, y: i32) -> String {
     if t.starts_with("on") {
         t = t.get(3..).unwrap_or("").to_string();
     }
-    format!("Go to {t}")
+    if t.trim().is_empty() { "the selected location".into() } else { t }
 }
 
 impl super::Organiser {
@@ -1878,6 +1878,8 @@ mod tests {
         c.changed(&mut s);
         let g = c.go_to.clone().unwrap();
         assert!(g.starts_with("Go to ") && g.len() > 8, "{g}");
+        let tile = sim::order_issue::Target::Building { x: x as u16, y: y as u16, kind: 0 };
+        assert_eq!(g, format!("Go to {}", super::super::orders::target_text(&s, Some(tile))));
         assert_eq!(c.rows[0].as_deref(), Some("Go to"));
         let head = c.order_card(&s.world, 0, 1, 0, 0);
         assert_eq!((i32::from(head.pos.x), i32::from(head.pos.y)), (x, y));
@@ -2344,7 +2346,7 @@ impl super::Organiser {
         cells.iter().enumerate().min_by_key(|(_, &(x, y))| (x - lx).abs().max((y - ly).abs())).map(|(i, _)| i)
     }
 
-    /// Headless (playscript.rs `pick N`): frame points that pick the n-th selectable tile (layer 1, y outer, x inner)
+    /// Headless (playscript.rs `pick N`): UI-layer points that pick the n-th selectable tile (layer 1, y outer, x inner)
     /// of the job card on the map window shown (the right page or a spread): the window is centred on it (the Rooftop
     /// on the tile, the City Plan on its block), then the press point (modes 1 / 5) and the end of a drag over it
     /// (modes 3 / 4 / 7: from the tile's / block's corner to its far corner). None without a live selection, a
@@ -2355,7 +2357,7 @@ impl super::Organiser {
         let (tx, ty) = *cells.get(n.min(cells.len().checked_sub(1)?))?;
         let drags = c.mode.drags();
         let small = self.small;
-        // frame pixels, as the window loop gives the presses (the 640 map windows are kept in frame pixels)
+        // The native 640 layout already accounts for its smaller windows.
         if let Some(v) = self.ltmap.roof.as_mut() {
             v.centre_on(tx * 0x60 + 0x30, ty * 0x60 + 0x30, 3, crate::street_balloons::now_ms());
             let cell = crate::rooftop::CELL;

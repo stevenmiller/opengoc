@@ -881,11 +881,12 @@ fn tail(c: &mut Cur, g: &GameState, o: &Objects) -> Result<Tail> {
 
 /// Game list `+0x2A8` (the markers of chunk 20), then the [`Tail`]. `Save_write_refs` 0x65F460 writes for each
 /// marker (0x5215D0) the ids (`+0x40`) of its people list `+0x28` and of its second list `+0x48`, with **no
-/// counts**; the loader's reader 0x5216E0 (called at 0x65EFD0) reads a count first, so the original cannot read back
-/// a file whose markers hold people (docs/tick-compare.md E; only a mid-week save has markers: `World_cleanup_week`
-/// 0x663A00 empties the list at every week end). The number of ids is not in the file: it is the smallest for which
-/// the rest of the chunk parses exactly to its end without a present reference to id 0 (0 without markers). The ids
-/// are returned flat, marker by marker.
+/// counts**; the loader's reader 0x5216E0 (called at 0x65EFD0) reads a count and its ids for each of the two, so the
+/// original cannot read back a file with a marker (docs/tick-compare.md E; only a mid-week save has markers:
+/// `World_cleanup_week` 0x663A00 empties the list at every week end). The number of ids is not in the file: it is the
+/// smallest for which the rest of the chunk parses exactly to its end without a present reference to id 0 (0 without
+/// markers). The ids are returned flat, marker by marker. A save made with switch GZ3 has two counts of 0 per marker
+/// instead; they fit in the same way and come back as they are.
 fn markers_then_tail(c: &mut Cur, g: &GameState, o: &Objects) -> Result<(Vec<u32>, Tail)> {
     if g.chunk20.entries.is_empty() {
         return Ok((Vec::new(), tail(c, g, o)?));
@@ -948,6 +949,31 @@ mod tests {
         let scene = super::super::parse(&std::fs::read(g.path("Scenarios/Scene1.dat")).unwrap()).unwrap();
         assert!(scene.refs.mixed_b.is_empty());
         assert!(scene.refs.report.is_empty());
+    }
+
+    /// Chunk 12 with two markers in chunk 20: the original's reader 0x5216E0 takes a count and ids twice per marker,
+    /// so only counted people let it end where the rest begins. The flat ids it writes itself and a file without them
+    /// do not; two counts of 0 per marker (switch GZ3) do. This crate reads each of them back.
+    #[test]
+    fn only_counted_marker_people_suit_the_original_reader() {
+        use super::{ids, parse_with_markers, tail, Cur};
+        use crate::save::write_chunks::refs;
+        let Some(g) = crate::test_game_dir() else { return };
+        let mut s = super::super::parse(&std::fs::read(g.path("Tutorials/Tutorial1.dat")).unwrap()).unwrap();
+        s.game.chunk20.entries = vec![Default::default(); 2];
+        // where the markers' people start
+        s.game.chunk20.people = vec![0xDEAD_BEEF];
+        let start = refs(&s.refs, &s.game).windows(4).position(|w| w == 0xDEAD_BEEFu32.to_le_bytes()).unwrap();
+        for (people, readable) in [(vec![5, 6], false), (vec![], false), (vec![0; 4], true), (vec![1, 5, 0, 1, 6, 0], true)] {
+            s.game.chunk20.people = people.clone();
+            let d = refs(&s.refs, &s.game);
+            let mut c = Cur::new(&d, "chunk 12");
+            c.p = start;
+            let whole = (0..4).all(|_| ids(&mut c).is_ok()) && tail(&mut c, &s.game, &s.objects).is_ok() && c.p == d.len();
+            assert_eq!(whole, readable, "{people:?}");
+            let (back, same) = parse_with_markers(&d, &s.game, &s.objects).unwrap();
+            assert!(back == s.refs && same == people, "{people:?} read back as {same:?}");
+        }
     }
 
     /// Debugging aid: compares the read offsets of [`super::parse`] with the emulator log of the real loader

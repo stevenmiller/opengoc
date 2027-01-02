@@ -21,6 +21,8 @@ pub mod lawyer_orders;
 pub mod lod;
 pub mod leave_car;
 pub mod arrest_marker;
+#[cfg(test)]
+mod assault_retreat_tests;
 pub mod week_turn;
 pub mod attack;
 pub mod building_attack;

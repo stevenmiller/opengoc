@@ -74,6 +74,13 @@ impl Maneuvers {
     pub fn from_description(scripts: &[Vec<formats::actor_desc::ScriptStep>]) -> Maneuvers {
         Maneuvers(scripts.iter().map(|s| s.iter().map(|st| ScriptStep { delta: st.a as i8, len: st.b, items: st.items.clone() }).collect()).collect())
     }
+    // Only our generated geometry needs these corrections. Compare the complete
+    // set on pull-out or a taken tile, never infer it from a sprite or city.
+    pub(super) fn generated_v2(&self) -> bool {
+        static GENERATED: std::sync::OnceLock<Maneuvers> = std::sync::OnceLock::new();
+        self == GENERATED.get_or_init(|| Self::from_description(&formats::actor_desc::maneuvers_v2()))
+    }
+
     fn steps(&self, m: u16) -> &[ScriptStep] {
         self.0.get(usize::from(m)).map_or(&[], |v| v.as_slice())
     }
@@ -227,6 +234,19 @@ impl Mover {
                 1 => 7,
                 m => m,
             };
+        }
+        // A two-stage approach can leave the car facing across the new
+        // street. The short generated pull-out is relative to the departing
+        // lane. Using the old heading drives over the pavement before the
+        // lane adjustment at the end of the script.
+        if m == 3 && self.dirs == 16 && scripts.generated_v2() {
+            if let Some(w) = self.queue.get(1).filter(|w| w.kind == 0) {
+                let left = matches!((self.heading, w.dx, w.dy),
+                    (0, -1, 0) | (4, 0, -1) | (8, 1, 0) | (12, 0, 1));
+                if left {
+                    self.heading = self.wrap_heading(i32::from(self.heading) - 4);
+                }
+            }
         }
         self.maneuver = m;
         self.step = 0;
@@ -604,8 +624,11 @@ pub fn move_waypoints(
                 d += rest;
             }
             1 => {
-                if v.flags_54 & 2 == 0 {
-                    v.script_start(u16::from(w.b8) | u16::from(w.b9) << 8, scripts, tan);
+                let script = u16::from(w.b8) | u16::from(w.b9) << 8;
+                // A new straight route can replace a running turn. Its
+                // generated pass must not resume the discarded corner.
+                if v.flags_54 & 2 == 0 || (script == 5 && v.maneuver != 5 && scripts.generated_v2()) {
+                    v.script_start(script, scripts, tan);
                 }
                 let n = v.queue.len();
                 d = v.drive_script(d, &mut p, game_speed, scripts, tan);
@@ -641,7 +664,7 @@ mod tests {
         for (m, side, forward) in [
             (0, 48, 48), (1, -48, 48), (6, 48, 48), (7, -48, 48),
             (2, 20, 24), (3, -20, 48), (4, -48, 48), (5, 0, 97),
-            (8, 20, 120), (9, -20, 120), (10, -48, 96), (11, 48, 96),
+            (8, 20, 119), (9, -20, 120), (10, -48, 96), (11, 48, 96),
             (12, -12, 48), (13, 12, 48),
         ] {
             let mut v = Mover { dirs: 16, shift: 4, current: 3, ..Default::default() };
@@ -660,6 +683,70 @@ mod tests {
             assert_eq!(v.queue.len(), 1);
             assert_eq!((96 * p.x + p.sx, -96 * p.y - p.sy), (side, forward), "script {m}");
         }
+    }
+
+    #[test]
+    fn generated_pass_replaces_a_superseded_turn() {
+        let scripts = Maneuvers::from_description(&formats::actor_desc::maneuvers_v2());
+        let tan = crate::trig::Tables::build().tan;
+        let mut v = Mover { dirs: 16, shift: 4, current: 2, ..Default::default() };
+        let mut pos = Pos { x: 5, y: 5, sx: 24, sy: 0 };
+        let road = Waypoint { kind: 0, pos: Pos { y: 1, ..pos }, b8: 0, b9: 0, dx: 0, dy: -1 };
+        v.queue = vec![Waypoint { kind: 1, b8: 5, ..road }, road];
+        v.script_start(0, &scripts, &tan);
+        let mut fresh = 1;
+        for _ in 0..48 {
+            let mut d = 2;
+            move_waypoints(&mut v, &mut pos, &mut d, &mut fresh, 1, &scripts, &tan, |_| None);
+            assert!(pos.sx < 48);
+        }
+        assert_eq!((v.maneuver, pos.sx, pos.sy), (5, 24, 0));
+    }
+
+    #[test]
+    fn generated_short_exit_stays_on_the_road_through_a_left_turn() {
+        let scripts = Maneuvers::from_description(&formats::actor_desc::maneuvers_v2());
+        let tan = crate::trig::Tables::build().tan;
+        for (heading, dx, dy, sx, sy, lane) in [
+            (0, -1, 0, 92, 49, 72), (4, 0, -1, 47, 92, 24),
+            (8, 1, 0, 4, 47, 24), (12, 0, 1, 49, 4, 72),
+        ] {
+            let mut v = Mover { dirs: 16, shift: 4, current: 6, heading, ..Default::default() };
+            let mut p = PosW { x: 5, y: 5, sx, sy };
+            let straight = Waypoint { kind: 0, pos: Pos { x: 5, y: 5, sx: lane, sy: lane }, b8: 0, b9: 0, dx, dy };
+            v.queue = vec![Waypoint { kind: 1, b8: 3, ..straight }, straight];
+            v.script_start(3, &scripts, &tan);
+            for _ in 0..64 {
+                v.drive_script(1, &mut p, 1, &scripts, &tan);
+                let (tile, cross) = if dx == 0 { (p.x, p.sx) } else { (p.y, p.sy) };
+                assert_eq!((tile, cross >= 48), (5, lane >= 48));
+                if v.queue.len() == 1 { break; }
+            }
+            assert_eq!(v.queue.len(), 1);
+        }
+    }
+
+    #[test]
+    fn generated_pull_out_keeps_the_turn_on_the_stop_row() {
+        let desc = formats::actor_desc::ActorDescription::parse(r#"{"generated":"procedural-v2"}"#).unwrap();
+        let scripts = Maneuvers::from_description(&desc.scripts);
+        let tan = crate::trig::Tables::build().tan;
+        let mut v = Mover { dirs: 16, shift: 4, current: 6, heading: 8, ..Default::default() };
+        let mut p = PosW { x: 5, y: 5, sx: 24, sy: 24 };
+        let east = Waypoint { kind: 0, pos: Pos { x: 9, y: 6, sx: 72, sy: 24 }, b8: 0, b9: 0, dx: 1, dy: 0 };
+        // Southbound two-stage stop, followed by a short pull-out straight into an eastbound route.
+        for (m, next) in [(8, Waypoint { kind: 2, ..east }), (3, east)] {
+            v.queue = vec![Waypoint { kind: 1, b8: m, ..east }, next];
+            v.script_start(m.into(), &scripts, &tan);
+            for _ in 0..128 {
+                v.drive_script(1, &mut p, 1, &scripts, &tan);
+                if v.queue.len() == 1 { break; }
+            }
+            assert_eq!(v.queue.len(), 1);
+            assert_eq!(p.y, east.pos.y);
+            if m == 8 { assert!(p.sy < 48, "stop on the road half"); }
+        }
+        assert_eq!(p.sy, i16::from(east.pos.sy));
     }
 
     /// A straight run of 5 tiles east and a stride of 8 tiles: (tile changes, end position, stride left, end).

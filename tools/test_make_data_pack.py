@@ -26,6 +26,53 @@ def parse(text):
 
 
 class DataPackTests(unittest.TestCase):
+    def test_start_screen_retries_either_mode_and_avoids_duplicates(self):
+        first, second = m.CITY_STARTS[:2]
+        starts = [first._replace(seed=42), second._replace(seed=44)]
+        calls = []
+
+        def accepts(start, mode):
+            calls.append((start.seed, mode))
+            return start.seed != 42 and not (start.seed == 43 and mode == "original")
+
+        self.assertEqual(m.choose_starts(starts, accepts), {first.file: 44, second.file: 45})
+        self.assertEqual(calls, [(42, "recommended"), (43, "recommended"), (43, "original"),
+                                 (44, "recommended"), (44, "original"), (45, "recommended"), (45, "original")])
+        with self.assertRaisesRegex(RuntimeError, "no suitable start"):
+            m.choose_starts(starts, accepts, limit=2)
+
+    def test_independent_copy_keeps_effects_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            manifest = root / "manifest.toml"
+            manifest.write_text('id = "opengoc-placeholder"\ncategories = ["sound", "music"]\n')
+            music = root / "Music"
+            music.mkdir()
+            for i in range(8):
+                (music / f"{i}.mp3").touch()
+            effect = root / "Sound/Test.wav"
+            effect.parent.mkdir()
+            effect.write_bytes(b"test")
+            m.write_pack(root, ["DAMAGE_TABLE"])
+            self.assertEqual(len(list(music.iterdir())), 8)
+            m.write_pack(root)
+            self.assertFalse(music.exists())
+            self.assertNotIn('"music"', manifest.read_text())
+            self.assertEqual(effect.read_bytes(), b"test")
+
+    def test_music_outside_a_generated_pack_is_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            music = root / "Music"
+            music.mkdir()
+            track = music / "1.mp3"
+            track.touch()
+            m.omit_generated_music(root)
+            self.assertTrue(track.exists())
+            (root / "manifest.toml").write_text('id = "custom"')
+            m.omit_generated_music(root)
+            self.assertTrue(track.exists())
+
     def test_every_family_builds(self):
         # each family the pack writes must build, e.g. docs pulled in as ASCII help (ORDER_SKILLS)
         for fam, make in m.FAMILIES.items():
@@ -92,6 +139,17 @@ class DataPackTests(unittest.TestCase):
                     for a, c, d, e in boxes[:i]:
                         self.assertTrue(l+border >= d or r-border <= a or t+border >= e or b-border <= c,
                                         (width, boxes[i], (a, c, d, e)))
+
+            # Deaths and Other Gangs need the complete four-colour strip.
+            hats = layout.COMMON + 0xEE
+            x, y, vector, file, bg, first, dim, count = read(hats, "hh6B")
+            self.assertEqual((file, bg, first, dim, count), (2, 19, 20, 24, 4))
+            self.assertEqual(vector, 2)
+            left, top, span, height = read(0x7AC7F0, "4h")
+            for l, t, r, b in group(hats):
+                self.assertTrue(left <= l < r <= left + span // 4 and top <= t < b <= top + height)
+            separate(group(hats), border=2)
+            separate(group(hats, disabled=True))
 
             # Options: twelve date/name pairs belong on the statement.
             # The volume knobs must stay on their own track through a full drag.
@@ -373,6 +431,10 @@ class DataPackTests(unittest.TestCase):
                 return struct.unpack_from("<" + fmt, data, offset)
 
             def rect(x, y, file, frame):
+                if file == 7 and frame in (47, 48):
+                    from ui_art.layout import job_arrow_size
+                    w, h = job_arrow_size(str(width))
+                    return x, y, x+w, y+h
                 # The kit's own frames where they differ from the documented ones (the compact streets key).
                 w, h, dx, dy = SPRITES[str(width)].get((file, frame)) or SIZES[str(width), file, frame]
                 return x+dx, y+dy, x+dx+w, y+dy+h
@@ -418,6 +480,85 @@ class DataPackTests(unittest.TestCase):
                 for row in rows:
                     for box in keys.values():
                         apart([row, box])
+
+    def test_shared_staff_card_slots(self):
+        import pack_layout as layout
+        data = m.organiser_layout()[len(layout.MAGIC):]
+        for shift in (0, layout.STRIDE):
+            def record(address, length):
+                start = address - layout.BASE - shift
+                return data[start:start + length]
+            for acc, law, size in [(0x16, 0x16, 10), (0x26, 0x20, 12), (0x38, 0x32, 12),
+                                   (0x5A, 0x54, 8), (0x9E, 0x98, 6), (0x104, 0xF0, 60),
+                                   *((off, off - 6, 8) for off in (0x62, 0x76, 0x8A, 0xA4, 0xB8, 0xCC, 0xDA, 0xE8))]:
+                self.assertEqual(record(layout.ACCOUNTANT + acc, size), record(layout.LAW + law, size))
+
+    def test_text_stays_on_the_ruled_paper(self):
+        import struct
+        import pack_layout as layout
+        data = m.organiser_layout()[len(layout.MAGIC):]
+        for width, shift, pitch in ((640, layout.STRIDE, 26), (800, 0, 34)):
+            def y(address):
+                return struct.unpack_from("<h", data, address - layout.BASE - shift + 2)[0]
+            weeks = [y(layout.ACCOUNTANT + 0x2E8 + i*24) for i in range(8)]
+            self.assertEqual(weeks, [y(layout.ACCOUNTANT + 0x3A8 + i*20) for i in range(8)])
+            self.assertEqual(weeks[1:7], [weeks[1] + i*pitch for i in range(6)])
+            top = y(layout.LAW + 0x1AA)
+            height = layout.sizes()[width, 10, 0][1]
+            for i in range(5):
+                row = y(layout.LAW + 0x1F6 + i*20)
+                self.assertEqual(row + (15 if width == 640 else 21), top + round(height*(.145 + .07*i)))
+                if i < 4:
+                    self.assertEqual(row, y(layout.LAW + 0x524 + i*20))
+
+    def test_money_and_market_buttons_share_the_band_centres(self):
+        import struct
+        import pack_layout as layout
+        data = m.organiser_layout()[len(layout.MAGIC):]
+        frames = layout.sizes()
+        for width, shift in ((640, layout.STRIDE), (800, 0)):
+            def y(addr):
+                return struct.unpack_from("<h", data, addr - layout.BASE - shift + 2)[0]
+            for panel in (layout.RES_RIGHT+0x15A, layout.GANGS+0x442, layout.LAW_R+6,
+                          layout.ACCOUNTANT_RIGHT+0x32, layout.POOL+0x8C8):
+                mid = y(panel) + round(frames[width, 0, 97][1]*87/165)
+                self.assertAlmostEqual(y(panel+0x22) + y(panel+0x26)/2, mid, delta=.5)
+            mid = y(layout.RES_RIGHT+0x1A0) + frames[width, 1, 27][1]/2
+            for off, frame in ((0x1A6, 101), (0x1B4, 104)):
+                self.assertAlmostEqual(y(layout.RES_RIGHT+off) + frames[width, 0, frame][1]/2, mid, delta=.5)
+
+    def test_recruit_ratings_and_actions(self):
+        import pack_layout as layout
+        import struct
+        data = m.organiser_layout()[len(layout.MAGIC):]
+        for width, shift in ((640, layout.STRIDE), (800, 0)):
+            def read(off, fmt):
+                return struct.unpack_from("<"+fmt, data, layout.RECRUIT-layout.BASE-shift+off)
+            sizes = layout.sizes()
+            centres = []
+            for off in [0x87A + 14*i for i in range(5)] + [0x9A4]:
+                x, _, bank, frame = read(off, "hhBB")
+                centres.append(x + sizes[width, bank, frame][0]/2)
+            self.assertLessEqual(max(centres)-min(centres), .5)
+            for row in range(11):
+                x, y, w, h = read(0x4B4 + row*24, "4h")
+                stars = [read(0x5BC + row*60 + k*6, "hh") for k in range(10)]
+                self.assertEqual(stars[:5], stars[5:])
+                self.assertGreaterEqual(h, 12)
+                self.assertGreaterEqual(stars[0][1], y+h)
+                sw, sh = sizes[width, 1, 3]
+                self.assertAlmostEqual((stars[0][0] + stars[4][0] + sw)/2, x + w/2, delta=1)
+                if row < 8:
+                    self.assertLessEqual(stars[0][1]+sh, read(0x4B4 + (row+3)*24, "hh")[1])
+
+    def test_finance_uses_the_same_page_corner_as_recruit(self):
+        import pack_layout as layout
+        data = m.organiser_layout()[len(layout.MAGIC):]
+        for shift in (0, layout.STRIDE):
+            def corner(address):
+                start = address - layout.BASE - shift
+                return data[start:start + 8]
+            self.assertEqual(corner(layout.ACCOUNTANT_RIGHT + 0xF4), corner(layout.RECRUIT + 0x92C))
 
     def test_independent_wage_editors_match_the_lawyers(self):
         # The Lieutenants page's two wage editors (the lieutenant's and a squad hood's) are whole: each part lies
@@ -638,6 +779,29 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual([words[i] for i in (0x7A3E94, 0x7A3EA4, 0x7BAC24, 0x7BACDC)],
                          ["Buy property", "Collect dues", "Heading back to HQ", "Hiding income"])
 
+    def test_news_street_phrases(self):
+        from pack_words import catalogue
+        words = catalogue()
+        # The paper supplies "at" for a location beginning with "the ".
+        self.assertEqual(words[0x7B3028] % ("A", "B"), "the corner of A and B")
+        self.assertEqual(words[0x7B2A08] % ("A", "B"), "on A at B")
+        self.assertEqual(words[0x7B2A14] % ("A", "B", "C"), "on A between B and C")
+
+    def test_organisation_matches_the_skill_hint(self):
+        import pack_tooltips
+        from pack_words import catalogue
+        words = catalogue()
+        hint = pack_tooltips.catalogue()[207]
+        for key in (0x7AA8E0 + 24, 0x7AB460 + 0x4B4 + 24, 0x7ABDE8 + 0x4B4 + 24, 0x79BFFC):
+            self.assertEqual(words[key], hint)
+
+    def test_fourth_graph_counts_hoods(self):
+        import pack_tooltips
+        from pack_words import catalogue
+        # Graph_draw uses the same entry for both the heading and the axis.
+        self.assertEqual(catalogue()[0x79AF90], "Hoods")
+        self.assertEqual(pack_tooltips.catalogue()[446], "Hoods")
+
     def test_accountant_labels_follow_the_displayed_values(self):
         from pack_words import catalogue
         words = catalogue()
@@ -660,13 +824,92 @@ class DataPackTests(unittest.TestCase):
         import json
         words = json.loads(m.exe_text())
         labels = [words[str(i)] for i in (0x7A42C8, 0x7A42E0, 0x7A423C)]
-        self.assertEqual(labels, ["Hire a bookkeeper", "Hire counsel", "Hire a crew member"])
+        self.assertEqual(labels, ["Hire an accountant", "Hire a lawyer", "Hire a crew member"])
+
+        import pack_tooltips
+        tips = pack_tooltips.catalogue()
+        self.assertEqual(tips[415], "Move hoods to pool")
+        self.assertEqual(words[str(0x7A55F8)], "Replace your lawyer?")
+        for text in [*words.values(), *tips.values()]:
+            self.assertNotIn("counsel", text.lower())
+
+    def test_crime_headlines_for_every_role(self):
+        import json
+        import re
+        # Mirror ExeTexts::read: missing pack keys use the project-written news
+        # fallback. Discover roles in the reader so new ones need a wording review.
+        words = json.loads(m.exe_text())
+        source = (ROOT / "crates/formats/src/tables/exe_news.rs").read_text(encoding="utf8")
+        entries = re.findall(r'^\s*(\w+)\s*=\s*(0x[\dA-Fa-f_]+),\s*"([^"]*)";', source, re.M)
+        news = {name: words.get(str(int(key, 16)), fallback) for name, key, fallback in entries}
+        roles = {name: text for name, text in news.items() if name.startswith("Role")}
+        from pack_tooltips import ACCOUNTANT
+        self.assertCountEqual(roles.values(), [
+            "Officer of the law", "Federal agent", "Magistrate", "Defence lawyer",
+            "Businessman", "Businesswoman", "Clergyman", "Journalist", ACCOUNTANT,
+            "Lawyer", "Squad leader", "Crime boss", "City leader", "Head of police",
+            "Head of federal agents", "Paper editor", "Tipster", "One", "One",
+        ])
+        place = "at " + words[str(0x7B3028)] % ("A Rd", "B St")
+        for role, subject in roles.items():
+            if role in ("RoleMan", "RoleWoman"):
+                self.assertEqual(subject, "One")
+            for report, verb, building in [
+                ("ReportKilled", "killed", ""),
+                ("ReportKilledAt", "killed", "in a shop"),
+                ("ReportExplosionDeath", "died in a blast", "in a shop"),
+                ("ReportFireDeath", "died in a blaze", "in a shop"),
+            ]:
+                with self.subTest(role=role, report=report):
+                    args = (subject, building, place) if building else (subject, place)
+                    line = news[report] % args
+                    self.assertTrue(line.startswith(f"{subject} {verb} "), line)
+                    self.assertTrue(line.endswith(place), line)
+                    self.assertNotRegex(line, r"[%?]|  ")
+
+    def test_player_vocabulary(self):
+        import json
+        import re
+        import pack_tooltips
+        from ui_art.lessons import SLIDES
+
+        preferred = {
+            "bookkeeper": pack_tooltips.ACCOUNTANT, "tax advis[eo]r": pack_tooltips.ACCOUNTANT,
+            "color(?:ed|ing)?": "colour", "organiz(?:ation|er|e|ed|ing)": "organise / organisation",
+            "neighbor(?:hood|ing)?": "neighbour", "center": "centre",
+            "defense": "defence", "offense": "offence", "favor": "favour",
+        }
+        words = json.loads(m.exe_text())
+        self.assertEqual(words[str(0x7B4620)], "Gang Colour")
+        sources = {
+            "generated words": "\n".join(words.values()),
+            "tooltips": "\n".join(pack_tooltips.catalogue().values()),
+            "overview slides": "\n".join(line for title, body in SLIDES for line in [title, *body]),
+            "tutorial menu": m.tutorial_text(),
+            "weekly reports": m.last_week_report_text(),
+            "report messages": m.report_messages_text(),
+        }
+        for path in (ROOT / "docs/player").glob("*.md"):
+            sources[path.name] = path.read_text(encoding="utf8")
+        game = ROOT / "crates/game/src"
+        # Check handwritten labels, without checking comments or Rust identifiers.
+        for path in game.rglob("*.rs"):
+            code = path.read_text(encoding="utf8")
+            sources[path.relative_to(game)] = "\n".join(
+                label for line in code.splitlines()
+                for label in re.findall(r'"((?:[^"\\]|\\.)*)"', line.partition("//")[0]))
+        for variant, preferred_term in preferred.items():
+            pattern = re.compile(rf"\b{variant}s?\b", re.I)
+            for source, text in sources.items():
+                if match := pattern.search(text):
+                    self.fail(f"{source}: found {match[0]!r}, use the {preferred_term!r} form")
 
     def test_independent_words(self):
         import json
         words = {int(k): v for k, v in json.loads(m.exe_text()).items()}
         self.assertTrue(all(words[i] for i in range(57)))
         self.assertTrue(all(v and v.isascii() and len(v) < 200 for v in words.values()))
+        self.assertEqual(words[0x7BD9FC], "Empty")
         self.assertNotIn(0x79D538, words)
         self.assertEqual(words[0x7BDE94].count("%"), 5)
         settings = "\n".join(words[i] for i in (0x7B5CDA, 0x7B5D08, 0x7B5D38))
@@ -729,16 +972,19 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual((len(s), len(s[0]), s[0][:4], s[1][:4]), (150, 15, [0, 2, 1, 0], [1, 0, 2, 1]))
         inc = m.income_table()
         m.validate_income(inc)
-        self.assertEqual((len(inc), len(inc[0])), (16, 15))
+        self.assertEqual((len(inc), len(inc[0])), (16, m.INCOME_COLUMNS))
         # no cell is 15 to 17 (the HQ class: the engine's table has none, so an HQ is always a house); the cells rise with
         # the land band and with the profit level (levels 0 and 1 share their multiplier)
         self.assertFalse(any(15 <= v <= 17 for r in inc for v in r))
         base = m.income_table({"econ_income": 100})
         self.assertEqual((base[0][:3], base[0][3:6], base[5][3:6], base[0][12:15], base[15][12:15]), ([18, 19, 20], [18, 19, 20], [36, 38, 40], [72, 76, 80], [288, 304, 320]))
-        self.assertTrue(all(inc[b][g] <= inc[b + 1][g] for b in range(15) for g in range(15)))
+        self.assertTrue(all(inc[b][g] <= inc[b + 1][g] for b in range(15) for g in range(m.INCOME_COLUMNS)))
         self.assertTrue(all(inc[b][g] <= inc[b][g + 3] for b in range(16) for g in range(12)))
-        # the default knob is 200 percent: every cell twice the 100 percent table (found by playtest)
-        self.assertTrue(all(abs(a - 2 * b) <= 1 for ra, rb in zip(inc, base) for a, b in zip(ra, rb)))
+        # The trade columns double the already rounded base cells.
+        for ra, rb in zip(inc, base):
+            self.assertTrue(all(abs(ra[g] - 2 * rb[g]) <= 1 for g in range(m.FIRST_TRADE_GROUP)))
+            self.assertEqual(ra[m.FIRST_TRADE_GROUP:], [2 * ra[g] for g in m.TRADE_BASE])
+        m.validate_income(m.income_table({"econ_income": m.ECONOMY_KNOBS["econ_income"][2]}))
         self.assertEqual(inc[15][12:15], [576, 608, 640])
         self.assertEqual(m.income_table({"econ_income": 300})[0][:3], [54, 57, 60])
 
@@ -806,6 +1052,31 @@ class DataPackTests(unittest.TestCase):
         short = dict(names, groups=[dict(g, male=g["male"][:3]) for g in names["groups"]])
         with self.assertRaisesRegex(ValueError, "first name index 3 is not in group 0"):
             m.cross_check_hoods_names(h, short)
+
+    def test_reviewed_names_stay_in_their_saved_slots(self):
+        names = m.names_table()
+        m.validate_names(names)  # includes case-insensitive duplicates in all 46 pools
+        checklist = set("""
+            Banus Beer Benis Biner Bolus Boo Boron Danus Demo Demon Doo Fanus Felon Fenis Foo Furer
+            Ganon Genus Goo Goon Hanus Heman Hoo Hoon Joo Koon Kolon Loo Loon Melon Memer Menus Minus
+            Moan Moo Moron Nanus Nano Neo Panus Pener Penis Penus Piis Poo Poon Puus Ranus Sanus Seman
+            Sinus Tanus Toon Vanus Wanus Fanie Furie Hoora Horelle Horie Horora Pea Peelle Peie Penie
+            Piie Poora Tuna Wiia Wiie Bowell Dildale Farton Futon Horson Nudale Pison Turdale Wanton Willey
+        """.lower().split())
+        pools = [names["nicknames"]]
+        for g, group in enumerate(names["groups"]):
+            for k, key in enumerate(("male", "female", "surnames")):
+                pools.append(group[key])
+                # Reconstruct the v1 slot before substitutions. Filtering or sorting would shift saves.
+                for i, actual in enumerate(group[key]):
+                    stem = m.ONSETS[i % 16] + m.NUCLEI[(i // 16 + g + k) % 16]
+                    old = (stem + m.ENDINGS[k][(i + 3 * g) % (8 if k == 2 else 6)]).capitalize()
+                    self.assertEqual(actual, m.NAME_SUBSTITUTIONS[k].get(old, old), (g, key, i))
+        for pool in pools:
+            for name in pool:
+                self.assertFalse(checklist.intersection(name.lower().split()), name)
+        for g, i in ((2, 154), (8, 58), (12, 250)):
+            self.assertEqual(names["groups"][g]["male"][i], "Peter")
 
     def test_names_rule_and_limits(self):
         n = m.names_table()
@@ -998,13 +1269,21 @@ class DataPackTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, msg):
                 m.land_value_reductions_text(bad)
 
-    def test_police_strength_leaves_a_pool_after_sweep_squads(self):
+    def test_police_strength_funds_the_full_patrol_pool_after_sweep_squads(self):
         for strength in range(1, 11):
             with self.subTest(strength=strength):
                 force = m.constants_table({"police": strength})["police"]
                 # Up to sixteen four-person cars, plus guard, patrol
                 # and station duties before area patrols can be assigned.
-                self.assertGreater(force - 16 * 4 - 3, 0)
+                pool = force - 16 * 4 - 16 - 64
+                self.assertGreaterEqual(pool, 100)
+                divisor = m.constants_table({"police": strength})["police_patrol_divisor"]
+                self.assertEqual(min(pool, 100) * 355 // divisor, 4 * strength)
+
+    def test_federal_pool_covers_raids_and_investigations(self):
+        for strength in range(1, 11):
+            agents = m.constants_table({"police": strength})["fbi_agents"]
+            self.assertGreaterEqual(agents - strength, 4 * 2 * (1 + 7))
 
     def test_constants_knob_sheet(self):
         names = m.constants_names()
@@ -1021,14 +1300,21 @@ class DataPackTests(unittest.TestCase):
         att = lambda kind, t: v[m.FIRST_ATTITUDE + (kind * m.PERSON_TYPES + t) * 2 + 1]
         # the ten knobs and their defaults
         self.assertEqual({k: x[0] for k, x in m.CONSTANTS_KNOBS.items()},
-                         dict(population=1500, police=5, money=5000, fear_level=90, hostility_level=70, bribe=100, court=50,
+                         dict(population=1984, police=5, money=5000, fear_level=90, hostility_level=70, bribe=100, court=50,
                               suspicion_rate=50, recruit=50, election=20))
         # a few documented rules at the defaults (counts, then by position: fear 0, hostility 1, squeal 2)
-        self.assertEqual(v[:10], [1500, 4, 4, 5, 2, 2, 3, 5000, 104, 6])
-        self.assertEqual(v[-4], 1183)  # the patrol divisor
+        self.assertEqual(v[:10], [1984, 4, 5, 5, 2, 2, 3, 5000, 456, 69])
+        self.assertEqual(v[-4], 1775)  # the patrol divisor
         self.assertEqual((att(0, 0), att(0, 5), att(1, 3), att(1, m.JUDGE), att(2, 4)), (0, 40, 90, 90, 50))
-        # First two fear ranges: owner increment and regular civilian roll.
-        self.assertEqual(v[m.FIRST_ATTITUDE:m.FIRST_ATTITUDE + 4:2], [8, 32])
+        # Owner and civilian fear rolls are added to hostility.
+        self.assertEqual(v[m.FIRST_ATTITUDE:m.FIRST_ATTITUDE + 4:2], [8, 96])
+        owner, civilian = names[m.FIRST_ATTITUDE + 1:m.FIRST_ATTITUDE + 4:2]
+        self.assertEqual(d[civilian], -20)
+        m.validate_constants(dict(d, **{civilian: -255}))
+        with self.assertRaisesRegex(ValueError, civilian):
+            m.validate_constants(dict(d, **{civilian: -256}))
+        with self.assertRaisesRegex(ValueError, owner):
+            m.validate_constants(dict(d, **{owner: -1}))
         self.assertEqual((v[m.FIRST_BRIBE + 22], v[m.FIRST_BRIBE + 23], v[m.FIRST_BRIBE + 10]), (100, 500, 600))
         rest = m.FIRST_BRIBE + 2 * len(m.BRIBE_WEIGHTS)
         self.assertEqual((v[rest + 1], v[rest], v[m.FIRST_ATTITUDE + 3 * m.PERSON_TYPES * 2 + 1], v[-3]), (5, 100, 75, 35))
@@ -1038,7 +1324,7 @@ class DataPackTests(unittest.TestCase):
         self.assertGreater(hard[m.FIRST_ATTITUDE + 3 * 2 + 1], v[m.FIRST_ATTITUDE + 3 * 2 + 1])
         self.assertEqual(hard[m.FIRST_BRIBE + 22], 200)
         self.assertLess(hard[-3], v[-3])
-        self.assertEqual((hard[rest + 1], hard[0]), (2, 1500))
+        self.assertEqual((hard[rest + 1], hard[0]), (2, 1984))
         # every knob extreme stays inside the engine's limits
         for knob, (_, lo, hi) in m.CONSTANTS_KNOBS.items():
             for x in (lo, hi):
@@ -1058,7 +1344,7 @@ class DataPackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(len(m.write_pack(tmp)), len(m.FAMILIES) - 1 + len(m.CITY_STARTS))
             default = (pathlib.Path(tmp) / "tables/CONSTANTS.txt").read_text()
-            self.assertEqual(ints(default)[:3], [1500, 4, 4])
+            self.assertEqual(ints(default)[:3], [1984, 4, 5])
             m.write_pack(tmp, ["CONSTANTS"], {"fear_level": 100})
             self.assertNotEqual((pathlib.Path(tmp) / "tables/CONSTANTS.txt").read_text(), default)
         self.assertEqual(m.parse_knobs("fear_level=100,bribe=150"), {"fear_level": 100, "bribe": 150})
@@ -1082,6 +1368,26 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual([labels[key] for key in (0x79C6F8, 0x79C6EC, 0x79C68C)],
                          ["Shops and offices", "Factories", "Homes"])
 
+    def test_role_names_beats_and_signs(self):
+        from blender.buildings import emblems, overhead_layout
+        rows = m.economics_table()
+        self.assertEqual(len(m.ROLES), len(rows))
+        for i, (role, row) in enumerate(zip(m.ROLES, rows)):
+            self.assertEqual(row["name"], role.name, i)
+            self.assertEqual(bool(row["police"][2]), role.beat, i)
+        self.assertEqual(set(emblems.SIGNS), set(overhead_layout.LANDMARKS))
+        for kind, key in overhead_layout.LANDMARKS:
+            rec = {7: 153, 8: 156}.get(kind, 0) + key
+            self.assertEqual(emblems.SIGNS[kind, key], m.ROLES[rec].sign)
+            self.assertTrue(m.ROLES[rec].sign)
+        self.assertEqual(rows[102]["name"], "Union Bank")
+        self.assertTrue(rows[102]["police"][2])
+        self.assertNotIn("Bank", rows[64]["name"])
+        for i, name, icon in ((2, "Labour Bureau", "case"), (4, "Fire House", "helmet"),
+                              (8, "Electric Company", "bolt"), (12, "Post Office", "mail"),
+                              (13, "City Reservoir", "drop")):
+            self.assertEqual((rows[156 + i]["name"], emblems.SIGNS[8, i]), (name, icon))
+
     def test_all_four_municipal_corners_have_capacity(self):
         records = m.economics_table()
         corner = sum(m.ECON_GROUPS[:6]) + 11
@@ -1104,13 +1410,18 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual([t[i]["size"] for i in m.LANDMARKS_COMMERCIAL], [8, 8, 8])
         self.assertEqual([i for i, r in enumerate(t[:117]) if r["size"] == 3], sorted(m.SIZE3))
         self.assertTrue(all(m.ECON_GROUPS[0] <= i < m.ECON_GROUPS[0] + m.ECON_GROUPS[1] for i in m.LANDMARKS_INDUSTRIAL))
-        # numbers: every group column fits the tables a start uses (15 profit groups, 8 running-cost columns)
-        self.assertTrue(all(r["pg"] < m.INCOME_PG and r["bref"] < m.RUNNING_COLUMNS for r in t))
+        self.assertTrue(all(r["pg"] < m.INCOME_COLUMNS and r["bref"] < m.RUNNING_COLUMNS for r in t))
+        self.assertTrue(all((r["pg"] == m.HOUSE_GROUP) == (r["group"] == 7) for r in t))
+        self.assertTrue(all(r["head"][0] < m.HOUSE_GROUP for r in m.illegal_economics_table()))
         self.assertTrue(all(r["ccmin"] <= r["cc"] <= r["ccmax"] and r["lvmin"] <= r["lvmax"] for r in t))
         # the three economy knobs move their numbers and nothing else
         base = {k: v[0] for k, v in m.ECONOMY_KNOBS.items()}
         self.assertEqual(base, dict(econ_price=100, econ_capacity=33, econ_profit=100, econ_income=200, econ_protection=40, cost_fraction=50, land_multiple=2))
-        for knob, field in (("econ_price", "setup"), ("econ_capacity", "cc"), ("econ_profit", "ip"), ("econ_protection", "prot")):
+        for r in t[:150]:
+            self.assertGreaterEqual(r["pg"], m.FIRST_TRADE_GROUP)
+            self.assertEqual((r["cc"], r["ccmin"]), (0, 0))
+            self.assertGreaterEqual(r["ccmax"], 64)
+        for knob, field in (("econ_price", "setup"), ("econ_capacity", "ccmax"), ("econ_profit", "ip"), ("econ_protection", "prot")):
             lo = m.economics_table({knob: m.ECONOMY_KNOBS[knob][1] + 1})
             self.assertLess(sum(r[field] for r in lo), sum(r[field] for r in t), knob)
         # every knob extreme stays inside the engine's limits
@@ -1133,7 +1444,7 @@ class DataPackTests(unittest.TestCase):
             (edit(lambda x: x[5].update(name="")), "record 5: the name"),
             (edit(lambda x: x[5].update(ip=256)), "record 5: ip is 256"),
             (edit(lambda x: x[5].update(lvmin=200)), "lvmin 200 is above lvmax"),
-            (edit(lambda x: x[5].update(cc=1)), "cc 1 is outside"),
+            (edit(lambda x: x[5].update(cc=1, ccmax=0)), "cc 1 is outside"),
             (edit(lambda x: x[5].update(setup=1_000_001)), "setup is 1000001"),
         ):
             with self.assertRaisesRegex(ValueError, msg):
@@ -1141,6 +1452,22 @@ class DataPackTests(unittest.TestCase):
         text = m.economics_text()
         body = [l for l in text.splitlines() if not l.startswith("#")]
         self.assertEqual(body[:4], ["171", "8", "117 0", "Baker"])
+
+    def test_industry_and_price_spread(self):
+        sites = m.economics_table()[:150]
+        works = sites[117:]
+        self.assertTrue(all(r["lvmin"] == 0 and r["lvmax"] >= 160 for r in works))
+        self.assertTrue(all(r["ccmax"] in (64, 128) for r in works))
+        self.assertLess(sum(r["ccmax"] for r in works) // 64, 45)
+        self.assertTrue(4600 <= max(r["setup"] for r in sites) <= 5200)
+        self.assertTrue(450 <= max(r["prot"] for r in sites) <= 520)
+        self.assertTrue(30 <= min(r["prot"] for r in sites) <= 35)
+        costs = [row[0] for row in m.empty_land_cost_table()]
+        self.assertTrue(40 <= costs[0] <= 50 and 650 <= costs[-1] <= 750)
+        self.assertTrue(all(a < b for a, b in zip(costs, costs[1:])))
+        for band in range(16):
+            mid = band * 16 + 8
+            self.assertTrue(any(r["lvmin"] <= mid <= r["lvmax"] for r in sites[:117]))
 
     def test_running_costs_and_empty_land_cost_rules(self):
         r = m.running_costs_table()
@@ -1155,7 +1482,7 @@ class DataPackTests(unittest.TestCase):
         e = m.empty_land_cost_table()
         self.assertEqual((len(e), len(e[0])), (16, 1))
         cheapest = min(x["setup"] for x in m.economics_table() if x["group"] == 0)
-        self.assertEqual((e[0][0], e[15][0]), (2 * cheapest, 2 * cheapest * 30 // 15))
+        self.assertEqual((e[0][0], e[15][0]), (2 * cheapest // 9, 2 * cheapest * 16 // 9))
         self.assertTrue(all(e[b][0] <= e[b + 1][0] for b in range(15)))
         self.assertEqual(ints(m.empty_land_cost_text())[:2], [1, e[0][0]])
         with self.assertRaisesRegex(ValueError, "row 0 column 0 is 32768"):
@@ -1216,7 +1543,7 @@ class DataPackTests(unittest.TestCase):
         flat = ints(m.suspicion_text())
         self.assertEqual(flat, [v for r in m.suspicion_table() for v in r])
         inc = ints(m.income_text())
-        self.assertEqual((inc[0], inc[1:]), (15, [v for r in m.income_table() for v in r]))
+        self.assertEqual((inc[0], inc[1:]), (m.INCOME_COLUMNS, [v for r in m.income_table() for v in r]))
 
     def test_validators_reject_each_fault(self):
         good = m.hit_table()
@@ -1305,7 +1632,10 @@ class DataPackTests(unittest.TestCase):
         civic = sum(m.ECON_GROUPS[:6])
         self.assertGreater(rows[civic + 7][70], 0)  # chief's station
         self.assertGreater(rows[civic][7 + 11], 0)  # mayor's office
-        self.assertGreater(rows[civic + 7][7 + 13], 0)
+        beats = set(m.LANDMARKS_COMMERCIAL) | {102} | {civic + i for i in (0, 1, 2, 3, 5, 6, 7, 8, 10, 12, 13)}
+        self.assertEqual({i for i, row in enumerate(rows) if row[20]}, beats)
+        for i in beats:
+            self.assertGreater(rows[i][21], rows[i][20])
         for i in m.LANDMARKS_COMMERCIAL:
             for offset in (7 + 11, 7 + 13):
                 self.assertGreater(rows[i][offset + 1], rows[i][offset])
@@ -1538,11 +1868,55 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual(locs[0]["grids"][1], locs[1]["grids"][0])
         self.assertEqual(sum(bool(p) for col in locs[0]["grids"][0]["cells"] for p in col), 15)
 
+    def test_waterfront_both_views_keep_the_bank_and_bridge_cells(self):
+        from blender.buildings import layout
+
+        locs = m.rendered_locations()["locations"]
+        # Opposite banks swap, and the near left tower becomes the far right.
+        opposite = [0x45, 0x44, 0x47, 0x46, 0x4a, 0x4b, 0x48, 0x49,
+                    0x4e, 0x4f, 0x4c, 0x4d, 0x53, 0x52, 0x51, 0x50,
+                    0x54, 0x56, 0x55, 0x5a, 0x59, 0x58, 0x57]
+        for i, other in enumerate(opposite, 0x44):
+            grids = locs[i]["grids"]
+            self.assertEqual(grids[1], locs[other]["grids"][0], i)
+            self.assertEqual(grids[:2], grids[2:])
+            grid = grids[0]
+            for _, x, y in layout.MODULES["water"]:
+                self.assertTrue(grid["cells"][x][y + grid["cols"] - m.LOC_COLS], i)
+            if i != 0x54:
+                self.assertNotEqual(grid, locs[0x54]["grids"][0], i)
+        for i, name in enumerate(("span_ne", "span_sw", "pier_n", "pier_w", "pier_e", "pier_s"), 0x55):
+            grid = locs[i]["grids"][0]
+            self.assertEqual(grid["cols"] * 32, layout.height(name))
+            for p, x, y in layout.MODULES[name]:
+                self.assertEqual(grid["cells"][x][y], p, (i, x, y))
+        # Missing tower cells used to show open water through the stone.
+        for i, side, span in ((0x57, "nw", "ne"), (0x58, "nw", "sw"),
+                              (0x59, "se", "ne"), (0x5a, "se", "sw")):
+            grid = locs[i]["grids"][0]
+            for name in ("quay_" + side, "span_" + span):
+                for _, x, y in layout.MODULES[name]:
+                    cell = grid["cells"][x][y + grid["cols"] - m.LOC_COLS]
+                    self.assertNotIn(cell, {0, *(p for p, _, _ in layout.MODULES["water"])}, (i, x, y))
+
+    def test_street_cut_keeps_rafters_for_damage_and_varies_intact_lots(self):
+        from blender.buildings import layout
+
+        d = m.rendered_locations()
+        upper, base = d["lists"][:2]
+        # The city rolls slots 1..3 independently at each height.
+        for ids, modules in ((upper, ("cutaway", "cutaway_boards", "cutaway_rooms", "cutaway")),
+                             (base, ("cutbase", "cutbase_boiler", "cutbase", "cutbase_cellar"))):
+            for i, name in zip(ids, modules, strict=True):
+                pieces = {p for p, _, _ in layout.MODULES[name]}
+                for grid in d["locations"][i]["grids"]:
+                    drawn = {p for column in grid["cells"] for p in column if p}
+                    self.assertEqual(drawn, pieces, (i, name))
+
     def test_station_joins_the_deck_without_generic_storeys_in_either_view(self):
         from blender.buildings import layout
 
         locs = m.rendered_locations()["locations"]
-        self.assertEqual([i for i, loc in enumerate(locs) if loc.get("whole_building")], [259, 282, 283])
         for i, normal, flipped in ((259, "station", "station"), (282, "station_hall", "station_steps"),
                                    (283, "station_steps", "station_hall")):
             for grid, name in zip(locs[i]["grids"], (normal, flipped) * 2, strict=True):
@@ -1596,15 +1970,61 @@ class DataPackTests(unittest.TestCase):
             self.assertNotIn(tile, (0, 2))
             self.assertEqual(QUADS[tile], QUADS[m.pavement_shape(i)])
 
+    def test_complete_street_buildings_share_every_borrowed_cell(self):
+        from blender.buildings import layout
+
+        locs = m.rendered_locations()["locations"]
+
+        def check(i, rows, *layers):
+            expected = {}
+            for name, shift, ids in layers:
+                for p, x, y in layout.MODULES[name]:
+                    if ids is None or p in ids:
+                        expected[x, y + shift] = p
+            self.assertTrue(locs[i]["whole_building"])
+            for g in locs[i]["grids"]:
+                self.assertEqual((g["rows"], g["cols"]), (6, rows))
+                self.assertEqual({(x, y): p for x, c in enumerate(g["cells"])
+                                  for y, p in enumerate(c) if p}, expected, i)
+
+        check(247, 16, ("nave", 6, None), ("steeple", 0, None))
+        check(271, 10, ("nave", 0, None))
+        check(245, 9, ("hall", 0, None))
+        check(307, 7, ("lantern", 0, range(2090, 2120)))
+        for i in (249, 250, 251, 252, 254, 255, 256, 258, 260, 261):
+            check(i, 11, ("civic", 0, None))
+        for i in (280, 286, 301, 285, 284, 302, 281, 303, 278, 304):
+            check(i, 11, ("civic", 0, None), ("corner", 0, None))
+        house = [("flats", 5, {1518}), ("balcony", 3, {1675, 1682, 1683}), ("rowhouse", 0, None)]
+        check(267, 10, ("depot", 5, {1469}), ("mill", 3, {1635, 1642, 1643}), ("works", 0, None))
+        check(268, 10, *house)
+        check(269, 10, *house, ("terrace", 0, None))
+
     def test_lot_interior_and_fences_form_one_lawn(self):
-        from blender.buildings import overhead_layout as art
+        from blender.buildings import layout, overhead_layout as art
 
         d = m.rendered_locations()
         m.fit_rooftops(d)
         locs = d["locations"]
-        for i in (0x29, 0x37, *range(m.LOC_TABLE[10], m.LOC_TABLE[11])):
+        for i in range(m.LOC_TABLE[10], m.LOC_TABLE[11]):
+            self.assertIn(locs[i]["flag"], art.REPEATS)
+        for i in (0x29, 0x37):
             self.assertEqual(locs[i]["flag"], art.LAWNS[-1])
-            self.assertEqual(locs[i]["grids"], locs[0x38]["grids"])
+            for edge in range(0x38, 0x44):
+                views = locs[edge]["grids"]
+                self.assertEqual(locs[i]["grids"][:2], views[:2])
+                self.assertNotEqual(views[2], views[3])
+                self.assertEqual(views[2], locs[edge ^ 2]["grids"][3])
+        # Walking around a lot from its west corner: north-west run,
+        # north corner, north-east run, and so on. Opposite pairs alone
+        # cannot detect the two map axes being exchanged.
+        for sides, base in ((("nw", "ne", "se", "sw"), 0x38),
+                            (("w", "n", "e", "s"), 0x3c),
+                            (("w", "n", "e", "s"), 0x40)):
+            for i, side in enumerate(sides):
+                cells = locs[base+i]["grids"][2]["cells"]
+                for p, x, y in layout.MODULES["fence_" + side]:
+                    self.assertEqual(cells[x][y], p, (base+i, side))
         # Top, right, bottom and left; outer and inner corners start at top left.
         for start, first in ((0x38, 25), (0x3C, 29), (0x40, 33)):
             self.assertEqual([locs[start + k]["flag"] for k in range(4)], list(range(first, first + 4)))
@@ -1627,7 +2047,11 @@ class DataPackTests(unittest.TestCase):
                 self.assertTrue(all(0 <= f < art.ROOFS for f in flags))
                 self.assertEqual([art.QUADS[f] for f in flags[:4]], ["tl bl", "tr br", "tl tr", "bl br"])
                 self.assertIn(flags[0x37], art.LAWNS)
-                self.assertIn(flags[0x54], art.WATER)
+                # The extra runs on the two diagonal bends continue the
+                # north, east, west and south banks up to the corner.
+                self.assertEqual(flags[0x50:0x54], [flags[i] for i in (0x46, 0x45, 0x44, 0x47)])
+                self.assertEqual(set(flags[0x44:0x5B]), set(art.WATER) - {56})
+                self.assertNotIn(flags[0x54], flags[0x44:0x54])
                 self.assertTrue(all(flags[i] in art.RAIL_ROOFS for i in d["lists"][2]))
                 for middle, extra, tops in d["sequences"]:
                     self.assertTrue(all(flags[i] in art.REPEATS for i in middle + extra + tops))

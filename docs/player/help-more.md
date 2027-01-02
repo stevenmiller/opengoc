@@ -60,10 +60,10 @@ here.
 The closest view. Only here can you pick your own people and give them direct orders from the order column (Kill,
 Assault, Tail, Go to, Flee, Cancel).
 
-Click one of your gangsters once to open his small window with Center, Change View, Cancel Order, Wait / Continue
+Click one of your gangsters once to open his small window with Centre, Change View, Cancel Order, Wait / Continue
 and Get out of Vehicle. Watching a job from close up is also the best way to see why it went wrong.
 
-## 6, 24, 219 | Center on headquarters
+## 6, 24, 219 | Centre on headquarters
 
 Jumps the view to your headquarters. Your hoods return there at the end of each week, and the gang's cars are
 parked there.
@@ -217,7 +217,7 @@ window's Cancel Order for that.
 
 # Person windows
 
-## 63, 534 | Center (person window)
+## 63, 534 | Centre (person window)
 
 Centres the main view on this person. Handy before you give a street order.
 

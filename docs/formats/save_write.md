@@ -147,6 +147,48 @@ Tests (`cargo test --release -p sim --test world_refs`):
   `the analysis runner`.
 
 Game front end: `cargo run --release -p game -- --save "save A" --save-out <path> [--weeks N] [--ticks N]`
-loads the save, runs the weeks / ticks, writes the world and exits (no window; `crates/game/src/save_out.rs`). With
-no weeks/ticks the output equals the loaded file byte for byte (checked on save A). After ticks the file is
-written, but chunk 12 is the loaded one (see above), so `TODO(verify)` whether the original game loads it.
+loads the save, runs the weeks / ticks, writes the world and exits (no window, `crates/game/src/save_out.rs`).
+
+### Save mode
+
+OpenGOC appends record `0x35` to the optional block after the counted chunks. Its 34-byte payload holds
+a version byte (1), a mode byte (0 for normal, 1 for Independent) and a 32-byte hash of the loaded tables
+and simulation assets before city setup. Including its tag and length, the record adds 39 unpacked bytes.
+If this is the first record, the block header adds another 12 bytes. Compression can change the entire file.
+The record leaves all counted chunk bytes intact. The original chunk reader (0x5F1450) stops at that count.
+
+The game accepts unmarked files, refuses a different mode and warns on a different hash in the same mode.
+Saving again records the current data. LAN peers must match both because they simulate the same game.
+
+#### Repeat the native load check
+
+On 2026-12-31 the original loaded all four normal-mode pairs below (`faba3311` and `359bd373`).
+For each pair all counted chunks matched byte for byte both immediately after loading and after
+the weekly turn. The GZ3 pair had one arrest marker. This covers one example per case, with
+the [known limits on mid-week saves](save_state.md#loading-a-save-with-markers).
+The original also loaded and saved one Independent start at zero ticks. Play with Independent
+data in the original remains unverified.
+
+Use the private Windows runner and its matching door table. Build the release game from `faba3311`
+and the candidate in separate directories. Run each command with both executables, using a different
+unused output path outside git and the install each time. Keep the default fixes on.
+
+| Case | Arguments to the game |
+| --- | --- |
+| Fresh | `--new Scene1.dat --save-out OUT` |
+| Three played weeks | `--new Scene1.dat --png UNUSED.png --play-weeks 3 --play-out OUT` |
+| Mid-week | `--new Scene1.dat --ticks 12000 --save-out OUT` |
+| GZ3 | `--save PRIVATE_MARKER_SAVE --save-out OUT` with the same single-player arrest checkpoint |
+
+For each pair, run the following command from the candidate checkout. Add `--normal-boundary` for
+the fresh and three-week pairs to close the organiser before starting the street simulation.
+
+```text
+python tools/check_save_mode.py --oracle RUNNER_DIR --doors DOORS_FILE OLD_SAVE NEW_SAVE
+```
+
+The check skips without the private runner. It requires identical counted chunks and the same optional
+records followed by one new normal-mode record. It passes the packed files directly to `run.py`.
+Separate launches compare all counted bytes of the original's saves after zero ticks and after
+24,000 ticks and the weekly turn. This checks saved city and organiser state. The runner draws no
+screens. Keep the runner's inputs and outputs private.

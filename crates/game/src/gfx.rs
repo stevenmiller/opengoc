@@ -814,6 +814,30 @@ impl Frame {
         self.text_run(art, x, y, s, 0, gap)
     }
 
+    fn trace_ink(font: &[spr::Sprite], x: i32, y: i32, s: &str, extra: i32, gap: i32) {
+        // Geometry only. Measure actual ink before clipping, including glyph bearings.
+        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *TRACE.get_or_init(|| std::env::var_os("GOC_ORG_DRAWS").is_some()) {
+            let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+            ctext_run(font, CTEXT_SPACING, s, extra, gap, |g, pen| {
+                let w = i32::from(g.w);
+                for (i, &pixel) in g.pixels.iter().enumerate() {
+                    if pixel != 0 && w > 0 {
+                        let dx = pen + i as i32 % w;
+                        let dy = i32::from(g.y) + i as i32 / w;
+                        left = left.min(dx);
+                        top = top.min(dy);
+                        right = right.max(dx + 1);
+                        bottom = bottom.max(dy + 1);
+                    }
+                }
+            });
+            if left < right {
+                eprintln!("INK {x} {y} {left} {top} {right} {bottom}");
+            }
+        }
+    }
+
     fn text_run(&mut self, art: &Art, x: i32, y: i32, s: &str, extra: i32, gap: i32) -> i32 {
         if self.small {
             // Glyphs at their own size from the mapped start; the end goes back to virtual coordinates.
@@ -823,6 +847,7 @@ impl Frame {
             self.small = true;
             return x + Frame::unmap(end - sx, 0).0;
         }
+        Self::trace_ink(art.glyphs(), x, y, s, extra, gap);
         // The font files are 1-bit masks (TextFont pixels 1, Interface Font.spr pixels 255); the original colours
         // them per text record (byte +8 = fg palette index, +9 = bg, see org_art::ink).
         let ink = art.ink.get().unwrap_or(art.rgb[1]);
@@ -907,6 +932,7 @@ impl Frame {
     /// width unused; see [`Frame::ctext_width`] for the advance. Returns the pen x after the text. Ignores
     /// `small`.
     pub fn ctext(&mut self, font: &[spr::Sprite], ink: u32, x: i32, y: i32, s: &str) -> i32 {
+        Self::trace_ink(font, x, y, s, 0, 0);
         if let Some(end) = self.write_down(None, font, CTEXT_SPACING, ink, x, y, s, 0, 0) {
             return x + end;
         }
@@ -1071,6 +1097,11 @@ pub fn flow(font: &[spr::Sprite], text: &str, width: i32) -> Vec<(String, i32)> 
 
 /// [`flow`] in a font with glyph spacing `spacing` (the SP fonts: 0).
 pub fn flow_sp(font: &[spr::Sprite], spacing: i32, text: &str, width: i32) -> Vec<(String, i32)> {
+    flow_sp_with_breaks(font, spacing, text, width, |_| true)
+}
+
+/// As in flow_sp, but allow the caller to keep a space and the following word on the same line.
+pub fn flow_sp_with_breaks(font: &[spr::Sprite], spacing: i32, text: &str, width: i32, can_break: impl Fn(&[char]) -> bool) -> Vec<(String, i32)> {
     let cs: Vec<char> = text.chars().collect();
     let n = cs.len();
     let seg = |a: usize, b: usize| cs[a..b].iter().collect::<String>();
@@ -1078,10 +1109,16 @@ pub fn flow_sp(font: &[spr::Sprite], spacing: i32, text: &str, width: i32) -> Ve
     // line start, the scan position after the last break point that fitted, break points that fitted, the
     // width of the line up to that break point
     let (mut start, mut fit, mut gaps, mut fit_w) = (0usize, None::<usize>, 0i32, 0i32);
+    // A protected space still takes justification once its whole phrase fits.
+    let mut protected = 0;
     let mut i = 0;
     while i <= n {
         let c = cs.get(i).copied().unwrap_or('\0');
         match c {
+            ' ' if !can_break(&cs[i + 1..]) => {
+                protected += 1;
+                i += 1;
+            }
             ' ' | '\t' | '\u{1}' | '\u{2}' | '\0' => {
                 let end = if c == '\u{2}' { (i + 2).min(n) } else { i };
                 i = if c == '\u{2}' { i + 2 } else { i + 1 };
@@ -1099,14 +1136,17 @@ pub fn flow_sp(font: &[spr::Sprite], spacing: i32, text: &str, width: i32) -> Ve
                     fit = None;
                     gaps = 0;
                 } else {
-                    gaps += 1;
+                    gaps += 1 + protected;
                     fit = Some(i);
                     fit_w = w;
                 }
+                protected = 0;
             }
             '\n' => {
                 i += 1;
                 let w = Frame::ctext_width_sp(font, spacing, &seg(start, i - 1));
+                gaps += protected;
+                protected = 0;
                 if w >= width {
                     if let Some(b) = fit.filter(|&b| b > start) {
                         out.push((seg(start, b - 1), 0));

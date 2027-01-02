@@ -54,6 +54,7 @@ pub struct Heads {
     files: HashMap<String, Vec<spr::Sprite>>,
     /// The optional pack's indices are independent of the book and menu palettes.
     palette: Option<Arc<[u32; 256]>>,
+    independent: bool,
     /// Portrait width and height.
     size: i32,
 }
@@ -199,7 +200,7 @@ pub fn blit_at(f: &mut Frame, rgb: &[u32; 256], p: &Portrait, x: i32, y: i32) {
             let v = p.px[(r * n + c) as usize];
             let (fx, fy) = (x + c, y + r);
             if v != 0 && fx >= x0 && fy >= y0 && fx < x1 && fy < y1 {
-                f.px[(fy * f.w + fx) as usize] = rgb[v as usize];
+                f.px[(fy * f.w + fx) as usize] = p.print.as_ref().map_or(rgb[v as usize], |pixels| pixels[(r * n + c) as usize]);
                 f.cover((fy * f.w + fx) as usize);
             }
         }
@@ -250,7 +251,7 @@ impl Heads {
                 let data = read(&format!("Graphics/Portraits/{size}/{name}"))?;
                 files.insert(name.clone(), spr::parse(&data).map_err(|e| e.to_string())?);
             }
-            return Ok(Heads { tables, files, size, palette: Some(Arc::new(palette)) });
+            return Ok(Heads { tables, files, size, palette: Some(Arc::new(palette)), independent: g.is_independent() });
         }
         for name in tables.clothes_files.iter().chain(tables.faces.iter().map(|f| &f.file)) {
             let key = name.to_ascii_lowercase();
@@ -264,7 +265,7 @@ impl Heads {
                 }
             }
         }
-        Ok(Heads { tables, files, size, palette: None })
+        Ok(Heads { tables, files, size, palette: None, independent: false })
     }
 
     fn sprite(&self, file: &str, idx: u32) -> Option<&spr::Sprite> {
@@ -326,6 +327,60 @@ pub struct Portrait {
     pub px: Vec<u8>,
     pub size: i32,
     palette: Option<Arc<[u32; 256]>>,
+    print: Option<Vec<u32>>,
+}
+
+/// The studio kit reserves six inks for photo paper (blender/portraits/convert.py).
+/// Smooth only the cut edge after stacking all clothing, hair and hat layers.
+fn studio_print(px: &[u8], n: usize, rgb: &[u32; 256]) -> Vec<u32> {
+    let paper = |v| (249..=254).contains(&v);
+    let mut out: Vec<_> = px.iter().map(|&v| rgb[usize::from(v)]).collect();
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            let i = y * n + x;
+            let v = px[i];
+            if v == 0 {
+                continue;
+            }
+            let neighbours = [i - 1, i + 1, i - n, i + n].map(|j| px[j]);
+            let crosses = |other| other != 0 && paper(other) != paper(v);
+            if !neighbours.iter().copied().any(crosses) {
+                continue;
+            }
+            // Accumulate channels separately to avoid carrying across byte boundaries.
+            let channel = |shift: u32| {
+                let value = |p: u8| (rgb[usize::from(p)] >> shift) & 255;
+                let mut total = value(v) * 4;
+                for other in neighbours {
+                    total += value(if crosses(other) { other } else { v });
+                }
+                ((total + 4) / 8) << shift
+            };
+            out[i] = channel(16) | channel(8) | channel(0);
+        }
+    }
+    out
+}
+
+#[test]
+fn studio_contours_preserve_internal_detail_and_clear_keys() {
+    for n in [64, 80] {
+        for paper in 249..=254 {
+            let mut rgb = [0; 256];
+            rgb[paper as usize] = 0xffffff;
+            rgb[2] = 0xff0000;
+            let mut px = vec![paper; n * n];
+            let i = n * n / 2 + n / 2;
+            px[i..i + 4].copy_from_slice(&[1, 2, 1, 0]);
+            px[i - n + 1] = 1;
+            px[i + n + 1] = 1;
+            let print = studio_print(&px, n, &rgb);
+            assert_eq!(print[i + 1], rgb[2]);
+            assert_eq!(print[i + 3], 0);
+            assert_eq!(print[i], 0x606060);
+            assert_eq!(print[i - 1], 0xdfdfdf);
+        }
+    }
 }
 
 impl Portrait {
@@ -401,22 +456,28 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
     // build is a new `CreateSurface` (offscreen, video memory, else system memory), whose content DirectDraw leaves
     // undefined; the store build's surfaces come from patch.dll's `FakeDirectDraw1::CreateSurface`, not decoded).
     let mut px = vec![0u8; (size * size) as usize];
-    let mut put = |s: &spr::Sprite| {
-        for r in 0..i32::from(s.h) {
+    // The independent wardrobe puts rear brims behind the face, then garments and hat fronts
+    // over it. Cut both layers at mid-frame for news, including caps bundled with uniforms.
+    let clothes_top = if h.independent && style == Style::News { size / 2 } else { 0 };
+    let mut put = |s: &spr::Sprite, top: i32| {
+        let mut torso = false;
+        for r in (top - i32::from(s.y)).max(0)..i32::from(s.h) {
             for c in 0..i32::from(s.w) {
                 let v = s.pixels[(r * i32::from(s.w) + c) as usize];
                 let (x, y) = (i32::from(s.x) + c, i32::from(s.y) + r);
                 if v != 0 && (0..size).contains(&x) && (0..size).contains(&y) {
                     px[(y * size + x) as usize] = v;
+                    torso |= y >= size * 3 / 4;
                 }
             }
         }
+        torso
     };
     let fl = &face.sprites;
     if style != Style::News {
         // 0x53D690 / 0x53DB80: the face file's sprite `list[0]` before anything else (no draw)
         if let Some(sp) = fl.first().and_then(|&i| h.sprite(&face.file, i)) {
-            put(sp);
+            put(sp, 0);
         }
     }
     let clothes = if list.is_empty() {
@@ -440,7 +501,7 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
         for (i, &p) in picks.iter().enumerate() {
             if let (Some(&s), Some(&f)) = (l0.sprites[i].get(p), l0.files[i].get(p)) {
                 if let Some(sp) = t.clothes_files.get(f as usize).and_then(|n| h.sprite(n, s)) {
-                    put(sp);
+                    put(sp, clothes_top);
                 }
             }
         }
@@ -448,18 +509,30 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
     if fl.len() >= 6 {
         for idx in [fl[1], fl[4] + u32::from(parts[0]), fl[3] + u32::from(parts[1]), fl[2] + u32::from(parts[2]), fl[5] + u32::from(parts[3])] {
             if let Some(sp) = h.sprite(&face.file, idx) {
-                put(sp);
+                put(sp, 0);
             }
         }
     }
-    // The replacement second layer contains only hats, including the uniform cap.
-    if let Some(c) = clothes.filter(|_| style != Style::News || h.palette.is_none()) {
+    if let Some(c) = clothes.filter(|_| style != Style::News || h.palette.is_none() || h.independent) {
         let l1 = &c.layers[1];
+        let mut dressed = false;
         for (i, part) in l1.sprites.iter().enumerate() {
             let p = picks.get(i).copied().unwrap_or(0);
             if let (Some(&s), Some(&f)) = (part.get(p), l1.files[i].get(p)) {
                 if let Some(sp) = t.clothes_files.get(f as usize).and_then(|n| h.sprite(n, s)) {
-                    put(sp);
+                    dressed |= put(sp, clothes_top);
+                }
+            }
+        }
+        // Optional pieces can all be empty together (e.g. blouse and coat). Use the
+        // first garment in this outfit without advancing the card or news RNG.
+        if h.independent && !dressed {
+            let sprites = l1.sprites.iter().flatten().zip(l1.files.iter().flatten());
+            for (&s, &f) in sprites {
+                if let Some(sp) = t.clothes_files.get(f as usize).and_then(|n| h.sprite(n, s)) {
+                    if i32::from(sp.y) + i32::from(sp.h) > size * 3 / 4 && put(sp, clothes_top) {
+                        break;
+                    }
                 }
             }
         }
@@ -472,7 +545,8 @@ fn build_parts(h: &Heads, bits: u32, slot: usize, seed: u32, style: Style) -> Op
             }
         }
     }
-    Some(Portrait { px, size, palette: h.palette.clone() })
+    let print = h.palette.as_deref().filter(|_| style != Style::News).map(|rgb| studio_print(&px, size as usize, rgb));
+    Some(Portrait { px, size, palette: h.palette.clone(), print })
 }
 
 /// 0x53F130 can find a replacement object by its saved person id (for example a new lieutenant).
@@ -655,7 +729,7 @@ mod tests {
         fs::write(dir.join("64/face-0.spr"), spr::write(&[dot(0), dot(1)]).unwrap()).unwrap();
         let g = GameDir::new(&root).with_pack(pack, true);
         for (file, style) in [("Heads.dat", Style::Photo), ("Hatless Heads.dat", Style::News)] {
-            let h = Heads::load_file(&g, "", file, 64).unwrap();
+            let mut h = Heads::load_file(&g, "", file, 64).unwrap();
             let p = build_parts(&h, 0, 0, 0, style).unwrap();
             let mut f = Frame::new(64, 64);
             blit_at(&mut f, &[0; 256], &p, 0, 0);
@@ -664,9 +738,67 @@ mod tests {
             } else {
                 assert_eq!(p.px[0], 0);
                 assert_eq!(f.px[1], 0x3a3a3a);
+
+                // A combined cap and uniform over the face, with a rear brim behind it.
+                h.independent = true;
+                h.tables.outfit_groups[0][0].push(0);
+                h.tables.clothes_files.push("uniform".into());
+                let layer = |id| heads::ClothesLayer { sprites: vec![vec![id]], files: vec![vec![0]] };
+                h.tables.clothes.push(heads::Clothes { layers: [layer(0), layer(1)] });
+                let mut front = dot(2);
+                front.h = 64;
+                front.pixels = vec![2; 64];
+                h.files.insert("uniform".into(), vec![dot(0), front]);
+                let paper = build_parts(&h, 0, 0, 0, Style::News).unwrap();
+                assert_eq!(&paper.px[..3], &[0, 1, 0]);
+                assert_eq!(paper.px[63 * 64 + 2], 2);
             }
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn independent_news_keeps_hair_and_card_clothes() {
+        let Some(pack) = std::env::var_os("OPENGOC_TEST_PORTRAIT_PACK") else {
+            eprintln!("skipped: set OPENGOC_TEST_PORTRAIT_PACK to the independent art and data pack");
+            return;
+        };
+        let g = GameDir::new(&pack).with_pack(&pack, true).with_independent(vec![]);
+        for small in [true, false] {
+            let card = Heads::load(&g, small, "Heads.dat").unwrap();
+            let news = Heads::load(&g, small, "Hatless Heads.dat").unwrap();
+            let mut bare = Heads::load(&g, small, "Hatless Heads.dat").unwrap();
+            for group in &mut bare.tables.outfit_groups {
+                group[0].clear();
+            }
+            let n = news.size as usize;
+            let chest = n * n * 3 / 4;
+            for (id, face) in news.tables.faces.iter().enumerate() {
+                for hair in 0..face.kinds[4] {
+                    let bits = id as u32 | hair << 6;
+                    let base = build_parts(&bare, bits, 0, 0, Style::News).unwrap();
+                    assert!(base.px[..n * n / 4].iter().filter(|&&p| p != 0).count() > n, "blank scalp {id}/{hair}");
+                    // Slots 0..3 cover lieutenants, both hood variants, leaders and advisers.
+                    // Seed 8 includes the empty blouse and coat combination.
+                    for (slot, seed) in [0, 1, 4, 8].into_iter().enumerate() {
+                        let photo = build_parts(&card, bits, slot, seed, Style::Photo).unwrap();
+                        let paper = build_parts(&news, bits, slot, seed, Style::News).unwrap();
+                        assert!(paper.px[..n * n / 2] == base.px[..n * n / 2], "hat or missing hair {id}/{hair}/{slot}");
+                        let mut changed = 0;
+                        for i in chest..n * n {
+                            let ink = paper.px[i];
+                            if ink != 0 {
+                                assert_eq!(ink, photo.px[i], "card mismatch {id}/{hair}/{slot}");
+                                changed += usize::from(ink != base.px[i]);
+                            }
+                        }
+                        // Require a fifth of the chest band to change. Two special faces
+                        // already wear suits in their base art, sometimes the same jacket.
+                        assert!(changed > n * n / 20, "bare torso {id}/{hair}/{slot}");
+                    }
+                }
+            }
+        }
     }
 
     /// Both heads sets load; the 640 set builds 64x64 portraits with pixels in the frame, the 800 set 80x80

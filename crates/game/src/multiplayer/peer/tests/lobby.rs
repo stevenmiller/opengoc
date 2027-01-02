@@ -52,7 +52,7 @@ fn peers_in(g: &formats::GameDir, host_store: std::path::PathBuf, join_cat: Opti
     // peer starts waiting for the other on this single test thread.
     let prepare = || {
         let city = Session::shared_city(g).unwrap();
-        let compat = Compatibility::new(&city).unwrap().for_dir(g);
+        let compat = Compatibility::new(&city).unwrap();
         (city, compat)
     };
     let (a, b) = (prepare(), prepare());

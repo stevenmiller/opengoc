@@ -289,7 +289,7 @@ pub fn plan_lines(w: &World, lt: ObjId) -> Vec<PlanLine> {
             kind: world::plan_kind(p),
             men: p.head.f_11,
             flags: world::plan_flags(p),
-            money: p.head.f_20.0 as i32,
+            money: crate::tick::order_business::order_money(w, &p.head),
             recruit_type: p.head.f_24,
             x: p.head.pos_14.x,
             y: p.head.pos_14.y,

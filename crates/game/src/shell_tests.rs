@@ -72,6 +72,7 @@ pub(super) fn ui(g: &GameDir, art: &Art, s: &Session, k: i32) -> Ui {
         quit: None,
         merger: None,
         book: black_book::State::default(),
+        notes: Default::default(),
         week_proc: None,
         layer_switch: None,
         leave: None,

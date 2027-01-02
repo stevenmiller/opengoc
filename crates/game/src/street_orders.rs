@@ -312,9 +312,10 @@ pub enum Act {
 }
 
 /// The result of [`give`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Given {
-    pub order_type: u8,
+    /// Go to and Flee share order type zero but need distinct confirmations.
+    pub mode: Mode,
     /// The leaders who took the order.
     pub leaders: Vec<ObjId>,
     /// Leaders refused (Kill without a gun).
@@ -475,7 +476,7 @@ pub fn template(next_id: &mut i16, mode: Mode, place: Option<Pos>) -> formats::s
 /// with an empty selection; the selection's orders take theirs in 0x6DA370 (`sim::street_order`).
 pub fn give(w: &mut World, st: &mut sim::tick::TickState, sel: &mut Vec<ObjId>, mode: Mode, target: Option<ObjId>, place: Option<Pos>) -> Given {
     use sim::tick::people::{PeopleRun, TickData};
-    let mut out_g = Given { order_type: mode.order_type(), ..Default::default() };
+    let mut out_g = Given { mode, leaders: Vec::new(), refused: Vec::new() };
     // dead / arrested hoods leave the selection (their marker bits cleared)
     for &id in sel.iter() {
         if !w.is_removed(id) && out(w, id) {
@@ -533,11 +534,12 @@ pub fn press_column(o: &mut Orders, s: &mut crate::session::Session, z: i32) -> 
 
 /// The strip message for an act.
 pub fn describe(a: &Act) -> Option<String> {
-    let name = |t: u8| match t {
-        0x1A => "Kill",
-        0x18 => "Assault",
-        0x1D => "Tail",
-        _ => "Go to / Flee",
+    let name = |mode| match mode {
+        Mode::Kill => "Kill",
+        Mode::Assault => "Assault",
+        Mode::Tail => "Tail",
+        Mode::GoTo => "Go to",
+        Mode::Flee => "Flee",
     };
     Some(match a {
         Act::Button(z) => ["Kill: pick a target", "Assault: pick a target", "Tail: pick a target", "Go to: pick a place", "Flee", "Cancelled"]
@@ -547,9 +549,13 @@ pub fn describe(a: &Act) -> Option<String> {
             .to_string(),
         Act::Select(_, true) => "Hood selected (Ctrl adds more)".to_string(),
         Act::Select(_, false) => "Hood deselected".to_string(),
-        Act::Order(g) if g.leaders.is_empty() && !g.refused.is_empty() => format!("{}: no gun", name(g.order_type)),
+        Act::Order(g) if g.leaders.is_empty() && !g.refused.is_empty() => format!("{}: no gun", name(g.mode)),
         Act::Order(g) if g.leaders.is_empty() => "No hood selected".to_string(),
-        Act::Order(g) => format!("{} order given to {} squad(s)", name(g.order_type), g.leaders.len()),
+        Act::Order(g) => {
+            let n = g.leaders.len();
+            let unit = if n == 1 { "squad" } else { "squads" };
+            format!("{} order given to {n} {unit}", name(g.mode))
+        }
     })
 }
 
@@ -576,6 +582,17 @@ mod tests {
 
     fn game() -> Option<formats::GameDir> {
         formats::test_game_dir()
+    }
+
+    #[test]
+    fn confirmations_identify_the_button_even_when_order_types_match() {
+        for (i, name) in ["Kill", "Assault", "Tail", "Go to", "Flee"].iter().enumerate() {
+            let mode = Mode::from(i as i32).unwrap();
+            let title = |leaders| describe(&Act::Order(Given { mode, leaders, refused: vec![] })).unwrap();
+            assert_eq!(title(vec![]), "No hood selected");
+            assert_eq!(title(vec![ObjId(1)]), format!("{name} order given to 1 squad"));
+            assert_eq!(title(vec![ObjId(1), ObjId(2)]), format!("{name} order given to 2 squads"));
+        }
     }
 
     /// Column without art: 0x70DA90(1) keeps it inside the view, the hit test bands of 0x70BC00 (x 4..=0x1A,
@@ -803,7 +820,7 @@ mod tests {
         let (gx, gy) = ground.unwrap();
         let act = click(&mut o, &mut s, &st, gx, gy);
         let Act::Order(given) = act else { panic!("no order: {act:?}") };
-        assert_eq!(given.order_type, 0);
+        assert_eq!(given.mode, Mode::GoTo);
         assert_eq!(given.leaders.len(), 1);
         let leader = given.leaders[0];
         let lp = sim::tick::people::Person::load(&s.world, leader).unwrap();

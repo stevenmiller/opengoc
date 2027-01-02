@@ -24,6 +24,12 @@ static HANSON_AT: AtomicUsize = AtomicUsize::new(0);
 /// `DAT_007C5E50`: the D+A+R+T cheat ran during this press of D.
 static DART_LATCH: AtomicBool = AtomicBool::new(false);
 
+/// Do not intercept a letter with a new shortcut during the original typed sequence.
+pub(crate) fn expects_letter(vk: u32) -> bool {
+    let i = HANSON_AT.load(Ordering::Relaxed);
+    i != 0 && HANSON.get(i).is_some_and(|&c| u32::from(c) == vk)
+}
+
 /// One typed character for the I LOVE HANSON matcher (only when no edit box has the focus). True when this
 /// character completed it and the player's cash was set to 50 000.
 pub fn hanson(w: &mut World, player: usize, c: u32) -> bool {

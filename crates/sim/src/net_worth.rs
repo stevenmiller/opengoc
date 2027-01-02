@@ -164,7 +164,7 @@ fn block_land(w: &World, x: u16, y: u16) -> u8 {
     w.game.city.blocks.get(usize::from(y / 5) * bw + usize::from(x / 5)).map_or(0, |b| b.b_68)
 }
 
-fn tile_land_price(w: &World, x: u16, y: u16) -> i32 {
+pub(crate) fn tile_land_price(w: &World, x: u16, y: u16) -> i32 {
     let land = block_land(w, x, y);
     let row0 = w.game.economy.empty_land_cost.get(usize::from(land >> 4)).and_then(|r| r.first()).copied().unwrap_or(0);
     land_price(row0)

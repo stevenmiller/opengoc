@@ -182,7 +182,7 @@ const DOOR_FRAMES: usize = 4;
 /// left / right lane, 12 / 13 pull out from / in from parked. A step turns the heading by `a` whole headings (one
 /// sixteenth of a turn, negative = left) and then drives `b` sub-units. The drive snaps the vehicle onto the next
 /// way-point's lane when a manoeuvre ends. Finish on that lane to avoid jumping across the road.
-fn maneuvers_v2() -> Vec<Vec<ScriptStep>> {
+pub fn maneuvers_v2() -> Vec<Vec<ScriptStep>> {
     let steps = |v: &[(i8, u16)]| -> Vec<ScriptStep> { v.iter().map(|&(a, b)| ScriptStep { a: a as u8, b, items: Vec::new() }).collect() };
     // Vehicle_route_corners (0x5F31E0) cuts BOTH approaches short by half a tile.
     // Vehicle_script_step (0x613B60) measures along the larger axis. At 22.5 degrees
@@ -209,8 +209,10 @@ fn maneuvers_v2() -> Vec<Vec<ScriptStep>> {
         steps(&[(-2, KERB), (2, TILE - 2 * KERB), (2, KERB), (-2, 1)]),
         corner(1),
         corner(-1),
-        // The two-stage stop starts one tile earlier (docs/status/indep-cars.md).
-        steps(&[(0, TILE / 2), (0, TILE / 2), (2, KERB), (-2, QUARTER - KERB)]),
+        // The two-stage stop starts one tile earlier. Stay just inside the
+        // approach half. From 48, the 48-unit pull-out can carry into the
+        // next row before a turn. The lane snap only adjusts the sub-tile.
+        steps(&[(0, TILE / 2), (0, TILE / 2), (2, KERB), (-2, QUARTER - KERB - 1)]),
         steps(&[(-2, KERB), (2, QUARTER - KERB), (0, TILE / 2), (0, TILE / 2)]),
         change(-2),
         change(2),
@@ -345,9 +347,9 @@ mod tests {
             assert_eq!(script.iter().map(|s| s.a as i8).sum::<i8>(), 0, "manoeuvre {n} ends on its first heading");
         }
         assert!(d.scripts.iter().flatten().all(|s| s.b > 0 && s.items.is_empty()));
-        // A two-stage stop adds a full tile to the one-stage approach.
+        // From a quarter tile in, leave room for the short pull-out.
         let run = |n: usize| d.scripts[n].iter().map(|s| u32::from(s.b)).sum::<u32>();
-        assert_eq!(run(8) - run(2), 96);
+        assert_eq!(24 + run(8) + run(3), 2 * 96 - 1);
         assert!(ActorDescription::parse(r#"{"generated":"procedural-v3"}"#).is_err());
     }
 

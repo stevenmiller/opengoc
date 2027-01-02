@@ -685,7 +685,7 @@ impl Roof {
                     }
                     let (sprite, rgb) = if bank {
                         let alt = match d.thing {
-                            crate::street::Thing::Obj(id) if !ra.traffic.is_empty() => traffic_variant(id.0, d.f0c, frame).and_then(|i| ra.traffic.get(i)),
+                            crate::street::Thing::Obj(id) if !ra.traffic.is_empty() => traffic_variant(id.0, d.f0c, frame, d.f54).and_then(|i| ra.traffic.get(i)),
                             _ => None,
                         };
                         (alt.or_else(|| ra.veh.get(frame)), &art.symbol_rgb)
@@ -1099,13 +1099,13 @@ fn lane_shift(b: u8, n: u8) -> (i32, i32) {
 }
 
 /// Same object slot and choice as street_draw. No extra frames in legacy or install-only games.
-fn traffic_variant(id: u32, look: u16, frame: usize) -> Option<usize> {
+fn traffic_variant(id: u32, look: u16, frame: usize, flags: u32) -> Option<usize> {
     let (first, count) = match (look, frame) {
         (9, 0..=15) => (0, 6),
         (18, 32..=47) => (16, 4),
         _ => return None,
     };
-    (crate::street_draw::pack_variant(id, look, count) == count).then_some(first + frame % 16)
+    (crate::street_draw::traffic_body(id, look, count, flags) == count).then_some(first + frame % 16)
 }
 
 /// A truck's / car's frame of `MEDMAP_VEHICLES.spr` (0x756FE0, classes 0xC / 0xD): the look's first frame
@@ -1565,6 +1565,150 @@ mod tests {
         let before = s.world.rng.seed;
         r.prepare_people(&mut s);
         assert_eq!(s.world.rng.seed, before);
+    }
+
+    // Draw a four-way junction on a UI layer. Resampling a joined surface
+    // must cover the seam even at fractional scale and with smoothing.
+    fn check_scaled_tiles(rgb: &[u32; 256], bank: &[Vec<u8>], size: i32) {
+        let side = 2 * size;
+        let steps = crate::uiscale::AUTO_STEPS;
+        for (i, pixels) in bank.iter().enumerate() {
+            let mut layer = Frame::ui(side, side);
+            for (x, y) in [(0, 0), (size, 0), (0, size), (size, size)] {
+                layer.tile(rgb, pixels, size, x, y);
+            }
+            for q in steps..=4 * steps {
+                let width = side * q / steps;
+                for smooth in [false, true] {
+                    let mut out = Frame::new(width, width);
+                    out.px.fill(u32::MAX);
+                    if q % steps == 0 {
+                        out.blit_scaled(&layer, q / steps, smooth);
+                    } else {
+                        out.blit_resampled(&layer, smooth);
+                    }
+                    assert!(!out.px.contains(&u32::MAX), "gap at tile {i}, size {size}, scale {q}/{steps}");
+                }
+            }
+        }
+    }
+
+    /// Check both native map grids before presentation. The organiser and main
+    /// view share these tiles and scale the completed frame as a unit.
+    #[test]
+    #[ignore = "set OPENGOC_ASSET_PACK to a rendered independent pack"]
+    fn independent_map_tiles() {
+        use formats::save::city::TileBody;
+        let pack = std::env::var_os("OPENGOC_ASSET_PACK").expect("independent pack");
+        let g =
+            formats::GameDir::without_executable(std::path::PathBuf::new()).with_pack(pack, true).with_independent(vec![]);
+        crate::fixes::init(&[], crate::edition::Edition::Legacy);
+        crate::fixes::init_rules(&[], None);
+        crate::names::init(&g);
+        let art = load(&g).expect("rooftop bank");
+        let plan = Art::load(&g).unwrap();
+        check_scaled_tiles(&plan.map_rgb, &plan.map_tiles, 32);
+        check_scaled_tiles(&plan.map_rgb, &art.roofs, CELL);
+        // The full paving tile has two rows and two columns of flags.
+        // In each half, both the outer and centre joints must be the
+        // darkest lines in their neighbourhood, even after quantization.
+        for axis in [1usize, 20] {
+            let across = 20 / axis;
+            for start in [1, 11] {
+                let brightness = |line: usize| {
+                    (start..start + 9).map(|p| {
+                        let index = art.roofs[18][line * axis + p * across];
+                        let rgb = plan.map_rgb[usize::from(index)];
+                        (rgb >> 16) + ((rgb >> 8) & 255) + (rgb & 255)
+                    }).sum::<u32>()
+                };
+                for joint in [0, 10] {
+                    let best = [joint, (joint + 19) % 20, joint + 1].into_iter().min_by_key(|&x| brightness(x));
+                    assert_eq!(best, Some(joint), "paving axis {axis}, course {start}");
+                }
+            }
+        }
+        let tables = formats::tables::Tables::load(&g).unwrap();
+        assert_eq!(tables.scenarios.len(), 7);
+        // City Plan block and rooftop pin for each municipal subtype.
+        // The depot and reservoir have no separate pin.
+        let civic = [
+            (42, Some(21)),
+            (51, Some(28)),
+            (45, Some(24)),
+            (54, Some(31)),
+            (46, Some(25)),
+            (43, Some(22)),
+            (48, Some(27)),
+            (44, Some(23)),
+            (6, Some(33)),
+            (52, Some(29)),
+            (38, None),
+            (57, Some(32)),
+            (47, Some(26)),
+            (8, None),
+        ];
+        let mut seen = [false; 14];
+        let mut gaps = 0;
+        for entry in &tables.scenarios {
+            let s = crate::session::Session::new_game(&g, &entry.title).unwrap();
+            let w = &s.world;
+            let tiles = crate::street::TileIndex::new(w);
+            let (bw, bh) = (w.game.city.blocks_w as i32, w.game.city.blocks_h as i32);
+            let roof = |x, y| {
+                let tile = tiles.get(w, x, y).expect("missing map tile");
+                art.roof_of[usize::from(*tile.pieces.last().expect("missing location"))]
+            };
+            for (bi, b) in w.game.city.blocks.iter().enumerate() {
+                assert_eq!(plan.map_tiles[b.v_64 as usize].len(), 32 * 32);
+                assert_eq!(plan.eco[b.v_64 as usize].len(), 32 * 32);
+                if let TileBody::Kind8 { b_44, .. } = &b.tiles[12].body {
+                    let x = bi as i32 % bw * 5 + 2;
+                    let y = bi as i32 / bw * 5 + 2;
+                    let frame = business_icon(w, x, y, &b.tiles[12], None, None, 0, &[]).map(|p| p.0);
+                    seen[usize::from(*b_44)] = true;
+                    assert_eq!((b.v_64, frame), civic[usize::from(*b_44)], "{}", entry.file);
+                }
+            }
+            for y in 0..bh * 5 {
+                for x in 0..bw * 5 {
+                    let n = roof(x, y);
+                    let i = roof_variant(&art.variants, n.into(), x, y);
+                    assert_eq!(art.roofs[i].len(), 400);
+                    assert_eq!(art.over[i].len(), 400);
+                    // A water cell needs a strip on every exposed edge.
+                    if !(37..=49).contains(&n) {
+                        continue;
+                    }
+                    let mut edges = 0;
+                    for (dx, dy, bit) in [(0, -1, 1), (1, 0, 2), (0, 1, 4), (-1, 0, 8)] {
+                        let (u, v) = (x + dx, y + dy);
+                        if (0..bw * 5).contains(&u) && (0..bh * 5).contains(&v) && !(37..=55).contains(&roof(u, v)) {
+                            edges |= bit;
+                        }
+                    }
+                    let drawn = match n {
+                        37 => 8,
+                        38 => 2,
+                        39 => 1,
+                        40 => 4,
+                        45 => 12,
+                        46 => 6,
+                        47 => 3,
+                        48 => 9,
+                        _ => 0,
+                    };
+                    if drawn != edges {
+                        if gaps < 15 {
+                            println!("gap {} {x},{y} roof {n} edges {edges}", entry.file);
+                        }
+                        gaps += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(gaps, 0);
+        assert!(seen.into_iter().all(|present| present), "missing municipal subtype: {seen:?}");
     }
 
     /// The art (skips without an install): 89 roof pairs, 13 border pieces, the icon and vehicle sheets, every

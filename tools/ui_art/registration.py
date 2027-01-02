@@ -105,7 +105,9 @@ PAIRS = {
     13: (14, 18),
     # The holder and pool pictures (37..54, 70..75) are inventory, not
     # buttons. Preserve both the muted and the full-colour model prints.
-    16: (7, 10, *range(13, 37, 3), 55, 58, 61, 64, 67, 76, 78, 80, 82),
+    # Market cards already carry a registered highlight. The generic
+    # two-pixel inset would paint over narrow parts of the model.
+    16: (7, 10, 31, 34, 55, 67, 76, 78, 80, 82),
     18: (*range(0, 27, 3), 27),
     20: range(0, 33, 3),
     22: (12, 16, 19, *range(34, 44, 2), *range(47, 57, 2), 57, 64),
@@ -118,6 +120,8 @@ SPLIT = {5: (150, 151), 7: (47, 48), 22: (28, 29), 26: (240, 241)}
 
 def pairs(res, bank):
     if bank == 7:
+        if res == '640':
+            yield from ((34, 35), (36, 37))
         yield from ((i, i+5) for i in range(5))
         yield from ((55, 54), (56, 57), (93, 94))  # the second down thumb is stored pressed first
     for i in PAIRS.get(bank, ()):
@@ -140,12 +144,34 @@ def highlight(face, red):
     return lit
 
 
+def tab_cells(res):
+    # The two rails use the same vector. Equal cells leave the narrow
+    # strip's last transparent column outside the artwork.
+    pitch = 68 if res == '640' else 85
+    return [(i*pitch, layout.TAB_Y[res], pitch, layout.SPRITES[res][0, 1][1]) for i in range(4)]
+
+
+def fit_tabs(rail, res):
+    """Redistribute the visible rims, preserving the palette and transparent gutters."""
+    cells = tab_cells(res)
+    # The loose native cells vary in width and have different bearings.
+    # Find the four painted runs before cropping so a repeat build is stable.
+    columns, _ = rail.getprojection()
+    edges = [i for i, (a, b) in enumerate(zip([0]+columns, columns+[0])) if a != b]
+    if len(edges) != 8:
+        return rail
+    result = Image.new('L', rail.size)
+    for (x, _, pitch, _), start, end in zip(cells, edges[::2], edges[1::2]):
+        face = rail.crop((start, 0, end, rail.height))
+        result.paste(face.resize((pitch-2, rail.height), Image.Resampling.NEAREST), (x+1, 0))
+    return result
+
+
 def groups(res, bank):
     """Yield the rail, vector, pressed run, optional muted run and painted seats."""
     small = res == '640'
     if bank in (0, 2):
-        yield 0, 4, 1, None, [(x, layout.TAB_Y[res], *layout.SPRITES[res][bank, i][:2])
-                             for i, x in enumerate(layout.TAB_X[res], 1)]
+        yield 0, 4, 1, None, tab_cells(res)
     if bank == 24:
         yield 0, 7, 1, None, list(layout.side_slots(*layout.SIZES[res, bank, 0][:2], 5))
         w, h = layout.SIZES[res, bank, 39][:2]
@@ -170,6 +196,11 @@ def groups(res, bank):
             first = catalog.NARROW[bg] if bank == 5 else bg+1
             muted = first+count
             seats = catalog.sockets(w, h, bank*1000+bg, count)
+            if (bank, bg) == (26, 247):
+                from .insets import building_switch_box
+                x, y, side = seats[0]
+                yield bg, vector, first, muted, [(x, y, side, side), building_switch_box(res, bg)]
+                continue
         elif kind == 'maprail':
             vector, first = 1, bg+1
             seats = [layout.map_socket(res, w, i) for i in range(count)]
@@ -181,7 +212,60 @@ def groups(res, bank):
         yield bg, vector, first, muted, [(x, y, side, side) for x, y, side in seats]
 
 
+# Up, down and their unavailable faces. The pressed faces inherit the
+# finished resting print below. A missing end stop stays transparent.
+NAVIGATION = {
+    5: ((150, 151, None, None),),
+    7: ((47, 48, 51, 52), (97, 100, 99, 102)),
+    9: ((26, 24, 44, 43), (31, 34, 33, 36)),
+    16: ((7, 10, 9, 12), (80, 82, None, None)),
+    18: ((21, 24, 23, 26),),
+    26: ((240, 241, None, None),),
+}
+
+
+def navigation_pairs(res, bank):
+    arrows = NAVIGATION.get(bank, ())
+    if bank == 7 and res == '640':
+        arrows += ((34, 36, None, None),)
+    return arrows
+
+
+def navigation(records, res, bank, colours):
+    """Centre the ink as well as the hit boxes, including older printed kits."""
+    for up, down, top_off, bottom_off in navigation_pairs(res, bank):
+        for index, off in ((up, top_off), (down, bottom_off)):
+            w, h, dx, dy = layout.SIZES[res, bank, index]
+            if bank == 7 and up == 47:
+                w, h = layout.job_arrow_size(res)
+                dx = dy = 0
+            elif bank == 7 and up == 34:
+                w, dx = 28, 2
+            elif bank == 9:
+                w = min(layout.SIZES[res, bank, i][0] for i in (up, down))
+                dx = 0
+            spec = w, h, dx, dy, w, h
+            face = image(records[index])
+            box = face.getbbox()
+            if not box:
+                continue
+            mark = face.crop(box)
+            # Use matching parity for the visible width and its socket.
+            mw = min(w, mark.width)
+            mw -= (w-mw) % 2
+            mh = min(h, mark.height)
+            if bank == 7 and up == 47:
+                mw, mh = w-6, h-2
+            cell = Image.new('L', (w, h))
+            cell.paste(mark.resize((mw, mh), Image.Resampling.NEAREST), ((w-mw)//2, (h-mh)//2))
+            records[index] = spec, cell.tobytes()
+            if off is not None:
+                pixels = cell.point(faded(colours)).tobytes() if image(records[off]).getbbox() else bytes(w*h)
+                records[off] = spec, pixels
+
+
 def register(records, res, bank, colours, origin):
+    navigation(records, res, bank, colours)
     if bank == 0:
         team_keys(records, res, colours)
     elif bank == 2:
@@ -196,6 +280,9 @@ def register(records, res, bank, colours, origin):
 
     for bg, vector, first, muted, seats in groups(res, bank):
         rail = image(records[bg])
+        if bank in (0, 2) and bg == 0:
+            rail = fit_tabs(rail, res)
+            records[bg] = records[bg][0], rail.tobytes()
         dx, dy = records[bg][0][2:4]
         for i, (x, y, w, h) in enumerate(seats):
             ox, oy = origin(vector, i)

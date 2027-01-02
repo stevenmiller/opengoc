@@ -34,6 +34,9 @@ pub struct PieceVariants {
 
 /// The street view's art (loaded by `Game_load_map_graphics` 0x5C1E50 / `Map_loadSpriteFiles` 0x5C1E80).
 pub struct StreetArt {
+    /// Independent street modules have overlapping margins for use as scenery.
+    /// At grade each pixel belongs to exactly one tile, including at alley mouths.
+    pub ground: Option<Ground>,
     /// Optional pack palette for the street canvas only, never the panel or smaller maps.
     palette: Option<Box<[u32; 256]>>,
     /// `locations.tyl` (game `+0x7C8`): 32×32 pieces; `kind` 1 or 4 are drawn (two 32×16 halves).
@@ -61,8 +64,9 @@ pub struct StreetArt {
     pub extended_run: bool,
     /// The chalk line left where a body lay.
     pub outlined_people: bool,
-    /// The last five optional blocks, after the outline: burning (running, falling), kneeling, lying, sitting.
+    /// Five optional blocks, after the outline: burning (running, falling), kneeling, lying, sitting.
     pub acted_people: bool,
+    pub gestures: bool,
     /// The first of the four optional blood blocks, which follow all the others: three wounds, then the pool.
     pub blood_block: Option<usize>,
     /// Optional pack (`vehicle-variants.tsv`): per vehicle sprite type, how many further complete turntables follow
@@ -276,6 +280,78 @@ fn damage_art(g: &GameDir) -> Option<formats::locations::DamageDat> {
     formats::locations::parse_damage(&bytes).ok()
 }
 
+/// The same water picture can be used at either tip, or in the middle.
+/// Cache clipped copies by position without changing the shared art or
+/// the variant selection. Zoom, picking and the main canvas use one mask.
+pub struct Ground {
+    cells: std::collections::HashMap<(usize, usize, usize), usize>,
+}
+
+impl Ground {
+    pub fn flat(loc: &LocationsDat, id: usize) -> bool {
+        // A single saved level can hold a full model. Keep it in depth
+        // order even in categories that older packs filled with turf or paving.
+        if loc.locations.get(id).is_some_and(|l| l.whole_building) {
+            return false;
+        }
+        id < 0x44 || id == 0x54
+            || (loc.table[10] as usize..loc.table[11] as usize).contains(&id)
+            || (loc.table[12] as usize..loc.records.len()).contains(&id)
+    }
+
+    fn new(loc: &LocationsDat, pieces: &mut Vec<LocationTile>, variants: &[PieceVariants]) -> Self {
+        let mut cells = std::collections::HashMap::new();
+        let count = pieces.len();
+        for (id, l) in loc.locations.iter().enumerate().filter(|(id, _)| Self::flat(loc, *id)) {
+            let floor_views = if (0x38..=0x43).contains(&id) { 2 } else { 4 };
+            for grid in &l.grids[..floor_views] {
+                if (grid.rows, grid.cols) != (6, 5) { continue; }
+                for (col, column) in grid.cells.iter().enumerate() {
+                    for (row, &base) in column.iter().enumerate() {
+                        let base = base as usize;
+                        if base == 0 || base >= count { continue; }
+                        let choices = variants.get(base).map_or(&[][..], |v| &*v.ids);
+                        for &p in std::iter::once(&base).chain(choices) {
+                            cells.entry((p, col, row)).or_insert_with(|| {
+                                let mut tile = pieces[p].clone();
+                                for (i, pixel) in tile.pixels.iter_mut().enumerate() {
+                                    let x = col * 32 + i % 32;
+                                    let y = row * 32 + 16 * (1 - col % 2) + i / 32;
+                                    // Complementary half heights in adjacent columns
+                                    // 96 pixels apart sum to exactly 48 scanlines.
+                                    let h = ((x + 1) / 2).min((192 - x) / 2);
+                                    if !(96 - h..96 + h).contains(&y) { *pixel = 0; }
+                                }
+                                pieces.push(tile);
+                                pieces.len() - 1
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Self { cells }
+    }
+
+    pub fn piece(&self, p: usize, col: usize, row: usize) -> usize {
+        self.cells.get(&(p, col, row)).copied().unwrap_or(p)
+    }
+}
+
+pub fn ground_order(items: &mut [Item], w: &World, tiles: &TileIndex, loc: &LocationsDat) {
+    // Draw pavement before raised lawn edges, then street furniture.
+    // Keep the front-to-back order within each group for hit testing.
+    items.sort_by_cached_key(|it| match (it.kind, it.thing) {
+        (ItemKind::Street | ItemKind::Building, Thing::Tile(x, y)) => tiles.get(w, x.into(), y.into())
+            .map_or(0, |t| match t.pieces {
+                [id] if (0x38..=0x43).contains(id) => 1,
+                [id] if Ground::flat(loc, (*id).into()) => 2,
+                _ => 0,
+            }),
+        _ => 0,
+    });
+}
+
 impl StreetArt {
     pub fn palette<'a>(&'a self, base: &'a [u32; 256], wide: bool) -> std::borrow::Cow<'a, [u32; 256]> {
         street_palette(self.palette.as_deref().unwrap_or(base), wide)
@@ -331,6 +407,7 @@ impl StreetArt {
         let mut extended_run = false;
         let mut outlined_people = false;
         let mut acted_people = false;
+        let mut gestures = false;
         let mut blood_block = None;
         let mut vehicle_variants_table = Vec::new();
         let mut pack_tram = false;
@@ -346,6 +423,7 @@ impl StreetArt {
                     Some(rest) if rest.contains("outline") => (rest, true),
                     _ => (order.trim(), false),
                 };
+                let extended = crate::street_draw::gesture_order();
                 let blocks = match order {
                     "walk stand shoot fall" => 4,
                     "walk stand shoot fall run" => 5,
@@ -353,13 +431,19 @@ impl StreetArt {
                     "walk stand shoot fall run walk1 walk2 run1 run2" => 9,
                     "walk stand shoot fall run walk1 walk2 run1 run2 outline" => 10,
                     "walk stand shoot fall run walk1 walk2 run1 run2 outline burn burnfall kneel lie sit" => 15,
+                    // The art pack is shared: Legacy over the install reads the same bank. It keeps the 15 poses
+                    // it knows and skips the gesture blocks, which only independent mode draws.
+                    _ if order == extended => {
+                        gestures = g.is_independent();
+                        order.split_whitespace().count()
+                    }
                     _ => return Err("unexpected people pose layout".into()),
                 };
                 running_people = blocks >= 5;
                 extended_walk = blocks >= 7;
                 extended_run = blocks >= 9;
                 outlined_people = blocks >= 10;
-                acted_people = blocks == 15;
+                acted_people = blocks >= 15;
                 blood_block = bloody.then_some(blocks);
                 let size = (blocks + if bloody { 4 } else { 0 }) * PEOPLE_POSE_SIZE;
                 let rounds = people.sprites.len() / size;
@@ -424,7 +508,8 @@ impl StreetArt {
                 })));
             }
         }
-        let mut art = StreetArt { palette, pieces, piece_variants: variants, shopfronts, loc, people, posed_people, people_variants, running_people, extended_walk, extended_run, outlined_people, acted_people, blood_block, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
+        let ground = (g.is_independent() && !variants.is_empty()).then(|| Ground::new(&loc, &mut pieces, &variants));
+        let mut art = StreetArt { ground, palette, pieces, piece_variants: variants, shopfronts, loc, people, posed_people, people_variants, running_people, extended_walk, extended_run, outlined_people, acted_people, gestures, blood_block, vehicle_variants: vehicle_variants_table, pack_tram, actor, veh, shadow, damage, fan_marks: None };
         art.add_fan_marks();
         Ok(art)
     }
@@ -2245,5 +2330,234 @@ mod click_tests {
             }
         }
         assert_eq!(checked, 80);
+    }
+}
+
+#[cfg(test)]
+mod ground_audit {
+    use super::*;
+
+    #[test]
+    fn rail_ends_face_out_in_both_views() {
+        for h in [2, 5, 160] {
+            for y in 0..h {
+                for flip in [false, true] {
+                    let face = crate::street_draw::rail_grid(y, h, flip);
+                    if y == 0 || y == h - 1 {
+                        assert_eq!(face, if (y == 0) ^ flip { 2 } else { 3 });
+                    } else {
+                        assert_eq!(face, usize::from(flip));
+                    }
+                }
+            }
+        }
+    }
+
+    fn outlines(art: &StreetArt) {
+        let solid = |id: usize, view: usize, x: usize, y: usize| {
+            let grid = &art.loc.locations[id].grids[view];
+            let col = x / 32;
+            let y = y - 16 * (1 - col % 2);
+            let p = grid.cells[col][y / 32] as usize;
+            p != 0 && art.pieces[p].pixels[y % 32 * 32 + x % 32] != 0
+        };
+        for view in 0..4 {
+            let tower = art.loc.table[7] as usize + 1;
+            // The roof widens continuously down to its eaves. Probe
+            // across the staggered cells, not just the centre seam.
+            for y in 52..143 {
+                let radius = (y - 42) * 3 / 4;
+                for x in 92-radius..92+radius {
+                    assert!(solid(tower, view, x, y), "spire gap at {x},{y}");
+                }
+            }
+            for &id in &art.loc.lists[2] {
+                // The repeat and both terminal sections share the
+                // same uninterrupted girder up to the end plate.
+                let range = match view { 2 => 10..192, 3 => 0..102, _ => 0..192 };
+                for x in range {
+                    for y in 113+x/2..157+x/2 {
+                        assert!(solid(id.into(), view, x, y), "rail {id}/{view} gap at {x},{y}");
+                    }
+                }
+                if view == 3 {
+                    for x in 102..186 {
+                        assert!(solid(id.into(), view, x, 250-x/2));
+                        assert!(!solid(id.into(), view, x, 265-x/2));
+                    }
+                }
+            }
+        }
+    }
+
+    fn waterfront(loc: &LocationsDat) {
+        // Turning the camera must exchange both spans and both pairs
+        // of towers. Check the actual borrowing at the landing too:
+        // a nonempty cell can still paint river through the masonry.
+        for id in 0x55..=0x5a {
+            let other = if id <= 0x56 { 0xab - id } else { 0xb1 - id };
+            let views = &loc.locations[id].grids;
+            assert_eq!(views[1], loc.locations[other].grids[0]);
+            assert_eq!(views[..2], views[2..]);
+            for (view, grid) in views.iter().take(2).enumerate() {
+                if (if view == 0 { id } else { other }) == 0x59 {
+                    assert_eq!(grid.cells[4][3], loc.locations[0x47].grids[0].cells[4][3]);
+                }
+            }
+        }
+    }
+
+    // A complete module covers the same diamond on all four sides. Check
+    // each distinct grid once, then audit its uses against the live city.
+    fn footprint(loc: &LocationsDat, pieces: &[LocationTile], ground: &Ground, id: usize) {
+        let grids = &loc.locations[id].grids;
+        let fenced = (0x38..=0x43).contains(&id);
+        if fenced {
+            assert_ne!(grids[2], grids[3], "missing fence returns at {id}");
+            let opposite = (id & !3) | ((id + 2) % 4);
+            assert_eq!(grids[2], loc.locations[opposite].grids[3]);
+        }
+        for grid in &grids[..if fenced { 2 } else { 4 }] {
+            let mut pixels = 0;
+            for (x, column) in grid.cells.iter().enumerate() {
+                for (y, &base) in column.iter().enumerate() {
+                    if base == 0 {
+                        continue;
+                    }
+                    let p = ground.piece(base as usize, x, y);
+                    pixels += pieces[p].pixels.iter().filter(|&&v| v != 0).count();
+                }
+            }
+            assert_eq!(pixels, 96 * 96, "ground {id} has holes or overhang");
+        }
+    }
+
+    #[test]
+    fn seven_starts_match_ground_edges_and_keep_props_above_grass() {
+        let Some(dir) = crate::pack_table_tests::generated_pack("ground") else {
+            return;
+        };
+        let tiles = dir.join("Graphics/Map Graphics");
+        std::fs::create_dir_all(&tiles).unwrap();
+        std::fs::write(tiles.join("street-variants.tsv"), "").unwrap();
+        let tool = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/make_data_pack.py");
+        assert!(["python", "python3", "py"]
+            .iter()
+            .any(|py| crate::editor_build_tests::hidden_command(py)
+                .arg(&tool)
+                .arg(&dir)
+                .args(["--families", "LOCATIONS"])
+                .output()
+                .is_ok_and(|o| o.status.success())));
+        let g = GameDir::without_executable(dir.join("absent"))
+            .with_pack(&dir, false)
+            .with_independent(vec![]);
+        let loc = formats::locations::load_locations(&g).unwrap();
+        waterfront(&loc);
+        // A solid synthetic source exposes any margin the clip failed to remove.
+        let mut pieces = vec![
+            LocationTile {
+                pixels: vec![1; 1024],
+                kind: 1,
+                value: 0,
+                extra: 0
+            };
+            8192
+        ];
+        let ground = Ground::new(&loc, &mut pieces, &[]);
+        for id in 0..loc.locations.len() {
+            // Check the pack roles independently of the renderer's test.
+            if matches!(id, 267..=269 | 307) {
+                assert!(loc.locations[id].whole_building && !Ground::flat(&loc, id),
+                    "whole building {id} must keep its depth order");
+            }
+            let lawn = id == 0x29 || (0x37..=0x43).contains(&id);
+            let paving = matches!(id, 0x14 | 306);
+            if id < 0x44 || id == 0x54 || lawn || paving {
+                assert!(Ground::flat(&loc, id), "missing flat ground {id}");
+                footprint(&loc, &pieces, &ground, id);
+            }
+            if lawn || paving {
+                let surface = &loc.locations[if lawn { 0x29 } else { 0x14 }].grids;
+                assert_eq!(loc.locations[id].grids[..2], surface[..2], "wrong edge material {id}");
+            }
+        }
+        assert_ne!(loc.locations[0x29].grids, loc.locations[0x14].grids);
+        // A built art pack also exercises the actual transparency masks.
+        let rendered = std::env::var_os("OPENGOC_TEST_GROUND_PACK").map(|pack| {
+            let real = GameDir::without_executable(dir.join("absent")).with_pack(&pack, false).with_independent(vec![]);
+            let art = StreetArt::load(&real).unwrap();
+            outlines(&art);
+            waterfront(&art.loc);
+            for id in 0..loc.locations.len() {
+                if Ground::flat(&loc, id) {
+                    footprint(&art.loc, &art.pieces, art.ground.as_ref().unwrap(), id);
+                }
+            }
+            art
+        });
+        let starts = formats::tables::Tables::load(&g).unwrap().scenarios;
+        assert_eq!(starts.len(), 7);
+        let mut edges = 0;
+        let mut props = 0;
+        for start in starts {
+            let s = crate::session::Session::new_game(&g, &start.title).unwrap();
+            let w = &s.world;
+            let index = TileIndex::new(w);
+            crate::street_draw::audit_interiors(w, &index, &loc, rendered.as_ref(), &start.file);
+            let objs = objects_by_tile(w, &Map::from_game(&w.game));
+            let at = |x, y| index.get(w, x, y).and_then(|t| t.pieces.first().copied());
+            let mut items = vec![];
+            for y in 0..index.h {
+                for x in 0..index.w {
+                    let Some(id) = at(x, y) else { continue };
+                    let mut land = 0;
+                    let mut known = 0;
+                    for (bit, dx, dy) in [(1, -1, 0), (2, 1, 0), (4, 0, -1), (8, 0, 1)] {
+                        let Some(next) = at(x + dx, y + dy) else { continue };
+                        known |= bit;
+                        if !(0x44..=0x5a).contains(&next) {
+                            land |= bit;
+                        }
+                        if id != next && Ground::flat(&loc, id.into()) {
+                            edges += 1;
+                        }
+                    }
+                    if (0x44..=0x5a).contains(&id) {
+                        // Land-facing sides in -x, +x, -y, +y order. A point
+                        // touches land only at a corner, a tower on two sides.
+                        let sides = [1, 2, 4, 8, 0, 0, 0, 0, 9, 10, 6, 5, 4, 2, 1, 8, 0, 2, 1, 6, 5, 10, 9];
+                        assert_eq!(land, sides[(id - 0x44) as usize] & known, "{} ({x},{y}) {id}", start.file);
+                        for grid in &loc.locations[id as usize].grids {
+                            if id != 0x54 {
+                                assert_ne!(grid, &loc.locations[0x54].grids[0]);
+                            }
+                        }
+                    }
+                    if !Ground::flat(&loc, id.into()) {
+                        continue;
+                    }
+                    items.clear();
+                    tile_items(&mut items, w, &index, &objs, x, y, 0, 0, -1, false);
+                    // Even if depth put the tile first, the front-to-back
+                    // list must put every piece of street furniture first.
+                    items.reverse();
+                    ground_order(&mut items, w, &index, &loc);
+                    let mut surface = false;
+                    for it in &items {
+                        if matches!(it.kind, ItemKind::Street | ItemKind::Building) {
+                            surface = true;
+                        }
+                        if matches!(it.thing, Thing::Sub(..)) {
+                            assert!(!surface, "{} ({x},{y}) prop under {id}", start.file);
+                            props += 1;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("seven starts: {edges} directed ground edges, {props} props");
+        assert!(edges > 0 && props > 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

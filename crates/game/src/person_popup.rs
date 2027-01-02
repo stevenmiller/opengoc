@@ -47,7 +47,7 @@ use sim::person::PlaceMap;
 use sim::world::{ObjId, World};
 
 /// `Popups_add_person` keeps at most 10 person popups (count `+0xF8`).
-pub const MAX: usize = 10;
+pub use crate::popups::MAX;
 /// Corner style `+0x44` of the popup (ctor `param_1[0x11] = 2`).
 const STYLE: i32 = 2;
 /// Status line colours (0x4AB250: fill 0x738650(.., 0xFB), text 0x6A29A0 fg 0x88).
@@ -300,7 +300,8 @@ pub fn status_text(s: &Session, map: &impl PlaceMap, id: ObjId) -> String {
     let who = if kind(w, id) == 0x1D { link(w, id, "+0xBC").unwrap_or(id) } else { id };
     let Some(p) = sim::tick::people::Person::load(w, who) else { return formats::tables::ui_text::exe(0x7BAAD4).into() };
     let Some(h) = &p.order else { return formats::tables::ui_text::exe(0x7BAAD4).into() };
-    if sim::tick::people::order_flags(h) & 0x8000 != 0 {
+    let flags = sim::tick::people::order_flags(h);
+    if flags & 0x8000 != 0 {
         return formats::tables::ui_text::exe(0x7BAB98).into();
     }
     enum Arg {
@@ -312,6 +313,9 @@ pub fn status_text(s: &Session, map: &impl PlaceMap, id: ObjId) -> String {
         SetUp,
     }
     let (verb, arg) = match h.f_10 {
+        // The direct Flee order (0x70D680) shares type zero with Go to.
+        // Its automatic destination is not a place chosen by the player.
+        0 if flags & 0x112 == 0x112 => ("Fleeing", Arg::None),
         0 if h.pos_14.x == -1 => ("Waiting", Arg::None),
         0 => ("Go to", Arg::GoTo),
         1 => ("Guard", Arg::Place),
@@ -824,8 +828,8 @@ impl Popups {
             return false;
         }
         let d = Dims::from_sprites(&art.sprites, &art.icons);
-        // with ten open 0x752B1F tests a local that only the search for a place sets. It is never 0 after a click on
-        // the street (42 of 42 in the original), so nothing opens; TODO(verify) the row click of Tagged Characters
+        // with ten open 0x752B1F tests a local that only the search for a place sets. It was never 0 after a click on
+        // the street (42 of 42 in the original) or on a row of Tagged Characters (11 of 11), so nothing opens
         if self.list.len() >= MAX {
             return false;
         }

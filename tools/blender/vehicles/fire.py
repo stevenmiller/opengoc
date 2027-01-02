@@ -71,7 +71,7 @@ STAGES = ((13, 13, 1.24, 0, 0), (18, 18, 1.25, .04, 0), (20, 21, 1.22, .08, 0), 
           (24, 29, .60, .71, .10), (24, 29, .49, .75, .18), (23, 28, .36, .78, .34), (22, 27, .22, .80, .50))
 
 
-def burst(stage, turn):
+def burst(stage, turn, ramp=None):
     """One picture of the blast: an irregular white heart in rolling fire, with soot folding in from the rim."""
     across, up, warmth, reach, gone = stage
     image = Image.new('L', BLAST)
@@ -94,12 +94,19 @@ def burst(stage, turn):
             # Dark tongues lick in from the rim and are soft at their edges.
             tongue = min(1, max(0, (.75*folds(x/10+5, roll/10) + .25*b - .52)*4))
             heat -= tongue*reach*min(1.25, 1.35*d)
-            level = floor(heat*5 + (GRAIN[y % 4][x % 4]/16-.47)*.42)
+            grain = GRAIN[y % 4][x % 4]/16-.47
+            if ramp:
+                # Spread the upper stop over the entire flash instead of
+                # holding the same yellow for two full heat intervals.
+                level = floor((heat + .12) * (len(ramp)-1)/1.44 + .5 + grain*1.6)
+                image.putpixel((x, y), ramp[max(0, min(len(ramp)-1, level))])
+                continue
+            level = floor(heat*5 + grain*.42)
             image.putpixel((x, y), FLASH if level > 5 else CINDER if level < 0 else SOOT + min(4, level))
     return image
 
 
-def blast():
+def blast(ramp=None):
     """Sixteen pictures: a white flash, a swelling ball that darkens from the rim, then soot that outlasts it."""
     for k, stage in enumerate(STAGES):
-        yield burst(stage, k)
+        yield burst(stage, k, ramp)

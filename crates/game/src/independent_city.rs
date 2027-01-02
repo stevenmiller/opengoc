@@ -7,6 +7,22 @@ use sim::map::Map;
 use sim::map_size::MapSize;
 use sim::world::World;
 
+// Reapplying the pack after construction restores its zero capacity marker.
+// Resolve it as fresh_business_records does, then let weekly demand drift
+// around the built supply instead of the placement limit.
+pub(crate) fn fit_trade_capacity(w: &mut World) {
+    let e = &mut w.game.economy;
+    let trades = (e.group_counts[0] + e.group_counts[1]) as usize;
+    for r in e.businesses.iter_mut().take(trades) {
+        let present = r.i_58[3];
+        if r.i_58[0] == 0 && present != 0 {
+            r.i_58[0] = present;
+            r.i_58[1] = present * 7 / 10;
+            r.i_58[2] = present * 13 / 10;
+        }
+    }
+}
+
 /// The launch clock belongs to the running game, not to the city recipe.
 pub(crate) fn start(g: &GameDir, setup: &Setup, leader: &Leader, huge: bool, seed: Option<u32>, clock: Option<fn() -> u32>) -> Result<Session, String> {
     use std::hash::{BuildHasher, RandomState};

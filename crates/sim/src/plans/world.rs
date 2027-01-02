@@ -285,7 +285,7 @@ fn view_of(w: &World, g: ObjId, lt: ObjId, list: PlanList) -> (Lt, Arena) {
         if let ObjData::T1F(p) = &w.obj(o).data {
             for pl in &p.plans_a {
                 if matches!(pl.head.f_10, 6 | 8 | 9 | 0x11) {
-                    others_money = others_money.wrapping_add(pl.head.f_20.0 as i32);
+                    others_money = others_money.wrapping_add(crate::tick::order_business::order_money(w, &pl.head));
                 }
             }
         }
@@ -322,7 +322,7 @@ fn view_of(w: &World, g: ObjId, lt: ObjId, list: PlanList) -> (Lt, Arena) {
                 flags: plan_flags(p),
                 pos: pos_of(&h.pos_14),
                 target: plan_link(w, lt, f_head, k).and_then(|o| obj_pos(w, o)),
-                money: h.f_20.0 as i32,
+                money: crate::tick::order_business::order_money(w, h),
                 area: h.grid_28.clone(),
                 person,
                 f5c: p.f_5c as i32,

@@ -133,11 +133,17 @@ pub(super) fn target_text(s: &Session, t: Option<Target>) -> String {
         None => "(none)".into(),
         // vt +0xF8 of the tile (0x5B7AD0 row 3): the building's name.
         Some(Target::Building { x, y, kind }) => {
-            let t = sim::news::Ctx::new(&s.world, crate::names::all()).building_phrase(i32::from(x), i32::from(y), 1);
-            if t == "Unknown" { format!("building kind {kind} at {x},{y}") } else { t }
+            let (x, y) = (i32::from(x), i32::from(y));
+            if kind != 0 {
+                let name = sim::news::Ctx::new(&s.world, crate::names::all()).building_phrase(x, y, 1);
+                if !matches!(name.trim(), "" | "Unknown") {
+                    return name;
+                }
+            }
+            super::cardsel::street_text(&s.world, x, y)
         }
-        Some(Target::Person(p)) => crate::names::person(&s.world, p).unwrap_or_else(|| format!("person #{}", p.0)),
-        Some(Target::Block { bx, by }) => format!("block {bx},{by}"),
+        Some(Target::Person(p)) => crate::names::person(&s.world, p).filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "Unnamed person".into()),
+        Some(Target::Block { bx, by }) => super::cardsel::street_text(&s.world, i32::from(bx) * 5 + 2, i32::from(by) * 5 + 2),
     }
 }
 
@@ -197,9 +203,12 @@ impl Organiser {
             y += ROW;
         }
         for p in &plans {
-            let place = if p.area_cells > 0 { format!("{} cells", p.area_cells) } else if p.x >= 0 { format!("at {},{}", p.x, p.y) } else { String::new() };
-            let who = p.target.map(|t| format!(" {}", crate::names::person(w, t).unwrap_or_default())).unwrap_or_default();
-            let t = format!("{} x{} {place}{who}", label(p.kind), p.men);
+            let place = if p.area_cells > 0 {
+                super::jobcard::area_label(p.area_cells)
+            } else {
+                super::jobcard::plan_target(w, p).map(|t| target_text(s, Some(t))).unwrap_or_default()
+            };
+            let t = format!("{} x{} {place}", label(p.kind), p.men);
             f.text(art, x, y, &t);
             if self.skill_tips {
                 crate::order_skills::Topic::Order(p.kind).zone(f, (x, y, Frame::text_width(art, label(p.kind)), ROW));

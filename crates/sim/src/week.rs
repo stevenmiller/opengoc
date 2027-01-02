@@ -667,6 +667,7 @@ fn illegal_tile(w: &mut World, c: &mut WeekCounts, bi: usize, k: usize, land: u8
     k2.b_5d = trend;
     c.illegal_businesses += 1;
     credit(w, ci, profit, false);
+    crate::incidents::shop_close(w, bi, k, ci, profit, None);
 }
 
 /// `Illegal_business_week` 0x6EC580 (kind 2) / `LegalBusiness_week` 0x626DC0 (kind 3) on one tile with the block's
@@ -740,6 +741,7 @@ fn legal_tile(w: &mut World, c: &mut WeekCounts, bi: usize, k: usize, land: u8, 
     let inc = bw::legal_income(active, false, ci.ctrl, &li);
     let costs = bw::legal_costs(ci.ctrl, has_owner, base, r.b_3c[6], state, share(r, ci.share_index, w.gang_bytes()), &e.market_share);
     let close = bw::legal_week_close(inc.income, costs, ci.ctrl, k3.v_48 as i32, k3.b_50);
+    let bank_change = (close.credit == bw::Credit::Bank).then(|| close.bank.wrapping_sub(k3.v_48 as i32));
     let (TileBody::Kind3 { building, k3 } | TileBody::Kind9 { building, k3, .. }) = &mut w.game.city.blocks[bi].tiles[k].body else {
         return false;
     };
@@ -762,6 +764,7 @@ fn legal_tile(w: &mut World, c: &mut WeekCounts, bi: usize, k: usize, land: u8, 
     }
     c.legal_businesses += 1;
     credit(w, ci, i32::from(close.profit), true);
+    crate::incidents::shop_close(w, bi, k, ci, i32::from(close.profit), bank_change);
     true
 }
 

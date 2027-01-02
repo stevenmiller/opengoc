@@ -294,7 +294,8 @@ pub fn write_chunk19(v: &Chunk19) -> Vec<u8> {
 pub struct Chunk20 {
     pub entries: Vec<Chunk20Entry>,
     /// Not chunk-20 bytes: the ids of the markers' people (lists `+0x28`, `+0x48`, marker by marker) that
-    /// `Save_write_refs` 0x65F460 writes into chunk 12 without counts (0x5215D0; `refs::parse_with_markers`).
+    /// `Save_write_refs` 0x65F460 writes into chunk 12 without counts (0x5215D0; `refs::parse_with_markers`). A save
+    /// made with switch GZ3 has two counts of 0 per marker here.
     pub people: Vec<u32>,
 }
 

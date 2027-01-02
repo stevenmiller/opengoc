@@ -579,6 +579,11 @@ impl Organiser {
         }
     }
 
+    // The independent book lets the player put away the opening sheet even before hiring.
+    fn acc_can_close(&self, hired: bool) -> bool {
+        hired || (self.acc.fin && org_art::game_dir().is_some_and(|g| g.is_independent()))
+    }
+
     /// A click on the accountant panel (0x5E84B0).
     pub(super) fn acc_click(&mut self, s: &Session, b: ClipBtn) {
         let has = accountant(s).is_some();
@@ -593,7 +598,7 @@ impl Organiser {
                 self.audit_view(s, self.card_index);
             }
             ClipBtn::AccTab(t) => {
-                if has {
+                if self.acc_can_close(has) {
                     self.acc_close_tab();
                 }
                 if self.rep.tab == Some(t) {
@@ -628,7 +633,7 @@ impl Organiser {
     pub(super) fn acc_btn(&mut self, s: &mut Session, b: AccBtn, x: i32, y: i32) -> super::Click {
         match b {
             AccBtn::CloseTab => {
-                if accountant(s).is_some() {
+                if self.acc_can_close(accountant(s).is_some()) {
                     self.acc_close_tab();
                     self.rep.tab = None;
                 }

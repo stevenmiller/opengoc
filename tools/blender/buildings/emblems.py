@@ -4,18 +4,14 @@ from math import cos, pi, sin
 
 from PIL import Image, ImageDraw
 
+from .roles import CHARITY, CIVIC, ROLES, WAREHOUSE
+
 INK, PAPER, GOLD, RED = '#172539', '#d8c9a8', '#ac9265', '#c52b26'
 BLUE, GREEN, RUST = '#215587', '#08645b', '#943427'
-CIVIC = ('flag', 'scales', 'case', 'shield', 'helmet', 'cross', 'columns', 'badge',
-         'bolt', 'bath', 'train', 'book', 'mail', 'drop')
-MILLS = ('cleaver', 'hammer', 'tin', 'mixer', 'urn', 'candle', 'hide', 'anchor', 'gear', 'spade',
-         'wrench', 'mill', 'grain', 'truck', 'paw', 'pane', 'snow', 'nail', 'saw', 'magnet',
-         'pine', 'bottle', 'news', 'parcel', 'paper', 'mast', 'shears', 'anvil', 'brick', 'boot',
-         'spool', 'loom', 'wheel')
-SIGNS = {(3, 31): 'bag', (3, 67): 'coin', (3, 68): 'key', (3, 103): 'bed', (6, 152): 'crate',
-         (7, 0): 'soup', (7, 1): 'church', (7, 2): 'home'}
-SIGNS.update({(8, n): s for n, s in enumerate(CIVIC)})
-SIGNS.update({(3, n): s for n, s in enumerate(MILLS, 117)})
+SIGNS = {(3, i): role.sign for i, role in enumerate(ROLES[:150]) if role.sign}
+SIGNS[6, 152] = WAREHOUSE.sign
+SIGNS.update({(7, i): role.sign for i, role in enumerate(CHARITY)})
+SIGNS.update({(8, i): role.sign for i, role in enumerate(CIVIC)})
 
 
 def star(x, y, radius, points=5):

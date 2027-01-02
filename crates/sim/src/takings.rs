@@ -202,6 +202,9 @@ pub(crate) fn gangster_week(w: &mut World, i: usize, c: ObjId, fix_stale_skim: b
         _ => {}
     }
     gd.cash = (gd.cash as i32).wrapping_add(r.to_gang) as u32;
+    if matches!(kind, 2 | 3 | 9) {
+        crate::incidents::shop_payment(home, i, r.to_gang, r.skimmed);
+    }
     // +0xC0 (his lieutenant) = 0 (every saved business gangster has none, tests/run10_week2.rs)
     w.obj_mut(c).links.retain(|l| l.field != "+0xC0");
 }

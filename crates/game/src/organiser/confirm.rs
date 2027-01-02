@@ -1128,7 +1128,7 @@ impl Organiser {
         let next = if g.is_independent() {
             crate::independent_city::replace(g, s, None)
         } else {
-            s.new_city_in_place(g, s.world.rng.seed)
+            pages::generated_city(g, s, s.world.rng.seed, crate::fixes::global().has("GU53"))
         };
         match next {
             Ok(ns) => {
@@ -1202,10 +1202,15 @@ impl Organiser {
                 *s = ns;
                 self.new_world(s);
                 self.msg.clear();
-                self.open_box(Ask::Note, loaded_text(), W_LOAD, 0, None);
+                let text = if s.data_changed { formats::save::mode::DATA_WARNING } else { loaded_text() };
+                self.open_box(Ask::Note, text, W_LOAD, 0, None);
             }
             Err(e) => {
                 eprintln!("load: {e}");
+                if matches!(e.as_str(), formats::save::mode::NEED_NORMAL | formats::save::mode::NEED_INDEPENDENT) {
+                    self.open_box(Ask::Note, e, W_LOAD, 0, None);
+                    return;
+                }
                 // the loader had cleared the game (`Game_clear` 0x653560, `+0x2EC2` = 0) unless the file did not open
                 let cleared = file.as_ref().is_some_and(|p| std::fs::metadata(p).is_ok());
                 match pages::load_fallback(g, s, cleared) {
@@ -1242,7 +1247,11 @@ impl Organiser {
             Err(e) => {
                 eprintln!("save: {e}");
                 self.msg.clear();
-                self.open_box(Ask::Note, save_error_text(), W_LOAD, 9000, None);
+                if e == pages::OTHER_MODE_SLOT {
+                    self.open_box(Ask::Note, e, W_LOAD, 0, None);
+                } else {
+                    self.open_box(Ask::Note, save_error_text(), W_LOAD, 9000, None);
+                }
             }
         }
     }

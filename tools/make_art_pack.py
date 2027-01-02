@@ -350,11 +350,20 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
                             order += convert.layout.ACTS
                             for pose in convert.layout.ACTS:
                                 people.extend(convert.acts(people_pngs, colours, pose))
+                        if any(people_pngs.glob('*-smoke0-*.png')):
+                            order += convert.layout.EXTRA
+                            for pose in convert.layout.EXTRA:
+                                people.extend(convert.acts(people_pngs, colours, pose))
+                            convert.check_actions(people, order)
                         # Last of all, the blood of the falls and the dead (people/blood.py).
                         if any(people_pngs.glob('pool-*.png')):
                             order += convert.layout.BLOOD
                             for kind in convert.layout.BLOOD:
                                 people.extend(convert.blood(people_pngs, colours, kind))
+        # A production kit includes the blood overlays. Do not ship an
+        # old render cache without the actions, even if all gestures are absent.
+        if any(people_pngs.glob('pool-*.png')) and not set(convert.layout.EXTRA).issubset(order):
+            raise ValueError('render the complete people action bank before packing')
         poses.write_text(' '.join(order) + '\n', encoding='ascii')
     else:
         poses.unlink(missing_ok=True)
@@ -479,6 +488,8 @@ def make(root, vehicle_pngs=None, people_pngs=None, building_pngs=None, overhead
             (root / name).unlink(missing_ok=True)
     for name in ui_layout.NOTICES:
         (graphics / 'Menu' / name).unlink(missing_ok=True)
+    for name in (ui_layout.MAIN_MENU, *ui_layout.MENU_PAGES):
+        (graphics / 'Menu' / name).with_suffix('.rgb').unlink(missing_ok=True)
     for name in ('office-credits.md', 'weapon-credits.md'):
         if ui_pngs is not None and (pathlib.Path(ui_pngs) / name).is_file():
             (root / name).write_bytes((pathlib.Path(ui_pngs) / name).read_bytes())
@@ -591,6 +602,15 @@ def main():
     parser.add_argument('--font-metrics', type=pathlib.Path,
                         help='with --ui-pngs: fit our lettering to book, window and tip cell sizes from a private game directory')
     args = parser.parse_args()
+    # Fail before writing anything if a release would silently use one of
+    # the shorter layouts still supported by make() for kit development.
+    if args.people_pngs is not None:
+        from blender.people import layout
+        required = ('chalk-0.png', *(layout.filename(layout.OUTFITS[0], pose, 0, 0)
+                                     for pose in (*layout.ACTS, *layout.EXTRA)))
+        for name in required:
+            if not (args.people_pngs / name).is_file():
+                parser.error(f'incomplete people action render: missing {name}')
     if args.digitized_tabs and args.ui_pngs is None:
         parser.error('--digitized-tabs requires --ui-pngs')
     if args.opus_tabs is not None and args.ui_pngs is None:

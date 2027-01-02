@@ -436,7 +436,11 @@ fn bytes_block(w: &World, bi: usize, k: usize) -> Option<usize> {
 /// Tile slot `+0xD0` of save tile (bi, k) by class: 0x524820, 0x627700 / 0x58ED30 (anchors), 0x6B7B50 (parts),
 /// 0x6FD910 (kind 8).
 pub fn attacked_at(w: &mut World, r: &mut PeopleRun, bi: usize, k: usize, impact: u8, attacker: Option<ObjId>) {
-    match tile_class(w, bi, k) {
+    let class = tile_class(w, bi, k);
+    if !matches!(class, TileClass::Part { .. } | TileClass::None) {
+        crate::incidents::attack(w, bi, k, impact, attacker);
+    }
+    match class {
         TileClass::Plain(_) => building_attacked(w, r, bi, k, impact, attacker),
         TileClass::Part { anchor, .. } => attacked_at(w, r, anchor.0, anchor.1, impact, attacker),
         TileClass::Anchor(kind) => {
@@ -535,6 +539,7 @@ fn building_attacked(w: &mut World, r: &mut PeopleRun, bi: usize, k: usize, impa
             if defence(w, id) < sum {
                 if c > 0x0F {
                     if alive(w, id) {
+                        crate::incidents::wound(w, id, attacker, crate::incidents::Cause::impact(impact));
                         report_burned(w, r, id, impact);
                     }
                     super::hood_goals::set_on_fire(w, r, id);
@@ -558,17 +563,18 @@ fn building_attacked(w: &mut World, r: &mut PeopleRun, bi: usize, k: usize, impa
         if state == 0 {
             let n = w.rng.next() % 3;
             for _ in 0..n {
-                new_burning_civilian(w, r, x, y, impact);
+                new_burning_civilian(w, r, x, y, impact, attacker);
             }
         }
         if let Some(a) = actor {
             let c = class_of(w, a);
             if c == 0x0F && alive(w, a) {
                 if sum > 0x20 {
-                    replace_actor_controller(w, r, a, x, y, impact);
+                    replace_actor_controller(w, r, a, x, y, impact, attacker);
                 }
             } else if defence(w, a) < sum && c > 0x0F && c != 0x1E {
                 if alive(w, a) {
+                    crate::incidents::wound(w, a, attacker, crate::incidents::Cause::impact(impact));
                     report_burned(w, r, a, impact);
                 }
                 super::hood_goals::set_on_fire(w, r, a);
@@ -656,7 +662,7 @@ fn answer_order(w: &mut World, r: &mut PeopleRun, id: ObjId, attacker: ObjId, ga
 /// included), `+0x28` bits 0-6 and the seen slots `+0x2C..` of that count; `+0x24` bits 30-31 and `+0x28` bit 7 stay
 /// the constructor's 0 (saved bytes 9 and 10 of the save layout). Before: the first resident's Civilian fields and
 /// every actor bit, without the `+0x2C` / `+0x48` links.
-fn replace_actor_controller(w: &mut World, r: &mut PeopleRun, actor: ObjId, x: i16, y: i16, impact: u8) {
+fn replace_actor_controller(w: &mut World, r: &mut PeopleRun, actor: ObjId, x: i16, y: i16, impact: u8, attacker: Option<ObjId>) {
     use crate::world::{Class, GameList, ObjData};
     let Some(src) = w.obj(actor).data.actor().cloned() else {
         r.stubs.hit("Building_attacked: controller 0x0F replaced without an actor part");
@@ -684,6 +690,7 @@ fn replace_actor_controller(w: &mut World, r: &mut PeopleRun, actor: ObjId, x: i
         r.store(w, &p);
     }
     if alive(w, id) {
+        crate::incidents::wound(w, id, attacker, crate::incidents::Cause::impact(impact));
         report_burned(w, r, id, impact);
     }
     super::hood_goals::set_on_fire(w, r, id);
@@ -759,7 +766,7 @@ pub fn actor_release_home(w: &mut World, map: &crate::map::Map, actor: ObjId) ->
 /// and slot `+0x90` made one at his position, same serial count); the serial is the tick's counter
 /// ([`PeopleRun::next_order_id`]), not the World's copy `create_civilians` advances outside a tick. Without the
 /// data-file tables a counted stub (the RNG then goes out of step).
-fn new_burning_civilian(w: &mut World, r: &mut PeopleRun, x: i16, y: i16, impact: u8) {
+fn new_burning_civilian(w: &mut World, r: &mut PeopleRun, x: i16, y: i16, impact: u8, attacker: Option<ObjId>) {
     let serial = w.order_serial;
     let made = w.create_civilians(1);
     w.order_serial = serial;
@@ -773,6 +780,7 @@ fn new_burning_civilian(w: &mut World, r: &mut PeopleRun, x: i16, y: i16, impact
     p.goals.clear();
     super::people::civilian_set_pos(&mut p.body, r.d.map, crate::behaviour::Pos { x, y, sx: 0x30, sy: 0x30 });
     r.store(w, &p);
+    crate::incidents::wound(w, id, attacker, crate::incidents::Cause::impact(impact));
     report_burned(w, r, id, impact);
     super::hood_goals::set_on_fire(w, r, id);
 }

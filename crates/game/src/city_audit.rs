@@ -152,6 +152,7 @@ fn soak() {
             .with_pack(pack, true)
             .with_independent(vec![]);
         for entry in formats::tables::Tables::load(&source).unwrap().scenarios {
+            println!("start {}", entry.title);
             let city = crate::direct_start(&source, &["--new".into(), entry.title], None).unwrap();
             let seed = city.world.game.city.g_86d4;
             let setup = crate::setup::Setup::from_g25a8(&city.launch.g25a8);
@@ -246,8 +247,53 @@ fn run_weeks(mut s: Session, weeks: usize, loops: &[Vec<IdleLoops>]) {
             }
         }
         assert!(end || limit.is_some(), "week clock stopped");
+        for id in &ids {
+            if let Some(at) = last.get(id).filter(|at| at.reported) {
+                println!("last seen {id:?} {:?}", at.history.recent.last().unwrap());
+            }
+        }
         println!("week {week} {totals:?}");
+        if let Some(over) = s.game_over {
+            println!(
+                "game over week {week} code {} ({}) cash {}",
+                over.code,
+                ending_reason(over.code),
+                s.cash()
+            );
+        }
     }
+}
+
+// Use the checks in sim::game_end, including the cases where no movie
+// name is available in the independent pack.
+fn ending_reason(code: u8) -> &'static str {
+    match code {
+        1 => "early exit",
+        2 => "no remaining rivals",
+        3 => "won election",
+        4 => "went straight",
+        5 => "reached net worth target",
+        6 => "reached block target",
+        7 => "won on score",
+        8 => "player gang eliminated",
+        9 => "out of cash",
+        10 => "boss imprisoned",
+        11 => "boss sentenced to death",
+        12 => "lost election",
+        13 => "rival reached net worth target",
+        14 => "rival reached block target",
+        15 => "lost on score",
+        sim::hold_city::ENDING_WIN => "held city",
+        sim::hold_city::ENDING_LOSS => "rival held city",
+        _ => "unknown ending",
+    }
+}
+
+#[test]
+fn reports_elimination_separately_from_running_out_of_cash() {
+    assert_eq!(ending_reason(8), "player gang eliminated");
+    assert_eq!(ending_reason(9), "out of cash");
+    assert_eq!(ending_reason(255), "unknown ending");
 }
 
 struct IdleLoops {
@@ -306,7 +352,9 @@ struct Counts {
     cars: u64,
     off_road: u64,
     pavement: u64,
+    parked_pavement: u64,
     coincident: u64,
+    parked_coincident: u64,
     jumps: u64,
     walkers: u64,
     road_only: u64,
@@ -321,8 +369,177 @@ struct Counts {
     act_looks: u64,
     stop_looks: u64,
     turning_in_place: u64,
+    long_stops: u64,
     stalled_routes: u64,
+    routes_moved: u64,
+    routes_ended: u64,
+    turns_moved: u64,
 }
+// Keep the moving car as the witness even if a parked car is
+// enumerated between two moving cars at the same position.
+#[derive(Clone, Copy)]
+struct Car {
+    id: ObjId,
+    parked: bool,
+}
+
+impl Counts {
+    fn observe_car(
+        &mut self,
+        occupied: &mut HashMap<(i32, i32), Car>,
+        pos: (i32, i32),
+        car: Car,
+        pavement: bool,
+    ) -> Option<Car> {
+        self.pavement += u64::from(pavement && !car.parked);
+        self.parked_pavement += u64::from(pavement && car.parked);
+        let peer = occupied.get(&pos).copied();
+        if let Some(other) = peer {
+            let parking = car.parked || other.parked;
+            self.parked_coincident += u64::from(parking);
+            self.coincident += u64::from(!parking);
+        }
+        if !car.parked || peer.is_none() {
+            occupied.insert(pos, car);
+        }
+        peer
+    }
+}
+
+#[test]
+fn parking_is_separate_in_either_order() {
+    for first in 0..3 {
+        let mut counts = Counts::default();
+        let mut occupied = HashMap::new();
+        for i in 0..3 {
+            let car = Car {
+                id: ObjId(i),
+                parked: i == first,
+            };
+            counts.observe_car(&mut occupied, (0, 0), car, true);
+        }
+        assert_eq!((counts.coincident, counts.parked_coincident), (1, 1));
+        assert_eq!((counts.pavement, counts.parked_pavement), (2, 1));
+    }
+}
+
+// Kept in memory for this ignored, private audit only. Print the previous
+// three samples, the flag and three more, then the first resolution.
+#[derive(Clone, Copy, Default)]
+struct Frame {
+    tick: usize,
+    pos: (i32, i32),
+    occupancy: u32,
+    facing: u8,
+    action: u8,
+    goal: Option<(u8, u32, u32)>,
+    waypoint: Option<(u8, i16, i16)>,
+    instruction: Option<[u8; 2]>,
+    ahead: Option<ObjId>,
+    speed: u8,
+    wait: u8,
+    state: u8,
+    flags: u32,
+    active_parts: usize,
+    owned: bool,
+    plan: bool,
+    next: Option<(u16, u16, u32, u32)>,
+}
+
+impl Frame {
+    // Vehicle_tick (0x611300) ignores the parked bit on owned cars.
+    // Vehicle_move (0x6121F0) holds kind 3 and kind 2 without a countdown.
+    fn parked(&self) -> bool {
+        (!self.owned && self.flags & 0x80 != 0)
+            || (!self.plan && self.waypoint.is_none())
+            || matches!(self.waypoint, Some((3, ..)))
+            || (matches!(self.waypoint, Some((2, ..))) && !matches!(self.instruction, Some([1, _])))
+    }
+
+    fn driving(&self) -> bool {
+        self.plan && self.waypoint.is_some() && !self.parked()
+    }
+}
+
+#[test]
+fn a_parked_bit_can_survive_departure() {
+    let mut f = Frame {
+        flags: 0x80,
+        plan: true,
+        waypoint: Some((1, 0, 0)),
+        ..Frame::default()
+    };
+    assert!(f.parked());
+    f.owned = true;
+    assert!(f.driving());
+    f.flags = 0;
+    f.waypoint = Some((2, 0, 0));
+    assert!(f.parked());
+    f.instruction = Some([1, 0]);
+    assert!(f.driving());
+    f.waypoint = Some((3, 0, 0));
+    assert!(f.parked());
+}
+
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "tick {} pos {:?} occupancy {:#x} facing {} action {} goal {:?} waypoint {:?} instruction {:?} ahead {:?} speed {} wait {} state {} flags {:#x} active_parts {} owned {} plan {} next {:?}",
+            self.tick, self.pos, self.occupancy, self.facing, self.action, self.goal, self.waypoint, self.instruction, self.ahead, self.speed, self.wait, self.state, self.flags, self.active_parts, self.owned, self.plan, self.next)
+    }
+}
+
+#[derive(Default)]
+struct History {
+    recent: [Option<Frame>; 4],
+    follow: usize,
+}
+
+impl History {
+    fn record(&mut self, id: ObjId, frame: Frame) {
+        self.recent.rotate_left(1);
+        self.recent[3] = Some(frame);
+        if self.follow > 0 {
+            println!("after {id:?} {frame:?}");
+            self.follow -= 1;
+        }
+    }
+
+    fn report(&mut self, id: ObjId) {
+        for frame in self.recent.iter().flatten() {
+            println!("trace {id:?} {frame:?}");
+        }
+        self.follow = 3;
+    }
+}
+
+#[test]
+fn trace_keeps_the_three_samples_around_a_flag() {
+    let mut h = History::default();
+    let id = ObjId(1);
+    for tick in 0..8 {
+        h.record(
+            id,
+            Frame {
+                tick,
+                ..Frame::default()
+            },
+        );
+    }
+    h.report(id);
+    assert_eq!(h.recent.map(|f| f.unwrap().tick), [4, 5, 6, 7]);
+    for tick in 8..11 {
+        h.record(
+            id,
+            Frame {
+                tick,
+                ..Frame::default()
+            },
+        );
+        assert_eq!(h.follow, 10 - tick);
+    }
+    assert_eq!(h.recent.map(|f| f.unwrap().tick), [7, 8, 9, 10]);
+}
+
 #[derive(Default)]
 struct Sample {
     pos: (i32, i32),
@@ -334,6 +551,9 @@ struct Sample {
     looking: bool,
     repeated: bool,
     reported: bool,
+    history: History,
+    drive_since: Option<usize>,
+    stop_reported: bool,
 }
 
 impl Counts {
@@ -346,7 +566,7 @@ impl Counts {
         loops: &[Vec<IdleLoops>],
     ) {
         let map = &s.tick.map;
-        let mut occupied = HashSet::new();
+        let mut occupied = HashMap::new();
         for &id in ids {
             if s.world.is_removed(id) {
                 continue;
@@ -374,41 +594,118 @@ impl Counts {
             });
             let d = (pos.0 - at.pos.0).abs().max((pos.1 - at.pos.1).abs());
             let consecutive = at.tick + 1 == tick;
+            let vehicle = o.data.vehicle();
+            let frame = Frame {
+                tick,
+                pos,
+                occupancy: t.flags2c,
+                facing: e.f_0e,
+                action: e.f_11,
+                goal: head_goal(&s.world, id),
+                waypoint: vehicle
+                    .and_then(|v| v.waypoints.first())
+                    .map(|w| (w.head.kind, w.head.pos.x, w.head.pos.y)),
+                instruction: vehicle
+                    .and_then(|v| v.waypoints.first())
+                    .and_then(|w| w.f_08),
+                ahead: vehicle.and_then(|_| o.link("+0x148")).and_then(|r| r.obj()),
+                speed: vehicle.map_or(0, |v| v.f_48[1]),
+                wait: vehicle.map_or(0, |v| v.f_5e),
+                state: vehicle.map_or(0, |v| v.f_48[7]),
+                // Vehicle_tick returns before the drive while a door or
+                // another animated part is still open, even at zero speed.
+                active_parts: vehicle.map_or(0, |v| {
+                    v.list_a
+                        .iter()
+                        .zip(v.list_b.iter())
+                        .filter(|(frame, _)| **frame != 0xff)
+                        .count()
+                }),
+                owned: vehicle.is_some_and(|v| sim::tick::vehicle_run::unpack_54(v.b_0) & 4 != 0),
+                plan: vehicle.is_some_and(|v| v.drive_plan.is_some()),
+                next: vehicle.and_then(|v| {
+                    let slot = &v.tiles.0[1];
+                    let tile = map.tile(slot.x.0.into(), slot.y.0.into())?;
+                    Some((
+                        slot.x.0,
+                        slot.y.0,
+                        sim::tick::vehicle_slots_run::unpack_slot_bits(slot.bits),
+                        tile.flags2c,
+                    ))
+                }),
+                flags: vehicle.map_or(0, |v| sim::tick::vehicle_run::unpack_60(v.b_1)),
+            };
+            if tick - at.tick > 30 {
+                at.history = History::default();
+            }
+            at.history.record(id, frame);
+            if at.reported && tick - at.tick <= 30 {
+                if pos != at.pos {
+                    self.routes_moved += u64::from(vehicle.is_some());
+                    self.turns_moved += u64::from(vehicle.is_none());
+                    println!("moved {id:?} {frame:?}");
+                } else if vehicle.is_some() && !frame.driving() {
+                    self.routes_ended += 1;
+                    println!("ended {id:?} {frame:?}");
+                    at.reported = false;
+                    at.since = tick;
+                }
+            }
             if pos != at.pos || tick - at.tick > 30 {
                 *at = Sample {
                     pos,
                     since: tick,
+                    history: std::mem::take(&mut at.history),
                     ..Default::default()
                 };
             }
-            if at.facing != e.f_0e {
+            if tick > at.since && at.facing != e.f_0e {
                 at.changes += 1;
             }
             at.tick = tick;
             at.facing = e.f_0e;
-            if let Some(v) = o.data.vehicle() {
+            if vehicle.is_some() {
                 if e.kind == 8 {
                     self.trams += 1;
                     if t.kind != 0 || !matches!(t.street_kind, 0x25..=0x27) {
                         self.off_track += 1;
+                        println!("off track {id:?} tick {tick}");
+                        at.history.report(id);
                     }
                 } else if matches!(e.kind, 12 | 13) {
                     self.cars += 1;
-                    if t.kind != 0 || (t.flags28 & 2 == 0 && t.street_kind != 0x27) {
-                        self.off_road += 1;
-                    }
-                    if !occupied.insert(pos) {
-                        self.coincident += 1;
-                    }
-                    if consecutive && d > 12 {
+                    let off_road = t.kind != 0 || (t.flags28 & 2 == 0 && t.street_kind != 0x27);
+                    let pavement =
+                        map.quarter(t.street_kind, (p.f_4 / 48).into(), (p.f_5 / 48).into());
+                    let parked = frame.parked();
+                    let peer = self.observe_car(&mut occupied, pos, Car { id, parked }, pavement);
+                    self.off_road += u64::from(off_road);
+                    let jump = consecutive && d > 12;
+                    if jump {
                         self.jumps += 1;
                     }
-                    if map.quarter(t.street_kind, (p.f_4 / 48).into(), (p.f_5 / 48).into()) {
-                        self.pavement += 1;
+                    if jump || off_road || pavement || peer.is_some() {
+                        println!("traffic {id:?} tick {tick} tile {},{} +{},{} street {} jump={jump} off_road={off_road} pavement={pavement} peer={:?} parked={parked} peer_parked={:?}",
+                            p.x, p.y, p.f_4, p.f_5, t.street_kind, peer.map(|c| c.id), peer.map(|c| c.parked));
+                        at.history.report(id);
                     }
-                    if tick - at.since >= 2400 && !at.reported && !v.waypoints.is_empty() {
+                    if !frame.driving() {
+                        at.drive_since = None;
+                        if frame.waypoint.is_some() && tick - at.since >= 2400 && !at.stop_reported
+                        {
+                            self.long_stops += 1;
+                            at.stop_reported = true;
+                            println!("stop {id:?} ticks {}..{tick}", at.since);
+                            at.history.report(id);
+                        }
+                    } else if tick - *at.drive_since.get_or_insert(tick) >= 2400 && !at.reported {
                         self.stalled_routes += 1;
+                        println!("stall {id:?} ticks {}..{tick}", at.drive_since.unwrap());
+                        at.history.report(id);
                         at.reported = true;
+                    }
+                    if let Some(peer) = peer {
+                        last.get_mut(&peer.id).unwrap().history.report(peer.id);
                     }
                 }
             } else if t.kind == 0 {
@@ -419,7 +716,7 @@ impl Counts {
                     self.road_avenue += u64::from(t.street_kind == 0x36);
                     // Keep the original count intact. Phase 2 includes
                     // squad members absent from the car's passenger list.
-                    match head_goal(&s.world, id) {
+                    match frame.goal {
                         Some((10, ..)) => {
                             self.road_vehicle_goal += 1;
                             let person = Person::load(&s.world, id).unwrap();
@@ -441,7 +738,7 @@ impl Counts {
                 }
                 if tick > at.since && looking {
                     self.idle_looks += 1;
-                    let goal = head_goal(&s.world, id);
+                    let goal = frame.goal;
                     match goal {
                         Some((14, ..)) => self.act_looks += 1,
                         Some((1, ..)) => self.stop_looks += 1,
@@ -463,7 +760,8 @@ impl Counts {
                 at.looking = looking;
                 if tick - at.since >= 240 && at.changes >= 6 && !at.reported {
                     self.turning_in_place += 1;
-                    let goal = head_goal(&s.world, id).map(|g| g.0);
+                    at.history.report(id);
+                    let goal = frame.goal.map(|g| g.0);
                     println!(
                         "turn {id:?} class {} at {},{} ticks {}..{tick} action {} goal {goal:?}",
                         e.kind, p.x, p.y, at.since, e.f_11

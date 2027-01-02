@@ -265,6 +265,76 @@ impl std::fmt::Debug for DriveSpare {
     }
 }
 
+// The generated pass returns to the lane at the far edge of the taken
+// tile. A braking car can reach the near edge exactly, while step10 is
+// still waiting for the lane. Do not queue a pass into that traffic.
+fn can_pass(flags: u32, lane: u32, scripts: &super::vehicle_move::Maneuvers) -> bool {
+    flags & crate::map::flag2c::TAKEN != 0 && (flags & lane & 0xF == 0 || !scripts.generated_v2())
+}
+
+#[test]
+fn generated_pass_needs_a_free_lane_at_the_edge() {
+    use super::vehicle_move::Maneuvers;
+    let scripts = Maneuvers::from_description(&formats::actor_desc::maneuvers_v2());
+    let taken = crate::map::flag2c::TAKEN;
+    for lane in 1..16 {
+        for traffic in 0..16 {
+            assert_eq!(can_pass(taken | traffic, lane, &scripts), lane & traffic == 0);
+            assert!(!can_pass(traffic, lane, &scripts));
+            assert!(can_pass(taken | traffic, lane, &Maneuvers::default()));
+        }
+    }
+}
+
+// A car already crossing the kerb tile goes first. Break ties between
+// two departures by object id so neither can hold the other forever.
+fn yield_on_exit(lanes: u32, id: ObjId, peer_lanes: u32, peer: ObjId, also_leaving: bool) -> bool {
+    lanes & peer_lanes & 0xF != 0 && (!also_leaving || peer.0 < id.0)
+}
+
+fn waiting_to_pull_out(v: &Vehicle) -> bool {
+    v.f_5e != 0 && v.waypoints.first().is_some_and(|w| w.head.kind == 1 && matches!(w.f_08, Some([3 | 9, 0])))
+}
+
+#[test]
+fn departures_yield_to_through_traffic_and_one_another() {
+    for a in 1..16 {
+        for b in 1..16 {
+            let conflict = a & b != 0;
+            assert_eq!(yield_on_exit(a, ObjId(1), b, ObjId(2), false), conflict);
+            assert_eq!(yield_on_exit(a, ObjId(2), b, ObjId(1), true), conflict);
+            assert!(!yield_on_exit(b, ObjId(1), a, ObjId(2), true));
+        }
+    }
+}
+
+// The last diagonal of our pass can finish and enter the following
+// tile in one stride. The normal edge test uses the diagonal's major
+// axis, which can be across the street. Limit travel along the road.
+fn pass_stride(d: i32, p: Pos, dx: i8, dy: i8) -> i32 {
+    let remaining = match (dx, dy) {
+        (1, 0) => 95 - i32::from(p.sx),
+        (-1, 0) => i32::from(p.sx),
+        (0, 1) => 95 - i32::from(p.sy),
+        (0, -1) => i32::from(p.sy),
+        _ => return d,
+    };
+    d.min(remaining.max(0))
+}
+
+#[test]
+fn generated_pass_cannot_overshoot_a_blocked_exit() {
+    for offset in 0..=95 {
+        for d in 1..=12 {
+            let p = Pos { x: 1, y: 1, sx: offset, sy: 95 - offset };
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let room = if dx == 1 || dy == -1 { 95 - offset } else { offset };
+                assert_eq!(pass_stride(d, p, dx, dy), d.min(i32::from(room)));
+            }
+        }
+    }
+}
+
 fn drive_vehicle(w: &mut World, st: &mut DriveCtx, id: ObjId, v: &mut Vehicle, t: Template) {
     let speed = st.speed;
     let scripts = st.maneuvers;
@@ -291,6 +361,27 @@ fn drive_vehicle(w: &mut World, st: &mut DriveCtx, id: ObjId, v: &mut Vehicle, t
         } else if s.slots[0].x == super::vehicle::slots::NO_SLOT {
             let mut jw = JWorld { game: &mut *game, glinks: &mut *game_links, objects: &mut *objects };
             vs::refill(&mut s, at, &q, map, tile_people, &mut jw, rng, id, e.kind, v.f_48[7]);
+        }
+    }
+    if !ghost && waiting_to_pull_out(v) && scripts.generated_v2() {
+        let sl = s.slots[0];
+        let p = &v.base.pos;
+        if sl.tile && (sl.x, sl.y) == (p.x as u16, p.y as u16) {
+            // Slot zero is a bit mask. When through traffic leaves it
+            // clears the shared bits, so reclaim them before merging.
+            if let Some(mut tile) = map.tile_mut(p.x.into(), p.y.into()) {
+                tile.flags2c |= sl.lanes();
+            }
+            for &peer in tile_people.at(p.x, p.y) {
+                let Some(other) = objects[peer.index()].data.vehicle() else { continue };
+                let slot = &other.tiles.0[0];
+                if (slot.x.0, slot.y.0) == (sl.x, sl.y) && other.f_48[7] != 0
+                    && yield_on_exit(sl.lanes(), id, vs::unpack_slot_bits(slot.bits), peer, waiting_to_pull_out(other))
+                {
+                    v.f_5e = v.f_5e.max(speed.saturating_add(1));
+                    break;
+                }
+            }
         }
     }
     let ahead_target = if ghost { None } else { s.ahead.and_then(|a| objects.get(a as usize)).and_then(|o| o.data.vehicle()).map(|x| x.f_48[0]) };
@@ -389,6 +480,16 @@ fn drive_vehicle(w: &mut World, st: &mut DriveCtx, id: ObjId, v: &mut Vehicle, t
         let (me_class, me_state) = (core.kind, core.state_4f);
         if m.dirs != 0 {
             let mut d = d;
+            if m.maneuver == 5 && m.flags_54 & 2 != 0 {
+                let sl = s.slots[1];
+                if sl.tile && map.tile(sl.x.into(), sl.y.into()).is_some_and(|t| t.flags2c & sl.lanes() != 0)
+                    && scripts.generated_v2()
+                {
+                    if let Some(w) = m.queue.first().filter(|w| w.kind == 1 && w.b8 == 5) {
+                        d = pass_stride(d, pos, w.dx, w.dy);
+                    }
+                }
+            }
             // the original loops until the stride is used up; a plan step that adds no way-point would loop for
             // ever there, here at most 8 rounds. Run 51 g: no vehicle took an 8th round in the whole sim suite (333
             // test binaries' results, the draw-exact week goldens included); an 8th round is counted as a stub
@@ -445,7 +546,7 @@ fn drive_vehicle(w: &mut World, st: &mut DriveCtx, id: ObjId, v: &mut Vehicle, t
                             return None;
                         }
                         map.tile(i32::from(sl.x), i32::from(sl.y))
-                            .filter(|t| t.kind == kind::STREET && u32::from(t.flags2c) & crate::map::flag2c::TAKEN != 0)
+                            .filter(|t| t.kind == kind::STREET && can_pass(t.flags2c, sl.bits, scripts))
                             .map(|_| u32::from(sl.x) | u32::from(sl.y) << 8)
                     }
                     // the park marker dropped (a front way-point gone), 2 appended

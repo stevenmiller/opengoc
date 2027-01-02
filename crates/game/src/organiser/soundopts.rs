@@ -238,17 +238,20 @@ impl Organiser {
         let [a, b] = self.opts.snd.knob.map(|p| prefs::slider_volume(p, t));
         prefs::update(|p| {
             p.sfx_volume = a;
-            p.cd_volume = b;
+            if !org_art::game_dir().is_some_and(|g| g.is_independent()) {
+                p.cd_volume = b;
+            }
         });
     }
 
     /// The Volume panel (0x4780F0 with `+0x424D`).
-    pub(super) fn snd_draw_volume(&mut self, f: &mut Frame, oa: &org_art::OrgArt) {
+    pub(super) fn snd_draw_volume(&mut self, f: &mut Frame, oa: &org_art::OrgArt, music: bool) {
         let (ox, oy) = (self.ox, self.oy);
         oa.draw(f, SAVE, 33, ox + 121, oy + 76);
         let p = prefs::get();
         if let Some(r) = recs() {
-            for k in 0..2 {
+            let sliders = if music { 2 } else { 1 };
+            for k in 0..sliders {
                 let pos = self.opts.snd.knob[k];
                 let mut rec = r.knob[k];
                 // the position is in the drawn set's pixels
@@ -265,7 +268,12 @@ impl Organiser {
             }
         }
         self.rec_btn(f, oa, SAVE, [60, 62, 62], 125, 393, usize::from(p.sfx_mute), Some(PgBtn::Mute(0)));
-        self.rec_btn(f, oa, SAVE, [61, 63, 63], 176, 393, usize::from(p.cd_mute), Some(PgBtn::Mute(1)));
+        // Both rails are printed on the card. Cover the unused socket with the crossed-out note, without a hit zone.
+        if music {
+            self.rec_btn(f, oa, SAVE, [61, 63, 63], 176, 393, usize::from(p.cd_mute), Some(PgBtn::Mute(1)));
+        } else {
+            oa.draw_keyed(f, SAVE, 63, 61, ox + 176, oy + 393, &oa.rgb);
+        }
         self.rec_btn(f, oa, SAVE, [67, 68, 68], 129, 446, usize::from(self.opts.snd.test), Some(PgBtn::TestSfx));
     }
 
@@ -369,6 +377,57 @@ mod tests {
                 (cx, cy)
             }
         })
+    }
+
+    #[test]
+    #[ignore = "run alone with OPENGOC_TEST_FULL_SOUND_PACK set to an independent pack"]
+    fn independent_sound_options() {
+        let pack = std::path::PathBuf::from(std::env::var_os("OPENGOC_TEST_FULL_SOUND_PACK").unwrap());
+        let g = formats::GameDir::without_executable(pack.join("absent")).with_pack(&pack, true).with_independent(vec![]);
+        assert!(!pack.join("Music").exists());
+        formats::read_trace::enable();
+        g.check_independent().unwrap();
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = Session::new_game(&g, "Harbour.dat").unwrap();
+        let mut audio = crate::audio::Audio::open_recording(&g).unwrap();
+        audio.start_music();
+        audio.update(1);
+        assert!(s.hit_the_streets());
+        audio.update(0);
+        assert!((0..100_000).any(|_| {
+            audio.update(0);
+            s.tick()
+        }), "week did not finish");
+        s.close_week_box();
+        audio.update(1);
+        for (w, h) in [(800, 600), (640, 480)] {
+            let mut o = Organiser::new();
+            o.page = Page::Options;
+            let mut f = Frame::new(w, h);
+            o.draw(&mut f, &art, &s);
+            let (x, y) = at(&o, PgBtn::OptPanel(OptPanel::Volume)).unwrap();
+            o.click(&mut s, x, y);
+            o.release(&mut s, x, y);
+            o.draw(&mut f, &art, &s);
+            assert!(at(&o, PgBtn::Mute(0)).is_some());
+            let cd = prefs::get().cd_volume;
+            let (x, y) = at(&o, PgBtn::Knob(0)).unwrap();
+            o.click(&mut s, x, y);
+            o.held(x, y + 50);
+            o.release(&mut s, x, y + 50);
+            assert_eq!(prefs::get().cd_volume, cd);
+            let (x, y) = at(&o, PgBtn::TestSfx).unwrap();
+            o.click(&mut s, x, y);
+            o.release(&mut s, x, y);
+            assert_eq!(o.take_sound(), [SoundCmd::Test(true)]);
+            for b in [PgBtn::Knob(1), PgBtn::Mute(1), PgBtn::OptPanel(OptPanel::Cd)] {
+                assert!(at(&o, b).is_none(), "{b:?}");
+            }
+        }
+        assert!(formats::read_trace::lines().is_empty(), "{}", formats::read_trace::report());
     }
 
     /// The panels through the organiser at 800 and 640: a knob drag sets the volume of 0x7049D0 for the set's travel

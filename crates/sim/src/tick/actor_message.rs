@@ -177,6 +177,7 @@ pub fn on_message_world(w: &mut crate::world::World, r: &mut super::people::Peop
             ActorEffect::LogPoliceRaid(g) | ActorEffect::LogFbiRaid(g) => {
                 let kind = if matches!(f, ActorEffect::LogPoliceRaid(_)) { crate::message_log::KIND_POLICE_RAID } else { crate::message_log::KIND_FBI_RAID };
                 if let Some(p) = apos {
+                    crate::incidents::raid(w, id, from, g, p);
                     crate::message_log::simple(w, kind, id, u32::from(g), p);
                 }
             }

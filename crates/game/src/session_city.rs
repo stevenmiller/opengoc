@@ -60,7 +60,7 @@ impl Session {
             return Err("This mode supports standard cities and gangs only.".into());
         }
         // run 82 k (gate P9): only the base's world, source and chunk list are used; its tick state goes at once
-        let Session { world: mut base_world, source: base_source, raw: base_raw, .. } = match template {
+        let Session { world: mut base_world, source: base_source, raw: base_raw, save_mode, .. } = match template {
             Some(s) => s,
             None => Session::city_template(g, None)?,
         };
@@ -127,9 +127,29 @@ impl Session {
         .with_launch(setup.to_g25a8());
         // The random hood mix applies during city generation too, including in-place restarts.
         base_world.city_rules = replacing.map_or(setup.rules, |old| old.world.city_rules);
-        let nc = build_with_clock(base_world, seed, &settings, clock).map_err(|e| format!("new city: {e:?}"))?;
+        let build = || build_with_clock(base_world, seed, &settings, clock);
+        let nc = if g.is_independent() {
+            // Reserve neighbourhood greens before housing fills every
+            // remaining block. The builder skips transit and occupied sites.
+            let mut layout = sim::new_city::LayoutEdit::default();
+            // Group parks into small squares, leaving room for the
+            // builder's larger landscaped lots between neighbourhoods.
+            for y in 1..31 {
+                for x in 1..39 {
+                    if (x + (seed % 7) as i32) % 7 < 3 && (y + (seed % 5) as i32) % 6 < 3 {
+                        layout.parks.push((x, y));
+                    }
+                }
+            }
+            sim::new_city::with_layout_edit(&layout, build).0
+        } else {
+            build()
+        }.map_err(|e| format!("new city: {e:?}"))?;
         let mut world = nc.world;
         crate::session::apply_pack_economy(&mut world)?;
+        if g.is_independent() {
+            independent_city::fit_trade_capacity(&mut world);
+        }
         // `Game_new_city` step 3: `Cart_load` 0x464A80 on `Data\Cart.txt` (the template's records are cleared by the
         // map, `new_city::template::set_city`); without the file the city keeps none, as before
         // (the pack's `CART` family when it has one: the same file the tables took, in independent mode required)
@@ -193,7 +213,9 @@ impl Session {
         // the organiser's Restart (0x7047D0) seeds from again
         world.game.city.g_86d4 = seed;
         let launch = crate::session_launch::LaunchBlock { file: None, text: None, g25a8: setup.to_g25a8(), leader: leader.clone() };
-        Ok(Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, raw: base_raw, saved_balance_rules: false, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch, local: None, wont_pay: None })
+        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: base_source, raw: base_raw, save_mode, data_changed: false, saved_balance_rules: false, game_over: None, hof_rank: None, clock, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch, local: None, journal: None, diplomacy: Default::default(), wont_pay: None };
+        s.start_book(None);
+        Ok(s)
     }
 }
 

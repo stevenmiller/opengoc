@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use fix_registry::{Fix, Group, Kind, FIXES};
+use fix_registry::{Fix, Group, Kind, FIXES, FULL_INTELLIGENCE, INCIDENT_BOOK};
 
 pub const WHEEL: Fix = fix_registry::extra(true, "Mouse wheel zoom", Group::Interface,
     "Zoom between map views at the pointer, including on the organiser's maps.");
@@ -83,6 +83,8 @@ impl FixChoice {
                 .collect()
         };
         let mut choice = FixChoice { original: false, off: pick(off, false), on: pick(on, true) };
+        // Never revive a dormant cheat when the player enables the book later.
+        if !choice.on.contains(INCIDENT_BOOK) { choice.on.remove(FULL_INTELLIGENCE); }
         choice.set(WHEEL.id, wheel_zoom);
         choice
     }
@@ -139,6 +141,9 @@ impl FixChoice {
             self.off = player_fixes().chain([&WHEEL]).filter(|f| f.on_by_default()).map(|f| f.id).collect();
             self.on.clear();
         }
+        // Checking the cheat also checks its parent. The reverse is never true.
+        if f.id == FULL_INTELLIGENCE && enabled { self.on.insert(INCIDENT_BOOK); }
+        if f.id == INCIDENT_BOOK && !enabled { self.on.remove(FULL_INTELLIGENCE); }
         if !f.on_by_default() {
             if enabled {
                 self.on.insert(f.id);
@@ -337,6 +342,46 @@ mod tests {
     }
 
     #[test]
+    fn diplomacy_extras_can_be_selected_separately() {
+        for id in ["GU56", "GU57"] {
+            let mut choice = FixChoice::recommended();
+            let rows = visible_rows(&choice, Page::Extras, false);
+            assert!(!rows.iter().find(|r| r.label == id).unwrap().checked);
+            choice.set(id, true);
+            assert_eq!(choice.args(), ["--fix-bug", id]);
+        }
+    }
+
+    #[test]
+    fn private_intelligence_is_an_explicit_extra_with_a_visible_parent() {
+        let mut choice = FixChoice::recommended();
+        let rows = visible_rows(&choice, Page::Extras, false);
+        let cheat = rows.iter().find(|r| r.label == FULL_INTELLIGENCE).unwrap();
+        assert!(!cheat.checked && cheat.line.contains("CHEAT") && cheat.line.contains("debugging"));
+        assert!(!choice.is_on(INCIDENT_BOOK));
+        choice.set(INCIDENT_BOOK, true);
+        assert_eq!(choice.args(), ["--fix-bug", "GU50"]);
+        choice.set(FULL_INTELLIGENCE, true);
+        assert_eq!(choice.changed_on(Page::Extras), 2);
+        assert_eq!(choice.args(), ["--fix-bug", "GU50,GU51"]);
+        assert_eq!(FixChoice::from_settings(false, &[], &choice.on_ids(), true), choice);
+        choice.set(INCIDENT_BOOK, false);
+        assert_eq!(choice, FixChoice::recommended());
+        choice.set(FULL_INTELLIGENCE, true);
+        assert!(choice.is_on(INCIDENT_BOOK));
+        choice.set(FULL_INTELLIGENCE, false);
+        assert_eq!(choice.args(), ["--fix-bug", "GU50"]);
+        choice.set(FULL_INTELLIGENCE, true);
+        choice.set_original(true);
+        assert!(!choice.is_on(FULL_INTELLIGENCE));
+        choice.reset();
+        assert!(choice.args().is_empty());
+        let mut stale = FixChoice::from_settings(false, &[], &["GU51".into()], true);
+        stale.set(INCIDENT_BOOK, true);
+        assert_eq!(stale.args(), ["--fix-bug", "GU50"]);
+    }
+
+    #[test]
     fn custom_choices_and_reset() {
         let mut c = FixChoice::recommended();
         c.set("ga1", false);
@@ -467,11 +512,13 @@ mod tests {
         let headings: Vec<&str> = rows.iter().filter(|r| r.fix.is_none() && !r.label.is_empty()).map(|r| r.label.as_str()).collect();
         assert_eq!(headings.first(), Some(&"Combat"));
         assert_eq!(headings.last(), Some(&fix_registry::EXPERIMENTAL_LABEL));
-        assert!(rows.iter().any(|r| r.label == "GC2" && !r.checked));
         assert!(!rows.iter().any(|r| r.line == NO_EXPERIMENTAL));
-        let mut opt_in = FixChoice::recommended();
-        opt_in.set("GC2", true);
-        assert_eq!(opt_in.args(), ["--fix-bug", "GC2"]);
-        assert_eq!(FixChoice::from_settings(false, &[], &opt_in.on_ids(), true), opt_in);
+        for id in ["GC2", "GC5"] {
+            assert!(rows.iter().any(|r| r.label == id && !r.checked));
+            let mut opt_in = FixChoice::recommended();
+            opt_in.set(id, true);
+            assert_eq!(opt_in.args(), ["--fix-bug", id]);
+            assert_eq!(FixChoice::from_settings(false, &[], &opt_in.on_ids(), true), opt_in);
+        }
     }
 }

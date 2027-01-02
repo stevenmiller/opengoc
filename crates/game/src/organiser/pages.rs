@@ -126,6 +126,40 @@ pub(super) struct SpText {
     pub line_h: i32,
 }
 
+// The printed title has three pixels of space at each letter's right edge.
+// Use at most two of them to fit a long title above the section buttons.
+fn title_spacing(width: i32, measure: impl Fn(i32) -> i32) -> i32 {
+    [0, -1, -2].into_iter().find(|&spacing| measure(spacing) <= width).unwrap_or(-2)
+}
+
+fn draw_news_title(f: &mut Frame, art: &Art, rgb: &[u32; 256], text: &str, (x, y, width): (i32, i32, i32)) {
+    if !art.print_ui {
+        SpText::new(art, Sp::Title, text, width, true).draw(f, art, Sp::Title, rgb, (x, y));
+        return;
+    }
+    let (font, _) = art.sp(Sp::Title);
+    let measure = |spacing| Frame::ctext_width_sp(font, spacing, text);
+    let spacing = title_spacing(width, measure);
+    let small = f.small;
+    f.small = false;
+    f.sp_text(Sp::Title, font, spacing, rgb, x + (width - measure(spacing)) / 2, y, text, 0);
+    f.small = small;
+}
+
+#[test]
+fn printed_titles_use_only_the_spacing_they_need() {
+    for record in [NR_NAME, NR_SECTION] {
+        for width in [record.r640.2, record.r800.2] {
+            for (excess, expected) in [(-10, 0), (0, 0), (1, -1), (20, -1), (21, -2), (40, -2)] {
+                let measure = |spacing| width + excess + 20 * spacing;
+                let spacing = title_spacing(width, measure);
+                assert_eq!(spacing, expected);
+                assert!(measure(spacing) <= width);
+            }
+        }
+    }
+}
+
 impl SpText {
     /// Lays `text` out in `font` for a record `w` pixels wide. Centred (0x6AEEB0): `+0x2C` = (w − width) / 2 when
     /// the whole text (0x6A31E0) fits on one line, else 0; left (0x6AECD0) keeps `+0x2C` (0 for a new object).
@@ -349,6 +383,20 @@ fn launch_saved(g: &formats::GameDir, s: &Session) -> Result<Session, String> {
     Ok(ns)
 }
 
+/// GU53 starts each generated city with a fresh pool of predefined people and remembers
+/// its own seed. Restore the old pool even on failure so the current game can continue.
+pub(super) fn generated_city(g: &formats::GameDir, s: &mut Session, seed: u32, reset: bool) -> Result<Session, String> {
+    if !reset || g.is_independent() || s.world.shared {
+        return s.new_city_in_place(g, seed);
+    }
+    let entered = std::mem::take(&mut s.world.names_used.tail);
+    let result = s.new_city_in_place(g, seed);
+    s.world.names_used.tail = entered;
+    let mut next = result?;
+    next.world.game.city.g_86d4 = seed;
+    Ok(next)
+}
+
 /// `Game_load_dispatch` 0x7047D0 (the Quit panel's restart, state 7): `srand(game +0x86D4)` (the start seed of the
 /// current game), then by the objective text game `+0x86D8` and the launch block (session_launch.rs):
 /// - no objective text: `Net_lobby_setup` + `Game_new_city` from the launch's set-up and record 0 at that seed,
@@ -367,10 +415,10 @@ fn launch_saved(g: &formats::GameDir, s: &Session) -> Result<Session, String> {
 /// `srand(+0x86D4)` matters only for the new city; nothing reseeds the C runtime generator (`_holdrand`), which
 /// goes on from the game's state (a restarted tutorial: the game generator from the tutorial file, the CRT
 /// continued). Then the organiser headers and `News_build`.
-pub(super) fn restart(g: &formats::GameDir, s: &Session) -> Result<Session, String> {
+pub(super) fn restart(g: &formats::GameDir, s: &mut Session) -> Result<Session, String> {
     let seed = s.world.game.city.g_86d4;
     if s.world.game.settings.objective.is_none() {
-        return s.new_city_in_place(g, seed);
+        return generated_city(g, s, seed, crate::fixes::global().has("GU53"));
     }
     let l = &s.launch;
     if l.text.is_some() && l.file.is_some() {
@@ -415,6 +463,24 @@ pub(super) fn load_fallback(g: &formats::GameDir, s: &Session, cleared: bool) ->
     s.new_city_in_place(g, s.world.rng.seed)
 }
 
+/// The independent street catalogue uses three suffixes. Keep the space before each
+/// suffix for measurement and drawing, but never start a line with the suffix.
+fn crime_lines(font: &[formats::spr::Sprite], text: &str, width: i32) -> Vec<(String, i32)> {
+    crate::gfx::flow_sp_with_breaks(font, crate::gfx::CTEXT_SPACING, text, width, |rest| {
+        let word = rest.split(|c| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+        !matches!(word, ['S', 't'] | ['R', 'd'] | ['A', 'v', 'e'])
+    })
+}
+
+fn article_text(art: &Art, section: usize, text: &str, width: i32) -> SpText {
+    if section == 2 && !text.is_empty() && org_art::game_dir().is_some_and(|g| g.is_independent()) {
+        let (font, _) = art.sp(Sp::Leader);
+        SpText { lines: crime_lines(font, text, width), dx: 0, line_h: crate::msgbox::line_height(font) }
+    } else {
+        SpText::new(art, Sp::Leader, text, width, false)
+    }
+}
+
 /// The newspaper (`News_build` 0x596662 in `sim::news`) paged per section like 0x59E8A0: a page starts with one
 /// item and takes the next ones (joined with "\n\n") while the text still fits the article box (record `+0x21E`:
 /// 501×300 at 800, 402×300 at 640), measured in the article's font (`SP_LEADER_FONT`, 0x6A36C0). The paper is the one
@@ -428,7 +494,6 @@ pub(super) fn build_news(s: &Session, art: &Art, small: bool) -> News {
         sim::news::build_with(w, crate::names::all(), draw, crate::fixes::global().week_options().fix_ge1)
     });
     let (_, _, aw, ah) = if small { NR_ARTICLE.r640 } else { NR_ARTICLE.r800 };
-    let fits = |t: &str| SpText::new(art, crate::gfx::Sp::Leader, t, aw, false).height() <= ah;
     let pages = std::array::from_fn(|k| {
         let items = paper.button(k);
         let mut out = Vec::new();
@@ -438,7 +503,7 @@ pub(super) fn build_news(s: &Session, art: &Art, small: bool) -> News {
             i += 1;
             while i < items.len() {
                 let cand = format!("{page}\n\n{}", items[i]);
-                if !fits(&cand) {
+                if article_text(art, k, &cand, aw).height() > ah {
                     break;
                 }
                 page = cand;
@@ -635,7 +700,7 @@ fn graph_line(g: &mut Frame, c: u32, (x0, y0): (i32, i32), (x1, y1): (i32, i32),
 ///   other gang orders are never shown: `+0x3CA8`, the surface 0x477E70 blits, is always set to `+0x3C98`).
 /// The scale: 0x43FE60 over all four gangs or 0x440180 over the player's copy ([`graph_scale`], 21 rows, the
 /// smallest step 5 for Suspicion). With no weeks recorded only the axes and the labels (step 1, or 5) remain.
-pub(super) fn graph_draw(g: &GraphIn, font: &[formats::spr::Sprite], w: i32, h: i32) -> Frame {
+pub(super) fn graph_draw(g: &GraphIn, font: &[formats::spr::Sprite], w: i32, h: i32, independent: bool) -> Frame {
     let mut s = Frame::new(w, h);
     let fh = crate::msgbox::line_height(font);
     let tw = |t: &str| Frame::ctext_width(font, t);
@@ -730,6 +795,31 @@ pub(super) fn graph_draw(g: &GraphIn, font: &[formats::spr::Sprite], w: i32, h: 
                 graph_line(&mut s, inks.get(k).copied().unwrap_or(0), (x0, y(ser[i - 1])), (x0 + col, y(ser[i])), 3);
             }
         }
+        if independent && g.all && n >= 2 {
+            // Mark each shared sample in legend order. Compare raw values, since distinct
+            // values can land on the same pixel. Empty gang slots have no ink.
+            for i in 0..n {
+                let mut ties = std::collections::BTreeMap::new();
+                for (k, &ink) in inks.iter().take(gangs).enumerate() {
+                    if ink != 0 {
+                        let (_, colors) = ties.entry(row(k, i)).or_insert_with(|| (y(scaled[k][i]), Vec::new()));
+                        colors.push(ink);
+                    }
+                }
+                for (cy, colors) in ties.into_values().filter(|(_, colors)| colors.len() > 1) {
+                    if cy > ph + 1 {
+                        continue;
+                    }
+                    let width = colors.len() as i32 * 4;
+                    let x = l + 1 + (i as i32 * col - width / 2).max(0);
+                    let top = (cy - 4).min(ph - 7);
+                    s.fill(x, top, width + 2, 9, 1);
+                    for (j, &ink) in colors.iter().enumerate() {
+                        s.fill(x + 1 + j as i32 * 4, top + 1, 4, 7, ink);
+                    }
+                }
+            }
+        }
     }
     s
 }
@@ -783,14 +873,54 @@ pub(super) fn warm_slot_recs() {
     let _ = SlotRecs::get();
 }
 
-/// A slot text in draw mode `mode` (`Org_draw_text_rec` 0x6298E0: the record's ink of that mode).
-#[allow(clippy::too_many_arguments)]
-fn slot_text(f: &mut Frame, art: &Art, oa: &org_art::OrgArt, rec: org_rec::Pair<org_rec::TextRec>, mode: usize, ox: i32, oy: i32, t: &str, spacing: i32) {
-    let prev = art.ink.get();
-    art.ink.set(Some(oa.ink(rec.r800.ink[mode.min(2)].0)));
-    let (x, y) = rec.at(f, ox, oy);
-    f.text_spaced(art, x, y, t, spacing);
-    art.ink.set(prev);
+// Only shorten the list label. The selection card and file operations use the
+// original stem. Glyphs stay at native size even on the compact spread.
+fn slot_prefix(name: &str, width: i32, measure: impl Fn(&str) -> i32) -> &str {
+    for (i, ch) in name.char_indices() {
+        if measure(&name[..i + ch.len_utf8()]) > width {
+            return &name[..i];
+        }
+    }
+    name
+}
+
+fn slot_label(name: &str, width: i32, measure: impl Fn(&str) -> i32) -> String {
+    if measure(name) <= width {
+        return name.to_owned();
+    }
+    let room = width - measure("...");
+    if room < 0 {
+        return String::new();
+    }
+    let prefix = slot_prefix(name, room, measure);
+    format!("{}...", prefix.trim_end())
+}
+
+// The Save editor only holds twelve characters. Keep the existing filename
+// separate from the editable value, and handle even a single unbroken word.
+fn slot_caption(f: &mut Frame, art: &Art, card: (i32, i32, i32, i32), mut name: &str) {
+    let (x, y, w, h) = card;
+    let (left, mut top) = f.map(x, y + h);
+    let width = f.map(x + w, 0).0 - left;
+    let line = crate::msgbox::line_height(&art.font) + 4;
+    let small = f.small;
+    f.small = false;
+    while !name.is_empty() {
+        let part = slot_prefix(name, width - 16, |s| Frame::text_width(art, s));
+        if part.is_empty() { break; }
+        f.fill(left, top, width, line, 0xE5D7AE);
+        f.text(art, left + 8, top + 2, part);
+        top += line;
+        name = &name[part.len()..];
+    }
+    f.small = small;
+}
+
+// Glyph widths are physical pixels even on the compact spread. Keep the
+// clock inside the name field, before the divider and the original date.
+fn slot_columns(left: i32, date: i32, clock_width: i32) -> (i32, i32) {
+    let clock = date - 14 - clock_width;
+    (clock - left - 4, clock)
 }
 
 /// The zone of a text record (0x62A800: x .. x + w and y .. y + h inclusive, at the organiser origin), in the
@@ -828,7 +958,9 @@ fn hq(s: &Session) -> Option<(i32, i32)> {
 fn save_to(s: &mut Session, out: &std::path::Path, previous: Option<PathBuf>) -> Result<(), String> {
     // the bytes first, then a temp file and a rename: a failed save never destroys the slot's old file
     let file = crate::save_out::file_bytes(s)?;
-    write_slot_bytes(out, previous, &file)
+    write_slot_bytes(out, previous, &file)?;
+    s.save_book(out, &file);
+    Ok(())
 }
 
 /// `Organiser_autosave` 0x7041E0 (organiser state 6 after the streets button, ui.md): deletes the slot's previous
@@ -844,13 +976,7 @@ pub(crate) fn autosave(s: &mut Session) -> Result<Option<PathBuf>, String> {
     }
     let week = s.world.week();
     let slot = if week & 1 == 0 { 11 } else { 12 };
-    let dir = crate::session::save_dir();
-    let out = dir.join(format!("Week {}.0{slot}", week + 1));
-    if crate::session::custom_saves() {
-        return save_custom_slot(s, &dir, slot, out).map(Some);
-    }
-    save_to(s, &out, default_slot_file(&dir, slot)?)?;
-    Ok(Some(out))
+    write_game_slot(s, slot, &format!("Week {}", week + 1)).map(Some)
 }
 
 /// An interrupted rename can leave two names for a slot. The one displayed
@@ -918,20 +1044,50 @@ fn try_files_in(d: &std::path::Path, slot: usize) -> std::io::Result<Vec<PathBuf
     Ok(files)
 }
 
-/// A hand-picked folder may also contain unrelated files with numeric extensions. Never
-/// treat one of those as a disposable slot just because its name happens to match.
-fn save_custom_slot(s: &mut Session, dir: &std::path::Path, slot: usize, out: PathBuf) -> Result<PathBuf, String> {
-    if out.parent() != Some(dir) || dir.canonicalize().as_deref().ok() != Some(dir) {
-        return Err("Save folder unavailable or filename outside the selected folder.".into());
-    }
-    let previous = previous_slot_file(dir, slot)?;
-    if let Some(path) = &previous {
-        let regular = path.symlink_metadata().is_ok_and(|m| m.is_file());
-        if !regular || std::fs::read(path).ok().and_then(|bytes| formats::chunks::load_packed(&bytes).ok())
-            .is_none_or(|chunks| !chunks.iter().any(|c| c.id == 25))
-        {
-            return Err(format!("Not replacing an unrecognised file: {}", path.display()));
+/// Never claim a slot from a numeric extension alone. A tagged save can only
+/// be replaced by its own mode, even if the two filenames are identical.
+fn other_mode(previous: Option<&std::path::Path>, independent: bool) -> Result<bool, String> {
+    let Some(path) = previous else { return Ok(false) };
+    let unknown = || format!("Not replacing an unrecognised file: {}", path.display());
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) { return Err(unknown()); }
+    Ok(crate::session::slot_mode(path).map_err(|_| unknown())?.is_some_and(|mode| mode != independent))
+}
+
+pub(super) const OTHER_MODE_SLOT: &str = "That slot belongs to the other game mode. Choose another slot.";
+
+fn write_game_slot(s: &mut Session, slot: usize, name: &str) -> Result<PathBuf, String> {
+    let mut dir = crate::session::save_dir();
+    let independent = s.save_mode.independent;
+    let mut previous = if crate::session::custom_saves() {
+        if dir.canonicalize().as_deref().ok() != Some(dir.as_path()) {
+            return Err("Save folder unavailable.".into());
         }
+        previous_slot_file(&dir, slot)?
+    } else {
+        default_slot_file(&dir, slot)?
+    };
+    let weekly = crate::session::weekly_dir(&dir, independent);
+    let separate = matches!(slot, 11 | 12) && weekly.try_exists().map_err(|e| e.to_string())?;
+    if separate || other_mode(previous.as_deref(), independent)? {
+        if !matches!(slot, 11 | 12) {
+            return Err(OTHER_MODE_SLOT.into());
+        }
+        // Keep both slots and their Incident Books. A user-selected folder
+        // must never redirect these writes through an existing directory link.
+        let expected = crate::session::weekly_dir(&dir.canonicalize().map_err(|e| e.to_string())?, independent);
+        std::fs::create_dir_all(&weekly).map_err(|e| e.to_string())?;
+        if weekly.canonicalize().as_ref().ok() != Some(&expected) {
+            return Err("Cannot save through a redirected weekly folder.".into());
+        }
+        dir = weekly;
+        previous = previous_slot_file(&dir, slot)?;
+        if other_mode(previous.as_deref(), independent)? {
+            return Err("The weekly slot belongs to the other mode. Choose another save folder.".into());
+        }
+    }
+    let out = dir.join(format!("{name}.0{slot}"));
+    if out.parent() != Some(dir.as_path()) {
+        return Err("Filename outside the selected folder.".into());
     }
     save_to(s, &out, previous)?;
     Ok(out)
@@ -940,7 +1096,12 @@ fn save_custom_slot(s: &mut Session, dir: &std::path::Path, slot: usize, out: Pa
 /// The save files of a slot (`<name>.0<slot>`, the original's `%s\*.0%i`): the front end's own `Saved Games`
 /// folder in the current directory first, then the install's.
 fn slot_files_in(slot: usize, own: &std::path::Path, install: Option<&std::path::Path>) -> Vec<PathBuf> {
-    let mut files = files_in(own, slot);
+    let mut files = Vec::new();
+    if matches!(slot, 11 | 12) {
+        let independent = org_art::game_dir().is_some_and(formats::GameDir::is_independent);
+        files = files_in(&crate::session::weekly_dir(own, independent), slot);
+    }
+    files.extend(files_in(own, slot));
     if let Some(install) = install.filter(|install| *install != own) {
         files.extend(files_in(install, slot));
     }
@@ -980,13 +1141,7 @@ pub(super) fn trim_save_name(name: &str) -> String {
 /// 0x703F80: replace the slot in the front end's own `Saved Games`. The game is
 /// written as `Saved Games\<name>.0<slot>` (`name`: the Save panel's name, trailing spaces cut).
 pub(super) fn save_slot(s: &mut Session, k: usize, name: &str) -> Result<PathBuf, String> {
-    let dir = crate::session::save_dir();
-    let out = dir.join(format!("{name}.0{}", k + 1));
-    if crate::session::custom_saves() {
-        return save_custom_slot(s, &dir, k + 1, out);
-    }
-    save_to(s, &out, default_slot_file(&dir, k + 1)?)?;
-    Ok(out)
+    write_game_slot(s, k + 1, name)
 }
 
 impl Organiser {
@@ -1183,8 +1338,8 @@ impl Organiser {
                 // The five header texts are SP-font objects of 0x5FD8A0 (gfx::Sp), set by 0x596640's tail and
                 // drawn in their own colours (records fg = bg = 0xFF): the name +0x3BB0 in SP_TITLE_FONT, centred.
                 let name = sim::news::PAPER_NAMES[usize::from(t)];
-                let (nx, ny, nw) = NR_NAME.px(f, ox, oy);
-                SpText::new(art, Sp::Title, name, nw, true).draw(f, art, Sp::Title, &oa.rgb, (nx, ny));
+                let title = NR_NAME.px(f, ox, oy);
+                draw_news_title(f, art, &oa.rgb, name, title);
                 // Headline +0x3BB4 (SP_HEADLINE_FONT, 0x629F40 centred) in +0xE6 (50, 199, 664×54) / sub-headline
                 // +0x3BB8 (SP_LEADER_FONT) in +0xFA (50, 249, 664×30); with a portrait +0x10E (135, 199, 579×50)
                 // / +0x122 (135, 249, 579×30) and the portrait at +0x136 (49, 202).
@@ -1249,15 +1404,15 @@ impl Organiser {
             Some(k) => {
                 // Section title +0x3BBC (SP_TITLE_FONT, centred) in +0x190 (90, 60, 613, 50), rules / frames, the
                 // article +0x3BC0 (SP_LEADER_FONT, left, 0x59EB90) in +0x21E (132, 216, 501, 300).
-                let (tx, ty, tw) = NR_SECTION.px(f, ox, oy);
-                SpText::new(art, Sp::Title, SECTIONS[k], tw, true).draw(f, art, Sp::Title, &oa.rgb, (tx, ty));
+                let title = NR_SECTION.px(f, ox, oy);
+                draw_news_title(f, art, &oa.rgb, SECTIONS[k], title);
                 oa.draw(f, NEWS1, 6, ox + 56, oy + 98);
                 oa.draw(f, NEWS1, 6, ox + 56, oy + 196);
                 oa.draw(f, NEWS1, 8, ox + 45, oy + 219);
                 oa.draw(f, NEWS1, 9, ox + 637, oy + 220);
                 let a = n.pages[k].get(article).cloned().unwrap_or_default();
                 let (ax, ay, aw) = NR_ARTICLE.px(f, ox, oy);
-                let at = SpText::new(art, Sp::Leader, &a, aw, false);
+                let at = article_text(art, k, &a, aw);
                 at.draw(f, art, Sp::Leader, &oa.rgb, (ax, ay));
                 // The rule +0x140 (file 19 #7) under the article: y = +0x220 (216) + the article's height (0x6AF350).
                 news_rule(f, oa, (ox, oy), (216, 177), at.height());
@@ -1332,22 +1487,22 @@ impl Organiser {
                 let name = fit_text(art, &name, limit);
                 caption(f, x, 80, &name);
             }
-        }
-        let legend4 = if w.gang_count() > 4 { 0 } else { w.gang_count() };
-        for g in 0..legend4 {
-            let c = usize::from(sim::week::gang_data(w, g).gang_index).min(3);
-            let x = ox + [74, 241, 408, 575][c];
-            if art.print_ui {
-                // The whole tab in its gang's colour, as on the original page, its corners rounded off by two
-                // pixels. The same runtime index as the plotted bar or line.
-                let ink = oa.ink(super::gang_ink_index(w, c));
-                f.fill(x + 2, oy + 540, 149, 23, ink);
-                f.fill(x, oy + 542, 153, 19, ink);
+        } else {
+            for (c, gang) in super::colour_gangs(w).into_iter().enumerate() {
+                let Some(g) = gang.map(usize::from) else { continue };
+                let x = ox + [74, 241, 408, 575][c];
+                if art.print_ui {
+                    // The whole tab in its gang's colour, as on the original page, its corners rounded off by two
+                    // pixels. The same runtime index as the plotted bar or line.
+                    let ink = oa.ink(super::gang_ink_index(w, g));
+                    f.fill(x + 2, oy + 540, 149, 23, ink);
+                    f.fill(x, oy + 542, 153, 19, ink);
+                }
+                // The gang's name: its short name `+0x2BC` ("F. Surname", as the Gangs page header 0x750E00; run 34,
+                // before the boss's full name).
+                let name = super::gang_header(&sim::week::gang_data(w, g).f_2bc);
+                caption(f, x, 153, &name);
             }
-            // The gang's name: its short name `+0x2BC` ("F. Surname", as the Gangs page header 0x750E00; run 34,
-            // before the boss's full name).
-            let name = super::gang_header(&sim::week::gang_data(w, g).f_2bc);
-            caption(f, x, 153, &name);
         }
         // The plot: `Graph_draw` 0x43E730 on the graph surface `+0x3C98` (record `+0x3A`: 800 (100, 107) 600×329,
         // 640 (80, 86) 480×266, drawn unscaled), shown by 0x477E70 with the source colour key 0 (0x5CF050,
@@ -1358,7 +1513,7 @@ impl Organiser {
         let gang_ink: Vec<u32> = (0..w.gang_bytes()).map(|g| if g < w.gangs.len() { u32::from(super::gang_ink_index(w, usize::from(sim::week::gang_data(w, g).gang_index))) } else { 0 }).collect();
         let me_ink = u32::from(super::gang_ink_index(w, s.player()));
         let gin = GraphIn { mem: &self.graph_mem, cat, bar, all, week: s.world.week() as i32, gang_ink, me_ink };
-        let surf = graph_draw(&gin, &art.tip_font, sw, sh);
+        let surf = graph_draw(&gin, &art.tip_font, sw, sh, org_art::game_dir().is_some_and(|g| g.is_independent()));
         let small = f.small;
         f.small = false;
         for y in 0..sh {
@@ -1542,6 +1697,7 @@ impl Organiser {
         let (ox, oy) = (self.ox, self.oy);
         oa.draw(f, SAVE1, 0, ox + 55, oy + 48);
         let p = self.opts.panel;
+        let independent = org_art::game_dir().is_some_and(|g| g.is_independent());
         let st = |on: bool| usize::from(on);
         self.rec_btn(f, oa, SAVE, [16, 17, 18], 655, 61, st(p == OptPanel::Save), Some(PgBtn::OptPanel(OptPanel::Save)));
         // No available saves: face 21 is the disabled face, matching the measured fresh organiser at 800 x 600 and
@@ -1560,7 +1716,9 @@ impl Organiser {
         self.rec_btn_rec(f, oa, SAVE, [19, 20, 21], 655, 287, load_state, Some(PgBtn::OptPanel(OptPanel::Load)));
         self.rec_btn(f, oa, SAVE, [42, 43, 42], 62, 513, st(p == OptPanel::Quit), Some(PgBtn::OptPanel(OptPanel::Quit)));
         self.rec_btn(f, oa, SAVE, [40, 41, 40], 309, 513, st(p == OptPanel::Volume), Some(PgBtn::OptPanel(OptPanel::Volume)));
-        self.rec_btn(f, oa, SAVE, [57, 58, 59], 555, 513, st(p == OptPanel::Cd), Some(PgBtn::OptPanel(OptPanel::Cd)));
+        if !independent {
+            self.rec_btn(f, oa, SAVE, [57, 58, 59], 555, 513, st(p == OptPanel::Cd), Some(PgBtn::OptPanel(OptPanel::Cd)));
+        }
         // 0x703260 / 0x703A20: the objectives button's state `+0x428C` = 2 (disabled: drawn with face #66, no zone)
         // in a game started from a tutorial (game `+0x2EC2`), else 0 / 1 while its window is open
         let info = if s.world.tutorial { 2 } else { st(p == OptPanel::Info) };
@@ -1590,20 +1748,19 @@ impl Organiser {
                     }
                 }
                 let save = p == OptPanel::Save;
-                let independent = org_art::game_dir().is_some_and(|g| g.is_independent());
                 use crate::mainmenu::DateField;
                 let field = if f.small { DateField::SmallSlot } else { DateField::Slot };
                 // Leave out the extra pixel between glyphs to fit the column.
                 let date_spacing = if independent { -1 } else { 0 };
+                let mut selected_name = None;
                 for k in 0..12usize {
                     let files = slot_files(k + 1);
-                    // 0x703730: the file's name up to its last '.', a placeholder for none; the date (short date
-                    // format of the file's time), empty for none
+                    // 0x703730: use the first file in the slot for both name and timestamp.
                     let name = files.first().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| formats::tables::ui_text::exe(0x7BD9FC).into());
-                    let date = files.first().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()).map(|t| {
-                        let seconds = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-                        crate::mainmenu::save_date(seconds, independent, field)
-                    });
+                    let stamp = files.first()
+                        .and_then(|p| std::fs::metadata(p).ok()?.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .and_then(|t| crate::mainmenu::save_stamp(t.as_secs(), independent, field));
                     let hover_ok = if save { k < 10 } else { !files.is_empty() };
                     let mode = if self.opts.slot == Some(k) {
                         2
@@ -1612,19 +1769,41 @@ impl Organiser {
                     } else {
                         0
                     };
-                    let Some(r) = rec else {
-                        let y = 129 + 26 * k as i32;
-                        f.text(art, ox + 191, oy + y + 3, &name);
-                        if let Some(d) = &date {
-                            f.text_spaced(art, ox + 348, oy + y + 3, d, date_spacing);
+                    // Keep the active Save row's hover and selection colours.
+                    let muted = independent && files.is_empty() && mode == 0;
+                    let prev = art.ink.get();
+                    let (left, right, name_ink, date_ink) = match rec {
+                        Some(r) => (
+                            r.names[k].at(f, ox, oy), r.dates[k].at(f, ox, oy),
+                            Some(oa.ink(r.names[k].r800.ink[mode].0)), Some(oa.ink(r.dates[k].r800.ink[mode].0)),
+                        ),
+                        None => {
+                            let y = oy + 132 + 26 * k as i32;
+                            ((ox + 191, y), (ox + 348, y), prev, prev)
                         }
-                        self.buttons.push((ox + 185, oy + y - 1, 220, 22, Btn::Pg(PgBtn::Slot(k))));
+                    };
+                    let x = f.map(left.0, 0).0;
+                    let date_x = f.map(right.0, 0).0;
+                    let width = if let Some((date, time)) = stamp {
+                        let (width, clock) = slot_columns(x, date_x, Frame::text_width(art, &time));
+                        art.ink.set(date_ink);
+                        f.text(art, if f.small { org_rec::virt_640(clock) } else { clock }, right.1, &time);
+                        f.text_spaced(art, right.0, right.1, &date, date_spacing);
+                        width
+                    } else {
+                        date_x - x - 4
+                    };
+                    if mode == 2 && !files.is_empty() {
+                        selected_name = Some(name.clone());
+                    }
+                    let name = if files.is_empty() { name } else { slot_label(&name, width, |s| Frame::text_width(art, s)) };
+                    art.ink.set(if muted { Some(0x65583E) } else { name_ink });
+                    f.text(art, left.0, left.1, &name);
+                    art.ink.set(prev);
+                    let Some(r) = rec else {
+                        self.buttons.push((ox + 185, oy + 128 + 26 * k as i32, 220, 22, Btn::Pg(PgBtn::Slot(k))));
                         continue;
                     };
-                    slot_text(f, art, oa, r.names[k], mode, ox, oy, &name, 0);
-                    if let Some(d) = &date {
-                        slot_text(f, art, oa, r.dates[k], mode, ox, oy, d, date_spacing);
-                    }
                     if self.opts.slot.is_none() && (!save || k < 10) {
                         for t in [r.names[k], r.dates[k]] {
                             let z = slot_zone(f.small, t, ox, oy);
@@ -1640,16 +1819,22 @@ impl Organiser {
                 // number `+0x142 + 6 (slot + 1)` (#slot at (237, 175))
                 if let Some(k) = self.opts.slot {
                     let save = self.opts.edit.is_some();
-                    oa.draw(f, SAVE, if save { 15 } else { 27 }, ox + 215, oy + 167);
+                    let card = oa.draw(f, SAVE, if save { 15 } else { 27 }, ox + 215, oy + 167);
                     oa.draw(f, SAVE, k as u16, ox + 237, oy + 175);
                     let at = |x8: i32, y8: i32, x6: i32, y6: i32| if f.small { (crate::org_rec::virt_640(x6), crate::org_rec::virt_640(y6 - 3)) } else { (ox + x8, oy + y8) };
+                    let (x, y) = at(if save { 227 } else { 231 }, 214, 196, 180);
                     if let Some(e) = &self.opts.edit {
-                        let (x, y) = at(227, 214, 196, 180);
                         e.draw(f, art, x, y, oa.ink(0x15));
-                    } else if let Some(n) = slot_files(k + 1).first().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned()) {
-                        let (x, y) = at(231, 214, 196, 180);
+                    }
+                    if let Some(n) = selected_name {
                         let prev = art.ink.replace(Some(oa.ink(0x15)));
-                        f.text(art, x, y, &n);
+                        let width = f.map(card.0 + card.2, 0).0 - f.map(x, 0).0 - 16;
+                        if !save {
+                            f.text(art, x, y, &slot_label(&n, width, |s| Frame::text_width(art, s)));
+                        }
+                        if (save && n.chars().count() > super::savename::CAP) || Frame::text_width(art, &n) > width {
+                            slot_caption(f, art, card, &n);
+                        }
                         art.ink.set(prev);
                     }
                 }
@@ -1671,7 +1856,7 @@ impl Organiser {
             }
             // the Volume panel (+0x196 #33, knobs, Mute SFX / Mute CD / Test SFX's) and the CD player panel (+0x1A8 #46:
             // Random / Continuous / Repeat Play, Ambient in City / in Gang Organizer, the four track rows): soundopts.rs
-            OptPanel::Volume => self.snd_draw_volume(f, oa),
+            OptPanel::Volume => self.snd_draw_volume(f, oa, !independent),
             OptPanel::Cd => self.snd_draw_cd(f, art, oa),
             OptPanel::Info | OptPanel::Screen | OptPanel::None => {}
         }
@@ -1681,6 +1866,53 @@ impl Organiser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_slot_label_leaves_the_time_and_date_clear() {
+        let measure = |s: &str| s.chars().map(|c| match c { '.' => 2, 'W' => 9, _ => 5 }).sum::<i32>();
+        let stem = "WéW extra";
+        assert_eq!(slot_label(stem, 20, measure), "Wé...");
+        assert_eq!(slot_label(stem, measure(stem), measure), stem);
+        assert_eq!(slot_label(stem, 5, measure), "");
+        for (left, date) in [(139, 277), (187, 346)] {
+            let time = measure("23:59");
+            let (width, clock) = slot_columns(left, date, time);
+            let label = slot_label(&stem.repeat(6), width, measure);
+            assert!(label.ends_with("..."));
+            assert!(left + measure(&label) < clock);
+            assert!(clock + time < date);
+        }
+    }
+
+    #[test]
+    fn crime_addresses_wrap_before_the_street_name() {
+        let glyph = formats::spr::Sprite { w: 5, h: 1, x: 0, y: 0, frame_w: 5, frame_h: 1, pixels: vec![1; 5] };
+        let font = vec![glyph; 256];
+        for street in ["Bee St", "Bee Rd,", "Bee Ave"] {
+            let text = format!("near {street}");
+            let lines = crime_lines(&font, &text, 48);
+            assert_eq!(lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["near", street]);
+        }
+    }
+
+    #[test]
+    fn independent_lines_show_every_tied_ink() {
+        let mut mem = vec![7; 1 + 7 * confirm::graph_stride(4)];
+        mem[0] = 3;
+        let mut g = GraphIn { mem: &mem, cat: 0, bar: false, all: true, week: 3, gang_ink: vec![2, 3, 4, 5], me_ink: 2 };
+        let draw = |g: &GraphIn, independent| graph_draw(g, &[], 480, 266, independent).px;
+        let legacy = draw(&g, false);
+        let marked = draw(&g, true);
+        for ink in 2..5 {
+            assert!(!legacy.contains(&ink));
+            assert_eq!(marked.iter().filter(|&&p| p == ink).count(), 3 * 4 * 7);
+        }
+        g.all = false;
+        assert_eq!(draw(&g, false), draw(&g, true));
+        g.all = true;
+        g.bar = true;
+        assert_eq!(draw(&g, false), draw(&g, true));
+    }
 
     /// The compact (640 x 480) streets button answers where the original's `Organiser_hit_button` 0x62A6C0 does: the
     /// mouse inside the box of the 640 record's first face (record position + sprite offset, sprite size) and on one of
@@ -1805,6 +2037,7 @@ mod tests {
         }
         let root = std::env::temp_dir().join(format!("opengoc save round trip {}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
+        crate::fixes::init(&["game".into(), "--original-bugs".into()], crate::edition::Edition::Legacy);
         crate::session::configure_save_dir(&g, root.to_str().unwrap()).unwrap();
         let dir = root.canonicalize().unwrap();
         assert!(crate::mainmenu::scan_saves(&g).is_empty());
@@ -1818,7 +2051,20 @@ mod tests {
         assert_eq!(slot_files(1), [manual.clone()]);
         assert_eq!(crate::session::find_save(&g, "test.01"), Some(manual));
         let mut s = Session::load(&g, "test.01").unwrap();
+        // With original behaviour, an unmarked slot 11 alone cannot enable Continue.
+        let expected = crate::save_out::file_bytes_copy(&s).unwrap();
+        let chunks = formats::chunks::load_packed(&expected).unwrap();
+        let legacy = formats::save::write::write_packed_fan(&chunks, None).unwrap();
+        let first = dir.join("older.011");
+        let second = dir.join("older.012");
+        std::fs::write(&first, &legacy).unwrap();
+        assert!(crate::mainmenu::Menu::new(&g).continue_save().is_none());
+        std::fs::write(&second, &legacy).unwrap();
+        assert_eq!(crate::mainmenu::Menu::new(&g).continue_save().unwrap().file, second);
+        let unused = if s.world.week() & 1 == 0 { second } else { first };
+        std::fs::remove_file(unused).unwrap();
         let weekly = autosave(&mut s).unwrap().unwrap();
+        assert!(std::fs::read(&weekly).unwrap() == expected, "the slot check changed the save bytes");
         assert_eq!(weekly.parent(), Some(dir.as_path()));
         assert_eq!(crate::mainmenu::scan_saves(&g).len(), 2);
         let part = dir.join(".new.01.opengoc-part");
@@ -1834,6 +2080,29 @@ mod tests {
         std::fs::write(&other, b"not a save").unwrap();
         assert!(save_slot(&mut s, 2, "test").is_err());
         assert_eq!(std::fs::read(other).unwrap(), b"not a save");
+        // Change just the mode marker on a real session. These saves live in this child's folder.
+        let before = std::fs::read(&weekly).unwrap();
+        s.save_mode.independent = true;
+        let separate = autosave(&mut s).unwrap().unwrap();
+        assert_ne!(separate, weekly, "the other mode still needs its weekly slot");
+        assert_eq!(std::fs::read(&weekly).unwrap(), before);
+        let pack = formats::GameDir::new(&dir).with_pack(&dir, true).with_independent(vec![]);
+        let selected = |source: &formats::GameDir| crate::mainmenu::scan_saves(source).into_iter().find(|e| e.slot >= 11).unwrap().file;
+        assert_eq!(selected(&pack), separate);
+        assert_eq!(selected(&g), weekly);
+        assert_eq!(crate::session::find_save(&pack, separate.file_name().unwrap().to_str().unwrap()), Some(separate.clone()));
+        assert_eq!(autosave(&mut s).unwrap().unwrap(), separate);
+        let manual = dir.join("new.01");
+        let original = std::fs::read(&manual).unwrap();
+        let mut organiser = Organiser::open();
+        organiser.opts.name = Some("different".into());
+        organiser.save_slot(&mut s, 0);
+        assert_eq!(organiser.box_text(), Some(OTHER_MODE_SLOT));
+        assert_eq!(std::fs::read(&manual).unwrap(), original);
+        s.save_mode.independent = false;
+        assert_eq!(autosave(&mut s).unwrap().unwrap(), weekly);
+        assert!(Session::load(&g, &weekly.to_string_lossy()).is_ok());
+        assert_eq!(Session::load(&g, &separate.to_string_lossy()).err().as_deref(), Some(formats::save::mode::NEED_INDEPENDENT));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1968,23 +2237,51 @@ mod tests {
         Some((Art::load(&g).ok()?, crate::testdata::session(&g, "Week 25.011")?))
     }
 
+    #[test]
+    fn restart_city_roster() {
+        let Some(g) = formats::test_game_dir() else { return };
+        let names = |s: &Session| (1..s.world.gangs.len()).map(|i| {
+            let d = sim::week::gang_data(&s.world, i);
+            (d.first_name, d.second_name, d.nick_name)
+        }).collect::<Vec<_>>();
+        let mut s = Session::new_city(&g, &Default::default(), &Default::default(), 41).unwrap();
+        let first = names(&s);
+        assert_eq!(first.len(), 3);
+        let seed = s.world.rng.seed;
+        let mut legacy = generated_city(&g, &mut s, seed, false).unwrap();
+        assert_eq!(legacy.world.game.city.g_86d4, 41);
+        assert!(first == names(&restart(&g, &mut legacy).unwrap()));
+        let entered = s.world.names_used.tail.clone();
+        let mut current = generated_city(&g, &mut s, seed, true).unwrap();
+        assert_eq!(s.world.names_used.tail, entered);
+        assert_eq!(current.world.game.city.g_86d4, seed);
+        let opening = names(&current);
+        assert!(opening != first);
+        let pool = current.world.names_used.tail.clone();
+        current.world.names_used.tail.fill(1);
+        let again = generated_city(&g, &mut current, seed, true).unwrap();
+        assert!(opening == names(&again));
+        assert_eq!(again.world.names_used.tail, pool);
+        assert_eq!(again.world.rng.seed, current.world.rng.seed);
+    }
+
     /// `Game_load_dispatch` 0x7047D0 for a scenario game (the Options page's Restart / Load Scenario): launch
     /// `+0x30` set and game `+0x2EC2` clear means `Game_load` 0x450F80 of the launch file plus
     /// `Launch_apply_leaders` 0x669190, i.e. the scenario from its start — the same state a fresh front-end start of
     /// that scenario has (city, generator seed, objective text, leader record).
     #[test]
     fn restart_reloads_the_scenario_from_its_start() {
-        let Some(g) = formats::GameDir::locate(&["--game-dir".into(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../re/original").into()]).ok() else { return };
+        let Some(g) = formats::test_game_dir().or_else(|| formats::GameDir::locate(&[]).ok()) else { return };
         if !g.has_executable() {
             return;
         }
         let Ok(tables) = formats::tables::Tables::load(&g) else { return };
         let Some(entry) = tables.scenarios.first() else { return };
         let leader = crate::setup::Leader::default();
-        let Ok(s) = Session::new_game_with(&g, &entry.title, &leader) else { return };
+        let Ok(mut s) = Session::new_game_with(&g, &entry.title, &leader) else { return };
         assert!(s.launch.file.is_some(), "the launch block names the scenario file ({} set)", entry.file);
         assert!(s.world.game.settings.objective.is_some(), "a scenario carries its objective text");
-        let r = restart(&g, &s).expect("the scenario restarts");
+        let r = restart(&g, &mut s).expect("the scenario restarts");
         let fresh = Session::new_game_with(&g, &entry.title, &leader).expect("a fresh front-end start");
         assert_eq!(r.world.game.city.blocks, fresh.world.game.city.blocks, "the same city");
         assert_eq!(r.world.rng.seed, fresh.world.rng.seed, "the loader's generator state");
@@ -2003,7 +2300,7 @@ mod tests {
         s.world.city_rules = sim::city_rules::CityRules { no_tips: true, ..Default::default() };
         for recorded in [false, true] {
             s.saved_balance_rules = recorded;
-            for next in [restart(&g, &s).unwrap(), load_fallback(&g, &s, true).unwrap()] {
+            for next in [restart(&g, &mut s).unwrap(), load_fallback(&g, &s, true).unwrap()] {
                 assert_eq!(next.world.city_rules, s.world.city_rules);
                 assert_eq!(next.saved_balance_rules, recorded);
             }

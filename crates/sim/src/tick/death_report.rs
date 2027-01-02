@@ -23,6 +23,7 @@ use formats::save::report::{Entry, EntryData};
 /// The entry's `+8` is the person: the game link `report.+8` (the chunk-12 writer saves his id from it; without
 /// the link it saved 0, the gap run 30 B fixed for the leave entries of `add_found_report`).
 pub fn report_dead(w: &mut World, who: ObjId, game_id: u32, f84: u32, x: i16, y: i16) {
+    crate::incidents::death(w, who);
     if f84 & 0x1F == 0xF {
         return;
     }

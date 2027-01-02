@@ -71,7 +71,8 @@ def figures(w, h, ch, offer):
     scale = 12
     plate = Image.new('L', (w*scale, h*scale))
     pen = ImageDraw.Draw(plate)
-    compact = w <= 11
+    # A narrow one still belongs to the same line as the other figures.
+    compact = h <= 21
     weight = 1.85 if compact else 2.45
     height = 11 if compact else 15
     width = min(w, 9 if compact else 13) - weight - .5

@@ -51,11 +51,18 @@ def skyline(size):
     return image
 
 
+def building_switch_box(res, index):
+    origins = ({247: (5, 116), 249: (0, 1), 251: (0, 0)} if res == '640' else
+               {247: (4, 56), 249: (2, 2), 251: (0, 0)})
+    x, y = origins[index]
+    w, h = (32, 18) if res == '640' else (40, 24)
+    return x, y, w, h
+
+
 def fit_building_switch(image, res, index):
     """The page ends partway through the lower key. Keep the live rectangle
     and fit a complete miniature and rim above the page edge, after insetting.
     """
-    small = res == '640'
     strip = index == 247
     if strip:
         x, y, n = catalog.sockets(*image.size, 26247, 2)[1]
@@ -63,10 +70,7 @@ def fit_building_switch(image, res, index):
     else:
         tile = image
     # Both the resting strip and the two overlays have their own bearings.
-    origins = ({247: (5, 116), 249: (0, 1), 251: (0, 0)} if small else
-               {247: (4, 56), 249: (2, 2), 251: (0, 0)})
-    x, y = origins[index]
-    w, h = (32, 18) if small else (40, 24)
+    x, y, w, h = building_switch_box(res, index)
     pad = int(min(tile.size)*.055+1)
     art = tile.crop((pad, pad, tile.width-pad, tile.height-pad))
     icon = ImageOps.contain(art, (h-4, h-4), Image.Resampling.LANCZOS)

@@ -174,6 +174,11 @@ def flags_covered():
     return any('flags' in catalog.GROUPS[g] for g in COVERED)
 
 
+def job_arrow_size(res):
+    """A pair must clear the third line even on the compact job card."""
+    return (20, 16) if res == '640' else (24, 21)
+
+
 def map_socket(res, width, row):
     """Left, top and side of a resting key in either City Plan tool strip.
 

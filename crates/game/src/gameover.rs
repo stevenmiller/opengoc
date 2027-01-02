@@ -42,6 +42,27 @@ pub fn ending_name(code: u8) -> Option<&'static str> {
     })
 }
 
+/// Independent captions follow sim::game_end::check_game_end_with, independently of film keys.
+/// Code 8 only tells us the gang is out. Codes 10 and 11 are a coin toss after the same conviction.
+pub fn independent_ending(code: u8) -> Option<(&'static str, &'static str)> {
+    Some(match code {
+        2 => ("No rivals left", "Every other gang is out of the running or allied with you."),
+        3 => ("Elected mayor", "You won the election for mayor."),
+        4 => ("A clean start", "Your gang has left crime behind."),
+        5 => ("Fortune made", "Your net worth reached the target."),
+        6 => ("Turf secured", "You control enough blocks to win."),
+        7 => ("Top of the table", "Your gang had the highest score at the deadline."),
+        8 => ("Out of the running", "Your gang has been eliminated."),
+        9 => ("Flat broke", "Your gang has run out of cash."),
+        10 | 11 => ("Convicted", "The court found you guilty."),
+        12 => ("Election lost", "A rival boss was elected mayor."),
+        13 => ("A rival makes a fortune", "A rival gang reached the net worth target first."),
+        14 => ("Turf war lost", "A rival gang controls enough blocks to win."),
+        15 => ("Beaten on points", "A rival gang had a higher score at the deadline."),
+        _ => return None,
+    })
+}
+
 /// Fan "up to 8 gangs" (run 82 ac): the ending screen of the "Hold the city" endings (`sim::hold_city`, codes
 /// 16 win / 17 loss), which the original does not have: a title, two lines of text and the original ending video
 /// it reuses (no new art: the win-territory row / the lose-territory row, whose cut scenes show the same kind of end).

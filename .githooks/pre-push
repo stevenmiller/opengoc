@@ -22,7 +22,15 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "0000000000000000000000000000000000000000" ] && continue
   if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
-    python "$guard" --range-all "$local_sha" || exit 1
+    # A new branch: check only the commits the remote's main does not already have. History that is
+    # already on the remote was checked when it was pushed (and an old commit there would otherwise
+    # block every new branch). Without a remote main to compare with, check everything.
+    base="$(git merge-base "$local_sha" refs/remotes/origin/main 2>/dev/null)"
+    if [ -n "$base" ]; then
+      python "$guard" --range "$base" "$local_sha" || exit 1
+    else
+      python "$guard" --range-all "$local_sha" || exit 1
+    fi
   else
     python "$guard" --range "$remote_sha" "$local_sha" || exit 1
   fi

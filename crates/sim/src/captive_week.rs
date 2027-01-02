@@ -102,7 +102,7 @@ fn captives_walk(w: &mut World, i: usize, talk: bool) -> CaptivesWeek {
             w.captive_talked.entry(boss).or_default().insert(v);
             if talks(w, v, g) {
                 r.talked += 1;
-                talk_effects(w, boss, k, g, &mut r);
+                talk_effects(w, boss, k, g, v, false, &mut r);
             }
         } else if let Some(s) = w.captive_talked.get_mut(&boss) {
             s.remove(&v);
@@ -113,7 +113,7 @@ fn captives_walk(w: &mut World, i: usize, talk: bool) -> CaptivesWeek {
 
 /// What a talking victim gives away (the end of 0x4A7A10): record `+0x08` = 1, every person of `+0xC` known to gang
 /// `g` (`HoodBase_mark_known` 0x4615A0, g < 4), every tile of `+0x2C` of kind 1..10 marked for g (0x5256E0).
-fn talk_effects(w: &mut World, boss: ObjId, k: usize, g: u8, r: &mut CaptivesWeek) {
+fn talk_effects(w: &mut World, boss: ObjId, k: usize, g: u8, victim: ObjId, assault: bool, r: &mut CaptivesWeek) {
     let people: Vec<ObjId> = w
         .obj(boss)
         .links
@@ -138,6 +138,9 @@ fn talk_effects(w: &mut World, boss: ObjId, k: usize, g: u8, r: &mut CaptivesWee
         }
     }
     for p in points {
+        if let Some((bi, k)) = crate::building_window::tile_index(w, p.x, p.y) {
+            crate::incidents::discover(w, bi, k, g, Some(victim), crate::incidents::DiscoveryMethod::Captive { assault });
+        }
         if let Some(b) = crate::buildings::building_at_mut(w, p.x, p.y) {
             b.bits_28 |= ((1u32 << (g & 0x1F)) & 0xF) as u8;
             r.tiles_marked += 1;
@@ -444,7 +447,7 @@ pub fn assault(w: &mut World, gang: ObjId, k: usize, fists: u8, intel: u8) -> Op
         out.talk_tested = true;
         if talks(w, v, g) {
             out.talked = true;
-            talk_effects(w, gang, k, g, &mut CaptivesWeek::default());
+            talk_effects(w, gang, k, g, v, true, &mut CaptivesWeek::default());
         }
     }
     Some(out)

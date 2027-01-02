@@ -231,6 +231,28 @@ arrest marker (mode 0). The object is appended to the game list `+0x2A8` unless 
 `+0x2B0` / flag `+0x2C4` are set once on the first entry. The port's `Markers::from_saved` does this (kinds 1 / 2 as
 plain markers with that mode; their own tick is not ported for a loaded one).
 
+### Loading a save with markers
+
+The original saves only between weeks, when the list is empty: in six games with street orders given up to the end of
+the week the saves at the week's end and in the organiser held no marker, and 17 following weeks matched in both games.
+So for this check (30 December 2026) the original's own save routine was called inside a week. The original then loaded
+each file and played the next week. The rows differ only in the markers' people in chunk 12:
+
+| Markers' people | 36 saves, street order running | 34 saves, arrest or body markers |
+|---|---|---|
+| ids without counts, as 0x5215D0 writes them | none loads | none loads |
+| left out | none loads | none loads |
+| two counts of 0 per marker (switch GZ3) | all load; 6 play the week, 29 crash, 1 hangs | all load; 32 play the week, 2 crash |
+| counts and ids | the same | all load; 26 play the week, 8 hang |
+
+- Of 40 such saves without a marker 38 load and play the week. Two crash while loading (0x664DCA).
+- The reader 0x5216E0 takes a count and its ids for each of a marker's two lists, also for a marker without people.
+- **A loaded street order cannot be compared.** A person's `+0x68`, the link to the marker, is never saved (0x5D2560).
+  `Hood1C_tick` still reads through it for a hood with a street order (0x4C4E09, 0x4C4F87): all 29 crashes. The port
+  loads all 36 files as the original wrote them and plays the week.
+- The two crashes on the right (0x5631B2) also come with the markers taken out of the file, so they have another cause.
+- The port wrote the same 34 arrest and body saves byte for byte without GZ3. With it the original loads them as above.
+
 ## Chunk 3 (`misc::BlockMaps`)
 Four byte maps of `blocks_w × blocks_h` (one byte per block, row by row) into the buffers at `G+0x988`, `G+0x98C`,
 `G+0x990`, `G+0x994` (allocated by the loader if missing). `TODO(verify)` meaning (one per gang?).

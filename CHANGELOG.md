@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.19
+
+- When you load a save without Incident Book history, the book now counts last week's arrests. People who have been released no longer appear to be in custody.
+- Continue skips weekly saves marked for the other game mode. If both modes need the same weekly slot, each keeps its own copy. For a manual save, choose another slot (#335).
+- With the Incident Book (GU50) on, you can see what each shop or racket earned and how much reached the gang (#336).
+- Added GU55 by woodk123 for single player, off by default. A shop's window can show a missed protection payment or that your men never reached the shop. If the reason is unclear, the note just says the shop still isn't paying. It also suggests orders to try.
+- Wanted hoods in the recruitment pool show their wanted star again, with or without Use original behavior (#37).
+- **Mac download (experimental):** the release now includes `OpenGOC-<version>-macos.zip`, one app for Apple silicon and Intel Macs. It has not yet been played on a real Mac by the team, so please report what you find. It is not notarized: the first time, right-click the app and choose **Open**. See [installation and first launch](docs/platforms/macos.md).
+- Independent games now start with enough federal agents to investigate cases and send full raid teams.
+- In new independent games, civilians can now come forward as witnesses from the first week, giving detectives a chance to solve cases.
+- In new independent cities, a rare shop no longer costs as much as dozens of shops.
+- Your headquarters earns more in independent scenarios to help cover the crew's first payday.
+- New saves remember whether you used Independent or normal mode. Loading in the other mode tells you how to restart. A change in game data gives a warning. Older saves still load as before.
+- OpenGOC now lives at github.com/OpenGOC/opengoc. The launcher checks for updates there; launchers from 0.2.18 and earlier stop showing update notices, so download this release by hand.
+- During the week, opening an eleventh building window leaves the ten open windows alone. On the organiser map, the first window still shows the new building (#322).
+- With GZ3 on, the original game can load mid-week saves made during an arrest, while a body is on the street or while a street order is running. It may still crash or hang when play resumes, especially during a street order (#323).
+- GU45 now fits the front table to the screen and its text. The table shows 18, 25 or 35 shops at 640×480, 800×600 or 1024×768 respectively (#324).
+- Added GO7, an experimental fix for buying an empty business. If the sale clears the building, the gang pays for the single lot it receives (#326).
+- Added GC5, an experimental fix that sends a squad beaten in a street Assault home and cancels its remaining jobs for the week (#328).
+- Under **Advanced → Extras**, turn on **Enhanced Diplomacy (GU57)** by mikeyslo to see a rival’s hostility towards you and how much it changed last week. A dash appears until you finish a week after starting or loading a game.
+- The separate **GU56** option by woodk123 and mikeyslo shows the rival’s personality. Hover over the name for its group and description. Both options start off and work only in single player.
+- Save and Load show the local time beside the date. The main menu Load list shows both too (#317).
+- Right-dragging either organiser map now includes the last movement and ignores presses on order buttons. Fixed the right edge of the City Plan at 640x480 and shortened the wait between frames while panning in single player (#319).
+- Added the optional single-player Incident Book (GU50). Press N to see attacks, losses and the week's other trouble on one page. The separate Full Intelligence cheat (GU51) shows unknown attackers and which rivals know your addresses. Both start off. History stays in a separate file beside your saves.
+
 ## 0.2.18
 
 - Gangs page: tabs are matched to each gang's saved colour (as the original's 0x74EDA0 lookup), so the player's boss no longer appears under the red tab after picking another colour (public discussion 15).

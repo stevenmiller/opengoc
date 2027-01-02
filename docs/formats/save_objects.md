@@ -237,7 +237,8 @@ method handles them, in the owner's load order.
    other kinds ≤ 21 nothing; > 21 = load error. (The scenario method `0x42DF00` has another kind table; no
    shipped scenario has entries.)
 7. `u32 n; n × u32 id` → the six slots at `G+0x1E4` (count `G+0x2EE4`).
-8. The list `+0x2A8` of chunk 20 (`0x5216E0`; empty in every file).
+8. The list `+0x2A8` of chunk 20 (`0x5216E0`; empty in every file): per marker 2 × `Ids` (its lists `+0x28`, `+0x48`).
+   The writer 0x5215D0 leaves both counts out (BUGS.md GZ3).
 9. List `+0x23CC` (`Type7219`, `0x7228C0`): `Opt → +0x28`.
 10. Game `+0x2554` (chunk 23's object; `0x4BBEA0`, scenarios `0x42E150`): 6 × `Opt` → `+0xC, +0x10, +0x14 … +0x20`.
 11. The present slots of `G+0x6F78` (chunk 2, `0x47C720`): `Opt → +0x18; Opt → +0x1C`.

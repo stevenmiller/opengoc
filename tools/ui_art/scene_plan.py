@@ -164,8 +164,8 @@ CLIPBOARD = Sitting('04', {
     ('800', 15, 0): ('coin', 0, 2, True), ('800', 17, 11): ('coin', 0, 2, True), ('640', 17, 11): ('dynamite', 0, 2, True),
 })
 
-# Resources: hand over, take back, and the market. The weapon and car rows keep the outline of
-# the approved models (dragging uses it) and are printed again from `stock`.
+# Resources: hand over, take back, and the market. The stock sitting prints each
+# model and its drag mask together.
 _WELLS = {'800': (4, 3, 30, 29), '640': (4, 3, 22, 21)}
 _MARKET = {'800': (13, 24, 48, 59), '640': (10, 20, 37, 47)}
 RESOURCES = Sitting('05', {**dict.fromkeys(('arm', 'disarm', 'lend', 'reclaim'), 'layer'), 'stocklist': 'tile', 'selloff': 'tile'}, keys={

@@ -289,6 +289,7 @@ impl Organiser {
         }
         if !(d[DRAWN_PLAN] || d[DRAWN_SPREAD]) {
             self.ltmap.pick = None;
+            self.ltmap.plan_drag = None;
         }
         // the map windows' own windows (mapwins.rs) go with the last map window
         self.wins_frame_end(d.iter().any(|&x| x));
@@ -742,46 +743,61 @@ impl Organiser {
         }
     }
 
-    /// The right button at frame (x, y) (`held`): the Rooftop window's drag scroll (slot 19 0x753C80).
-    pub fn right_drag(&mut self, held: bool, x: i32, y: i32) {
-        // a modal message box: the Rooftop window gets no mouse (confirm.rs `mouse_hit`)
-        if held && self.modal_blocks(x, y) {
-            return;
+    /// Start only on a right press on the exposed map. The order buttons and popups can cover it.
+    pub fn begin_map_pan(&mut self, art: &Art, x: i32, y: i32) -> bool {
+        self.cancel_map_pan();
+        if self.box_up() || self.wins_at(art, x, y) {
+            return false;
         }
-        let on_map = self.ltmap.drawn_roof_page();
-        if let (Some(v), true) = (&mut self.ltmap.roof, on_map) {
-            v.right_drag(held, x, y);
+        match self.mouse_hit(x, y) {
+            Some(Btn::LtMap(MapBtn::Client)) => {
+                let Some(v) = &mut self.ltmap.roof else { return false };
+                v.right_drag(true, x, y);
+                v.drag.is_some()
+            }
+            Some(Btn::Acc(super::accountant::AccBtn::MapClick) | Btn::Pg(super::PgBtn::MapClick)) => {
+                let Some(v) = self.pick_view(self.page == Page::Maps) else { return false };
+                self.ltmap.plan_drag = v.to_plan(x, y).map(|_| (x, y));
+                self.ltmap.plan_drag.is_some()
+            }
+            _ => false,
         }
     }
 
-    /// The right button at frame (x, y) (`held`) on a City Plan window (right page 2 `acc.view`, the spread
-    /// `map.view`): slot 19 of the City Plan (0x4EB4E0, run 58 c) scrolls by the mouse's move while the window's
-    /// right drag `+0x8C` is on (`DAT_00902C54` would invert y, not set here), clamped to the map and its border, as
-    /// the Rooftop window's 0x753C80. Owner play-test M1: the port had only the Rooftop window's.
-    pub fn plan_right_drag(&mut self, w: &World, held: bool, x: i32, y: i32) {
-        if !held {
-            self.ltmap.plan_drag = None;
+    pub fn map_panning(&self) -> bool {
+        self.ltmap.plan_drag.is_some() || self.ltmap.roof.as_ref().is_some_and(|v| v.drag.is_some())
+    }
+
+    pub fn cancel_map_pan(&mut self) {
+        self.ltmap.plan_drag = None;
+        if let Some(v) = &mut self.ltmap.roof {
+            v.drag = None;
+        }
+    }
+
+    /// Slot 19 (0x753C80 / 0x4EB4E0). Keep the press across the map edge. The last movement can arrive
+    /// with button-up alone, so apply that point before dropping the capture.
+    pub fn move_map_pan(&mut self, w: &World, held: bool, x: i32, y: i32) {
+        if !self.map_panning() {
             return;
         }
-        if self.modal_blocks(x, y) {
+        if self.box_up() || self.modal_box().is_some() {
+            self.cancel_map_pan();
             return;
         }
-        let small = self.small;
-        let on = |v: &plan::View| {
-            let r = if small { super::pages::small_view(v) } else { *v };
-            x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
-        };
-        let Some((px, py)) = self.ltmap.plan_drag else {
-            if self.map.view.as_ref().is_some_and(on) || self.acc.view.as_ref().is_some_and(on) {
+        if let Some(v) = self.ltmap.roof.as_mut().filter(|v| v.drag.is_some()) {
+            v.right_drag(true, x, y);
+        } else if let Some((px, py)) = self.ltmap.plan_drag {
+            let view = if self.page == Page::Maps { &mut self.map.view } else { &mut self.acc.view };
+            if let Some(v) = view {
+                v.sx += x - px;
+                v.sy += y - py;
+                v.clamp(w);
                 self.ltmap.plan_drag = Some((x, y));
             }
-            return;
-        };
-        self.ltmap.plan_drag = Some((x, y));
-        for v in [&mut self.map.view, &mut self.acc.view].into_iter().flatten() {
-            v.sx += x - px;
-            v.sy += y - py;
-            v.clamp(w);
+        }
+        if !held {
+            self.cancel_map_pan();
         }
     }
 
@@ -812,7 +828,7 @@ impl Organiser {
     pub fn map_wheel(&mut self, s: &Session, x: i32, y: i32, dir: i32) -> bool {
         use super::accountant::AccBtn;
         use super::pages::PgBtn;
-        if self.box_up() || self.ltmap.drag.is_some() || self.ltmap.plan_area.is_some() {
+        if self.box_up() || self.ltmap.drag.is_some() || self.ltmap.plan_area.is_some() || self.map_panning() {
             return false;
         }
         let spread = self.page == Page::Maps;
@@ -1431,6 +1447,84 @@ mod tests {
         assert_eq!(o.hit(last + 60, (top + bottom) / 2), Some(map), "beside the strip it is the map");
     }
 
+    #[test]
+    fn right_pan_on_an_order_card_uses_the_release_and_keeps_the_selection() {
+        use super::super::reports::RepBtn;
+        let Some(g) = formats::test_game_dir() else {
+            eprintln!("skipped: map pan needs scenario data");
+            return;
+        };
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        crate::rooftop::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = Session::new_game(&g, "Scene2.dat").unwrap();
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        let mut f = Frame::new(800, 600);
+        o.draw(&mut f, &art, &s);
+        for b in [RepBtn::Orders, RepBtn::Cat(2), RepBtn::Verb(2)] {
+            press(&mut o, &mut s, Btn::Rep(b));
+            o.draw(&mut f, &art, &s);
+        }
+        assert!(o.card_mode().drags());
+        let (tx, ty) = o.map_selection().unwrap().layer1_cells()[0];
+        let block = (tx / 5, ty / 5);
+        o.card_plan_release(&mut s, block, block);
+        let selected = o.map_selection().unwrap().sel_cells();
+        assert!(!selected.is_empty());
+        let scroll = |o: &Organiser| match &o.ltmap.roof {
+            Some(v) => (v.sx, v.sy),
+            None => o.acc.view.map(|v| (v.sx, v.sy)).unwrap(),
+        };
+        for page in [2, 4] {
+            o.set_right(page);
+            o.draw(&mut f, &art, &s);
+            // Leave room to scroll in either direction.
+            if let Some(v) = &mut o.ltmap.roof {
+                (v.sx, v.sy) = (300, 300);
+            } else {
+                let v = o.acc.view.as_mut().unwrap();
+                (v.sx, v.sy) = (300, 300);
+            }
+            o.draw(&mut f, &art, &s);
+            let (x, y) = find(&o, Btn::Rep(RepBtn::Verb(2))).unwrap();
+            assert!(!o.begin_map_pan(&art, x, y), "verb over map");
+            o.move_map_pan(&s.world, true, 550, 300);
+            o.move_map_pan(&s.world, false, 600, 300);
+            assert_eq!(scroll(&o), (300, 300), "entering the map cannot grab it");
+
+            assert!(o.begin_map_pan(&art, 550, 300));
+            o.move_map_pan(&s.world, true, 570, 290);
+            assert_eq!(scroll(&o), (320, 290));
+            assert!(!o.map_wheel(&s, 570, 290, if page == 2 { 1 } else { -1 }));
+            o.move_map_pan(&s.world, false, 630, 260);
+            assert_eq!(scroll(&o), (380, 260));
+            assert!(!o.map_panning());
+            o.move_map_pan(&s.world, false, 650, 310);
+            assert_eq!(scroll(&o), (380, 260), "free motion after release");
+
+            assert!(o.begin_map_pan(&art, 630, 260));
+            o.move_map_pan(&s.world, false, 550, 300);
+            assert_eq!(scroll(&o), (300, 300), "no intermediate move");
+            assert!(o.begin_map_pan(&art, 550, 300));
+            o.cancel_map_pan();
+            o.move_map_pan(&s.world, false, 500, 200);
+            assert_eq!(scroll(&o), (300, 300), "lost focus");
+            assert_eq!(o.map_selection().unwrap().sel_cells(), selected);
+        }
+
+        // At 640 the right page already stores frame pixels. Scaling it twice excluded its right edge.
+        o.set_right(2);
+        o.draw(&mut Frame::new(640, 480), &art, &s);
+        let v = o.acc.view.unwrap();
+        let (x, y) = (v.x + v.w - 32, v.y + v.h / 2);
+        assert!(o.begin_map_pan(&art, x, y));
+        o.move_map_pan(&s.world, false, x - 12, y);
+        assert_eq!(scroll(&o), (v.sx - 12, v.sy));
+    }
+
     /// #85. Opening, drawing again, expanding and returning are different operations.
     #[test]
     #[ignore = "requires installed map and scenario data"]
@@ -1555,9 +1649,9 @@ mod tests {
 
         // right-button drag, then Centre on Headquarters on the release (mode 1: the 2-second frame)
         let before = o.ltmap.roof.as_ref().unwrap().centre();
-        o.right_drag(true, 600, 300);
-        o.right_drag(true, 500, 200);
-        o.right_drag(false, 500, 200);
+        assert!(o.begin_map_pan(&art, 600, 300));
+        o.move_map_pan(&s.world, true, 500, 200);
+        o.move_map_pan(&s.world, false, 500, 200);
         let after = o.ltmap.roof.as_ref().unwrap().centre();
         assert_ne!(before, after, "the drag scrolls");
         o.draw(&mut f, &art, &s);
@@ -1945,6 +2039,21 @@ mod tests {
         assert!(o.wins.buildings.len() < tiles.len(), "{} windows", o.wins.buildings.len());
         assert_eq!(o.wins.buildings.last().unwrap().tile(), tiles[11]);
         assert!(o.wins.buildings.iter().all(|b| b.tile() != tiles[0]), "the oldest window was reused");
+        // with ten open, which a larger screen has room for, the oldest one shows the new tile in its old place
+        let mut o = Organiser::new();
+        o.page = Page::Lieutenants;
+        let mut f = Frame::new(1024, 768);
+        o.draw(&mut f, &art, &s);
+        let mut before = Vec::new();
+        for &t in &tiles[..11] {
+            before = o.wins.buildings.iter().map(|b| (b.tile(), b.place().x, b.place().y)).collect();
+            o.building_open(&mut s, i32::from(t.0), i32::from(t.1));
+            o.draw(&mut f, &art, &s);
+        }
+        assert_eq!(before.len(), crate::popups::MAX, "ten windows fit on this screen");
+        before.rotate_left(1);
+        before[9].0 = tiles[10];
+        assert_eq!(o.wins.buildings.iter().map(|b| (b.tile(), b.place().x, b.place().y)).collect::<Vec<_>>(), before);
     }
 
     /// Run 73 l: a single press on the shown label opens the labelled place's building window over the organiser

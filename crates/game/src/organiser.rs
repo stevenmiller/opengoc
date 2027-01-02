@@ -33,7 +33,8 @@ pub(crate) use clipboard::tile_known_here;
 pub(crate) use audit_card::hostile_mode;
 pub(crate) mod reports;
 mod pages;
-mod accountant;
+mod personality;
+pub(crate) mod accountant;
 mod bizsheet;
 mod audit_card;
 mod survey;
@@ -560,6 +561,9 @@ pub struct Organiser {
     /// 0 is the player's; the only writers are in 0x5ECBA0: a tab click 0x5ECF32 and the Map / Gangsters switch
     /// (4 -> 0, 0x5ECE77 / 0x5ECEC2), so the tab is kept between visits of the page).
     gang_tab: Option<u8>,
+    /// GU56. Show the selected computer rival's personality on the Diplomacy card.
+    show_personalities: bool,
+    enhanced_diplomacy: bool,
     /// Gangs page: the Map button's state `+0x4500` (group `+0x360`, zone 0x2C4 of 0x5ECBA0, run 49 f6): on, the
     /// right page is the Rooftop View window (`Organiser_set_pages(0, 4)`, the map marks `+0x2D7C` as layer 2);
     /// off, the gang's hood list (right page 0xE). `Organiser_set_pages` 0x414BA0 sets it to 0 when it shows right
@@ -795,6 +799,15 @@ fn gang_of_tab(w: &World, t: u8) -> usize {
         return sim::informer::slot_gang(usize::from(t));
     }
     (0..w.gang_count()).find(|&g| w.values.g_214[g] == t).unwrap_or(usize::MAX)
+}
+
+/// Fixed colour buttons in the reports (0x4ACDF8, 0x4ACEB8) and the graph
+/// legend (0x4403FB). Keep the four report slots in gang order in wide games.
+fn colour_gangs(w: &World) -> [Option<u8>; 4] {
+    std::array::from_fn(|i| {
+        let g = gang_of_tab(w, i as u8);
+        (g < w.gang_count()).then_some(g as u8)
+    })
 }
 
 /// The tab value at position `pos` of `count` tabs: the original's five (0..3, unattached 4), or with more than
@@ -1279,7 +1292,20 @@ fn card_text(f: &mut Frame, art: &Art, rec: crate::org_rec::Pair<crate::org_rec:
         f.amount(art.glyphs(), art.ink.get().unwrap_or(art.rgb[1]), text, (x + inset, top, width, height));
     } else {
         let (x, y) = rec.at(f, origin.0, origin.1);
-        f.text(art, x, y, text);
+        let row = if f.small { rec.r640 } else { rec.r800 };
+        if org_art::game_dir().is_some_and(|g| g.is_independent()) && Frame::text_width(art, text) - 1 > row.w {
+            // Long nicknames on the compact cards can reach the wage box.
+            // Close the tracking first, then fit unusually long names to the row.
+            if Frame::ctext_width_sp(art.glyphs(), 0, text) <= row.w {
+                f.text_spaced(art, x, y, text, -1);
+            } else {
+                let (px, py) = f.map(x, y);
+                let inset = if f.small { 3 } else { 4 };
+                f.amount(art.glyphs(), art.ink.get().unwrap_or(art.rgb[1]), text, (px, py + inset, row.w, row.h));
+            }
+        } else {
+            f.text(art, x, y, text);
+        }
     }
 }
 
@@ -1441,6 +1467,8 @@ impl Organiser {
             rec_sort: None,
             rec_previews: portrait::Cache::default(),
             gang_tab: None,
+            show_personalities: !crate::fixes::original_mode() && crate::fixes::global().has("GU56"),
+            enhanced_diplomacy: !crate::fixes::original_mode() && crate::fixes::global().has("GU57"),
             gangs_map: false,
             gangs_plan: false,
             prev_left: Page::Lieutenants,
@@ -2154,10 +2182,7 @@ impl Organiser {
                     self.gang_clipboard(s);
                 }
             }
-            Btn::Informer(i) => {
-                self.informer = Some(i);
-                self.clip.open = false;
-            }
+            Btn::Informer(i) => self.open_informer(i),
             Btn::Tick(k) => self.ticks[usize::from(k)] ^= true,
             Btn::SnitchReject => self.informer = None,
             Btn::SnitchAccept => {
@@ -4704,8 +4729,7 @@ impl Organiser {
             texts.push((c.wage, format!("${demand}")));
             for (rec, t) in texts {
                 art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
-                let (x, y) = rec.at(f, ox, oy);
-                f.text(art, x, y, &t);
+                card_text(f, art, rec, (ox, oy), &t, None);
             }
         }
         if self.rec_scroll > 0 {
@@ -4760,8 +4784,17 @@ impl Organiser {
             for (k, row) in rows {
                 let rec = p.labels[row].0;
                 art.ink.set(Some(oa.ink(rec.r800.ink[0].0)));
-                let (x, y) = rec.at(f, ox, oy);
-                f.text(art, x, y, &p.labels[k].1);
+                let label = &p.labels[k].1;
+                // Leave a visible gutter between the three compact headings.
+                if f.small && org_art::game_dir().is_some_and(|g| g.is_independent())
+                    && !art.tip_font.is_empty() && Frame::ctext_width(&art.tip_font, label) + 2 <= rec.r640.w
+                {
+                    let (x, y) = rec.at(f, ox, oy);
+                    let (px, py) = f.map(x, y);
+                    f.ctext(&art.tip_font, oa.ink(rec.r800.ink[0].0), px, py, label);
+                } else {
+                    card_text(f, art, rec, (ox, oy), label, None);
+                }
                 let Some(&v) = bars.get(k) else { continue };
                 if self.skill_tips { crate::order_skills::Topic::Rating(k).label(f, rec, ox, oy); }
                 let (full, half) = &p.stars[row];
@@ -5095,8 +5128,17 @@ impl Organiser {
         if self.informer.is_some() {
             return true;
         }
-        draw_spr(f, oa, p.panel, 0, ox, oy);
+        let panel = draw_spr(f, oa, p.panel, 0, ox, oy);
         draw_spr(f, oa, p.panel_inner, 0, ox, oy);
+        // The unattached roster has no boss or diplomatic offers. Independent mode labels it and hides the offers;
+        // Legacy keeps its panel and buttons as they were.
+        if tab == TAB_UNATTACHED && org_art::game_dir().is_some_and(|g| g.is_independent()) {
+            let (x, y) = p.header.at(f, ox, oy);
+            let prev = art.ink.replace(Some(oa.ink(p.header.r800.ink[0].0)));
+            f.text(art, x, y, "Unattached hoods");
+            art.ink.set(prev);
+            return true;
+        }
         let g = self.tab_gang(w);
         for (k, &b) in p.stance.iter().enumerate() {
             let (x, y, bw, bh) = draw_btn_b4(f, oa, b, 0, ox, oy);
@@ -5106,7 +5148,6 @@ impl Organiser {
                 self.buttons.push((x, y, bw, bh, Btn::OfferSelf(k as u8)));
             }
         }
-        // The Unattached tab (4): panel and buttons only (0x4785D0 skips the card for `+0x42B4` = 4).
         if g >= n {
             return true;
         }
@@ -5132,6 +5173,12 @@ impl Organiser {
         }
         draw_spr(f, oa, p.plate, 0, ox, oy);
         if g != me {
+            if (self.show_personalities || self.enhanced_diplomacy)
+                && !w.shared && sim::week::gang_alive(w, g) && sim::week::gang_is_ai(w, g)
+            {
+                let scores = self.enhanced_diplomacy.then(|| (sim::week::gang_hostility(gd)[me], s.diplomacy.change[g]));
+                personality::draw(f, art, panel, self.show_personalities.then_some(gd.personality), scores);
+            }
             // run 79 k (owner play-test: the marker did not move with a stance click): 0x4785D0 draws record
             // `+0x15E + 6 * v` at v = 0x74EF10(g) = the player gang's `+0x4BF + g` (the offer the stance buttons
             // write, 0x74EF40 from 0x680xxx), and `+0x17C + 0x1E * g + 6 * v` at v = 0x74EF70(g) = gang g's
@@ -5148,6 +5195,14 @@ impl Organiser {
             }
         }
         true
+    }
+
+    fn open_informer(&mut self, index: u8) {
+        self.informer = Some(index);
+        self.clip.open = false;
+        // Only the roster draws the offer and registers its Accept and Reject buttons.
+        self.gangs_map = false;
+        self.gangs_plan = false;
     }
 
     fn gangs(&mut self, f: &mut Frame, art: &Art, s: &Session) {
@@ -5407,7 +5462,9 @@ impl Organiser {
             }
             if let Some((first, nick, last)) = crate::names::parts(w, id) {
                 let under = pay_ink && sim::hoods::wage_state(w, id).is_some_and(|ws| ws.paid + 0x14 < ws.demanded);
-                for (rec, t) in [(c.names[0], first.to_string()), (c.names[1], format!("`{nick}'")), (c.names[2], last.to_string())] {
+                // The pool (0x601390) marks wanted nicknames. The Gangs list (0x750EF0) leaves them plain.
+                let mark = if own { nick_mark(w, id) } else { "" };
+                for (rec, t) in [(c.names[0], first.to_string()), (c.names[1], format!("{mark}`{nick}'")), (c.names[2], last.to_string())] {
                     art.ink.set(Some(oa.ink(rec.r800.ink[if under { 2 } else { 0 }].0)));
                     let (x, y) = rec.at(f, ox, oy);
                     f.text(art, x, y, &t);
@@ -6359,6 +6416,65 @@ mod frontend2_tests {
         }
     }
 
+    /// Run with either the install or an independent art pack. Each fix set needs
+    /// a fresh process because the organiser reads the global settings at startup.
+    #[test]
+    fn wanted_pool_card() {
+        let pack = std::env::var_os("OPENGOC_ASSET_PACK");
+        let source = std::env::var("OPENGOC_ASSET_MODE").ok();
+        let Ok(dir) = crate::game_directory(&[], source.as_deref(), pack.as_deref()) else {
+            eprintln!("skipped: pool cards need game data");
+            return;
+        };
+        let Ok(mode) = std::env::var("OPENGOC_TEST_POOL_MODE") else {
+            for mode in ["default", "original"] {
+                let out = crate::editor_build_tests::hidden_command(std::env::current_exe().unwrap())
+                    .args(["organiser::frontend2_tests::wanted_pool_card", "--exact", "--nocapture"])
+                    .env("OPENGOC_TEST_POOL_MODE", mode)
+                    .output().unwrap();
+                let log = String::from_utf8_lossy(&out.stdout);
+                assert!(out.status.success() && log.contains("1 passed"), "{mode} {log} {}", String::from_utf8_lossy(&out.stderr));
+            }
+            return;
+        };
+        let args = if mode == "original" { vec!["--original-bugs".into()] } else { vec![] };
+        crate::fixes::init(&args, crate::edition::Edition::Legacy);
+        assert_eq!(crate::fixes::original_mode(), mode == "original");
+        let g = crate::asset_source(dir, pack, source.as_deref(), None).unwrap();
+        org_art::prepare_layout(&g).unwrap();
+        org_art::init(&g);
+        crate::portrait::init(&g);
+        crate::names::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut s = Session::new_city(&g, &Default::default(), &Default::default(), 1).unwrap();
+        let id = pool_hoods(&s.world, player_gang(&s), 0)[0];
+        for width in [640, 800, 1024] {
+            let mut nickname = |state, pool: bool| {
+                let flags = sim::court_week::hood_flags_mut(&mut s.world.obj_mut(id).data).unwrap();
+                *flags = (*flags & !0xc0) | state;
+                let mut o = Organiser::new();
+                o.mode_click(&s, 0);
+                let mut f = Frame::new(width, width * 3 / 4);
+                o.draw(&mut f, &art, &s);
+                let rec = crate::org_rec::hoodlist_page().unwrap().cards[0].names[1];
+                f.small = o.small;
+                if !pool {
+                    // Render the same card at the same position through the Gangs path (0x750EF0).
+                    assert!(o.hood_list_rec(&mut f, &art, &s, vec![id], false));
+                }
+                let (x, y) = rec.at(&f, o.ox, o.oy);
+                let (x, y) = f.map(x, y);
+                (y..y + 12).flat_map(|row| {
+                    let i = (row * width + x) as usize;
+                    f.px[i..i + 12].iter().copied()
+                }).collect::<Vec<_>>()
+            };
+            assert_ne!(nickname(0, true), nickname(0x40, true), "missing wanted mark at {width}");
+            assert_eq!(nickname(0x80, true), nickname(0xc0, true), "arrested at {width}");
+            assert_eq!(nickname(0, false), nickname(0x40, false), "wanted mark on Gangs at {width}");
+        }
+    }
+
     /// Right page 5 list (0x602560): only the gang pool, at most 96 per tab, descending by the tab's skill byte; a
     /// hood given to a lieutenant leaves it (Week 25.011: 197 pool hoods).
     #[test]
@@ -6934,6 +7050,21 @@ mod frontend15_tests {
         g.nick_name[..4].copy_from_slice(b"Zip\0");
         g.second_name[..4].copy_from_slice(b"D\xEDx\0");
         assert_eq!(boss_lines(g), ["Zed", "\"Zip\"", "Díx"]);
+    }
+
+    #[test]
+    fn every_informer_opens_the_offer_page_from_either_map() {
+        for index in 0..3 {
+            for plan in [false, true] {
+                let mut book = Organiser::new();
+                book.gangs_map = true;
+                book.gangs_plan = plan;
+                book.clip.open = true;
+                book.open_informer(index);
+                assert_eq!(book.informer, Some(index));
+                assert!(!book.gangs_map && !book.gangs_plan && !book.clip.open);
+            }
+        }
     }
 
     /// Run 34: the Gangs page card header is the gang's short name `+0x2BC` (0x750E00), "K. Urick" in Week 25.011,

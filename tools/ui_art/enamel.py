@@ -261,22 +261,38 @@ def on_stock(layer):
     return paper
 
 
-def sale_cut(picture, state, size):
-    """An article cut out of the advertisement: a white contour, red while it is held, none when it is spoken for."""
+def sale_cut(picture, state, size, name=None):
+    """Fit the live picture inside its button, then key it and its highlight together."""
     import clippings
     w, h = size
-    shot = ImageOps.contain(picture.crop(picture.getbbox()), (w-4, h-4), Image.Resampling.BICUBIC)
-    layer = Image.new('RGBA', (w, h))
-    layer.paste(shot, ((w-shot.width)//2, (h-shot.height)//2))
-    body = layer.getchannel('A').point(lambda a: 255 if a >= 96 else 0)
-    tile = Image.new('RGBA', (w, h), (255, 255, 255, 0))
-    if state not in ('dim', 'disabled'):
-        rim = body.filter(ImageFilter.MaxFilter(3))
-        tile.paste('#ee1208' if state == 'pressed' else '#fffdf4', (0, 0), rim)
-    ground = Image.new('RGBA', (w, h), clippings.GROUND)
+    art = picture.crop(picture.getbbox()).convert('RGBa')
+    # The market tests set pixels inside overlapping button rectangles. Reserve
+    # a band for each long gun and lower the bundle clear of the rifle above it
+    # by shrinking its frame. Leave the drag origins alone.
+    top, bottom = 0, h
+    if name == 'shotgun':
+        bottom = round(.77*h)
+    elif name == 'rifle':
+        art = art.rotate(-6, Image.Resampling.BICUBIC, expand=True)
+        art = art.crop(art.getchannel('a').getbbox())
+        top, bottom = round(.20*h), round(.70*h)
+    elif name in ('bundle', 'dynamite'):
+        top, bottom = round(.16*h), round(.92*h)
+    shot = ImageOps.contain(art, (w-4, bottom-top-4), Image.Resampling.LANCZOS).convert('RGBA')
+    layer = Image.new('RGBA', size)
+    layer.paste(shot, ((w-shot.width)//2, (top+bottom-shot.height)//2))
+    alpha = layer.getchannel('A')
+    # Blend the fractional edge once against the highlight. Blend the outer
+    # contour into the studio tone before reducing to one-bit transparency.
+    ground = Image.new('RGBA', size, clippings.GROUND)
+    cover = alpha
+    if state not in ('dim', 'disabled', 'dull'):
+        cover = alpha.filter(ImageFilter.MaxFilter(3))
+        colour = '#ee1208' if state == 'pressed' else '#fffdf4'
+        ground.paste(colour, (0, 0), cover)
     ground.alpha_composite(layer)
-    tile.paste(ground, (0, 0), body)
-    return tile
+    ground.putalpha(cover.point(lambda a: 255 if a >= 96 else 0))
+    return ground
 
 
 def weapon_cut(name, state):
@@ -302,7 +318,7 @@ def weapon(w, h, name, state):
     if cut is None:
         return None
     if state in ('normal', 'pressed', 'disabled'):
-        return sale_cut(cut, state, (w, h))
+        return sale_cut(cut, state, (w, h), name)
     shot = ImageOps.contain(cut, (w-3, h-3), Image.Resampling.BICUBIC)
     return on_stock(print_cutout(shot, w, h))
 

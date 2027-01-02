@@ -56,7 +56,7 @@ def pile(source, colours):
     return (*image.size, 0, 0, *image.size), image.tobytes()
 
 
-def overlays(colours):
+def overlays(colours, ramp=None):
     # Damage.dat with NO simulation scripts. The marker scripts address one
     # bank of 16 frames, and start several of them close together.
     colours[fire.SOOT:fire.SOOT+5] = fire.HEAT
@@ -64,7 +64,7 @@ def overlays(colours):
     # The darkest soot is whichever trained ink comes nearest; the last slots of other kits stay out of it.
     burnt = min(range(186, fire.CINDER), key=lambda i: sum((a-b)**2 for a, b in zip(colours[i], (52, 24, 17))))
     swap = [burnt if i == fire.CINDER else i for i in range(256)]
-    for image in fire.blast():
+    for image in fire.blast(ramp):
         image = image.point(swap)
         data.extend(struct.pack('<6hI', *image.size, 0, 0, *image.size, 0))
         data.extend(image.tobytes())

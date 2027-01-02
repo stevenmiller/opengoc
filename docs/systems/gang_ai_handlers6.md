@@ -156,7 +156,7 @@ Modes 2 / 3 / 9 return `max(p, vt +0xE0(0xF))`. Ported: modes 2 and 3 (`setup_pr
 
 The earlier check above applies to that memory layout. In original mode the port approximates the address bytes for types 30, 31, 38 and 39. The original can read a different byte in another session. The default GA29 fix uses the running cost of the legal business in both modes 3 and 9.
 
-In [#277](https://github.com/stevenmiller/opengoc-private/issues/277), two campaigns from the same save first differed at the start of replay weeks 16 and 22. At each point a trace showed one call to 0x5271C0, in mode 3 for type 30. Its extra cost came from the second byte of a name pointer. The land price was below both quotes. Substituting the observed byte in the calculation accounted for the entire difference in the rival's allowance. The comparison still records a failure in each case, even though all commands and ticks ran to the end of week 24.
+In [#277](https://github.com/OpenGOC/opengoc-private/issues/277), two campaigns from the same save first differed at the start of replay weeks 16 and 22. At each point a trace showed one call to 0x5271C0, in mode 3 for type 30. Its extra cost came from the second byte of a name pointer. The land price was below both quotes. Substituting the observed byte in the calculation accounted for the entire difference in the rival's allowance. The comparison still records a failure in each case, even though all commands and ticks ran to the end of week 24.
 
 The installed-scenario test in `crates/game/tests/legal_quotes.rs` uses synthetic income and cost bands. It changes the selected shop's running cost and checks both quotes with GA29 on and off. It makes no assumption about a particular address.
 

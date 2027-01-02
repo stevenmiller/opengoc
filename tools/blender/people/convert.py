@@ -77,7 +77,12 @@ def blaze(picture, pose, model, direction, frame):
     if not box:
         return picture
     out = picture.copy()
-    flames = BLAZE[pose][frame]
+    if pose.startswith(('blazing', 'collapse')):
+        frame += int(pose[-1])*4
+        pose = 'burn' if pose.startswith('blazing') else 'burnfall'
+        flames = BLAZE[pose][frame//3]
+    else:
+        flames = BLAZE[pose][frame]
     seed = 7919*layout.MODELS.index(model.rstrip(digits)) + 97*direction + 13*frame
     for n, (radius, up, stretch, holes, warmth) in enumerate(flames):
         size = 2*radius + 2
@@ -97,14 +102,15 @@ def acts(source, colours, pose):
     from ..extras import indexed_sprite, sprite
     from ..vehicles import fire
     inks = INKS
-    if pose in BLAZE:
+    burning = pose in BLAZE or pose.startswith(('blazing', 'collapse'))
+    if burning:
         colours[fire.SOOT:fire.SOOT + 5] = fire.HEAT
         inks = INKS + list(range(fire.SOOT, fire.SOOT + 5))
     for model in layout.OUTFITS:
         for d in range(layout.DIRECTIONS):
             for f in range(layout.FRAMES):
                 path = source / layout.filename(model, pose, d, f)
-                if pose not in BLAZE:
+                if not burning:
                     yield sprite(path, colours, inks, street.FRAME, street.FRAME)
                     continue
                 with Image.open(path) as raw:
@@ -152,3 +158,24 @@ def shadow():
     x, y = street.FRAME[0] // 2 + 2, street.layout.GROUND + 1
     ImageDraw.Draw(image).ellipse((x - 10, y - 5, x + 10, y + 5), fill=24)
     return street.stipple(image)
+
+
+def check_actions(pictures, order):
+    """Check the actual indexed frames, including all rounds and headings."""
+    expected = (*layout.POSES, 'run', *layout.WALK[1:], *layout.RUN[1:],
+                'outline', *layout.ACTS, *layout.EXTRA)
+    count = len(layout.OUTFITS)*layout.DIRECTIONS*layout.FRAMES
+    if tuple(order) != expected or len(pictures) != len(expected)*count:
+        raise ValueError('incomplete people action bank')
+    for base in range(0, count, layout.FRAMES):
+        # No gesture may be a copy of a default standing, running or falling
+        # drawing, including a different stage of that default.
+        defaults = {pictures[b*count+base+f][-1] for b in range(9) for f in range(layout.FRAMES)}
+        standing = {pictures[count+base+f][-1] for f in range(layout.FRAMES)}
+        for block, pose in enumerate(expected):
+            for f in range(layout.FRAMES):
+                pixels = pictures[block*count+base+f][-1]
+                if not any(pixels) or (block != 1 and pixels in standing) or (block >= 10 and pixels in defaults):
+                    model, d = divmod(base//layout.FRAMES, layout.DIRECTIONS)
+                    name = layout.filename(layout.OUTFITS[model], pose, d, f)
+                    raise ValueError(f'empty or substituted action picture: {name}')

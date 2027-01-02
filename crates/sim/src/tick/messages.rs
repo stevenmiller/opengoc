@@ -626,6 +626,7 @@ pub fn gangster_on_message(p: &mut Person, w: &mut World, r: &mut PeopleRun, fro
             if let Some(f) = from {
                 let police = w.obj(f).data.entity().is_some_and(|e| e.kind == 0x12);
                 let kind = if police { crate::message_log::KIND_POLICE_RAID } else { crate::message_log::KIND_FBI_RAID };
+                crate::incidents::raid(w, p.id, f, (p.body.f_84 & 31) as u8, p.body.pos);
                 crate::message_log::simple(w, kind, p.id, p.body.f_84, p.body.pos);
             }
         }

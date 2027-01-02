@@ -81,6 +81,18 @@ mod portrait;
 mod rooftop;
 #[path = "../../game/src/session.rs"]
 mod session;
+
+// The editor shares the loader, but never opens a player's incident book.
+mod incident {
+    #[derive(Clone)]
+    pub(crate) struct Journal;
+
+    impl crate::session::Session {
+        pub(crate) fn start_book(&mut self, _: Option<&[u8]>) {}
+        pub(crate) fn observe<R>(&mut self, _: bool, run: impl FnOnce(&mut Self) -> R) -> R { run(self) }
+    }
+}
+
 /// session.rs's GU35 snapshot (`Session::record_refusals`, called from `end_week`) names the game's clipboard lists.
 /// The editor never ends a week; this stand-in only lets the shared file compile and returns empty lists.
 mod organiser {

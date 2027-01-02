@@ -10,7 +10,11 @@ use crate::session::Session;
 /// `--save`, which is `Week 25.011` (the default) for a game started with `--new`.
 pub fn write(s: &mut Session, out: &str) -> Result<(), String> {
     // the bytes first (a failing `Game_save` must not touch the old file), then a temp file and a rename
-    write_atomic(std::path::Path::new(out), &file_bytes(s)?)
+    let bytes = file_bytes(s)?;
+    let path = std::path::Path::new(out);
+    write_atomic(path, &bytes)?;
+    s.save_book(path, &bytes);
+    Ok(())
 }
 
 /// Writes `bytes` to `out` through a temporary file next to it and a rename, so an existing save is never
@@ -109,7 +113,7 @@ fn rotate_backup(path: &std::path::Path, generations: u8, install: Option<&std::
 /// The save file of the live world (`--save-out`, the organiser's Save, the autosave): the chunks and any supported
 /// optional records following them.
 pub fn file_bytes(s: &mut Session) -> Result<Vec<u8>, String> {
-    file_bytes_of(&mut s.world, s.raw.clone(), &mut s.tick, s.saved_balance_rules)
+    file_bytes_of(&mut s.world, s.raw.clone(), &mut s.tick, s.saved_balance_rules, s.save_mode)
 }
 
 /// [`file_bytes`] of a copy of the session's world and tick state: the same bytes the organiser's Save would write at
@@ -118,10 +122,10 @@ pub fn file_bytes(s: &mut Session) -> Result<Vec<u8>, String> {
 /// way, so taking a report cannot change the game being played.
 pub fn file_bytes_copy(s: &Session) -> Result<Vec<u8>, String> {
     let (mut world, mut tick) = (s.world.clone(), s.tick.clone());
-    file_bytes_of(&mut world, s.raw.clone(), &mut tick, s.saved_balance_rules)
+    file_bytes_of(&mut world, s.raw.clone(), &mut tick, s.saved_balance_rules, s.save_mode)
 }
 
-fn file_bytes_of(world: &mut sim::world::World, raw: Vec<formats::chunks::Chunk>, tick: &mut sim::tick::TickState, saved_balance_rules: bool) -> Result<Vec<u8>, String> {
+fn file_bytes_of(world: &mut sim::world::World, raw: Vec<formats::chunks::Chunk>, tick: &mut sim::tick::TickState, saved_balance_rules: bool, mode: formats::save::mode::SaveMode) -> Result<Vec<u8>, String> {
     let save = world.game_save_with(raw, Some(tick));
     // Fan difficulty per gang (docs/fan_gang_difficulty.md "Save"): its record last (none while every gang follows
     // the game)
@@ -165,6 +169,7 @@ fn file_bytes_of(world: &mut sim::world::World, raw: Vec<formats::chunks::Chunk>
     if world.city_rules.evaluate_block {
         world.surveys.append(&mut fan);
     }
+    mode.append(fan.get_or_insert_with(Vec::new));
     pack_save(world, save, fan.as_deref(), crate::fixes::global().has("GW16"))
 }
 
@@ -289,7 +294,7 @@ mod tests {
         let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
         s.world.city_rules = CityRules::STANDARD;
         let bytes = super::file_bytes(&mut s).unwrap();
-        assert!(formats::chunks::load_packed_fan(&bytes).unwrap().1.is_none());
+        assert_only_mode(&bytes, s.save_mode);
         let path = dir.join("plain.01");
         std::fs::write(&path, bytes).unwrap();
         let back = Session::load(&g, &path.to_string_lossy()).unwrap();
@@ -363,7 +368,7 @@ mod tests {
             assert_eq!(w.obj(police).child_list("type12.2").len(), expected);
             let bytes = super::file_bytes(&mut s).unwrap();
             if rules == sim::city_rules::CityRules::STANDARD {
-                assert!(formats::chunks::load_packed_fan(&bytes).unwrap().1.is_none());
+                assert_only_mode(&bytes, s.save_mode);
             }
             let dir = tmp_dir("city_rules");
             let path = dir.join("city.01");
@@ -378,6 +383,52 @@ mod tests {
             std::fs::remove_file(path).unwrap();
             std::fs::remove_dir(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn every_independent_start_checks_the_saved_mode_before_loading_install_tables() {
+        use formats::save::mode::{SaveMode, NEED_INDEPENDENT, NEED_NORMAL};
+        let Some(dir) = crate::pack_table_tests::generated_pack("save-mode") else { return };
+        let normal = formats::GameDir::without_executable(dir.join("absent"));
+        let g = normal.clone().with_pack(&dir, true).with_independent(vec![]);
+        let entries = formats::tables::Tables::load(&g).unwrap().scenarios;
+        assert_eq!(entries.len(), 7);
+        for (i, e) in entries.iter().enumerate() {
+            let mut s = Session::new_game(&g, &e.title).unwrap();
+            let bytes = super::file_bytes(&mut s).unwrap();
+            let path = dir.join(format!("start{i}.01"));
+            std::fs::write(&path, &bytes).unwrap();
+            let name = path.to_str().unwrap();
+            assert_eq!(Session::load(&normal, name).err().as_deref(), Some(NEED_INDEPENDENT));
+            let back = Session::load(&g, name).unwrap();
+            assert_eq!(back.save_mode, s.save_mode);
+            assert!(!back.data_changed);
+            if i != 0 { continue; }
+
+            // Same counted chunks, different provenance. No install is needed.
+            let chunks = formats::chunks::load_packed(&bytes).unwrap();
+            let write = |name: &str, marker: Option<SaveMode>| {
+                let records = marker.map(|m| { let mut b = Vec::new(); m.append(&mut b); b });
+                let path = dir.join(name);
+                std::fs::write(&path, formats::save::write::write_packed_fan(&chunks, records.as_deref()).unwrap()).unwrap();
+                Session::load(&g, path.to_str().unwrap())
+            };
+            assert!(!write("older.02", None).unwrap().data_changed);
+            s.save_mode.independent = false;
+            assert_eq!(write("normal.03", Some(s.save_mode)).err().as_deref(), Some(NEED_NORMAL));
+            s.save_mode.independent = true;
+            s.save_mode.data[0] ^= 1;
+            let changed = write("changed.04", Some(s.save_mode)).unwrap();
+            assert!(changed.data_changed);
+            assert_eq!(changed.save_mode, back.save_mode);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn assert_only_mode(bytes: &[u8], mode: formats::save::mode::SaveMode) {
+        let mut expected = Vec::new();
+        mode.append(&mut expected);
+        assert_eq!(formats::chunks::load_packed_fan(bytes).unwrap().1, Some(expected));
     }
 
     fn tmp_dir(tag: &str) -> PathBuf {

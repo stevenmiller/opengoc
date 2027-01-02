@@ -6,6 +6,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+libc = "0.2"
 # outlines and coverage for the sharp text (every platform) and the menu text on Linux
 skrifa = "0.31"
 ab_glyph_rasterizer = "0.1"

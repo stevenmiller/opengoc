@@ -38,6 +38,49 @@ pub(super) fn fix_go6() -> bool {
     FIX_GO6.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static FIX_GO7: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// GO7: a purchase that gives the gang one empty lot costs the price of that lot.
+pub fn set_fix_go7(on: bool) {
+    FIX_GO7.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Match the anchor and empty flag used by the purchase at 0x4CC8F0. A damaged shop
+/// can still have a keeper. Only kinds cleared by remove_destroyed, or land itself, qualify.
+fn lot_price(w: &World, x: i32, y: i32) -> Option<i32> {
+    if !FIX_GO7.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let (x, y) = crate::gang_intel::tile_anchor_world(w, x, y);
+    let tile = crate::gang_ai_recruit::saved_tile(w, x, y)?;
+    let b = crate::buildings::building_of(&tile.body)?;
+    if !matches!(tile.kind, 1 | 2 | 3 | 6 | 7 | 9) || b.bits_28 & 0x10 == 0 {
+        return None;
+    }
+    Some(crate::net_worth::tile_land_price(w, x as u16, y as u16))
+}
+
+/// Price for a fresh purchase only. The valuation used by other orders is unchanged.
+pub fn premises_price(w: &mut World, x: i32, y: i32) -> i32 {
+    // Even a cancelled quote refreshes the shop's saved profit at 0x627DE0.
+    let value = crate::gang_ai_handlers6::tile_value(w, x, y);
+    lot_price(w, x, y).unwrap_or(value)
+}
+
+/// A shop can become empty after the order was given. Never raise a booked price.
+pub fn booked_premises_price(w: &World, x: i16, y: i16, quote: i32) -> i32 {
+    lot_price(w, i32::from(x), i32::from(y)).map_or(quote, |land| quote.min(land))
+}
+
+pub(crate) fn order_money(w: &World, head: &formats::save::objects::person::RouteHead) -> i32 {
+    let quote = head.f_20.0 as i32;
+    if head.f_10 == 6 {
+        booked_premises_price(w, head.pos_14.x, head.pos_14.y, quote)
+    } else {
+        quote
+    }
+}
+
 /// The building window's empty bit (0x527520), not the separate trading flag changed by repairs.
 pub(super) fn empty_shop(w: &World, bi: usize, k: usize) -> bool {
     let (bi, k) = fwd(w, bi, k);
@@ -191,15 +234,15 @@ pub(super) fn set_known(w: &mut World, bi: usize, k: usize, g: u8, v: u8) {
 }
 
 /// Virtual `+0x94(g)`: tile bit g of `+0x28` (the gang has been here).
-pub(super) fn set_gang_bit(w: &mut World, bi: usize, k: usize, g: u8) {
+pub(super) fn set_gang_bit(w: &mut World, bi: usize, k: usize, g: u8, actor: ObjId, method: crate::incidents::DiscoveryMethod) {
+    let (bi, k) = fwd(w, bi, k); // 0x6B7840
+    crate::incidents::discover(w, bi, k, g, Some(actor), method);
     if g > 3 {
-        let (bi, k) = fwd(w, bi, k);
         if bld(w, bi, k).is_some() {
             crate::gang_bits::tile_mark(w, bi, k, usize::from(g));
         }
         return;
     }
-    let (bi, k) = fwd(w, bi, k); // 0x6B7840
     if let Some(b) = bld_mut(w, bi, k) {
         b.bits_28 |= 1 << g;
     }
@@ -663,7 +706,8 @@ pub(super) fn rivals_ok(w: &mut World, map: &crate::map::Map, p: &mut Person, x:
         }
     }
     if let Some((bi, k)) = idx(w, x, y) {
-        set_gang_bit(w, bi, k, me);
+        let order = p.order.as_ref().map(|o| o.f_10);
+        set_gang_bit(w, bi, k, me, p.id, crate::incidents::DiscoveryMethod::Approach { order });
         // virtual +0xA8 (0x4DD340): a kind-6 / 7 / 8 part marks its anchor's controller (run 27 C, golden r_wk6c)
         if let Some(c) = controller(w, map, bi, k) {
             if matches!(class_byte(w, c), 0x1C | 0x1E) && me >= 4 {
@@ -1667,6 +1711,7 @@ pub fn assault_act(p: &Person, w: &mut World, r: &mut PeopleRun, target: ObjId) 
 pub fn kill_act(p: &Person, w: &mut World, r: &mut PeopleRun, target: ObjId) -> bool {
     let human = is_human(w, my_gang(w, p));
     say(w, p, human, Ph::Rand(0x2D, 3)); // "NoPlease1..3" at the killer, in his voice
+    crate::incidents::wound(w, target, Some(p.id), crate::incidents::Cause::Hit);
     super::hood_goals::die(w, r, target);
     super::crime_commit::slot_144(p, w, r, Some(target));
     let (x, y) = super::sounds::at(p.body.pos);
@@ -2201,6 +2246,146 @@ mod no_tips_tests {
                 assert_eq!(after, (before.0 + 1, before.1 + 1, true), "the tip of 0x4DD9C0");
             }
         }
+    }
+
+    fn with_extort_order(w: &mut World, lt: ObjId, who: u8, x: i16, y: i16, f: impl FnOnce(&mut Person, &mut World, &mut PeopleRun)) {
+        let boss = w.gangs[usize::from(who)].boss;
+        crate::patrol::officer::set_link(w, lt, "+0x74", Some(boss));
+        let hood = super::super::people::hood_base_mut(&mut w.obj_mut(lt).data).unwrap();
+        hood.flags = hood.flags & !0x1F | u32::from(who);
+        with_run(w, |w, r| {
+            let mut p = r.load(w, lt).unwrap();
+            let mut o = people::new_order(r.next_order_id);
+            o.f_10 = EXTORT;
+            set_order_flags(&mut o, 0x20);
+            o.grid_28 = crate::plans::galloc(w.game.city.blocks_w as i32 * 5, w.game.city.blocks_h as i32 * 5);
+            gset(&mut o.grid_28, i32::from(x), i32::from(y));
+            p.order = Some(o);
+            f(&mut p, w, r);
+        });
+    }
+
+    /// The blocked approach at 0x4D0B10 sets the same flag as a refused demand without ever asking the keeper.
+    #[test]
+    fn gu55_two_blocked_visits_to_an_explored_shop_do_not_prove_refusal() {
+        use crate::building_window::{protection_trouble, view, Trouble};
+        let Some(mut w) = scene() else { return };
+        let (lt, g, _) = lieutenant(&w);
+        let (x, y, bi, k, keeper) = free_shop(&w, &crate::map::Map::from_world(&w)).unwrap();
+        w.values.g_505 = g;
+        w.obj_mut(lt).data.actor_mut().unwrap().bits_24b = 0;
+        w.obj_mut(keeper).data.actor_mut().unwrap().bits_24.0.resize(13, 0);
+        let b = bld_mut(&mut w, bi, k).unwrap();
+        b.bits_28 = 0;
+        b.bits_40_hi = 0;
+        set_gang_bit(&mut w, bi, k, g, lt, crate::incidents::DiscoveryMethod::Explore);
+        for week in 1..=2 {
+            let b = bld_mut(&mut w, bi, k).unwrap();
+            b.bits_38_b &= !7;
+            b.bits_38_a = 1; // busy, so the squad cannot enter
+            with_extort_order(&mut w, lt, g, x, y, |p, w, r| {
+                set_order_pos(p, Pos { x, y, sx: 0, sy: 0 });
+                set_order_flags(p.order.as_mut().unwrap(), with_phase(0x20, 1));
+                step(p, w, r, EXTORT);
+                assert_ne!(flags(w, bi, k) & 4, 0);
+                assert_eq!(known(w, bi, k, g), week - 1, "no demand was made");
+                bld_mut(w, bi, k).unwrap().bits_38_a = 0;
+                super::super::order_report::gangster_report_orders(w, r.stubs, p);
+            });
+            assert_eq!(known(&w, bi, k, g), week, "each report adds a mark");
+            let v = view(&mut w, x, y, usize::from(g)).unwrap();
+            assert_eq!(protection_trouble(&w, &v, usize::from(g)), Some(Trouble::NotPaying), "week {week}");
+        }
+    }
+
+    /// GU55 on the real demand (0x4DD9C0), extort report (0x4D1000) and owner change (0x526570). A change of owner
+    /// forgets our visit and leaves our mark, and a rival's report writes the shopkeeper's flag we share with him.
+    #[test]
+    fn gu55_owner_changes_and_rival_reports_leave_the_reason_open() {
+        use crate::building_window::{protection_trouble, view, Trouble};
+        use crate::tile_controller::set_owner;
+        let Some(mut base) = scene() else { return };
+        let (lt, g, _) = lieutenant(&base);
+        let map = crate::map::Map::from_world(&base);
+        let (x, y, bi, k, keeper) = free_shop(&base, &map).expect("a free shop in the scenario");
+        let rival = (0..4).find(|&i| i != g).unwrap();
+        let (us, them) = (base.gangs[usize::from(g)].boss, base.gangs[usize::from(rival)].boss);
+        base.values.g_505 = g;
+        // A scenario file has retired lieutenants and no paying bit; a game in progress has both people and bit.
+        base.obj_mut(lt).data.actor_mut().unwrap().bits_24b = 0;
+        base.obj_mut(keeper).data.actor_mut().unwrap().bits_24.0.resize(13, 0);
+        for who in [g, rival] {
+            make_squealer(&mut base, keeper, who);
+        }
+        bld_mut(&mut base, bi, k).unwrap().bits_28 = 0;
+        bld_mut(&mut base, bi, k).unwrap().bits_40_hi = 0;
+        let ask = |w: &mut World, who: u8| with_extort_order(w, lt, who, x, y, |p, w, r| {
+            set_gang_bit(w, bi, k, who, lt, crate::incidents::DiscoveryMethod::Approach { order: Some(EXTORT) });
+            assert!(!extort_act(p, w, r, x, y), "he refuses");
+        });
+        let report = |w: &mut World, who: u8| with_extort_order(w, lt, who, x, y, |p, w, r| {
+            super::super::order_report::gangster_report_orders(w, r.stubs, p);
+        });
+        let explore = |w: &mut World| set_gang_bit(w, bi, k, g, lt, crate::incidents::DiscoveryMethod::Explore);
+        let next_week = |w: &mut World| {
+            let f = flags(w, bi, k);
+            set_flags(w, bi, k, f & !7);
+        };
+        let note = |w: &World| {
+            let mut w = w.clone();
+            let v = view(&mut w, x, y, usize::from(g)).unwrap();
+            protection_trouble(&w, &v, usize::from(g))
+        };
+        assert_eq!(note(&base), None);
+
+        let mut missed = base.clone();
+        report(&mut missed, g);
+        assert_eq!(note(&missed), Some(Trouble::NotAsked));
+
+        let mut refused = base.clone();
+        ask(&mut refused, g);
+        report(&mut refused, g);
+        assert_eq!(known(&refused, bi, k, g), 2);
+        assert_eq!(note(&refused), Some(Trouble::NotPaying), "same record as two blocked visits");
+
+        // Refused, then a rival who never got here reports that nobody turned him down.
+        let mut w = refused.clone();
+        next_week(&mut w);
+        report(&mut w, rival);
+        assert_eq!(note(&w), Some(Trouble::NotPaying), "a rival's report");
+        // He takes the shop. Our visit is forgotten and the mark stays.
+        set_owner(&mut w, bi, k, Some(them));
+        assert!(known(&w, bi, k, g) != 0 && bld(&w, bi, k).unwrap().bits_28 & 1 << g == 0);
+        assert_eq!(note(&w), Some(Trouble::NotPaying), "a rival owns it");
+        // His gang ends, with and without a successor in its slot.
+        let mut gone = w.clone();
+        crate::succession::gang_end(&mut gone, them, Some(usize::from(rival)));
+        assert!(links(&gone, bi, k).1.is_none(), "free again");
+        let mut dead_slot = gone.clone();
+        dead_slot.game.city.g_20c[usize::from(rival)] = 0;
+        assert_eq!(note(&dead_slot), Some(Trouble::NotPaying), "the owner is gone");
+        gone.obj_mut(them).data.actor_mut().unwrap().bits_24b = 3;
+        assert_eq!(note(&gone), Some(Trouble::NotPaying), "the owner was replaced");
+
+        // We missed the shop twice and only explored it. The refusal was the rival's.
+        let mut w = missed.clone();
+        report(&mut w, g);
+        explore(&mut w);
+        ask(&mut w, rival);
+        report(&mut w, rival);
+        assert!(known(&w, bi, k, g) >= 2);
+        assert_eq!(note(&w), Some(Trouble::NotPaying), "a rival's refusal");
+
+        // Missed once, then refused, and the crew died before it could report.
+        let mut w = missed.clone();
+        ask(&mut w, g);
+        next_week(&mut w);
+        assert_eq!(note(&w), Some(Trouble::NotPaying), "a lost report");
+
+        // Once the shop is ours the mark starts again.
+        let mut w = refused.clone();
+        set_owner(&mut w, bi, k, Some(us));
+        assert_eq!(note(&w), None);
     }
 
     /// 0x4DD9C0 with 0x61FBE0: a shop run by a rival boss is run by his gang (0x4DDFC0: only the flag), also when he is

@@ -6,7 +6,7 @@
 //! | Step | Does |
 //! |------|------|
 //! | `click X,Y` / `click X,Y>X2,Y2` / `dbl X,Y` / `ctrl X,Y` / `rclick X,Y` | a left press + release (a drag to X2,Y2; a double click; with Ctrl), a right click |
-//! | `rdrag X,Y>X2,Y2` | a right-button drag (the organiser's Rooftop window scrolls) |
+//! | `rdrag X,Y>X2,Y2` | right-button pan on either organiser map |
 //! | `key VK[,VK…]` | keys (hex `0x0D` or decimal) as the window loop: Enter, Esc, O, 1..8, E, P, Insert, Home, `/`, Space (the organiser's map swap), J (Lieutenant's Area with its list window), the open clipboard's keys; in the organiser its hot keys (F1..F8, 1..8, C / H / V / W, `0x1004C` / `0x10053` / `0x10051` = Ctrl+L / S / Q) |
 //! | `type TEXT` | characters to the organiser (`<` = Backspace) |
 //! | `ticks N` / `week` / `skip` | N game ticks (as the window loop: not while the organiser or a pick is open) / ticks until the week ends (a closing organiser, e.g. the autosave box after the streets button, gets up to 60 frames first) / the clock to just before the week's end |
@@ -80,7 +80,7 @@ fn keys(v: &str) -> Vec<u32> {
 
 /// One frame of the window loop's simulation: a tick unless paused / organiser / pick (main.rs).
 fn tick(s: &mut Session, ui: &mut Ui, marks: &mut Vec<Marker>) -> bool {
-    if ui.paused || ui.organiser.is_some() || ui.picking.is_some() || s.week_box.is_some() {
+    if ui.notes.is_open() || ui.paused || ui.organiser.is_some() || ui.picking.is_some() || s.week_box.is_some() {
         return false;
     }
     // the organiser closed (by the streets button or some other way): the week-processing box first (weekproc.rs),
@@ -338,16 +338,20 @@ fn status(s: &Session, ui: &Ui) -> String {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame, marks: &mut Vec<Marker>, path: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    run_text(g, art, s, ui, f, marks, &text)
+}
+
+pub(crate) fn run_text(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame, marks: &mut Vec<Marker>, text: &str) -> Result<(), String> {
     // the script's clicks and keys are the main thread's input (crate::crt); its ticks the sim thread's
     crate::crt::enter(&mut s.world);
-    let r = run_steps(g, art, s, ui, f, marks, path);
+    let r = run_steps(g, art, s, ui, f, marks, text);
     crate::crt::leave(&mut s.world);
     r
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame, marks: &mut Vec<Marker>, path: &str) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame, marks: &mut Vec<Marker>, text: &str) -> Result<(), String> {
     let (w, h) = (f.w, f.h);
     let mut stall = StallMon::default();
     for (n, line) in text.lines().enumerate() {
@@ -461,15 +465,14 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 println!("    registry: {}", v.join(" "));
             }
             "rdrag" => {
-                // a right-button drag from X,Y to X2,Y2 (the organiser's Rooftop window scrolls by the move)
+                // A short drag can arrive as just a press and a release.
                 let (a, b) = arg.split_once('>').unwrap_or((arg, arg));
                 let (Some((x, y)), Some((x2, y2))) = (pair(a), pair(b)) else { return Err(format!("line {}: bad point", n + 1)) };
                 render(f, art, s, ui, marks);
                 if let Some(o) = &mut ui.organiser {
                     let ((x, y), (x2, y2)) = (crate::uiscale::to_logical((x, y)), crate::uiscale::to_logical((x2, y2)));
-                    o.right_drag(true, x, y);
-                    o.right_drag(true, x2, y2);
-                    o.right_drag(false, x2, y2);
+                    o.begin_map_pan(art, x, y);
+                    o.move_map_pan(&s.world, false, x2, y2);
                 }
             }
             "rclick" => {
@@ -478,7 +481,9 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 // as the window loop: the organiser first (the street's person windows under it get no input); both
                 // are on the UI layer ([`crate::uiscale`])
                 let (ux, uy) = crate::uiscale::to_logical((x, y));
-                if ui.organiser.as_mut().is_some_and(|o| o.right_click(ux, uy)) {
+                if ui.notes.is_open() {
+                    crate::incident::Panel::key(s, ui, 0x1B);
+                } else if ui.organiser.as_mut().is_some_and(|o| o.right_click(ux, uy)) {
                 } else if ui.organiser.is_none() && ui.in_street && ui.persons.right_click(art, s, ux, uy) {
                 } else {
                     crate::end_pick(s, ui, None);
@@ -488,6 +493,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
             "key" => {
                 for k in keys(arg) {
                     render(f, art, s, ui, marks);
+                    if crate::incident::Panel::key(s, ui, k) { continue; }
                     // the organiser's hot keys (0x593080, organiser/hotkeys.rs; `0x1004C` = Ctrl+L): not while an
                     // edit box has the focus
                     if let Some(c) = ui.organiser.as_mut().and_then(|o| o.hot_key(s, k & 0xFFFF, k & platform::KEY_CTRL != 0, false)) {
@@ -575,7 +581,7 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                         println!("    week ended after {done} ticks: {:?}", s.week_box);
                         break;
                     }
-                    if ui.organiser.is_some() || ui.picking.is_some() || s.week_box.is_some() {
+                    if ui.notes.is_open() || ui.organiser.is_some() || ui.picking.is_some() || s.week_box.is_some() {
                         println!("    clock stopped (organiser / pick / box open)");
                         break;
                     }
@@ -781,14 +787,17 @@ fn run_steps(g: &GameDir, art: &Art, s: &mut Session, ui: &mut Ui, f: &mut Frame
                 let pts = ui.organiser.as_mut().and_then(|o| o.card_pick_points(n));
                 render(f, art, s, ui, marks);
                 match pts {
-                    Some(((x, y), (x2, y2))) => {
+                    Some((start, end)) => {
+                        // Click and release consume frame pixels. The organiser handles held points directly.
+                        let (x, y) = crate::uiscale::to_physical(start);
+                        let (x2, y2) = crate::uiscale::to_physical(end);
                         println!("    pick at {x},{y} > {x2},{y2}");
                         street_balloons::advance(ui.orders.dbl.time + 1);
                         ui.left_held = true;
                         click(s, ui, art, marks, x, y);
                         if let Some(o) = &mut ui.organiser {
-                            o.held(x2, y2);
-                            o.wins_held(art, x2, y2);
+                            o.held(end.0, end.1);
+                            o.wins_held(art, end.0, end.1);
                         }
                         ui.left_held = false;
                         release(s, ui, art, x2, y2);

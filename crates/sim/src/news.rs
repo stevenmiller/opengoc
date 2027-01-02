@@ -1119,12 +1119,12 @@ pub fn age_tips(w: &mut World) {
 /// answers with its anchor's kind) gets vt `+0x94`(g) = `Tile_set_gang_bit` 0x5256E0 (tile `+0x28` |= 1 << g; a linked
 /// part sets its anchor's, 0x6B7840): gang g now knows the building.
 pub fn learn_report_buildings(w: &mut World, fix_ge1: bool) {
-    let tiles: Vec<(i32, i32)> = [13u32, 14]
+    let tiles: Vec<(i32, i32, bool)> = [13u32, 14]
         .iter()
         .flat_map(|&kind| {
             w.game.report.entries.iter().filter_map(move |e| match &e.data {
-                EntryData::Kind13 { d, e: ey, .. } if e.kind == 13 && kind == 13 => Some((i32::from(*d), i32::from(*ey))),
-                EntryData::Plain { d, e: ey } if e.kind == 14 && kind == 14 => Some((i32::from(*d), i32::from(*ey))),
+                EntryData::Kind13 { d, e: ey, .. } if e.kind == 13 && kind == 13 => Some((i32::from(*d), i32::from(*ey), false)),
+                EntryData::Plain { d, e: ey } if e.kind == 14 && kind == 14 => Some((i32::from(*d), i32::from(*ey), true)),
                 _ => None,
             })
         })
@@ -1134,13 +1134,13 @@ pub fn learn_report_buildings(w: &mut World, fix_ge1: bool) {
     }
     let bw = w.game.city.blocks_w as i32;
     // run 34 AC: the tile itself (the original sets the bit through the tile pointer), not its position bytes
-    let mut learn: Vec<((usize, usize), u8)> = Vec::new();
+    let mut learn: Vec<((usize, usize), u8, bool)> = Vec::new();
     {
         let ctx = Ctx::new(w, None);
         // run 82 z: every gang in play (four in a game of up to four gangs)
         for g in 0..w.gang_bytes() as u8 {
             let grid = ctx.censored(w.gangs.get(usize::from(g)).map(|s| s.boss), fix_ge1);
-            for &(x, y) in &tiles {
+            for &(x, y, construction) in &tiles {
                 if grid.get(((y / 5) * bw + x / 5) as usize).copied().unwrap_or(false) {
                     continue;
                 }
@@ -1148,12 +1148,13 @@ pub fn learn_report_buildings(w: &mut World, fix_ge1: bool) {
                 let (bi, k) = crate::tile_sale::virtual_tile(w, bi, k);
                 let t = &w.game.city.blocks[bi].tiles[k];
                 if (1..=10).contains(&t.base.b_7) {
-                    learn.push(((bi, k), g));
+                    learn.push(((bi, k), g, construction));
                 }
             }
         }
     }
-    for ((bi, k), g) in learn {
+    for ((bi, k), g, construction) in learn {
+        crate::incidents::discover(w, bi, k, g, None, crate::incidents::DiscoveryMethod::Newspaper { construction });
         if g >= 4 {
             if crate::buildings::building(&w.game.city.blocks[bi].tiles[k].body).is_some() {
                 crate::gang_bits::tile_mark(w, bi, k, usize::from(g));

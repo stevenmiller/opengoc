@@ -699,7 +699,7 @@ pub(crate) fn phrase(w: &World, result: u32, person: Option<ObjId>, item_person:
 }
 
 /// An actor's `+0x28` bit 7 (saved bit-field byte 10, the byte before the sex byte; frontend.md).
-fn bit_28_7(w: &World, p: ObjId) -> bool {
+pub(crate) fn bit_28_7(w: &World, p: ObjId) -> bool {
     let (sex, _) = sim::new_game::sex_group_index(w.layout);
     w.obj(p).data.actor().and_then(|a| a.bits_24.0.get(sex.wrapping_sub(1)).copied()).is_some_and(|b| b & 1 != 0)
 }
@@ -812,6 +812,9 @@ pub fn retry_card(w: &mut World, k: usize) -> Option<sim::plans::world::OrderCar
     }
     c.flags = flags & !1;
     c.target = target;
+    if c.kind == 6 {
+        c.money = sim::tick::order_business::booked_premises_price(w, c.pos.x, c.pos.y, c.money);
+    }
     Some(c)
 }
 
@@ -1238,11 +1241,15 @@ impl Organiser {
         match self.rep.tab {
             Some(t @ (2 | 3)) => {
                 let n = |k: u8| if t == 2 { deaths(w, k).len() } else { others(w, k).len() };
-                let states: Vec<u8> = (0..4u8).map(|k| if n(k) == 0 { 2 } else { u8::from(k == self.rep.gang) }).collect();
+                let gangs = super::colour_gangs(w);
+                let states = gangs.map(|g| match g {
+                    Some(k) if n(k) > 0 => u8::from(k == self.rep.gang),
+                    _ => 2,
+                });
                 let boxes = org_rec::draw_group(f, oa, &r.gangs, &states, ox, oy);
                 for (i, b) in boxes.into_iter().enumerate() {
-                    if states[i] != 2 {
-                        self.buttons.push((b.0, b.1, b.2, b.3, Btn::Rep(RepBtn::Gang(i as u8))));
+                    if let Some(k) = gangs[i].filter(|_| states[i] != 2) {
+                        self.buttons.push((b.0, b.1, b.2, b.3, Btn::Rep(RepBtn::Gang(k))));
                     }
                 }
             }
@@ -1558,7 +1565,9 @@ impl Organiser {
                 self.rep.item = 0;
                 // Deaths / Other Gangs start on the first gang with entries.
                 let n = |k: u8| if t == 2 { deaths(w, k).len() } else { others(w, k).len() };
-                self.rep.gang = if matches!(t, 2 | 3) { (0..4).find(|&k| n(k) > 0).unwrap_or(0) } else { 0 };
+                self.rep.gang = if matches!(t, 2 | 3) {
+                    super::colour_gangs(w).into_iter().flatten().find(|&k| n(k) > 0).unwrap_or(0)
+                } else { 0 };
             }
             RepBtn::Cat(c) => self.rep.cat = Some(c),
             RepBtn::VerbStrip => {}
@@ -1859,6 +1868,73 @@ mod render_tests {
         o.draw(&mut f, &art, &s);
         assert!(find(&o, RepBtn::Prisoner(3)).is_none(), "done: disabled");
         assert_eq!(cards(&s.world, g, 4, 0, 2)[k].rows[3], formats::tables::ui_text::exe(0x79C210));
+    }
+
+    /// Issue 36. Exercise both sets of fixed artwork without needing a saved week.
+    #[test]
+    fn death_buttons_and_graph_names_follow_each_leader_colour() {
+        let Some(g) = formats::test_game_dir() else { return };
+        org_art::init(&g);
+        let art = Art::load(&g).unwrap();
+        for colour in 0..4 {
+            let leader = crate::setup::Leader { colour, ..Default::default() };
+            let mut s = Session::new_city(&g, &Default::default(), &leader, 1).unwrap();
+            let me = s.player();
+            let mut o = Organiser::new();
+            o.graph_for(&s);
+            // Changing only our caption must change pixels inside our swatch.
+            let mut before = Frame::new(800, 600);
+            let mut after = Frame::new(800, 600);
+            sim::week::gang_data_mut(&mut s.world, me).f_2bc = [0; 20];
+            o.graphs(&mut before, &art, &s);
+            sim::week::gang_data_mut(&mut s.world, me).f_2bc[0] = b'X';
+            o.graphs(&mut after, &art, &s);
+            let x = 74 + 167 * usize::from(colour);
+            assert!((538..565).any(|y| {
+                let start = y * 800 + x;
+                before.px[start..start + 153] != after.px[start..start + 153]
+            }), "graph colour {colour}");
+
+            // Give each gang one synthetic death so every button is enabled.
+            for gang in 0..s.world.gang_count() {
+                let boss = s.world.gangs[gang].boss;
+                sim::tick::death_report::report_dead_obj(&mut s.world, boss, gang as u32);
+            }
+            o.rep_click_inner(&mut s, RepBtn::Tab(2));
+            o.rep_draw_right(&mut after, &art, &s);
+            let buttons: Vec<_> = o.buttons.iter().filter_map(|b| match b.4 {
+                Btn::Rep(RepBtn::Gang(g)) => Some(g),
+                _ => None,
+            }).collect();
+            assert_eq!(buttons.len(), 4);
+            assert_eq!(usize::from(buttons[usize::from(colour)]), me);
+        }
+    }
+
+    #[test]
+    fn report_buttons_open_gangs_in_colour_order() {
+        let Some(g) = formats::test_game_dir() else { return };
+        let Ok(mut s) = Session::load(&g, "Week 11.011") else { return };
+        org_art::init(&g);
+        let art = Art::load(&g).unwrap();
+        let mut f = Frame::new(800, 600);
+        for (gang, colour) in [2, 3, 1, 0].into_iter().enumerate() {
+            s.world.values.g_214[gang] = colour;
+        }
+        for tab in [2, 3] {
+            let mut o = Organiser::new();
+            o.rep_click_inner(&mut s, RepBtn::Tab(tab));
+            o.rep_draw_right(&mut f, &art, &s);
+            let enabled: Vec<_> = [3, 2, 0, 1].into_iter().filter(|&gang| {
+                if tab == 2 { !deaths(&s.world, gang).is_empty() } else { !others(&s.world, gang).is_empty() }
+            }).collect();
+            let actual: Vec<_> = o.buttons.iter().filter_map(|b| match b.4 {
+                Btn::Rep(RepBtn::Gang(g)) => Some(g),
+                _ => None,
+            }).collect();
+            assert_eq!(actual, enabled);
+            assert_eq!(o.rep.gang, enabled.first().copied().unwrap_or(0));
+        }
     }
 
     /// Headless render of the Lieutenants page with the Reports panel: the tab column (Prisoners / Recruit

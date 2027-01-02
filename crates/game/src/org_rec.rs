@@ -170,6 +170,10 @@ impl Pair<TextRec> {
     /// The text's top-left in the frame's drawing coordinates (virtual on the 640 frame), with the organiser
     /// origin `(ox, oy)` (0 at 640).
     pub fn at(&self, f: &Frame, ox: i32, oy: i32) -> (i32, i32) {
+        if log_draws() {
+            let (r, x, y) = if f.small { (self.r640, 0, -3) } else { (self.r800, ox, oy) };
+            eprintln!("BOX {} {} {} {}", x + r.x, y + r.y, r.w, r.h);
+        }
         if f.small {
             (virt_640(self.r640.x), virt_640(self.r640.y - 3))
         } else {
@@ -941,6 +945,12 @@ pub fn draw_group(f: &mut Frame, oa: &org_art::OrgArt, g: &Group, states: &[u8],
             (x0, y0, x1 - x0, y1 - y0)
         })
         .collect();
+    if log_draws() {
+        for (i, &(x, y, _, _)) in boxes.iter().enumerate() {
+            let (left, top) = f.map(x, y);
+            eprintln!("CONTROL g{}-{}-{i} {left} {top}", r.file, r.bg);
+        }
+    }
     tip_group(f, oa, g, &boxes, ox, oy);
     boxes
 }
@@ -1832,6 +1842,10 @@ pub fn draw_btn_b4(f: &mut Frame, oa: &org_art::OrgArt, b: Pair<BtnRec>, state: 
         (b.r800, ox + b.r800.x, oy + b.r800.y)
     };
     let bx = oa.draw(f, r.b4, u16::from(r.sprite_for(state)), x, y);
+    if log_draws() {
+        let (left, top) = f.map(bx.0, bx.1);
+        eprintln!("CONTROL b{}-{} {left} {top}", r.b4, r.sprite[0]);
+    }
     tip_btn(f, b, bx, ox, oy);
     bx
 }

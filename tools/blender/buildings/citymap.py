@@ -130,11 +130,6 @@ def pavement(m, n):
     for q in quads:
         x0, y0, x1, y1 = PAVED[q]
         m.box('flag', x0, y0, x1, y1, -1, 1, 'joint')
-        # Each quarter is one flagstone. The upper course breaks one pixel off the lower.
-        if y0 and 't'+q[1] in quads:
-            m.box('joint', x0, 10, x1, 11, 0, .05)
-        if q[1] == 'r' and q[0]+'l' in quads:
-            m.box('joint', 9 if not y0 else 10, y0, 10 if not y0 else 11, y1, 0, .06)
         side, over = q[0] + ('l' if q[1] == 'r' else 'r'), ('t' if y0 else 'b') + q[1]
         if side not in quads:
             edge = (x0, x0+1, x0+1, x0+2) if q[1] == 'r' else (x1-1, x1, x1-2, x1-1)
@@ -148,6 +143,8 @@ def pavement(m, n):
             m.box('joint', x0, edge[2], x1, edge[3], 0, .08)
             if not y0:
                 m.box('line', x0, 10, x1 + (1 if q == 'tl' and side not in quads else 0), 11, -1, .11)
+    for x0, y0, x1, y1 in layout.paving_joints(n):
+        m.box('joint', x0, y0, x1, y1, 0, .06 if x1-x0 == 1 else .05)
     for side in SHADED.get(n, ''):
         m.box('shade', 0, 0, *((2, 20) if side == 'l' else (20, 1)), 0, .15 if side == 'l' else .16)
 

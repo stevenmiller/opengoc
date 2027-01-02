@@ -24,6 +24,14 @@ RUN = ('run', 'run1', 'run2')
 ACTS = ('burn', 'burnfall', 'kneel', 'lie', 'sit')
 
 
+# Three consecutive four-picture blocks per gesture. The old five key poses
+# stay in place so packs made before the additional gestures remain readable.
+GESTURES = ('smoke', 'scan', 'draw', 'reach', 'guard', 'swing', 'throw', 'kick',
+            'finish', 'jab', 'hook', 'point', 'right', 'left', 'drag', 'pursuit',
+            'unpack', 'fire', 'blazing', 'collapse', 'lower', 'prone', 'squat')
+EXTRA = tuple(name + str(i) for name in GESTURES for i in range(3))
+
+
 # Four more after all of those (blood.py): the wounds of three kinds of fall, laid over its four pictures, and the pool
 # under the dead in four sizes. They follow the figure, not the clothes, so one man's and one woman's set does for all.
 BLOOD = ('graze', 'chest', 'head', 'pool')

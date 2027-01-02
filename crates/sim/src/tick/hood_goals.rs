@@ -1004,6 +1004,7 @@ pub fn shoot_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
                     }
                 }
                 r.store(w, p);
+                crate::incidents::wound(w, tid, Some(p.id), crate::incidents::Cause::Gunfire);
                 die(w, r, tid);
                 // run 64 a: into p (keeps its allocations; p is unchanged when he is no person)
                 r.load_into(w, p.id, p);
@@ -1200,6 +1201,7 @@ pub fn die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
     if let ObjData::Actor(a) = &w.obj(id).data {
         // Owner slot +0x30 (0x5A3A70): no Person or dying goal. Mark the home
         // business, then retire immediately (+8 clears sightings and releases the shop).
+        crate::incidents::death(w, id);
         let (hx, hy) = (i16::from(a.f_3e), i16::from(a.f_3f));
         let (x, y) = super::sounds::at(pos_of(w, id).unwrap());
         super::sounds::play_kind(w, x, y, 4 + super::sounds::gender(w, id));
@@ -1219,6 +1221,7 @@ pub fn die(w: &mut World, r: &mut PeopleRun, id: ObjId) {
     // (PoliceChief_die 0x578B40 / FbiHead_die 0x4F80D0, crate::chief_die, run 34 N)
     match w.obj(id).data {
         ObjData::T20(_) => {
+            crate::incidents::death(w, id);
             if let Err(reason) = with_tick_serial(w, r, |w| crate::election_week::mayor_die(w, id)) {
                 r.stubs.hit(reason);
             }
@@ -1498,6 +1501,8 @@ pub fn civilian_die_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         // 0x5D3DC6..0x5D3E30: the gang's accountant / lawyer pointer (+0x488 / +0x48C) = 0 when it is he, the
         // report, OrderList_clear on +0x88, +0x74 = +0x78 = 0, "DEAD!" (run 23)
         super::lt_die::civilian_die_hood(p, w);
+    } else {
+        crate::incidents::death(w, p.id);
     }
     if !burning && p.body.life != 4 {
         p.store(w);

@@ -392,11 +392,13 @@ pub fn world_step(w: &mut World, r: &mut super::people::PeopleRun, frames: &dyn 
         match imp {
             Some(Impact::Burn) => {
                 for t in near(w) {
+                    crate::incidents::wound(w, t, p.owner, crate::incidents::Cause::Fire);
                     super::hood_goals::set_on_fire(w, r, t);
                 }
             }
             Some(Impact::Blast) => {
                 for t in near(w) {
+                    crate::incidents::wound(w, t, p.owner, crate::incidents::Cause::Explosion);
                     super::hood_goals::die(w, r, t);
                 }
             }

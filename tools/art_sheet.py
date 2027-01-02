@@ -236,6 +236,34 @@ def act_picture(action, body, frame, frames):
             48: lambda: staged(('lie', 2), ('lie', 1), ('lie', 0), ('kneel', 2))}.get(action, lambda: None)()
 
 
+def gesture_picture(action, body, shooting, frame, frames):
+    """The extended independent strips, as selected by street_draw::gesture_picture."""
+    f = min(11, frame * 12 // max(1, frames))
+    draw = 'unpack' if body in (1, 2, 3) else 'draw'
+    if body == 12 and action in (1, 3, 23, 50):
+        name = 'collapse' if action == 23 else 'blazing'
+    elif action in (27, 32):
+        return 'fall', 3
+    elif action == 19:
+        name, f = ('prone', 11 - f * 11 // 6) if f < 7 else ('lower', (11 - f) * 2)
+    else:
+        name = {4: 'smoke', 5: 'scan', 6: draw, 7: 'fire' if shooting else 'reach',
+                8: 'fire' if shooting else 'guard', 9: 'swing', 10: draw, 11: 'throw',
+                12: 'kick', 14: 'finish', 15: 'jab', 16: 'hook', 17: 'lower', 18: 'prone',
+                20: 'lower', 33: 'squat', 34: 'squat', 35: 'squat', 36: 'point', 37: 'point',
+                38: 'point', 39: 'right', 40: 'left', 41: 'right', 42: 'left', 43: 'right',
+                44: 'left', 48: 'prone', 49: 'drag', 50: 'pursuit'}.get(action)
+        if not name:
+            return act_picture(action, body, frame, frames)
+        if action in (10, 35, 38, 41, 42, 48):
+            f = 11 - f
+        elif action in (34, 37, 43, 44):
+            f = 11
+        elif shooting and action == 8:
+            f = 0
+    return name + str(f // 4), f % 4
+
+
 def parse_actions(data):
     """The encrypted actions table: (action names, [(body set name, animation per action)])."""
     lines = decrypt(data).decode('latin-1').splitlines()
@@ -866,6 +894,8 @@ class Sheet:
                 frame = len(frames) // 2
                 new_frame, block = frame % 4, pose
                 acted = act_picture(action, body, frame, len(frames)) if 'sit' in poses else None
+                if 'smoke0' in poses:
+                    acted = gesture_picture(action, body, shooting, frame, len(frames))
                 if action == 13:
                     new_frame = 3
                 elif pose in ('walk', 'run') and f'{pose}1' in poses:

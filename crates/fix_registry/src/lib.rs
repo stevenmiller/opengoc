@@ -51,6 +51,10 @@ impl Group {
     }
 }
 
+/// The Incident Book is useful on its own. Private intelligence is an explicit cheat.
+pub const INCIDENT_BOOK: &str = "GU50";
+pub const FULL_INTELLIGENCE: &str = "GU51";
+
 /// The name of the launcher's group for [`Kind::Experimental`] fixes.
 pub const EXPERIMENTAL_LABEL: &str = "Experimental";
 
@@ -292,12 +296,22 @@ pub const FIXES: &[Fix] = &[
     // Hidden for 0.2.17 (owner, 2026-12-28): to be expanded into a wiki-style guide first.
     extra(false, "GU47", Interface, "A Little Black Book in the organiser explains fronts, raids, jobs and lieutenants.").hidden(),
     extra(false, "GU48", Interface, "Change the screen size during a game, on the organiser's Game Options page."),
+    extra(false, "GU50", Interface, "Incident Book (N). See attacks, losses and other trouble you may have missed."),
+    extra(false, "GU51", Interface, "Full Intelligence (CHEAT). Show hidden reports in GU50 for debugging."),
+    extra(true, "GU52", Interface, "Wheel scrolling for Tagged Characters and debug reports. Arrows and W/S page reports."),
+    extra(true, "GU53", Interface, "Restart the current generated city with its opening roster, even after New City."),
+    extra(true, "GU54", Interface, "Allow spaces, digits and supported punctuation in the three leader name fields."),
+    extra(false, "GU55", Interface, "Show what is known about unpaid protection and which orders to try next."),
+    extra(false, "GU56", Interface, "Show rival personalities in Diplomacy. Hover over a name for a hint."),
+    extra(false, "GU57", Interface, "Enhanced Diplomacy (by mikeyslo). Show rival hostility and last week’s change."),
     on("GZ16", GangsAndHoods, "Hoods no one holds no longer stay marked as kidnapped."),
     experimental("GW15", CityAndBuildings, "A smashed or torched shop opens again once its owner has repaired it."),
     experimental("GW16", GameAndSaves, "New saves keep each block's building count and minimum land value in the right places."),
     experimental("GU46", GangsAndHoods, "Lieutenants can target squealers at closed shops with Assault, Intimidate and Kill."),
     rule(false, "GTIP", PoliceAndCourts, "No squealer tips: people who dislike a gang no longer tip off the police."),
     experimental("GO6", Economy, "Protection collectors skip businesses marked empty."),
+    experimental("GO7", Economy, "Pay only the land price when buying premises that become an empty lot."),
+    experimental("GC5", Combat, "A squad beaten in a street Assault abandons its orders and returns to headquarters."),
 ];
 
 /// The ids of [`FIXES`], in its order (the game's `SWITCHES`).
@@ -373,14 +387,16 @@ mod tests {
     fn defaults_and_player_switches() {
         let ids = |kind| FIXES.iter().filter(|f| f.kind == kind).map(|f| f.id).collect::<Vec<_>>();
         assert_eq!(ids(Kind::Rule), ["G1", "GDON", "GA16", "GRDON", "GRBRIBE", "GRCARS", "GL9", "GTIP"]);
-        assert_eq!(ids(Kind::Extra), ["GU30", "GU31", "GU32", "GU36", "GU40", "GU43", "GU45", "GU47", "GU48"]);
+        assert_eq!(ids(Kind::Extra), ["GU30", "GU31", "GU32", "GU36", "GU40", "GU43", "GU45", "GU47", "GU48", "GU50", "GU51", "GU52", "GU53", "GU54", "GU55", "GU56", "GU57"]);
         let off = FIXES.iter().filter(|f| !f.on_by_default() && !f.experimental()).map(|f| f.id).collect::<Vec<_>>();
-        assert_eq!(off, ["G1", "GDON", "GA16", "GRDON", "GRBRIBE", "GRCARS", "GL12", "GU40", "GU43", "GU45", "GU47", "GU48", "GTIP"]);
+        assert_eq!(off, ["G1", "GDON", "GA16", "GRDON", "GRBRIBE", "GRCARS", "GL12", "GU40", "GU43", "GU45", "GU47", "GU48", "GU50", "GU51", "GU55", "GU56", "GU57", "GTIP"]);
         let book = find("GU47").expect("GU47 stays known to the game");
         assert!(book.is_hidden() && !book.player_switch() && !book.on_by_default());
         assert_eq!(FIXES.iter().filter(|f| f.is_hidden()).map(|f| f.id).collect::<Vec<_>>(), ["GU47"]);
         assert!(ids(Kind::Experimental).contains(&"GU46"));
         assert!(ids(Kind::Experimental).contains(&"GO6"));
+        assert!(ids(Kind::Experimental).contains(&"GO7"));
+        assert!(ids(Kind::Experimental).contains(&"GC5"));
         assert!(ids(Kind::Experimental).contains(&"GW15"));
         assert!(ids(Kind::Experimental).contains(&"GW16"));
         assert!(find("GX18").unwrap().on_by_default());

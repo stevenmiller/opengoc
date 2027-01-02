@@ -188,6 +188,8 @@ pub struct Tagged {
     user_size: Option<(i32, i32)>,
     /// Number of whole rows that fit, six before resizing.
     max_rows: usize,
+    /// GU52 partial wheel turn, kept separate from map zoom.
+    wheel_delta: i32,
 }
 
 /// The press state of the list's scroll bar (0x4F2B80 / 0x4F3010): the zone the press acted on (`DAT_007C4784`:
@@ -361,7 +363,7 @@ pub(crate) fn layout(art: &Art, t: &str) -> Vec<(char, i32, i32)> {
 
 impl Tagged {
     fn empty() -> Self {
-        Tagged { mode: Mode::Members, rows: Rows::default(), top: 0, hover: None, text_w: 0, list_w: 0, w: 0, h: 0, bar: BarState::default(), at: (X, Y), user_size: None, max_rows: VISIBLE }
+        Tagged { mode: Mode::Members, rows: Rows::default(), top: 0, hover: None, text_w: 0, list_w: 0, w: 0, h: 0, bar: BarState::default(), at: (X, Y), user_size: None, max_rows: VISIBLE, wheel_delta: 0 }
     }
 
     /// Zone 0x6A: the window opens when the player's gang has a lieutenant (`+0x108`), in mode Gang Members.
@@ -498,6 +500,14 @@ impl Tagged {
         }
     }
 
+    /// GU52 uses the same bounds and one-row step as the scroll arrows.
+    pub fn wheel(&mut self, delta: i32) {
+        self.wheel_delta += delta;
+        let rows = self.wheel_delta / 120;
+        self.wheel_delta %= 120;
+        self.top = self.top.saturating_add_signed(-(rows as isize)).min(self.count() - self.shown());
+    }
+
     /// A left press at frame pixel (fx, fy).
     pub fn click(&mut self, art: &Art, s: &Session, map: &impl PlaceMap, fx: i32, fy: i32) -> Hit {
         let (fw, fh) = (self.w + 2 * crate::winframe::LEFT, self.h + crate::winframe::TOP + crate::winframe::LEFT);
@@ -613,7 +623,7 @@ impl Tagged {
     }
 
     /// Whether (fx, fy) is on the list window (its frame included).
-    fn in_list(&self, art: &Art, fx: i32, fy: i32) -> bool {
+    pub(crate) fn in_list(&self, art: &Art, fx: i32, fy: i32) -> bool {
         let (cx, cy) = self.client();
         fx >= cx && fy >= cy && fx < cx + self.list_w && fy < cy + self.list_h(art)
     }
@@ -745,6 +755,27 @@ mod tests {
         let l = layout(&art, "\t\u{1}\u{1} ");
         assert_eq!(l.iter().map(|&(_, x, a)| (x, a)).collect::<Vec<_>>(), vec![(0, 15), (15, 1), (16, 16), (32, 4)]);
         assert_eq!(text_width(&art, &"\u{1}".repeat(10)), 160);
+    }
+
+    #[test]
+    fn wheel_tracks_partial_turns_and_resized_list_bounds() {
+        let mut t = Tagged::empty();
+        t.wheel(-120);
+        assert_eq!(t.top, 0);
+        t.rows.text.resize(VISIBLE + 4, String::new());
+        t.wheel(-60);
+        assert_eq!(t.top, 0);
+        t.wheel(-60);
+        assert_eq!(t.top, 1);
+        t.wheel(-600);
+        assert_eq!(t.top, 4);
+        t.wheel(240);
+        assert_eq!(t.top, 2);
+        t.max_rows += 2;
+        t.wheel(-120);
+        assert_eq!(t.top, 2);
+        t.wheel(600);
+        assert_eq!(t.top, 0);
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod economy;
 pub mod game;
 pub mod header;
 pub mod misc;
+pub mod mode;
 pub mod names_used;
 pub mod report;
 pub mod objects;

@@ -29,6 +29,18 @@ GRASS_START = ROOFS + 3*len(REPEATS)
 VARIANTS = {n: tuple(range(ROOFS + 3*i, ROOFS + 3*i + 3)) for i, n in enumerate(REPEATS + LAWNS)}
 
 
+def paving_joints(n):
+    """Each ten-pixel flag owns its north and west joint, including across tiles."""
+    quads = QUADS[n].split()
+    for q in quads:
+        x, y = 10 * (q[1] == 'r'), 10 * (q[0] == 'b')
+        # A kerb already separates the paving from the road.
+        if not y or 't'+q[1] in quads:
+            yield x, y, x+10, y+1
+        if not x or q[0]+'l' in quads:
+            yield x, y, x+1, y+10
+
+
 def roof_name(n):
     # Older render folders may have surplus numbered building roofs.
     # Don't pick those up as grass when converting a cached kit.

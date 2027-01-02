@@ -3,7 +3,7 @@
 
 Every build needs Blender 5.2 or newer: the interface art renders some pictures with it. The quick build stops
 there and uses simple stand-ins for people, vehicles and buildings; --full renders those in 3D as well (much longer).
---sound adds the project's own sound effects and music (needs FFmpeg); without it the game starts muted.
+--sound adds the project's own sound effects; without it the game starts muted.
 """
 import argparse
 import os
@@ -15,7 +15,7 @@ import sys
 
 TOOLS = Path(__file__).resolve().parent
 BLENDER_NEEDED = (5, 2)
-SOUND_MARKER = 'synth-audio.sha256'  # sound_samples/build.py MARKER: the pack has the generated sound and music
+SOUND_MARKER = 'synth-audio.sha256'  # sound_samples/build.py MARKER: the pack has the generated effects
 BLENDER_HELP = ('Install Blender 5.2 or newer (see docs/player/independent-mode.md) and put `blender` on your PATH, '
                 'or pass --blender with the path to the Blender program.')
 
@@ -72,15 +72,7 @@ def finished_beside(out):
     return f' Finished builds in {out.parent}: {", ".join(found)}' if found else ''
 
 
-def check_ffmpeg():
-    path = shutil.which('ffmpeg')
-    if path is None:
-        hint = ' On Ubuntu or Debian: sudo apt install ffmpeg' if sys.platform.startswith('linux') else ''
-        raise SystemExit('--sound needs FFmpeg on your PATH.' + hint)
-    return path
-
-
-def build(out, blender, full=False, ffmpeg=None):
+def build(out, blender, full=False, sound=False):
     """Keep the intermediate artwork beside the pack, never in an install."""
     out.mkdir(parents=True, exist_ok=False)
     pack = out / 'pack'
@@ -108,8 +100,8 @@ def build(out, blender, full=False, ffmpeg=None):
             options.extend([option, out / kit])
         python('ui_art/cursors.py', out / 'cursor')
     python('ui_art/render.py', out / 'ui', '--blender', blender)
-    if ffmpeg:
-        options.extend(['--sound', '--ffmpeg', ffmpeg])
+    if sound:
+        options.extend(['--sound', '--no-music'])
     python('make_art_pack.py', pack, '--ui-pngs', out / 'ui', *options)
     python('make_data_pack.py', pack)
     print('Pack ready:', pack, flush=True)
@@ -120,7 +112,7 @@ def main():
     parser.add_argument('folder', type=Path, help='new output folder, or the existing one with --play')
     parser.add_argument('--blender', default='blender', help='Blender 5.2+ program (default: blender on the PATH)')
     parser.add_argument('--full', action='store_true', help='also render people, vehicles and buildings in 3D (long)')
-    parser.add_argument('--sound', action='store_true', help='also make sound effects and music (needs FFmpeg)')
+    parser.add_argument('--sound', action='store_true', help='also make sound effects')
     parser.add_argument('--play', action='store_true', help='reuse a finished build instead of generating one')
     parser.add_argument('--game', type=Path, help='start this OpenGOC executable after building or with --play')
     parser.add_argument('--new', action='store_true', help='go straight to the independent scenario')
@@ -143,8 +135,7 @@ def main():
         if out.exists():
             parser.error('choose a new output folder or use --play with an existing build')
         check_python()
-        ffmpeg = check_ffmpeg() if args.sound else None
-        build(out, check_blender(args.blender), args.full, ffmpeg)
+        build(out, check_blender(args.blender), args.full, args.sound)
     if game:
         env = os.environ.copy()
         for name in ('OPENGOC_GAME_EXE', 'OPENGOC_GAME_DIR', 'GANGSTERS_DIR', 'OPENGOC_ASSET_INSTALL_ALLOW'):

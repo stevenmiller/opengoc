@@ -729,7 +729,7 @@ impl Constants {
     /// The limit of one pack-supplied number, by field name (the names of [`GLOBALS`]): `(min, max)`. These are the
     /// pack's own limits for an invented table, judgment-free: ranges and divisors at least 1, counts that the
     /// weekly rules and the new-city builder need (a jury of 12 civilians, a judge and an attorney), counts that fit
-    /// the smallest supported city, attitude bases and ranges that fit the byte they are stored in, prices that
+    /// the smallest supported city, attitude rolls within byte bounds (except signed civilian fear), prices that
     /// cannot overflow the 32-bit price arithmetic. No limit says what a good value is.
     pub fn pack_limit(name: &str) -> (i32, i32) {
         const MONEY: i32 = 1_000_000;
@@ -737,7 +737,7 @@ impl Constants {
             // a jury needs 12 civilians; the cap is 8 per block of the smallest city
             "civilians" => (12, 8 * PACK_CITY_BLOCKS),
             "judges" | "attorneys" => (1, 32),
-            "police" => (1, PACK_CITY_BLOCKS / 4),
+            "police" => (1, PACK_CITY_BLOCKS / 2),
             "fbi_agents" => (0, 255),
             // the menu clamps the starting hoods to 2..=50 and the businesses to 1..=50
             "start_hoods" => (2, 50),
@@ -754,6 +754,8 @@ impl Constants {
             n if n.ends_with("_range") => (1, 256),
             // the other `_base` fields are the attitude and loyalty bases (the bribe bases end in `_bribe_base`)
             n if n.ends_with("_bribe_base") => (0, MONEY),
+            // Civilian_init (0x5D1FB0) adds this roll to hostility and clamps the sum.
+            "civilian_fear_base" => (-255, 255),
             n if n.ends_with("_base") => (0, 255),
             n if n.contains("bribe") && n.ends_with("_multiplier") => (0, 100_000),
             // the remaining numbers (court multipliers, suspicion rates): no reader in this port, a generic limit
@@ -763,8 +765,8 @@ impl Constants {
 
     /// Strict parse of a pack-supplied `CONSTANTS`: exactly 138 numbers in the order of [`GLOBALS`], nothing after
     /// the last, each inside [`Constants::pack_limit`] (no wrapping), and for every attitude pair (`<type>_range`
-    /// with `<type>_base`, and loyalty) `base + range` at most 256, so that `base + draw % range` fits its byte
-    /// without wrapping. Errors name the field and its limits.
+    /// with `<type>_base`, and loyalty) `base + range` at most 256. Only the civilian fear increment
+    /// can be negative. Errors name the field and its limits.
     pub fn parse_pack(data: &[u8]) -> Result<Constants> {
         let mut r = TextReader::new(data);
         let mut vals = Vec::with_capacity(GLOBALS.len());
@@ -826,9 +828,11 @@ mod tests {
         assert!(err(&with("civilians", 10241)).contains("civilians is 10241"));
         assert!(err(&with("judges", 0)).contains("judges is 0"));
         assert!(err(&with("attorneys", 33)).contains("attorneys is 33"));
-        assert!(err(&with("police", 321)).contains("police is 321, expected 1 to 320"));
+        assert!(err(&with("police", 641)).contains("police is 641, expected 1 to 640"));
         assert!(err(&with("start_hoods", 1)).contains("start_hoods is 1, expected 2 to 50"));
-        // no negative number, no wrapping
+        // Only civilian fear can start below zero.
+        assert_eq!(Constants::parse_pack(with("civilian_fear_base", -255).as_bytes()).unwrap().civilian_fear_base, -255);
+        assert!(err(&with("civilian_fear_base", -256)).contains("civilian_fear_base is -256"));
         assert!(err(&with("owner_fear_base", -1)).contains("owner_fear_base is -1"));
         assert!(err(&with("people_bribe_base", -5)).contains("people_bribe_base is -5"));
         assert!(err(&with("police_chief_bribe_multiplier", 100_001)).contains("police_chief_bribe_multiplier is 100001"));
@@ -851,7 +855,7 @@ mod tests {
     fn every_field_has_a_limit_and_the_pairs_exist() {
         for (n, _) in GLOBALS.iter() {
             let (lo, hi) = Constants::pack_limit(n);
-            assert!(lo <= hi && lo >= 0, "{n}");
+            assert!(lo <= hi && (lo >= 0 || *n == "civilian_fear_base"), "{n}");
             if let Some(stem) = n.strip_suffix("_range") {
                 assert!(GLOBALS.iter().any(|(g, _)| *g == format!("{stem}_base")), "{n} has no base");
             }

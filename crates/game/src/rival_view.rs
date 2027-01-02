@@ -212,6 +212,8 @@ fn copy(live: &Session, p: &GangPlans, first: usize) -> Session {
         source: live.source.clone(),
         raw: Vec::new(),
         saved_balance_rules: live.saved_balance_rules,
+        save_mode: live.save_mode,
+        data_changed: live.data_changed,
         game_over: None,
         hof_rank: live.hof_rank,
         clock: None,
@@ -222,6 +224,8 @@ fn copy(live: &Session, p: &GangPlans, first: usize) -> Session {
         launch_leader: None,
         launch: live.launch.clone(),
         local: None,
+        journal: None,
+        diplomacy: Default::default(),
         wont_pay: None,
     }
 }

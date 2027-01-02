@@ -7,6 +7,8 @@ writes them as `Help/Tooltips.idx` + `Help/Tooltips.dat` (docs/formats/help.md);
 """
 
 # The City Plan starts at 1, Rooftop at 20 and Street at 39 (no tip for its own button, 43).
+ACCOUNTANT = "Accountant"
+
 _STRIP = ["Pause", "Help", "City Plan", "Rooftop view", "Street view", "Centre on your headquarters",
           "Tagged people", "Close tagged windows", "Territory", "Areas by lieutenant", "Businesses you control",
           "Land value", "Security", "Hostility", "Kinds of business", "Where crimes happen", "Latest events",
@@ -14,7 +16,7 @@ _STRIP = ["Pause", "Help", "City Plan", "Rooftop view", "Street view", "Centre o
 
 _GANGS = ["Red gang", "Green gang", "Blue gang", "Orange gang"]
 
-_SKILLS = ["Intelligence", "Organisation", "Business", "Firearms", "Fists", "Knives", "Arson", "Explosives",
+SKILLS = ["Intelligence", "Organisation", "Business", "Firearms", "Fists", "Knives", "Arson", "Explosives",
            "Intimidation", "Driving", "Stealth"]
 
 _DIRECTIONS = ["North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west", "Centre"]
@@ -55,7 +57,7 @@ def catalogue():
     put(84, ["Fight messages", "Hood and police messages", "Messages on failed orders", "Waiting and urgent messages",
              "Show every message", "Hide fight messages", "Hide hood and police messages",
              "Hide failed order messages", "Hide waiting and urgent messages"])
-    put(100, ["Lieutenants", "Accountant", "Lawyer", "Diplomacy", "Newspaper", "Graphs", "City maps", "Options",
+    put(100, ["Lieutenants", ACCOUNTANT, "Lawyer", "Diplomacy", "Newspaper", "Graphs", "City maps", "Options",
               "Help", "Start the working week"])
     put(111, ["City maps", "Newspaper", "Businesses", "Clipboard", "Time left this week", "Lieutenant on this card",
               "Hood pool", "Fire the lieutenant", "Have the lieutenant killed", "Team and ratings",
@@ -69,7 +71,7 @@ def catalogue():
     put(160, ["Close the page", *_GANGS, "Question", "Assault", "Kill", "Let go"])
     for i, text in _JOBS.items():
         put(i, [text])
-    put(194, ["Accept the front", "Refuse the front", *_DIRECTIONS, "Hood", *_SKILLS])
+    put(194, ["Accept the front", "Refuse the front", *_DIRECTIONS, "Hood", *SKILLS])
     put(217, ["City Plan", "Rooftop view", "Centre on your headquarters", "Territory", "Areas by lieutenant",
               "Businesses you control", "Land value", "Security", "Hostility", "Kinds of building", "Where crimes happen",
               "Latest events", "Remove the overlays"])
@@ -104,14 +106,14 @@ def catalogue():
     put(392, ["Guard the business", "Patrol", "Explore", "Recruit", "Go to"])
     put(399, ["Pool", "Vehicles", "Weapons", "Mayor", "Police chief", "Judges", "Prosecutors"])
     put(406, ["Person for hire"] * 6)
-    put(412, ["Accountants for hire", "Lawyers for hire", "Hoods for hire", "Hire into the pool",
+    put(412, ["Accountants for hire", "Lawyers for hire", "Hoods for hire", "Move hoods to pool",
               "Hire as a new lieutenant", "Hire into this team", "Pay asked", "Hire", "Fire the hood",
               "Back to base", "Wage of the hood", "Move or sell the weapon", "Give the weapon to the lieutenant",
               "Buy weapons", "Weapons you own", "Move or sell the vehicle", "Give the vehicle to the lieutenant",
               "Buy vehicles", "Vehicles you own", "Accept the price", "Refuse the price"])
     put(434, ["Business news", "Police news", "Crime news", "Good deeds", "Deaths", "Politics", "Front page",
               "Previous story", "Next story"])
-    put(443, ["Total power", "Assets", "Territory", "Manpower", "Loyalty", "Crimes", "Line graph", "Bar graph",
+    put(443, ["Total power", "Assets", "Territory", "Hoods", "Loyalty", "Crimes", "Line graph", "Bar graph",
               "Only your gang", "All gangs", "Save Game", "Load Game", "Load Scenario", "OK", "Cancel",
               "Save slot", *_GANGS, "Hoods with no gang", "Informer", "Informer", "Informer", "Alliance", "Peace",
               "Ceasefire", "Hostile", "War", "Map or members", *(f"About the {g.lower()}" for g in _GANGS),

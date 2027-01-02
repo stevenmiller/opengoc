@@ -274,6 +274,7 @@ pub(crate) fn new_ui(g: &GameDir, art: &Art) -> Ui {
         quit: None,
         merger: None,
         book: crate::black_book::State::default(),
+        notes: Default::default(),
         week_proc: None,
         layer_switch: None,
         leave: None,
@@ -664,12 +665,14 @@ impl Run<'_> {
     fn right_drag(&mut self) {
         let (a, b) = (self.point(), self.point());
         note(format!("right drag {a:?} -> {b:?}"));
+        if let Some(o) = &mut self.ui.organiser {
+            o.begin_map_pan(self.art, a.0, a.1);
+        }
         for (held, p) in [(true, a), (true, b), (false, b)] {
             self.mouse = p;
             let (s, ui) = (&mut self.s, &mut self.ui);
             if let Some(o) = &mut ui.organiser {
-                o.right_drag(held, p.0, p.1);
-                o.plan_right_drag(&s.world, held, p.0, p.1);
+                o.move_map_pan(&s.world, held, p.0, p.1);
             } else if let Some(r) = ui.roof.as_mut().filter(|_| !ui.in_street) {
                 r.right_drag(held, p.0, p.1);
             } else if let Some(st) = ui.street.as_mut().filter(|_| ui.in_street) {

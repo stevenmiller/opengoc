@@ -138,8 +138,10 @@ def clip(p):
     B(q, 37, -2, 6, 5, 20, 11, t.gold, 2)
     for i in (-1, 1):
         B(q, 10, -2+7*i, 12, 50, .85, .6, t.bronze)
-    C(q, -7, -2, 12, 6, 1, t.bronze)
-    T(q, -7, -2, 13, 'V', 8, t.cream)
+    # Keep the stamped denomination centred between the two ends of the band.
+    stamp = G(q, 10, -2, 12)
+    C(stamp, 0, 0, 0, 6, 1, t.bronze)
+    T(stamp, 0, 0, 1, 'V', 8, t.cream)
 
 
 EXTRAS = [(correspondence, 78), (extension, 96), (smoke, 82), (rocks, 77), (clip, 70)]

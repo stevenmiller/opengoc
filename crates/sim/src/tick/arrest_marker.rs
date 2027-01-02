@@ -347,7 +347,9 @@ impl Markers {
     /// present by `Civilian_write_refs` 0x5D2560), the counter = the last entry's. Shipped files and the port's
     /// week-end saves have none: nothing changes for them. Kind 1 is in a save made while a street order runs; kind 2
     /// was never seen. Both load as plain markers with that mode (the loader gives them no
-    /// people; their own tick, vtable 0x77F6D0 / 0x77F6F0, is not ported for a loaded one). The game list's cursor `+0x2B0` / flag `+0x2C4` (set on the
+    /// people; their own tick, vtable 0x77F6D0 / 0x77F6F0, is not ported for a loaded one). A loaded street order has
+    /// nothing in the original to compare with: the hood's `+0x68` is not in the file and his tick reads through it
+    /// (docs/formats/save_state.md). The game list's cursor `+0x2B0` / flag `+0x2C4` (set on the
     /// first entry) is not modelled for this list.
     pub fn from_saved(c: &formats::save::misc::Chunk20) -> Markers {
         let mut m = Markers::default();

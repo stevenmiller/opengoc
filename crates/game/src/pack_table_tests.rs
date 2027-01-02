@@ -713,21 +713,129 @@ fn independent_replay_uses_the_saved_seed_and_options() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Staffing consumes random draws before headquarters placement (0x6566A0).
+fn opening_distance(city: &Session, file: &str) -> Result<i32, String> {
+    let w = &city.world;
+    assert_eq!(w.gangs.len(), 4);
+    let home = &sim::week::gang_data(w, 0).pos_2d0;
+    let mut nearest = i32::MAX;
+    for gi in 1..w.gangs.len() {
+        let rival = sim::week::gang_data(w, gi);
+        // Only the introductory city promises peace. At ceasefire, Attack Enemy
+        // can already expand its children.
+        if file == "Harbour.dat" && rival.stance[0] != 1 {
+            return Err(format!("{file} rival {gi} is not at peace"));
+        }
+        let dx = i32::from(rival.pos_2d0.x) - i32::from(home.x);
+        let dy = i32::from(rival.pos_2d0.y) - i32::from(home.y);
+        nearest = nearest.min(dx * dx + dy * dy);
+    }
+    if nearest < 80 * 80 {
+        return Err(format!("{file} nearest HQ distance squared {nearest}, minimum 6400"));
+    }
+    Ok(nearest)
+}
+
+// Use the same constraints when choosing seeds and checking the finished pack.
+fn screen_start(city: &Session, file: &str, seen: &mut std::collections::BTreeSet<u8>) -> Result<i32, String> {
+    let nearest = opening_distance(city, file)?;
+    let w = &city.world;
+    crate::independent_city::screen(w)?;
+    if file == "Gilt.dat" {
+        let claims = (0..4).map(|i| {
+            sim::week::territory_grid(sim::week::gang_data(w, i))
+                .data.iter().map(|b| b.count_ones()).sum::<u32>()
+        }).collect::<Vec<_>>();
+        if claims.iter().any(|&blocks| blocks < 5) || claims.iter().sum::<u32>() < 25 {
+            return Err(format!("{file} territory {claims:?}"));
+        }
+    }
+    if file == "Cinder.dat" && w.place_map_shared().blocks.iter().any(|b| matches!(b.kind, 9 | 0x25)) {
+        return Err(format!("{file} waterfront"));
+    }
+    if file == "Bend.dat" && w.place_map_shared().g_2dc != 40 {
+        return Err(format!("{file} railway"));
+    }
+    check_city_mix(w, file, seen)?;
+    check_premises_prices(city, file)?;
+    Ok(nearest)
+}
+
+// One candidate per process. Fix switches are process-wide. A broken generator
+// or failed assertion must stop the search instead of looking like a bad seed.
+#[test]
+#[ignore = "invoked by make_data_pack.py --screen-starts"]
+fn screen_generated_start() {
+    let dir = std::env::current_dir().unwrap();
+    let g = formats::GameDir::without_executable(dir.join("absent")).with_pack(&dir, false).with_independent(vec![]);
+    let file = std::env::var("OPENGOC_SCREEN_FILE").unwrap();
+    // These two recipes need rare layouts. The river and railway decisions
+    // precede tile draws, so reject mismatches before building any actors.
+    if matches!(file.as_str(), "Cinder.dat" | "Bend.dat") {
+        let seed = std::env::var("OPENGOC_SCREEN_SEED").unwrap().parse().unwrap();
+        let mut rng = sim::rng::GameRng::new(seed);
+        let size = sim::map_size::MapSize::ORIGINAL;
+        let mut plan = sim::new_city::create_blocks(size.blocks_w as i32, size.blocks_h as i32, &mut rng);
+        sim::new_city::layout(&mut plan, &mut rng, &mut sim::new_city::NoTiles);
+        if (file == "Cinder.dat" && plan.has_river) || (file == "Bend.dat" && plan.has_rail) {
+            println!("SCREEN reject layout");
+            return;
+        }
+    }
+    let args = match std::env::var("OPENGOC_SCREEN_FIXES").unwrap().as_str() {
+        "original" => vec!["--original-bugs".to_string()],
+        "recommended" => vec![],
+        _ => panic!("unknown fix setting"),
+    };
+    crate::fixes::init(&args, crate::edition::Edition::Legacy);
+    crate::fixes::init_rules(&args, None);
+    g.check_independent().unwrap();
+    let city = match crate::direct_start(&g, &["--new".into(), file.clone()], None) {
+        Ok(city) => city,
+        // A quadrant can have no eligible lot. Other errors (missing assets,
+        // malformed templates, etc.) must fail the generator.
+        Err(e) if e == "new city: NoHq" => {
+            println!("SCREEN reject no headquarters site");
+            return;
+        }
+        Err(e) => panic!("{file}: {e}"),
+    };
+    match screen_start(&city, &file, &mut Default::default()) {
+        Ok(d) => println!("SCREEN accept {d}"),
+        Err(reason) => println!("SCREEN reject {reason}"),
+    }
+}
+
 #[test]
 fn independent_scenarios_have_playable_starts() {
+    let name = "pack_table_tests::independent_scenarios_have_playable_starts";
+    if !with_fix_settings(name, "city-cwd", &["recommended", "original"]) {
+        return;
+    }
     let Some((g, dir)) = independent_pack("city-list") else { return };
+    // Exercise the rendered street grids without requiring the large art pack.
+    let tiles = dir.join("Graphics/Map Graphics");
+    std::fs::create_dir_all(&tiles).unwrap();
+    std::fs::write(tiles.join("street-variants.tsv"), "").unwrap();
+    let tool = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/make_data_pack.py");
+    assert!(["python", "python3", "py"].iter().any(|py| crate::editor_build_tests::hidden_command(py)
+        .arg(&tool).arg(&dir).args(["--families", "LOCATIONS"]).output().is_ok_and(|o| o.status.success())));
+    let art = formats::locations::load_locations(&g).unwrap();
     g.check_independent().unwrap();
     let entries = formats::tables::Tables::load(&g).unwrap().scenarios;
     assert_eq!(entries.len(), 7);
     let mut seeds = std::collections::HashSet::new();
+    let mut seen = std::collections::BTreeSet::new();
     for e in entries {
         let city = crate::direct_start(&g, &["--new".into(), e.title.clone()], None).unwrap();
+        let nearest = screen_start(&city, &e.file, &mut seen).unwrap();
+        eprintln!("{} nearest rival {:.2} tiles", e.file, f64::from(nearest).sqrt());
         crate::city_audit::validate(&city);
+        audit_buildings(&city, &art);
         let w = &city.world;
         assert!(seeds.insert(w.game.city.g_86d4));
         assert_eq!(city.launch.text.as_ref(), Some(&e.description));
         assert_eq!(e.description.lines().count(), 3);
-        assert_eq!(crate::independent_city::screen(w), Ok(()), "{}", e.title);
         assert_eq!(w.map_size(), sim::map_size::MapSize::ORIGINAL);
         if e.file == "Acre.dat" {
             let mut broken = (*w.place_map_shared()).clone();
@@ -735,40 +843,304 @@ fn independent_scenarios_have_playable_starts() {
             gap.street_kind = 0;
             assert_eq!(crate::independent_city::check_tracks(w, &broken), Err("broken tram track"));
         }
-        if e.file == "Cinder.dat" {
-            assert!(!w.place_map_shared().blocks.iter().any(|b| matches!(b.kind, 9 | 0x25)));
-        }
-        if e.file == "Bend.dat" {
-            assert_eq!(w.place_map_shared().g_2dc, 40);
-        }
         for i in 0..4 {
             assert_eq!(sim::week::gang_data(w, i).cash, city.launch.g25a8[6]);
+        }
+    }
+    assert_eq!(seen, (0..150).collect(), "the recipes should cover every legal trade");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Quotes refresh the shop's saved profit. Use a separate world so the
+// screen and replay checks still inspect the untouched opening.
+fn check_premises_prices(city: &Session, file: &str) -> Result<(), String> {
+    let mut w = city.world.clone();
+    let cash = sim::week::gang_data(&w, 0).cash as i32;
+    let mut prices = Vec::new();
+    for b in 0..w.game.city.blocks.len() {
+        for k in 0..25 {
+            let tile = &w.game.city.blocks[b].tiles[k];
+            if tile.kind == 3 && tile.a == -1 {
+                let (x, y) = (i32::from(tile.base.b_4), i32::from(tile.base.b_5));
+                prices.push(sim::tick::order_business::premises_price(&mut w, x, y));
+            }
+        }
+    }
+    prices.sort_unstable();
+    let n = prices.len();
+    let (low, median, high, peak) = (prices[0], prices[n / 2], prices[n * 95 / 100], prices[n - 1]);
+    let affordable = prices.partition_point(|&p| p <= cash);
+    eprintln!("{file} quotes {low} median {median} p95 {high} peak {peak}, {affordable}/{n} within opening cash");
+    assert!(low > 0 && peak <= i32::from(u16::MAX), "{file} range {low}..{peak}");
+    if !(2000..=6000).contains(&median) || !(5000..=16000).contains(&high) {
+        return Err(format!("{file} median {median}, p95 {high}"));
+    }
+    if !(n / 4..n).contains(&affordable) {
+        return Err(format!("{file} {affordable}/{n} within opening cash"));
+    }
+    Ok(())
+}
+
+/// Run in release mode. Two full weeks per seed include recruitment,
+/// orders, running costs and payday, with all four crews on autopilot.
+#[test]
+#[ignore = "42 weeks of street simulation"]
+fn independent_opening_ledgers() {
+    if !with_normal_defaults("pack_table_tests::independent_opening_ledgers", "ledger-cwd") {
+        return;
+    }
+    let Some((g, dir)) = independent_pack("opening-ledgers") else { return };
+    let entries = formats::tables::Tables::load(&g).unwrap().scenarios;
+    assert_eq!(entries.len(), 7);
+    for entry in entries {
+        let city = crate::direct_start(&g, &["--new".into(), entry.title], None).unwrap();
+        for seed in [None, Some(17), Some(91)] {
+            let mut s = city.clone();
+            s.close_week_box();
+            if let Some(seed) = seed {
+                s.world.rng = sim::rng::GameRng::new(seed);
+            }
+            for i in 0..s.world.gang_bytes() {
+                s.world.values.per_player[i] = 1;
+            }
+            for week in 1..=2 {
+                s.hit_the_streets();
+                s.set_speed(10);
+                while s.game_over.is_none() && !s.tick() {
+                    s.set_speed(10);
+                }
+                let gang = sim::week::gang_data(&s.world, 0);
+                let cash = gang.cash as i32;
+                let legal = gang.legal_income as i32;
+                let wages = gang.wages as i32;
+                let case = format!("{} {seed:?} week {week}", entry.file);
+                eprintln!("{case} cash {cash} legal {legal} wages {wages}");
+                assert!(s.game_over.is_none() && cash > 0, "{case} cash {cash}");
+                if week == 1 {
+                    assert!(wages > 0 && legal >= wages, "{case} legal {legal}, wages {wages}");
+                }
+                s.close_week_box();
+                crate::save_out::file_bytes(&mut s).unwrap();
+            }
         }
     }
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[test]
-fn independent_menu_and_direct_start_share_normal_defaults() {
+// Count the finished city. A linked hall is part of its factory and the
+// nine storage tiles in a warehouse share a single block.
+fn check_city_mix(world: &sim::world::World, file: &str, seen: &mut std::collections::BTreeSet<u8>) -> Result<(), String> {
+    let mut kinds = [0usize; 16];
+    let mut benches = 0;
+    let mut trees = 0;
+    let mut fees = Vec::new();
+    let mut works = 0;
+    let mut stores = 0;
+    for block in &world.game.city.blocks {
+        stores += usize::from(block.tiles[12].kind == 6);
+        for tile in &block.tiles {
+            for sub in &tile.base.subs {
+                benches += usize::from(matches!(sub.w_c, 5 | 37));
+                trees += usize::from(matches!(sub.w_c, 38..=40));
+            }
+            if !matches!(tile.kind, 3 | 9) || tile.a == -1 {
+                kinds[tile.kind as usize] += 1;
+                if let formats::save::city::TileBody::Kind3 { k3, .. } = &tile.body {
+                    fees.push(k3.w_4e);
+                    seen.insert(k3.b_44);
+                    works += usize::from(k3.b_44 >= 117);
+                }
+            }
+        }
+    }
+    let map = world.place_map_shared();
+    let parks = map.blocks.iter().filter(|b| b.kind == 0).count();
+    let greens = map.blocks.iter().filter(|b| (25..=33).contains(&b.kind)).count();
+
+    fees.sort_unstable();
+    let ground = map.blocks.iter().filter(|b| (62..=67).contains(&b.kind)).count();
+    let chief = world.obj(world.lists.t21.unwrap());
+    let reserve = chief.child_list("type11").len();
+    let assigned = sim::patrol::DETECTIVE_LISTS.iter()
+        .flat_map(|name| chief.child_list(name))
+        .map(|&id| 1 + world.obj(id).child_list("members").len())
+        .sum::<usize>();
+    let police = assigned + reserve;
+    let civilians = world.lists.residents.iter()
+        .filter(|&&id| world.obj(id).class.type_id() == Some(16))
+        .count();
+    let trade_count = kinds[3];
+    assert_eq!(kinds[6], 9 * stores, "{file} partial warehouse");
+    if kinds[13] != 0 { return Err(format!("{file} unassigned tiles")); }
+    for (label, count, band) in [
+        ("warehouse blocks", stores, 10..=37),
+        ("industrial sites", works, 29..=187),
+        ("legal business anchors", trade_count, 415..=1457),
+        ("vacant lots", kinds[1], 301..=630),
+        ("homes", kinds[9], 217..=424),
+        ("edge structures", kinds[10], 340..=1025),
+        ("parks", parks, 132..=391),
+        ("plazas", greens, 21..=115),
+        ("ground", ground, 4..=97),
+        ("park trees", trees, 58..=318),
+        ("benches", benches, 88..=437),
+        ("residents", civilians, 1950..=2050),
+        ("force", police, 385..=588),
+        ("assigned", assigned, 116..=127),
+        ("reserve", reserve, 258..=461),
+    ] {
+        if !band.contains(&count) { return Err(format!("{file} {label} {count} outside {band:?}")); }
+    }
+    assert_eq!(fees.len(), trade_count);
+    let fees = [fees[0], fees[fees.len() / 2], *fees.last().unwrap()];
+    if !(30..=35).contains(&fees[0]) || !(38..=42).contains(&fees[1]) || !(450..=520).contains(&fees[2]) {
+        return Err(format!("{file} {fees:?}"));
+    }
+    let records = &world.tables.economics.businesses;
+    assert!((12..=14).contains(&records[163].p_out_min));
+    assert!(records[102].police_patrol_min > 0);
+    assert_eq!(records[64].police_patrol_max, 0);
+    for (i, record) in records.iter().enumerate() {
+        if record.police_patrol_max > 0 || record.police_guard_max > 0 {
+            let (kind, sub) = if i >= 156 { (8, i - 156) } else { (3, i) };
+            assert!(sim::patrol::business::item_list(kind, sub as u8).is_some(), "untracked beat {i}");
+        }
+    }
+    eprintln!("{file} {stores} stores, {works} works, {trade_count} businesses, {} lots, {} homes, \
+        {parks} parks, {greens} plazas, {trees} park trees, {benches} benches, {civilians} civilians, \
+        {reserve} reserve, {assigned} assigned, fees {fees:?}", kinds[1], kinds[9]);
+    Ok(())
+}
+
+fn audit_buildings(city: &Session, art: &formats::locations::LocationsDat) {
+    use crate::street::TileIndex;
+    use crate::street_draw::{tile_cut, CutRect, DrawOpts};
+
+    let w = &city.world;
+    let map = w.place_map_shared();
+    let index = TileIndex::new(w);
+    let [upper, basement, _] = &art.lists;
+    let mut buildings = 0;
+    for (i, lot) in map.tiles.iter().enumerate() {
+        if !(1..=10).contains(&lot.kind) {
+            continue;
+        }
+        let (x, y) = (i as i32 % index.w, i as i32 / index.w);
+        let t = index.get(w, x, y).unwrap();
+        let base = lot.building_type;
+        assert_eq!(t.pieces.first(), Some(&base), "base at {x},{y}");
+        assert_eq!(t.pieces.len(), t.offsets.len());
+        let location = &art.locations[usize::from(base)];
+        let whole = location.whole_building;
+        // A single saved level can contain a full-height model. In particular
+        // the three halls along one side of a factory must not become paving.
+        let rows = match base {
+            245 => 9,
+            247 => 16,
+            259 | 267..=269 | 271 | 282 | 283 => 10,
+            307 => 7,
+            _ if whole => 11,
+            _ => 5,
+        };
+        assert!(location.grids.iter().all(|g| g.cols == rows), "height of {base} at {x},{y}");
+        if base == 245 || (lot.kind == 8 && matches!(lot.sub44, 0..=7 | 9 | 11 | 12)) {
+            for dx in 1..=3 {
+                for dy in 1..=3 {
+                    let part = map.tile(x - x % 5 + dx, y - y % 5 + dy).unwrap();
+                    assert!((1..=10).contains(&part.kind), "incomplete block at {x},{y}");
+                }
+            }
+        }
+        match (lot.kind, lot.sub44) {
+            (7, 1) => {
+                assert_eq!(base, if x % 5 == 3 { 247 } else { 271 });
+                assert!(whole);
+                for dx in 1..=3 {
+                    let part = map.tile(x - x % 5 + dx, y).unwrap();
+                    assert_eq!((part.kind, part.sub44), (7, 1));
+                }
+            }
+            (8, 10) => assert!(whole && matches!(base, 259 | 282 | 283)),
+            // The two houses directly under the elevated line carry paving.
+            (9, _) if t.b6 >= 0 => assert_eq!(base, 306),
+            (9, _) => assert!((263..=266).contains(&base)),
+            (10, _) => assert!(whole && (267..=269).contains(&base)),
+            _ => {}
+        }
+        for &id in t.pieces.iter().chain([&t.path_e, &t.path_10]) {
+            for g in &art.locations[usize::from(id)].grids {
+                assert_eq!(g.rows, 6);
+                assert!(g.cols >= 5 && g.cells.iter().all(|c| c.iter().any(|&p| p != 0)),
+                    "missing strip in {id} at {x},{y}");
+            }
+        }
+        if !whole && t.pieces.len() > 1 {
+            let roof = t.pieces.last().unwrap();
+            assert!(art.sequences.iter().any(|s| s[2].contains(roof)));
+            assert!(upper[1..].contains(&t.path_e) && basement[1..].contains(&t.path_10));
+            // Scrolling selects one of three rings. Put this block in each
+            // ring in both directions, including blocks on the map boundary.
+            let bx = (x - x % 5) * 96 + 240;
+            let by = (y - y % 5) * 96 + 240;
+            for flip in [false, true] {
+                let d = if flip { -1 } else { 1 };
+                for ring in 0..=2 {
+                    let mut rect = CutRect { main: true, flip, r: [bx+d, by-d, bx-d, by+d, bx, by, bx, by] };
+                    if ring >= 1 {
+                        rect.r[4] += d;
+                    }
+                    if ring == 2 {
+                        rect.r[6] += d;
+                    }
+                    assert_eq!(rect.ring(x, y), Some(ring));
+                    let opts = DrawOpts { cut: true, rect: Some(rect), ..Default::default() };
+                    if let Some((keep, pieces)) = tile_cut(w, &t, x, y, &opts) {
+                        assert!(keep < t.pieces.len());
+                        assert_eq!(pieces[keep - 1], if keep == 1 { t.path_10 } else { t.path_e });
+                    }
+                }
+            }
+        }
+        buildings += 1;
+    }
+    eprintln!("{buildings} building tiles checked in {}", city.source.display());
+}
+
+fn with_normal_defaults(name: &str, label: &str) -> bool {
+    with_fix_settings(name, label, &["recommended"])
+}
+
+fn with_fix_settings(name: &str, label: &str, modes: &[&str]) -> bool {
     // init installs process-wide switches. Run alone, outside any player
     // configuration, so other tests cannot replace the defaults with an
     // empty switch set or inherit the choices made here.
     const CHILD: &str = "OPENGOC_DEFAULTS_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let cwd = pack_dir("defaults-cwd", None);
-        let name = "pack_table_tests::independent_menu_and_direct_start_share_normal_defaults";
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--nocapture"])
-            .env(CHILD, "1")
-            .current_dir(&cwd)
-            .output().unwrap();
+        let cwd = pack_dir(label, None);
+        for mode in modes {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--include-ignored", "--nocapture"])
+                .env(CHILD, mode)
+                .current_dir(&cwd)
+                .output().unwrap();
+            assert!(output.status.success(), "{mode}: {}", String::from_utf8_lossy(&output.stderr));
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            eprint!("{mode}: {}", String::from_utf8_lossy(&output.stderr));
+        }
         let _ = std::fs::remove_dir_all(&cwd);
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return false;
+    }
+    let args = if std::env::var(CHILD).unwrap() == "original" { vec!["--original-bugs".into()] } else { vec![] };
+    crate::fixes::init(&args, crate::edition::Edition::Legacy);
+    crate::fixes::init_rules(&args, None);
+    true
+}
+
+#[test]
+fn independent_menu_and_direct_start_share_normal_defaults() {
+    if !with_normal_defaults("pack_table_tests::independent_menu_and_direct_start_share_normal_defaults", "defaults-cwd") {
         return;
     }
-    crate::fixes::init(&[], crate::edition::Edition::Legacy);
-    crate::fixes::init_rules(&[], None);
     // The launcher sends no fix arguments for Recommended. Include future
     // registry entries automatically and compare the actual session options.
     let Some((g, dir)) = independent_pack("start-defaults") else { return };
@@ -822,15 +1194,8 @@ fn an_independent_start_takes_timing_actions_doors_and_markers_from_the_generate
     assert!(good_rules.iter().all(|&k| k <= 2));
     // The generator must bootstrap planning, not just build a readable city.
     // Run on a copy so the regular session test still starts at turn zero.
+    opening_distance(&s, "Harbour.dat").unwrap();
     for gi in 1..s.world.gangs.len() {
-        // The generated scenario should open at peace, not ceasefire:
-        // Attack Enemy can already expand its children at ceasefire.
-        let rival = sim::week::gang_data(&s.world, gi);
-        let home = &sim::week::gang_data(&s.world, 0).pos_2d0;
-        assert_eq!(rival.stance[0], 1);
-        let dx = i32::from(rival.pos_2d0.x) - i32::from(home.x);
-        let dy = i32::from(rival.pos_2d0.y) - i32::from(home.y);
-        assert!(dx * dx + dy * dy >= 80 * 80);
         let tree = sim::gang_ai_turn::goal_tree(&s.world, gi);
         let root = sim::gang_ai::node::WIN_GAME as usize;
         assert_eq!((tree.present[root], tree.counts[root], tree.next_id), (1, 1, 1));

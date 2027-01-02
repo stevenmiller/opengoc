@@ -642,16 +642,129 @@ pub fn find_partner(w: &World, r: &PeopleRun, leader: ObjId) -> Option<ObjId> {
     squad(w, l).into_iter().find(|&m| head(w, r, m).is_some_and(|(k, t, _)| k == 13 && t == 0))
 }
 
+fn health(flags: u32) -> u32 {
+    (flags >> 10) & 15
+}
+
 /// `0x4E1AC0`: the gangster and every squad member fight with health ≤ 2 (flag bits 10-13), and his own action
 /// is a hit / down one (0xD, 0x12, 0x16..0x1A, 0x1C..0x1F; the original tests his action again for each member,
 /// not the member's). The iterator fields `+0x11C` / `+0x120` / `+0x130` it uses are not kept.
 pub fn squad_beaten(w: &World, r: &PeopleRun, p: &Person) -> bool {
-    let weak = |h: Option<(u8, u32, u32)>| h.is_some_and(|(k, _, f)| k == 13 && ((f >> 8) & 0x3C) <= 8);
+    let weak = |h: Option<(u8, u32, u32)>| h.is_some_and(|(k, _, f)| k == 13 && health(f) <= 2);
     let own = p.order.as_ref().and_then(|_| p.goals.front()).map(|g| (g.kind(), g.u32(8), g.u32(0x10)));
     if !weak(own) || !matches!(p.body.action, 0xD | 0x12 | 0x16..=0x1A | 0x1C..=0x1F) {
         return false;
     }
     squad(w, p.id).into_iter().all(|m| weak(head(w, r, m)))
+}
+
+/// Only the street branch of Assault is in phase 2 with a hood target. Kidnap also stages
+/// close fights, and a member can still be carrying the order copied before his leader arrived.
+fn assaulting(w: &World, attacker: ObjId, defender: ObjId) -> bool {
+    let Some(route) = w.obj(attacker).data.civilian().and_then(|c| c.base.route.as_ref()) else { return false };
+    let flags = people::order_flags(&route.head);
+    route.head.f_10 == super::order_fight::ASSAULT
+        && flags & 1 == 0
+        && super::order_steps::phase(flags) == 2
+        && crate::patrol::officer::link_obj(w, attacker, "route.+0x1C").and_then(|t| super::order_fight::leader(w, t)) == Some(defender)
+}
+
+/// A fighter moving into position still has the same opponent behind his walk/watch.
+fn fight_goal(p: &Person) -> Option<&Goal> {
+    // Step back can add a one-tick watch. A watch waiting for a message can last indefinitely.
+    p.goals.iter().find(|g| g.kind() != 2 && !(g.kind() == 12 && g.b[0xA] == 0 && g.i16(8) == 1)).filter(|g| g.kind() == 13)
+}
+
+fn knocked_out(g: &Goal) -> bool {
+    g.b[0xC] == 5 && health(g.u32(0x10)) == 0
+}
+
+fn paired_opponent(w: &World, r: &PeopleRun, id: ObjId, fight: &Goal) -> Option<Person> {
+    let other = obj_of(fight.u32(8)).filter(|&t| t.index() < w.objects.len() && !w.is_removed(t))?;
+    let them = r.load(w, other)?;
+    (them.body.life == 0 && them.order.is_some() && fight_goal(&them)?.u32(8) == handle(id)).then_some(them)
+}
+
+/// GC5. When one duel ends before the others, keep the result until the squad
+/// meets the original health test. A different job or a broken pairing releases it.
+fn squad_ready_to_retreat(w: &World, r: &PeopleRun, leader: ObjId, loser: ObjId, enemy: ObjId) -> Option<bool> {
+    let mut ready = true;
+    for id in std::iter::once(leader).chain(w.obj(leader).child_list("hoods").iter().copied()) {
+        if id == loser {
+            continue;
+        }
+        let member = r.load(w, id)?;
+        let fight = fight_goal(&member)?;
+        let opponent = paired_opponent(w, r, id, fight)?;
+        if member.body.life != 0 || super::order_fight::leader(w, opponent.id) != Some(enemy) {
+            return None;
+        }
+        ready &= health(fight.u32(0x10)) <= 2;
+    }
+    Some(ready)
+}
+
+/// GC5. Only handle a reciprocal street Assault. A true result consumes this
+/// tick. All blows, hit rolls and knockdown animations still use the ordinary tick.
+pub(super) fn assault_tick(p: &mut Person, w: &mut World, r: &mut PeopleRun) -> bool {
+    let fight = &p.goals[0];
+    if p.body.life != 0 || p.order.is_none() { return false }
+    let Some(them) = paired_opponent(w, r, p.id, fight) else { return false };
+    let lost = knocked_out(fight);
+    let turning = fight.b[0xC] == 0 && p.body.dir & 1 == 0;
+    let reply = &them.goals[0];
+    // The step aside (0x465330) and step back (0x466240) put a short walk or watch
+    // ahead of the very same fight. Losing sight of the head goal here breaks the pair.
+    let moving = reply.kind() != 13;
+    if !moving && !lost && !turning && !knocked_out(reply) {
+        return false;
+    }
+    let Some(ours) = super::order_fight::leader(w, p.id) else { return false };
+    let Some(theirs) = super::order_fight::leader(w, them.id) else { return false };
+    if ours == theirs {
+        return false;
+    }
+    let defending = assaulting(w, theirs, ours);
+    if !defending && !assaulting(w, ours, theirs) {
+        return false;
+    }
+    if moving || (!defending && knocked_out(reply)) {
+        p.body.counter = p.body.counter.wrapping_add(1);
+        return true;
+    }
+    if turning && stance(reply.u32(0x10)) != 2 {
+        // A five-unit step can overshoot a close opponent again and again. When
+        // already within that step, face along the nearer striking axis instead.
+        let dx = goals::sub_dx(p.body.pos, them.body.pos);
+        let dy = goals::sub_dy(p.body.pos, them.body.pos);
+        if dx.abs().min(dy.abs()) < 5 {
+            (p.body.dir, p.body.dir2) = if dx.abs() > dy.abs() {
+                goals::facing8(dx.signum(), 0)
+            } else {
+                goals::facing8(0, if dy < 0 { -1 } else { 1 })
+            };
+        }
+    }
+    if !lost || !defending || crate::actions::gang_of(w, ours).is_none() {
+        return false;
+    }
+    match squad_ready_to_retreat(w, r, ours, p.id, theirs) {
+        None => return false,
+        Some(false) => {
+            p.body.counter = p.body.counter.wrapping_add(1);
+            return true;
+        }
+        Some(true) => {}
+    }
+    // Let the opponent receive the normal end-of-fight message before replacing our
+    // orders. Stand-down copies the walk home to every member, including the caller.
+    let mut ctx = r.ctx(w);
+    ctx.own = Some(true);
+    goals::melee_tick(&mut p.body, &mut p.goals, &mut ctx);
+    r.store(w, p);
+    super::order_fight::assault_retreat(w, r, ours);
+    r.load_into(w, p.id, p);
+    true
 }
 
 /// `0x4E2630`: neither the gangster nor any squad member has a fight with an opponent at the head.
@@ -730,6 +843,16 @@ pub fn gangster_phase7(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
     let partner = leader.and_then(|l| find_partner(w, r, l));
     set_target(p, partner);
     if partner.is_none() && (super::order_steps::squad_ready(w, p.id) || all_unpaired(w, r, p)) {
+        // A spare leader must not finish the Assault while his last duelling
+        // squad member is stepping back. The ordinary checks see only the walk.
+        if r.opts.fix_gc5 && w.obj(p.id).child_list("hoods").iter().any(|&id| {
+            let Some(member) = r.load(w, id) else { return false };
+            let other = fight_goal(&member).and_then(|g| paired_opponent(w, r, id, g));
+            other.and_then(|o| super::order_fight::leader(w, o.id)).is_some_and(|enemy| assaulting(w, p.id, enemy))
+        }) {
+            people::hoodbase_tick(p, w, r);
+            return;
+        }
         p.goals.clear();
         super::messages::start_goal(p, w, r);
         return;

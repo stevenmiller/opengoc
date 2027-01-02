@@ -1003,7 +1003,7 @@ mod tests {
         let (bx, by) = on(&o, &tb).expect("target balloon outside the column");
         let c = press(&mut o, &mut s, &st, &art, bx, by, false, false, now + 70);
         let Click::Act(Act::Order(given)) = c else { panic!("no order: {c:?}") };
-        assert_eq!(given.order_type, 0x18);
+        assert_eq!(given.mode, Mode::Assault);
         assert!(!given.leaders.is_empty());
         assert!(o.sel.is_empty() && !o.col.visible());
         // a double click on the civilian (no mode): his popup
@@ -1055,6 +1055,15 @@ mod tests {
         assert_eq!(o.sel, vec![hood]);
         button_up(&mut o);
         assert!(o.fresh && !o.swallow);
+        // Holding Go to must not dispatch the map point underneath the button.
+        let serial = s.world.order_serial;
+        let (gx, gy) = (o.col.x + 10, o.col.y + 4 + 3 * 22 + 5);
+        assert_eq!(map_click(&mut o, &mut s, &st, &art, gx, gy, false, false, now + 31), Click::Act(Act::Button(0x1A0)));
+        assert_eq!(map_hold(&mut o, &mut s, &st, &art, gx, gy, false, now + 32), Click::None);
+        button_up(&mut o);
+        assert_eq!(o.col.mode, Some(Mode::GoTo));
+        assert_eq!(o.sel, vec![hood]);
+        assert_eq!(s.world.order_serial, serial);
         // Assault (the column's zone, not 0x708470: no change to +0x178)
         let (cx, cy) = (o.col.x + 10, o.col.y + 4 + 22 + 5);
         assert_eq!(press(&mut o, &mut s, &st, &art, cx, cy, false, false, now + 40), Click::Act(Act::Button(0x19E)));
@@ -1073,7 +1082,7 @@ mod tests {
         let (bx, by) = on(&o, &tb).expect("target balloon outside the column");
         let c = map_click(&mut o, &mut s, &st, &art, bx, by, false, false, now + 520);
         let Click::Act(Act::Order(given)) = c else { panic!("no order: {c:?}") };
-        assert_eq!(given.order_type, 0x18);
+        assert_eq!(given.mode, Mode::Assault);
         assert!(o.fresh, "the balloon branch keeps +0x178");
         assert_eq!(map_hold(&mut o, &mut s, &st, &art, bx, by, false, now + 550), Click::Person(target));
         button_up(&mut o);

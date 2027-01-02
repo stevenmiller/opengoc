@@ -33,6 +33,10 @@ fn profile(case: &str) -> &str {
 fn spawn(root: &Path, case: &str, role: &str, address: &str, fixture: &str, public: Option<String>) -> Process {
     let work = root.join(profile(case)).join(role);
     std::fs::create_dir_all(&work).unwrap();
+    if case == "incident-book" && role == "client" {
+        // Only the joining player selected the single-player journal, private view, shop hints and diplomacy extras.
+        std::fs::write(work.join("opengoc.toml"), "fix_bugs = \"GU50,GU51,GU55,GU56,GU57\"\n").unwrap();
+    }
     let mut cmd = Command::new(BIN);
     cmd.current_dir(&work)
         .args(["--lan-check", case, role, address, fixture])
@@ -241,7 +245,7 @@ fn suite(label: &str, cases: &[&str]) -> Vec<(String, Option<u64>)> {
 fn two_game_processes() {
     let refused = suite(
         "basic",
-        &["normal", "reverse", "delayed", "fragment", "rules", "data", "unauthorised", "duplicate", "oversize", "hostspeed"],
+        &["normal", "incident-book", "reverse", "delayed", "fragment", "rules", "data", "unauthorised", "duplicate", "oversize", "hostspeed"],
     );
     // The other gang's lieutenant, once a week: refused on top of the normal game's refusals.
     let of = |c: &str| refused.iter().find(|r| r.0 == c).and_then(|r| r.1).unwrap();

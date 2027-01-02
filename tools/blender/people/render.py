@@ -8,7 +8,7 @@ from string import digits
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from people import clothes, layout
+from people import clothes, gestures, layout
 from vehicles import render as studio
 
 
@@ -155,6 +155,12 @@ class Figure:
             self.limbs[s] = leg, knee, foot, arm, elbow
         self.prop = loft(self.limbs[-1][-1], m['coal'], (.054, 0, -.43),
                          (-.145, .038, .035), (.146, .038, .035))
+
+        self.paper = loft(self.limbs[1][-1], m['shirt'], (0, 0, -.42),
+                          (-.09, .026, .026), (.08, .026, .026))
+        self.puffs = [oval(self.spine, m['silver'], (0, 0, 0), .029, .029, .044) for _ in range(3)]
+        for obj in [self.paper, *self.puffs]:
+            obj.hide_render = True
 
     # Straight jacket or coat with square shoulders: height above the hip, half depth, half width.
     BODY = (0, .142, .182), (.18, .138, .188), (.47, .144, .222), (.545, .122, .206), (.60, .075, .095)
@@ -309,6 +315,12 @@ class Figure:
                     arm.rotation_euler.y, elbow.rotation_euler.y = radians(-38), radians(-95)
             else:
                 self.forward((2, None, 3, 3)[f])
+            if f in (0, 2):
+                # Brace with both hands, then tuck the forearms beneath the head.
+                self.head.rotation_euler.y = radians(-31 if f == 0 else -20)
+                for s, (_, _, _, arm, elbow) in self.limbs.items():
+                    arm.rotation_euler.x = radians(s * (23 if f == 0 else 132))
+                    elbow.rotation_euler.x = radians(-s * (12 if f == 0 else 65))
             if f == 3:
                 # Pushing up on one arm, the head lifted off the ground.
                 self.head.rotation_euler.y = radians(-48)
@@ -331,6 +343,12 @@ class Figure:
             arm.rotation_euler.y, elbow.rotation_euler.y = radians(shoulder), radians(bend)
 
     def pose(self, action, f, direction):
+        for obj in [self.paper, *self.puffs]:
+            obj.hide_render = True
+        self.prop.scale.z = 1
+        self.limbs[1][3].rotation_euler.z = 0
+        if action in layout.EXTRA:
+            return gestures.gesture(self, action[:-1], int(action[-1])*4+f, direction)
         if action in layout.ACTS:
             return self.act(action, f)
         run = action in layout.RUN
@@ -431,7 +449,12 @@ def main(output):
     scene.world = bpy.data.worlds.new('Sky')
     studio.rig(scene)
     only = [a for a in sys.argv[sys.argv.index('--')+2:] if not a.startswith('--')]
-    for name in layout.OUTFITS:
+    selected = {a.split("=", 1)[1] for a in sys.argv if a.startswith("--pose=")}
+    directions = range(layout.DIRECTIONS)
+    outfits = layout.OUTFITS
+    if '--strip' in sys.argv:
+        directions, outfits = (3,), ('suit',)
+    for name in outfits:
         model = name.rstrip(digits)
         if only and model not in only and name not in only:
             continue
@@ -448,11 +471,15 @@ def main(output):
             poses = ('fall',)
         elif '--acts-only' in sys.argv:
             poses = layout.ACTS
-        if '--acts' in sys.argv:
-            poses = (*poses, *layout.ACTS)
+        elif '--gestures-only' in sys.argv:
+            poses = layout.EXTRA
+        else:
+            poses = (*poses, *layout.ACTS, *layout.EXTRA)
         for pose in poses:
+            if selected and pose not in selected and pose.rstrip(digits) not in selected:
+                continue
             for f in range(layout.FRAMES):
-                for d in range(layout.DIRECTIONS):
+                for d in directions:
                     figure.pose(pose, f, d)
                     figure.root.rotation_euler.z = layout.yaw(d)
                     scene.render.filepath = str(output / layout.filename(name, pose, d, f))

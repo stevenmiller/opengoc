@@ -471,7 +471,7 @@ def controls(image, page, studio):
     # Inclusive bottom/right edges, as in ImageDraw.rectangle. The list's
     # first row starts at y=38, five pixels below the top of its well.
     panels = {'new':[(59,195,521,136), (284,36,71,71)], 'gameoptions':[(53,72,537,110)],
-              'advanced':[(193,52,253,285)], 'details':[(284,20,71,71)],
+              'advanced':[(193,52,253,285)], 'details':[(284,24,71,71)],
               'hall1':[(284,36,71,71),(124,220,71,71),(444,220,71,71)],
               'hall2':[(20+304*i,32+96*j,71,71) for i in range(2) for j in range(4)]}
     if page in ('load','lessons','missions'):

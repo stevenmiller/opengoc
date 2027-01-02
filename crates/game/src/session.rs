@@ -25,6 +25,22 @@ pub(crate) fn save_dir() -> PathBuf {
     SAVE_DIR.get().cloned().unwrap_or_else(|| user_data_path("Saved Games"))
 }
 
+/// Keep using the shared folder until a weekly slot would replace the other mode's game.
+pub(crate) fn weekly_dir(own: &Path, independent: bool) -> PathBuf {
+    own.join(if independent { "Independent Autosaves" } else { "Normal Autosaves" })
+}
+
+/// Read the optional marker without starting a game or applying its settings.
+/// An absent marker is a legacy save. A read or unpacking failure is not.
+pub(crate) fn slot_mode(file: &Path) -> Result<Option<bool>, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let (chunks, records) = formats::chunks::load_packed_fan(&bytes).map_err(|e| e.to_string())?;
+    if !chunks.iter().any(|c| c.id == 25) {
+        return Err("Missing game settings.".into());
+    }
+    Ok(records.as_deref().and_then(formats::save::mode::SaveMode::find).map(|m| m.independent))
+}
+
 pub(crate) fn install_saves(g: &GameDir) -> Option<PathBuf> {
     (!custom_saves() && !g.is_independent()).then(|| g.path("Saved Games"))
 }
@@ -105,6 +121,8 @@ pub struct Session {
     pub raw: Vec<formats::chunks::Chunk>,
     /// Save metadata only. An explicit G1 and GA16 choice survives a launcher change, even with both off.
     pub(crate) saved_balance_rules: bool,
+    pub(crate) save_mode: formats::save::mode::SaveMode,
+    pub(crate) data_changed: bool,
     /// Set by a weekly turn that ended the game (gameover.rs; program state 11).
     pub game_over: Option<crate::gameover::GameOver>,
     /// Runtime Hall of Fame rank (`+0x16D4`), initially absent for a new game object.
@@ -128,11 +146,37 @@ pub struct Session {
     /// The launch block as the loaders left it (session_launch.rs): the organiser's Restart / New City and the
     /// Load panel's corrupt-save fallback start again from it.
     pub launch: crate::session_launch::LaunchBlock,
+    /// GU57. Kept even when the card is hidden, reset on load.
+    pub(crate) diplomacy: DiplomacyHistory,
+    /// GU50: display-only history for this single-player session.
+    pub(crate) journal: Option<Box<crate::incident::Journal>>,
     /// GU35: the businesses whose owners refused the player's Collect Protection order during the week that just
     /// ended (the clipboard's builder lists 24 and 54 as they stood just before the week-end clean-up cleared the
     /// marks). For display only: not saved, not read by the simulation; `None` when GU35 is off or no week has
     /// ended since the game was loaded (the list is then empty, as in the original).
     pub(crate) wont_pay: Option<[Vec<sim::order_issue::Target>; 2]>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct DiplomacyHistory {
+    opening: [Option<u8>; sim::gang_slots::MAX_GANGS],
+    pub change: [Option<i16>; sim::gang_slots::MAX_GANGS],
+}
+
+impl DiplomacyHistory {
+    fn scores(w: &World, me: usize) -> [Option<u8>; sim::gang_slots::MAX_GANGS] {
+        std::array::from_fn(|g| {
+            (g < w.gang_count() && g != me && sim::week::gang_alive(w, g) && sim::week::gang_is_ai(w, g))
+                .then(|| sim::week::gang_hostility(sim::week::gang_data(w, g))[me])
+        })
+    }
+
+    fn finish(&mut self, w: &World, me: usize) {
+        let closing = Self::scores(w, me);
+        self.change = std::array::from_fn(|g| {
+            Some(i16::from(closing[g]?) - i16::from(self.opening[g].take()?))
+        });
+    }
 }
 
 /// The save file for `--save <name>`: a path to a file, else a file of that name in `Saved Games`, `Scenarios`,
@@ -142,6 +186,10 @@ pub fn find_save(g: &GameDir, name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
     if p.is_file() {
         return Some(p.to_path_buf());
+    }
+    if matches!(p.extension().and_then(|s| s.to_str()), Some("011" | "012")) && p.components().count() == 1 {
+        let weekly = weekly_dir(&save_dir(), g.is_independent()).join(p);
+        if weekly.is_file() { return Some(weekly); }
     }
     let own = save_dir().join(name);
     if own.is_file() {
@@ -273,7 +321,9 @@ impl Session {
         })?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let (parsed, fan) = formats::save::parse_fan(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::from_parsed(g, path, parsed, fan, None)
+        let mut session = Self::from_parsed(g, path, parsed, fan, None)?;
+        session.start_book(Some(&bytes));
+        Ok(session)
     }
 
     /// A seed has no playable map until build_city populates it. Never search
@@ -294,6 +344,11 @@ impl Session {
     }
 
     fn from_parsed(g: &GameDir, path: PathBuf, parsed: formats::save::Save, fan: Option<Vec<u8>>, tables: Option<formats::tables::Tables>) -> Result<Session, String> {
+        use formats::save::mode::{SaveMode, DATA_WARNING};
+        let saved = fan.as_deref().and_then(SaveMode::find);
+        if let Some(marker) = saved {
+            marker.check(g.is_independent())?;
+        }
         // run 82 b (Fan large city step 4): a Fan V2 save (a large city) is refused by the Legacy edition
         if legacy_refuses(crate::edition::running_fan() && !g.is_independent(), fan.as_deref()) {
             return Err(format!("{}: {LEGACY_REFUSES_V2}", path.display()));
@@ -314,6 +369,11 @@ impl Session {
             eprintln!("note: families from the asset pack, not the install: {from} (non-exact, mixed)");
         }
         let (assets, people) = load_assets(g)?;
+        let save_mode = SaveMode::new(g.is_independent(), &tables, &assets);
+        let data_changed = saved.is_some_and(|m| m.data != save_mode.data);
+        if data_changed {
+            eprintln!("warning: {DATA_WARNING}");
+        }
         check_name_pool(g, &parsed.names_used)?;
         let mut world = World::from_save(parsed, tables).after_game_load().with_assets(assets);
         // the Game Rules of the save; a save without them (older builds, the 1998 game's) gets the mode's default:
@@ -371,7 +431,7 @@ impl Session {
             }
         }
         tick.opts = fixes.tick_options();
-        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: path, raw, saved_balance_rules, game_over: None, hof_rank: None, clock: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch: Default::default(), local: None, wont_pay: None };
+        let mut s = Session { world, tick, opts: fixes.week_options(), week_box: None, last_report: None, source: path, raw, save_mode, data_changed, saved_balance_rules, game_over: None, hof_rank: None, clock: None, processing_due: true, proc_step: None, proc_marks: None, paper: None, launch_leader: None, launch: Default::default(), local: None, journal: None, diplomacy: Default::default(), wont_pay: None };
         s.launch = crate::session_launch::LaunchBlock::after_saved_load(&s, Default::default());
         Ok(s)
     }
@@ -433,6 +493,7 @@ impl Session {
             || self.world.gang_bytes() != 4 || self.world.gangs.len() != 4 {
             return Err("Need two distinct seats in a four-gang city".into());
         }
+        self.journal = None;
         self.local = Some(Local { seat, viewer: gangs[seat as usize], main: Default::default(), ai_turns: 0 });
         self.clock = None;
         self.opts.clock = None;
@@ -461,12 +522,13 @@ impl Session {
         }
         // `Game_tick` runs on the sim thread (run 50 f5): `World::crt` is its C runtime generator, also when the tick
         // is asked for from main-thread code (crate::crt::on_sim); the week's end below is the main thread's
-        let tick = &mut self.tick;
-        let r = if self.world.shared {
-            run_tick(&mut self.world, tick)
-        } else {
-            crate::crt::on_sim(&mut self.world, |w| run_tick(w, tick))
-        };
+        let r = self.observe(false, |s| {
+            if s.world.shared {
+                run_tick(&mut s.world, &mut s.tick)
+            } else {
+                crate::crt::on_sim(&mut s.world, |w| run_tick(w, &mut s.tick))
+            }
+        });
         if r.end_of_week {
             if !self.world.shared {
                 at_week_end(&mut self.world);
@@ -519,6 +581,10 @@ impl Session {
         if self.game_over.is_some() {
             return;
         }
+        self.observe(true, Self::process_week_end);
+    }
+
+    fn process_week_end(&mut self) {
         // The box shows +0x2594 after Week_end increments it: the week number (WeekEndDialog_open 0x43DDB0, the
         // message box's open virtual 0x77E348) with the raw counter; Week_end adds 1 first (0x65FA35) and opens the
         // box later (Window_open, Week_end.c line 125), so it is the old counter + 1, as shown_week here.
@@ -565,6 +631,9 @@ impl Session {
             let space = if visit.is_empty() { "" } else { " " };
             format!("Week {ended} has ended.{space}{visit} ({} steps, {stubs} not reproduced yet)", report.steps.len())
         });
+        if !shared {
+            self.diplomacy.finish(&self.world, self.player());
+        }
         self.last_report = Some(report);
     }
 
@@ -594,7 +663,8 @@ impl Session {
     /// 0x5C3C80 rewrites the Territory edge planes and the local gang's rival-claims grid `+0x53C`
     /// (`sim::plan_overlay::territory_edges`; saved state, no random numbers).
     pub fn open_organiser(&mut self) {
-        if !self.world.shared { self.schedule_open(); }
+        // The paper can reveal an address without a street tick.
+        if !self.world.shared { self.observe(false, Self::schedule_open); }
     }
 
     /// The driver calls this at the initial barrier; navigation only reads the resulting paper.
@@ -685,6 +755,9 @@ impl Session {
             if !std::mem::take(&mut self.processing_due) {
                 return false;
             }
+            if !self.world.shared {
+                self.diplomacy.opening = DiplomacyHistory::scores(&self.world, self.player());
+            }
             self.world.clear_hot_spots();
             sim::last_week_report::clear_entries(&mut self.world);
             self.proc_step = Some(0);
@@ -695,8 +768,9 @@ impl Session {
         let opts = self.opts;
         // the computer gangs' lieutenants set off inside Gang_ai_plan 0x6D4690 (Lieutenant_start_week 0x48FF60)
         // the box's update runs on the main thread: its C runtime draws (speech, sounds) take that thread's generator
-        let (tick, marks) = (&mut self.tick, &mut self.proc_marks);
-        let (report, go) = scheduled(&mut self.local, &mut self.world, |w| sim::tick::week_turn::week_processing_step(w, tick, &opts, step, marks));
+        let (report, go) = self.observe(false, |s| {
+            scheduled(&mut s.local, &mut s.world, |w| sim::tick::week_turn::week_processing_step(w, &mut s.tick, &opts, step, &mut s.proc_marks))
+        });
         if let Some(local) = &mut self.local {
             // Count executed AI power passes, not merely occupied slots.
             local.ai_turns += report.steps.iter().filter(|step| step.addr == 0x6D5D70).count() as u8;

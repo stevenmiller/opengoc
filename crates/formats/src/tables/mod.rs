@@ -569,7 +569,7 @@ mod tests {
         }
         let g = GameDir::new(&out).with_pack(&out, false);
         let k = Constants::parse_pack(&g.pack_table("CONSTANTS").unwrap().unwrap()).unwrap();
-        assert_eq!((k.civilians, k.judges, k.attorneys), (1500, 4, 4));
+        assert_eq!((k.civilians, k.judges, k.attorneys), (1984, 4, 5));
         for id in pack_families::ROUTED {
             let bytes = g.pack_table(id).unwrap().unwrap_or_else(|| panic!("{id} not written"));
             validate_pack_family(id, &bytes).unwrap_or_else(|e| panic!("{id}: {e}"));

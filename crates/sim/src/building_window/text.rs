@@ -203,6 +203,9 @@ pub const STOCK_LINES: i32 = 7;
 /// `BuildingWindow.spr` frames of liquor, stolen goods and counterfeit with their places from the table's first line.
 pub const STOCK_PICTURES: [(usize, i32, i32); 3] = [(0xC, 0x28, 5), (0xE, 0x5A, 10), (0xD, 0x8C, 10)];
 
+/// The empty lines that start the stock table, under its pictures.
+pub const STOCK_GAP: &str = "\n\n\n";
+
 /// 0x6B51C0: the goods' pictures (the front end draws them) and three lines with a column for each; a good the place
 /// does not deal in leaves its column empty.
 fn stock(f: &Fields, out: &mut Vec<Piece>) {
@@ -211,7 +214,7 @@ fn stock(f: &Fields, out: &mut Vec<Piece>) {
         let c = [0, 1, 2].map(|g| s[g].as_ref().map_or(String::new(), v));
         exe().fmt(id, &[&c[0], &c[1], &c[2]])
     };
-    put(out, "\n\n\n", 0);
+    put(out, STOCK_GAP, 0);
     put(out, row(News::WinCrates, &|g| g.crates.to_string()), 0);
     put(out, row(News::WinSpace, &|g| g.space.to_string()), 0);
     put(out, row(News::WinGoodsValue, &|g| money(g.value)), 0);

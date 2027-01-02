@@ -102,7 +102,7 @@ pub fn outnumber_calc(mine: i32, count: Option<i32>, flag: bool, armed: bool) ->
 
 /// The target's leader as the melee reaction sees it (0x4D6060 at 0x4D6940): a 0x1C himself, a 0x1D his `+0xBC`, a
 /// 0x1F his `+0xBC` when his `+0xC0` is not himself, else himself; other classes none.
-fn leader(w: &World, t: ObjId) -> Option<ObjId> {
+pub(super) fn leader(w: &World, t: ObjId) -> Option<ObjId> {
     match class(w, t) {
         0x1C => Some(t),
         0x1D => link_obj(w, t, "+0xBC"),
@@ -769,6 +769,51 @@ pub fn unarmed_switch(p: &mut Person, w: &mut World, r: &mut PeopleRun) {
         crate::gang_ai_arm::set_weapon(w, id, 0);
     }
     // (the weapon of `p` itself lives in the person copy of the caller's World object)
+}
+
+/// GC5: use the usual stand-down, then retire only this squad's assignments for
+/// the current week. Otherwise the next order or the lieutenant can send them out
+/// again immediately. New street orders can still interrupt their walk home.
+pub(super) fn assault_retreat(w: &mut World, r: &mut PeopleRun, id: ObjId) {
+    let Some(mut p) = r.load(w, id) else { return };
+    let street_order = p.order.as_ref().is_some_and(|o| order_flags(o) & 0x80 != 0);
+    unarmed_switch(&mut p, w, r);
+    r.store(w, &p);
+    let mut crew = w.obj(id).child_list("hoods").to_vec();
+    crew.push(id);
+    for &member in &crew {
+        super::order_steps4::clear_queue_88(w, member);
+        // A temporary street squad has its old job saved on a regroup marker.
+        // Leave the marker and its orders available to any other participants.
+        if let Some(&k) = r.markers.at_68.get(&member) {
+            let marker = &mut r.markers.list[k];
+            if let Some(squad) = &mut marker.squad {
+                marker.people.retain(|&m| m != member);
+                if squad.leader == Some(member) {
+                    squad.leader = None;
+                }
+                r.markers.at_68.remove(&member);
+                if let Some(flags) = crate::street_order::b150(&mut w.obj_mut(member).data) {
+                    *flags &= !0xC;
+                }
+            }
+        }
+    }
+    // Let the scheduler compact the week slots and their car links as usual.
+    // Removing hours alone lets it assign fresh jobs to the same people later.
+    if let Some(lt) = link_obj(w, id, "+0xC0").filter(|&lt| class(w, lt) == 0x1F) {
+        if street_order {
+            // Temporary squads can replace a hood. Stand-down skips the usual
+            // lieutenant update for these orders, so resolve old slot IDs first.
+            crate::order_run::schedule_cleanup(w, lt);
+        }
+        let links = &mut w.obj_mut(lt).links;
+        let n = links.len();
+        links.retain(|l| l.field != "slots.+0" || !l.target.obj().is_some_and(|m| crew.contains(&m)));
+        if links.len() != n {
+            crate::order_run::schedule_cleanup(w, lt);
+        }
+    }
 }
 
 #[cfg(test)]

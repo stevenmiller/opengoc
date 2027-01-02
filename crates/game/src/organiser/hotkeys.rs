@@ -147,6 +147,10 @@ impl Organiser {
         self.edit_focus_but_biz() || self.biz_focus()
     }
 
+    pub(crate) fn incident_blocked(&self) -> bool {
+        self.busy() || self.modal_box().is_some() || self.box_up()
+    }
+
     /// [`Self::edit_focus`] without the Set up business panel's own box.
     pub(super) fn edit_focus_but_biz(&self) -> bool {
         self.wins_focus() || (self.clip.open && self.clip.focus)

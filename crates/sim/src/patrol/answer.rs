@@ -242,6 +242,7 @@ fn hoodbase_arrest(arr: ObjId, w: &mut World, r: &mut PeopleRun, h: ObjId) -> bo
         w.surveys.status = Some(crate::block_survey::Status::Arrested);
     }
     officer::set_link(w, h, "+0xA4", Some(arr));
+    crate::incidents::surrender(w, h, arr);
     q.body.f_84 |= 0x80;
     if q.body.f_84 & 0x1F != 0xF {
         crate::message_log::simple(w, crate::message_log::KIND_ARRESTED, h, q.body.f_84, q.body.pos);
@@ -405,6 +406,10 @@ fn gangster_answer(arr: ObjId, w: &mut World, r: &mut PeopleRun, h: ObjId) -> bo
         crate::tick::sounds::human_say1(w, local, h, q.body.pos, crate::tick::sounds::Ph::Fixed(0x40));
         return false;
     }
+    if a == Answer::Surrender {
+        // Record the arrest site before a business manager is moved back to headquarters.
+        crate::incidents::surrender(w, h, arr);
+    }
     if q.body.class == 0x1C {
         let b = flags_150_mut(&mut w.obj_mut(h).data).map_or(0, |b| *b);
         if b & 1 != 0 {
@@ -505,6 +510,7 @@ fn gangster_answer(arr: ObjId, w: &mut World, r: &mut PeopleRun, h: ObjId) -> bo
         base_arrest(w, r, h);
     }
     for &m in &hoods {
+        crate::incidents::surrender(w, m, arr);
         hood_flags_or(w, m, 0x80);
         drop_weapon_stock(w, m);
     }

@@ -299,6 +299,10 @@ pub trait EnterView {
     fn rand(&mut self) -> i32;
     /// Person slot `+0x30`.
     fn die(&mut self, id: ObjId);
+    /// The winner of this individual round. Kept separate for readers that only model the casualty.
+    fn defeated(&mut self, loser: ObjId, _winner: ObjId) {
+        self.die(loser);
+    }
     /// `Game_object_by_id` 0x664E30(`+0x40`) of a replaced person (life state 3).
     fn replacement(&mut self, id: ObjId) -> Option<ObjId>;
 }
@@ -444,11 +448,11 @@ pub fn enter_core<V: EnterView>(v: &mut V, leader: ObjId, order: Option<u8>, pos
         let roll = v.rand();
         if attacker_wins(base, sa, sd, roll) {
             def.retain(|&x| x != d);
-            v.die(d);
+            v.defeated(d, a);
             sweep(v, &mut def);
         } else {
             att.retain(|&x| x != a);
-            v.die(a);
+            v.defeated(a, d);
             sweep(v, &mut att);
         }
     }
@@ -529,6 +533,10 @@ impl EnterView for WorldView<'_, '_, '_, '_> {
     }
     fn die(&mut self, id: ObjId) {
         super::hood_goals::die(self.w, self.r, id);
+    }
+    fn defeated(&mut self, loser: ObjId, winner: ObjId) {
+        crate::incidents::wound(self.w, loser, Some(winner), crate::incidents::Cause::Clash);
+        self.die(loser);
     }
     fn replacement(&mut self, id: ObjId) -> Option<ObjId> {
         // run 35 M2: Game_object_by_id 0x664E30 on his id `+0x40` (the live lists, as `fix_refs::lookup_self`).

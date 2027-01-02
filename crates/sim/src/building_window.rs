@@ -475,6 +475,83 @@ pub fn fields(w: &World, v: &View, player: usize) -> text::Fields {
     f
 }
 
+/// GU55: why a shop is still marked as not paying the player ([`protection_trouble`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// On an extortion order, but nobody has been to the shop.
+    NotAsked,
+    /// Not paying, and the records allow more than one reason.
+    NotPaying,
+    /// Under the player's protection, but the last collection failed.
+    MissedPayment,
+    /// Under the player's protection, but a later threat failed.
+    StoodUp,
+}
+
+/// GU55, read only: the state behind the Assault / Intimidate target mark (vt `+0xA0`, building `+0x40` bits 8..23) of
+/// a shop run by its own shopkeeper. A refused demand (0x4DD9C0) and a failed collection set the mark, but the extort
+/// report (0x4D1000) also raises it for every shop on the order that does not pay, visited or not. The gang's visit
+/// bit includes exploration. Blocked entry (0x4D0B10) sets the same flag as a refusal for the report to read.
+pub fn protection_trouble(w: &World, v: &View, player: usize) -> Option<Trouble> {
+    if !matches!(v.kind, 3 | 9) || v.special.is_some() || v.active {
+        return None;
+    }
+    let b = buildings::building_at(w, v.vx, v.vy)?;
+    // closed or bankrupt: no longer a target
+    if b.b_34 != 0 || b.bits_28 & 0x10 != 0 {
+        return None;
+    }
+    let keeper = w.obj(v.ctrl.obj()?);
+    if keeper.data.entity()?.kind != 0x0F {
+        return None;
+    }
+    let mark = if player < 4 { (b.bits_40_hi >> (4 * player)) as u8 & 0xF } else { crate::gang_bits::tile_nibble(w, v.vbi, v.vk, player) };
+    if mark == 0 {
+        return None;
+    }
+    trouble(Record {
+        mark,
+        ours: v.owner_gang == Some(player),
+        visited: crate::gang_bits::knows(w, v.vbi, v.vk, b.bits_28, player),
+        willing: keeper.data.actor().and_then(|a| a.bits_24.0.get(10)).map(|&b| b != 0),
+        may_have_changed_hands: v.owner_gang.is_some() || a_gang_has_ended(w),
+    })
+}
+
+/// What the save still says about a marked shop.
+#[derive(Clone, Copy, Debug)]
+struct Record {
+    /// The player's mark on the building, 1..4.
+    mark: u8,
+    /// The player's gang owns the protection.
+    ours: bool,
+    /// The player's visit bit.
+    visited: bool,
+    /// Person `+0x28` bit 0x80 (None in a file without it). One bit for all gangs: any gang's extort report writes it.
+    willing: Option<bool>,
+    /// A change of owner (0x526570) clears every gang's visit bit and leaves the player's mark.
+    may_have_changed_hands: bool,
+}
+
+fn trouble(r: Record) -> Option<Trouble> {
+    Some(match r {
+        Record { mark: 0, .. } => return None,
+        // taking the shop over clears the mark, so these are later than that
+        Record { ours: true, mark: 1, .. } => Trouble::MissedPayment,
+        Record { ours: true, .. } => Trouble::StoodUp,
+        Record { visited: false, willing: Some(true), may_have_changed_hands: false, .. } => Trouble::NotAsked,
+        // Two blocked visits to an explored shop leave the same marks as a refusal followed by its report.
+        _ => Trouble::NotPaying,
+    })
+}
+
+/// A free shop can have had an owner only if that gang is gone (0x6E01B0): its slot is dead, or a successor has the
+/// slot and the old gang stays in the save as a retired object.
+fn a_gang_has_ended(w: &World) -> bool {
+    (0..w.gangs.len()).any(|g| !crate::week::gang_alive(w, g))
+        || w.objects.iter().any(|o| o.class == crate::world::Class::Gang && o.data.life_state().is_some_and(|l| l != 0))
+}
+
 /// The confirm texts of modes 2 / 3 (0x6B1840; `+0x140`).
 /// The shut-down confirmation, read from the install (`0x7BBCC4`; plain fallback without one).
 pub fn confirm_shut_down() -> &'static str {
@@ -512,5 +589,37 @@ mod tests {
         assert_eq!(appears(11), "good.");
         assert_eq!(appears(12), formats::tables::exe::ExeTexts::install().news(News::WinAppearsExcellent));
         assert_eq!(confirm_sell(1200), "Do you really want to sell for $1,200 ?");
+    }
+}
+
+#[cfg(test)]
+mod trouble_tests {
+    use super::{trouble, Record, Trouble::*};
+
+    #[test]
+    fn gu55_only_says_what_the_records_prove() {
+        let r = Record { mark: 2, ours: false, visited: true, willing: Some(false), may_have_changed_hands: false };
+        assert_eq!(trouble(Record { mark: 0, ..r }), None);
+        for mark in 1..=4 {
+            assert_eq!(trouble(Record { mark, ..r }), Some(NotPaying), "mark {mark}");
+        }
+        let missed = Record { visited: false, willing: Some(true), ..r };
+        assert_eq!(trouble(missed), Some(NotAsked), "missed two weeks running");
+        assert_eq!(trouble(Record { mark: 1, ..missed }), Some(NotAsked));
+        for unclear in [
+            Record { may_have_changed_hands: true, ..r },
+            Record { may_have_changed_hands: true, ..missed },
+            Record { visited: false, ..r },
+            Record { willing: Some(true), ..r },
+            Record { willing: None, ..r },
+            Record { willing: None, ..missed },
+            Record { mark: 1, willing: Some(true), ..r },
+        ] {
+            assert_eq!(trouble(unclear), Some(NotPaying), "{unclear:?}");
+        }
+        for r in [r, missed, Record { may_have_changed_hands: true, ..r }] {
+            assert_eq!(trouble(Record { ours: true, mark: 1, ..r }), Some(MissedPayment));
+            assert_eq!(trouble(Record { ours: true, ..r }), Some(StoodUp));
+        }
     }
 }

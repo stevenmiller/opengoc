@@ -25,6 +25,7 @@ pub mod damage_looks;
 pub mod draw_probe;
 pub mod economy;
 pub mod fix_refs;
+pub mod incidents;
 pub mod last_week_report;
 pub mod fix_refs_people;
 pub mod gang_meetings;

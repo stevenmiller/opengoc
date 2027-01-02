@@ -816,6 +816,8 @@ fn current_order(w: &mut World, stubs: &mut Stubs, p: &Person, o: &mut RouteHead
     }
     let f = u32::from(order_flags(o));
     let sub = (f >> 8) & 0x7C;
+    // Reprice the report copy before the cash check, so payment and receipt agree.
+    o.f_20.0 = super::order_business::order_money(w, o) as u32;
     let target = w.obj(p.id).links.iter().any(|l| l.field == "route.+0x1C" && l.target.obj().is_some());
     let cash_ok = || {
         let g = link_obj(w, p.id, "+0x74").and_then(|g| gang_slot(w, g));
@@ -924,6 +926,7 @@ fn plan_report(w: &mut World, stubs: &mut Stubs, lp: &Person, plan: &Plan, targe
     // the report's head copy: a buy-premises finish writes the price into `+0x4A` of the head it reports (see
     // `buy_result`), which must not reach the plan itself (its saved `pos_4a` stays -1 on both sides)
     let mut head = plan.head.clone();
+    head.f_20.0 = super::order_business::order_money(w, &head) as u32;
     let o = &mut head;
     let f = u32::from(order_flags(o));
     let sub = (f >> 8) & 0x7C;

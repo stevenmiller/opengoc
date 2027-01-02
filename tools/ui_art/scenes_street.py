@@ -70,7 +70,7 @@ PALE, OLIVE = '#f4e6c2', '#8a7a34'
 
 def halt():
     _sand()
-    hand((0, -2, -3.4), 6.4, (0, -90, 0), skin=PALE, curl=(.04,)*4, thumb=(38, .5), spread=3, cuff=None, line=.75)
+    hand((0, -2, -3.4), 6.4, (0, -90, 0), skin=PALE, curl=(.04,)*4, thumb=(38, .5), raised=True, cuff=None, line=.75)
 
 
 def onward():
@@ -236,7 +236,7 @@ def revoke():
 def hold():
     """Wait here."""
     _sand()
-    hand((0, -2, -2.4), 5.2, (0, -90, 0), curl=(.04,)*4, thumb=(52, .1), spread=4, cuff='#fbf6ea', sleeve='#4a4a52', line=.55)
+    hand((0, -2, -2.4), 5.2, (0, -90, 0), curl=(.04,)*4, thumb=(52, .1), raised=True, cuff='#fbf6ea', sleeve='#4a4a52', line=.55)
     _arrow(14.2, -1.0, 0, .78, y=-3)
     _arrow(-14.2, -1.0, 180, .78, y=-3)
 
@@ -511,22 +511,35 @@ def thumb(way):
     halo(10, -10, 15, '#6e6350', 15.8, .6)
     root = at(-1.0, 0, 0, 1.12)
     tan, lit = ink('#b87848', .6, glow=.18), ink('#d09160', .6, glow=.2)
+    if way < 0:
+        tan = lit
     low = -way*2.4
-    fuse([ball((-1.0, 0, low), (5.8, 4, 5.6), tan, line=0), cord([(0, 0, low), (6, 0, low)], 4.6, tan, line=0)], .3, tan, root, line=wide(.6), soften=8)
-    for i in range(4):
-        z = low+way*(1.5-i)*2.7
-        stroke([(-.4, -4.4, z), (-6.2, -4.6, z), (-6.9, -2.6, z)], 1.55-.1*(i == 3), lit, root, line=.5, soft=5)
+    palm = [ball((-1.0, 0, low), (5.8, 4, 5.6), tan, line=0), cord([(0, 0, low), (6, 0, low)], 4.6, tan, line=0)]
+    if way < 0:
+        # Seen from behind, the knuckles form a single scalloped edge.
+        for i, x in enumerate((-5.3, -6.2, -5.8, -4.8)):
+            palm.append(ball((x, -.6, low+(i-1.5)*2.65), (2.35, 3.25, 1.9), tan, line=0))
+    fuse(palm, .3, tan, root, line=wide(.6), soften=8)
+    if way > 0:
+        for i in range(4):
+            z = low+(1.5-i)*2.7
+            tip = (-6.1, -6.5, -6.0, -5.0)[i]
+            stroke([(-.4-i*.25, -4.4, z-.3), (tip, -4.6, z+.2), (tip-.6, -2.6, z+.4)],
+                   1.55-.22*(i == 3), lit, root, line=.45, soft=5)
     # The thumb widens from the wrist into its ball, narrows at the middle joint and ends in a flat, slightly
     # bent-back pad. Never a round end wider than the joint below it: at 24 pixels that prints as a bulb.
-    joints = curve([(4.4, -1.6, way*-1.2), (2.2, -2.4, way*2.6), (.9, -2.8, way*6.0), (.5, -2.8, way*8.8), (-.5, -2.8, way*11.6)], 8)
-    widths = (3.6, 3.4, 2.5, 2.05, 2.25, 2.15, 1.55)
+    joints = curve([(4.4, -1.6, way*-1.2), (2.0, -2.4, way*2.3), (-.2, -2.8, way*5.4),
+                    (-1.1, -2.8, way*8.0), (-1.3, -2.8, way*10.3)], 8)
+    if way < 0:
+        joints = [(x, -y, z) for x, y, z in joints]
+    widths = (3.6, 3.5, 2.8, 2.35, 2.3, 2.15, 1.65)
 
     def girth(t):
         i = min(int(t*6), 5)
         return widths[i]+(widths[i+1]-widths[i])*(t*6-i)
     fuse([cord(joints, girth, lit, line=0), ball(joints[-1], (1.6, 1.6, 1.15), lit, line=0)], .22, lit, root, line=wide(.55), soften=5)
-    if not o.small:
-        nail = at(.9, -5.0, way*10.3, 1, (0, way*-20, 0), root)
+    if way > 0 and not o.small:
+        nail = at(-1.1, -4.9, way*9.4, 1, (0, way*-8, 0), root)
         blob((0, 0, 0), (.9, .35, 1.35), '#eec39a', nail, glow=.25)
     loft([(5.8, low, 0, 5.4, 5.4), (8.4, low, 0, 5.6, 5.6)], ink('#fffaf0', .7, glow=.25), root, axis='x', line=wide(.5))
     loft([(8.4, low, 0, 6.0, 6.0), (22, low, 0, 7.2, 7.2)], ink('#3a78c0', .7, glow=.15), root, axis='x', line=wide(.5))

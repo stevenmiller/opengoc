@@ -43,9 +43,22 @@ pub struct Compatibility {
     pub fixes: Vec<String>,
 }
 
-/// The digest of the fix settings: original behaviour, then every switch id with whether it is on.
+/// Single-player displays have no effect on the shared rules.
+pub(crate) fn shared_switches() -> impl Iterator<Item = &'static str> {
+    crate::fixes::SWITCHES.iter().copied().filter(|&id| {
+        !matches!(id, fix_registry::INCIDENT_BOOK | fix_registry::FULL_INTELLIGENCE | "GU55" | "GU56" | "GU57")
+    })
+}
+
+pub(super) fn shared_settings(original: bool, on: impl Fn(&str) -> bool) -> (Vec<String>, Hash) {
+    let mut enabled: Vec<_> = shared_switches().filter(|id| on(id)).map(str::to_owned).collect();
+    enabled.sort_unstable();
+    (enabled, rules_digest(original, on))
+}
+
+/// Original behaviour followed by the shared switch settings.
 fn rules_digest(original: bool, on: impl Fn(&str) -> bool) -> Hash {
-    let mut ids = crate::fixes::SWITCHES.to_vec();
+    let mut ids: Vec<_> = shared_switches().collect();
     ids.sort_unstable();
     let mut bytes = vec![u8::from(original)];
     for id in ids {
@@ -69,25 +82,22 @@ impl Compatibility {
                 ))
             })
             .clone()?;
-        let data = canonical::hash(s.fingerprint(canonical::SCHEMA).as_flattened());
+        // Bind the same provenance as a disk save to the handshake and checkpoint.
+        let mut inputs = s.fingerprint(canonical::SCHEMA).as_flattened().to_vec();
+        s.save_mode.append(&mut inputs);
+        let data = canonical::hash(&inputs);
         let original = crate::fixes::original_mode();
         let fixes = crate::fixes::global();
-        let mut on: Vec<String> = crate::fixes::SWITCHES.iter().filter(|id| fixes.has(id)).map(|id| id.to_string()).collect();
-        on.sort_unstable();
+        let (on, rules) = shared_settings(original, |id| fixes.has(id));
         Ok(Self {
             schema: canonical::SCHEMA,
             build,
             data,
-            rules: rules_digest(original, |id| fixes.has(id)),
-            independent: false,
+            rules,
+            independent: s.save_mode.independent,
             original,
             fixes: on,
         })
-    }
-    /// This PC's asset mode (Independent mode or not), which the other PC must share.
-    pub fn for_dir(mut self, g: &formats::GameDir) -> Self {
-        self.independent = g.is_independent();
-        self
     }
     /// Whether the other PC (`b`) can play with this one. The reason names what differs, as this PC's player
     /// reads it.
@@ -95,7 +105,7 @@ impl Compatibility {
         let known = |list: &[String]| {
             list.len() <= crate::fixes::SWITCHES.len()
                 && list.windows(2).all(|w| w[0] < w[1])
-                && list.iter().all(|id| crate::fixes::SWITCHES.contains(&id.as_str()))
+                && list.iter().all(|id| shared_switches().any(|s| s == id))
         };
         if self.schema != b.schema {
             Err("Incompatible state schema".into())

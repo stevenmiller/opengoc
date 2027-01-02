@@ -517,30 +517,52 @@ def point(m, direction, origin=None):
             m.prism(ink, points, z, height)
 
 
+# End centres are 24 pixels from the edge of the strip. The widest
+# course fits that diamond, with a recessed neck under the solid cap.
+PIER_COURSES = (
+    ('quay_stone', 23, -66, 50), ('paver', 23, -16, 5),
+    ('stone', 23, -11, 8), ('coping', 24, -3, 3),
+    ('quay_stone', 21, 0, 26), ('stone', 22, 26, 3),
+    ('granite', 20, 29, 3), ('stone', 22, 32, 3),
+    ('coping', 24, 35, 4), ('stone', 20, 39, 3), ('coping', 16, 42, 2),
+)
+
+
 def bridge(m, side, pier=None):
     water(m)
     # The roadway itself comes from the kerb modules. Only the footway,
     # girder and parapet are in the bridge strip.
     strip(m, side, 'paver', -96, 192, -48, 48, -28, 11.9)
+    # End the span inside the masonry. Extending it through the bank
+    # leaves a cropped post at the foot of the quay on the near side.
+    start, end = -96, 192
+    if pier:
+        x, y = corner(pier, 12, 12)
+        if pier in ('n', 'w'):
+            start = x
+        else:
+            end = x
     for ink, depth, width, z, height in (('iron', 0, 7, -44, 16), ('oak', 0, 8, -42, 2),
                                         ('oak', 0, 8, -30, 2), ('quay_stone', 0, 9, -28, 14),
                                         ('coping', 0, 10, -14, 3)):
-        strip(m, side, ink, -96, 192, depth, width, z, height)
+        strip(m, side, ink, start, end, depth, width, z, height)
     # Keep the far posts below the diagonal cut at the edge of the
     # pavement. Every fourth post otherwise gets cropped to a stump.
-    if side == 'ne':
-        for u in range(-96, 192, 32):
-            bollard(m, u, 88.5, -11, stem=4)
-    else:
-        for u in range(-84, 192, 24):
-            bollard(m, u, 5, -11)
+    far = side == 'ne'
+    for u in (range(-96, 192, 32) if far else range(-84, 192, 24)):
+        # A post has a two-unit foot on either side of its centre.
+        if not pier or start+14 < u < end-14:
+            bollard(m, u, 88.5 if far else 5, -11, stem=4 if far else 8)
     for u in range(-84, 192, 24):
+        if pier and (u < start or u+24 > end):
+            continue
         v = 88 if side == 'ne' else 7
         m.prism('oak', ((u+24, v), (u+24, v+1.5), (u, v+1.5), (u, v)), -41, 2, slope=10)
     if pier:
-        start, end = (-96, 84) if side == 'ne' else (12, 192)
+        # Sink the wall half a unit into the foot. A full half-pillar
+        # overlap leaves the dark wall core visible on the stone face.
+        start, end = (-96, 73) if side == 'ne' else (23, 192)
         wall(m, 'nw' if pier in ('w', 'n') else 'se', start, end)
-        x, y = corner(pier, 12, 12)
         # Behind the upper tower cells the street continues at grade.
         if pier == 'n':
             m.box('asphalt', -96, 112, -21, 96, 96, 4)
@@ -548,16 +570,8 @@ def bridge(m, side, pier=None):
             m.box('paver', -96, -48, -21, 96, 144, 4)
         elif pier == 'e':
             m.box('paver', 0, 96, -21, 144, 96, 4)
-        for ink, size, z, height in (('quay_stone', 26, -66, 60), ('stone', 27, -6, 3),
-                                     ('quay_stone', 25, -3, 31), ('coping', 27, 28, 3),
-                                     ('iron', 24, 31, 8), ('stone', 29, 39, 3)):
+        for ink, size, z, height in PIER_COURSES:
             m.box(ink, x-size/2, y-size/2, z, size, size, height)
-        for i in range(-12, 13, 6):
-            m.box('stone', x+i-1, y-13, 30, 2, 2, 10)
-            m.box('stone', x+11, y+i-1, 30, 2, 2, 10)
-        for i in range(5):
-            half = 13-i*2.5
-            m.box('coping', x-half, y-half, 42+2*i, 2*half, 2*half, 2)
 
 
 BUILDERS = {'asphalt': asphalt, 'pavement': paving, 'lawn': lawn,

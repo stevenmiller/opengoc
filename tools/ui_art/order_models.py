@@ -216,7 +216,7 @@ def shoe(where, scale, turn, colour='#1d1a1c', parent=None, line=.4, shine=.3):
 
 
 def hand(where, scale, turn, skin=SKIN, curl=(.15, .15, .15, .15), thumb=(48, .25), spread=6., flip=1, sleeve=None,
-         cuff='#f3ead2', reach=7., line=.36, parent=None):
+         cuff='#f3ead2', reach=7., line=.36, parent=None, raised=False):
     """An articulated hand. Fingers point along X, the palm faces the viewer.
 
     curl folds each finger towards the viewer (0 flat, 1 a fist); flip=-1 puts the thumb below.
@@ -228,7 +228,13 @@ def hand(where, scale, turn, skin=SKIN, curl=(.15, .15, .15, .15), thumb=(48, .2
     base = ball((-.42, -.20, .52*flip), (.62, .40, .46), flesh, line=0)
     heel = ball((-.55, -.16, -.45*flip), (.60, .38, .44), flesh, line=0)
     fuse([palm, base, heel], .07, flesh, root, line=wide(line))
-    for i, (z, length) in enumerate(((.72, .92), (.245, 1.05), (-.235, 1.0), (-.69, .80))):
+    # The raised palm reads at only two pixels per finger. Leave a
+    # hairline between the fingers and taper the two outer ones more.
+    fingers = ((.72, .92), (.245, 1.05), (-.235, 1.0), (-.69, .80))
+    if raised:
+        spread = 2.5
+        fingers = ((.72, .91), (.24, 1.06), (-.24, .97), (-.72, .73))
+    for i, (z, length) in enumerate(fingers):
         side = radians((1.5-i)*spread*flip)
         p, bend, joints = Vector((.80, .0, z*flip)), 0., []
         joints.append(p)
@@ -236,8 +242,9 @@ def hand(where, scale, turn, skin=SKIN, curl=(.15, .15, .15, .15), thumb=(48, .2
             bend += radians(share*curl[i])
             p = p+Vector((cos(bend)*cos(side), -sin(bend), cos(bend)*sin(side)))*part*length*1.08
             joints.append(p)
-        cord(curve(joints, 4), lambda t: .275-.07*t*t, flesh, root, line=wide(line*.8))
-        ball(joints[-1], (.215,)*3, flesh, root, line=wide(line*.8))
+        radius = (.165, .19, .18, .145)[i] if raised else .215
+        cord(curve(joints, 4), lambda t: radius+.06-.07*t*t, flesh, root, line=wide(line*.8))
+        ball(joints[-1], (radius,)*3, flesh, root, line=wide(line*.8))
     out, fold = radians(thumb[0]), thumb[1]
     p, joints = Vector((-.55, -.22, .62*flip)), []
     joints.append(p)
@@ -602,8 +609,12 @@ def explore():
     track([(-12, 1.4), (-7, .6), (-2, 1.6), (3, -6), (12, -7.6)], .62*unit, '#7fa6c0')
     track([(-9.6, -10), (-3.2, -8.4), (-3.2, 4.4), (4.4, 4.7), (8.6, 7.6)], .42*unit, '#c02c1a')
     for s in (-1, 1):
-        hand((s*12.6, -5, -9.0), 3.7, (0, -s*52+(180 if s > 0 else 0), 0), curl=(.55, .6, .6, .6), thumb=(18, .3),
-                    sleeve='#4a3a20', reach=5, flip=s)
+        # Pinch the outer leaf from behind. Only the thumb lies across the route side.
+        stroke([(s*12, 4, -19), (s*12, 4, -10)], 3.3, '#243348', line=.4)
+        stroke([(s*12, 4, -11), (s*12, 4, -9)], 2.9, WHITE, line=.35)
+        blob((s*12, 4, -6), (3.5, 2.4, 4.1), SKIN, line=.4)
+        stroke([(s*14, 3, -7), (s*13, 1, -5), (s*10, -.1, -3)], 1.55, SKIN, line=.4, soft=6)
+        blob((s*10, -.1, -3), 1.55, SKIN, line=.36)
 
 
 def recruit():
@@ -642,8 +653,10 @@ def walk():
     loft([(-3.4, .4, 0, 7.2, 4.2), (-2.8, .4, 0, 7.4, 4.4), (4, -.2, 0, 5.9, 4), (12, -.4, 0, 5.2, 3.8), (24, -.4, 0, 6, 4)],
                  tan, None, line=wide(.5), square=.86)
     shape([(1.2, 20), (2.4, 20), (4.4, -3.2), (2.6, -3.2)], -4.8, deep, .7, .1)
-    box(-9, 9, 11.4, 13.4, -4.6, '#7c4a24', 1.4, .2, .3)
-    box(-.2, 3, 11, 13.8, -5.2, '#e0b45c', .8, .2, .3)
+    # Wrap the strap around the waist, inside the swinging arms.
+    loft([(z, -.4, 0, 5.7, 4.4) for z in (9, 11.2)], ink('#603419', .7), line=wide(.3), square=.86)
+    box(.1, 3.9, 8.6, 11.6, -5.6, '#e0b45c', .6, .2, .3)
+    box(1, 3, 9.5, 10.7, -6, '#603419', .3, .1)
     arm(None, [(-7.4, -1, 20), (-8.4, -2, 13), (-6.6, -3, 6)], '#d2965a', r=2.4, tip=1.8, fist=1.9)
     arm(None, [(7.0, 0, 20), (9.0, -1, 13), (9.6, -3, 7)], '#b87c40', r=2.4, tip=1.8, fist=1.9)
 
@@ -876,24 +889,16 @@ def bomb():
 
 
 def hit():
-    look(3)
-    wall('#3a2a14')
-    halo(2, -4, 21, '#7a6a34', 15.9, .8)
-    # a pale edge throws the figure out of the picture, as a flash would
-    k.INK = '#e9dca0'
-    olive, dark = '#6d6c2c', '#4c4a20'
-    stroke([(-1.6, 4, -8), (6.6, 2, -5.4), (13.4, 1, -13)], lambda t: 3.6-1.1*t, dark, line=.4, soft=8)
-    stroke([(-2.6, 0, -9), (4.0, -3, -11.4), (6.6, -3, -19)], lambda t: 3.8-1.1*t, olive, line=.4, soft=8)
-    root = person((-7.4, 0, 6.2), 3.5, '#5e5c26', shirt='#f3ead2', tie='#f3ead2', locks='#5a3418', turn=(-10, -26, 26), nod=(-18, -10, 0),
-                  skin='#e2ab78')
-    gape(root, 0, -1.02, -.80, (.30, .12, .30), '#4a1410')
-    cord(curve([(-1.0, 1, -1.6), (4.4, -2, 1.6), (9.2, -4, 8.0)], 8), lambda t: 2.7-.7*t, ink('#75732f', .8, glow=.12), None, line=wide(.45))
-    hand((11.0, -5, 10.4), 2.1, (0, -54, 0), curl=(.1, .1, .15, .2), thumb=(62, .1), spread=11, cuff=WHITE)
-    arm(None, [(-12, 2, -1), (-15, 0, -5), (-14, -4, -10)], '#5e5c26', r=2.4, tip=1.8, fist=1.8)
-    # the shot itself
-    star = [((1.5 if i % 2 else 3.4)*cos(pi*i/6+.3), (1.5 if i % 2 else 3.4)*sin(pi*i/6+.3)) for i in range(12)]
-    shape([(-4.0+x, -3.2+z) for x, z in star], -7.6, '#c3241a', .3, 0, glow=.3)
-    blob((-4.0, -8, -3.2), (1.2, .4, 1.2), '#5c0f0c')
+    # A single target in the sights. Leave the face clear between the four marks.
+    wall('#b19a60')
+    halo(0, 2, 18, '#ffdf93', 15.9, .9)
+    person((0, 0, 3.6), 4.25, '#202938', hat=('#343138', '#14141a'), tie='#811910',
+           turn=(7, 0, -15), tilt=(5, 0, 4))
+    sight = ink('#db2114', .65, glow=.55)
+    ring = [(10.6*cos(pi*i/32), -10, 10.6*sin(pi*i/32)) for i in range(65)]
+    stroke(ring, .78*unit, sight, line=.35)
+    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        stroke([(dx*r, -10, dz*r) for r in (7, 16)], .9*unit, sight, line=.35)
 
 
 def ambush():
@@ -1036,8 +1041,11 @@ def private():
 
 
 def palm():
-    hand((-.8, 0, -4.2), 5.3, (0, -90, 0), curl=(.04, .03, .04, .06), thumb=(44, .15), spread=5, cuff=WHITE, sleeve='#33465e',
-         flip=-1, line=.34, reach=5)
+    # Centre the entire silhouette including the thumb. Odd-sized
+    # cutouts start half a printed pixel left of the camera centre.
+    x, z = (-2.0, -3.6) if small else (-2.85, -3.05)
+    hand((x, 0, z), 4.85, (0, -90, 0), curl=(.04, .03, .04, .06), thumb=(44, .15), raised=True, cuff=WHITE, sleeve='#33465e',
+         flip=-1, line=.23, reach=5)
 
 
 def pen(x, z, tilt=38):
@@ -1159,7 +1167,7 @@ def visitor():
 
 def visitor_on():
     visitor()
-    hand((1.0, -16, -5.4), 2.9, (0, -90, 0), curl=(.04, .03, .04, .06), thumb=(44, .15), spread=6, cuff=None, flip=-1, skin='#fbf3dc',
+    hand((1.0, -16, -5.4), 2.9, (0, -90, 0), curl=(.04, .03, .04, .06), thumb=(44, .15), raised=True, cuff=None, flip=-1, skin='#fbf3dc',
          line=.7)
 
 

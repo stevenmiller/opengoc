@@ -83,6 +83,31 @@ fn order_verbs_give_their_own_help_not_the_rooftop_windows() {
     assert_eq!(o.help_at(&art, &s, x + w - 8, y + h / 2), 0x1F5);
 }
 
+#[test]
+fn graph_and_report_colours_survive_a_save() {
+    let Some(g) = formats::test_game_dir() else { return };
+    let mut s = Session::new_game(&g, "Scene1.dat").unwrap();
+    let check = |w: &World| {
+        let slots = colour_gangs(w);
+        for gang in 0..w.gang_count() {
+            let colour = crate::plan::gang_colour(w, gang);
+            assert_eq!(slots[colour], Some(gang as u8));
+            assert_eq!(gang_ink_index(w, gang), org_art::ink::ROWS4[colour]);
+        }
+    };
+    check(&s.world);
+    for choice in 0..4 {
+        for (gang, colour) in sim::new_city::build::gang_colours(choice).into_iter().enumerate() {
+            s.world.values.g_214[gang] = colour;
+        }
+        check(&s.world);
+    }
+    let save = s.world.to_save(s.raw.clone());
+    let loaded = World::from_save(save, formats::tables::Tables::load(&g).unwrap());
+    assert_eq!(colour_gangs(&loaded), colour_gangs(&s.world));
+    check(&loaded);
+}
+
 /// 0x74EDA0: the boss, roster, clipboard and offer buttons follow the colour of the tab.
 #[test]
 fn gang_tabs_follow_saved_colours() {
@@ -98,6 +123,8 @@ fn gang_tabs_follow_saved_colours() {
     for (gang, colour) in [2, 3, 1, 0].into_iter().enumerate() {
         s.world.values.g_214[gang] = colour;
     }
+    // The graph legend and both lieutenant reports use the same fixed artwork.
+    assert_eq!(colour_gangs(&s.world), [Some(3), Some(2), Some(0), Some(1)]);
     for (tab, gang) in [(0, 3), (2, 0), (1, 2), (3, 1)] {
         o.fire(&mut s, Btn::GangTab(tab), None, 0, 0);
         o.draw(&mut f, &art, &s);

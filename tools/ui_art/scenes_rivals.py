@@ -613,10 +613,14 @@ def deaths():
 
 def politics():
     _seal()
-    grey = ink('#8c8c88', .6)
+    grey = ink('#494943', .6)
     for s in (-1, 1):
-        for i in range(5):
-            cord(curve([(s*3.0, 1, 5.0-i*1.6), (s*(9.0-i*.3), 1, 8.4-i*2.6), (s*(12.4-i*.8), 1, 4.4-i*3.2)], 6), lambda t: 1.35-.75*t, grey, None, line=wide(.6))
+        # Broad flight feathers with paper showing between their tips.
+        for i in range(4):
+            z = 6.8-i*3.3
+            wing = [(s*3, z), (s*9, z+.4), (s*(12.7-i*.3), z+2.4-i*1.4),
+                    (s*(11.5-i*.4), z-.4-i*1.4), (s*8, z-2), (s*3, z-2.4)]
+            plate(wing, 1, 1, grey, None, .15, line=wide(.35))
     ball((0, 0, 10.4), (2.5, 2.3, 2.4), ink(PALE, .6, glow=.2), None, line=wide(.8))
     cord(curve([(-1.6, 0, 10.6), (-3.6, 0, 10.6), (-4.4, 0, 9.0)], 6), lambda t: 1.15-.85*t, ink(DARK), None, line=wide(.4))
     blob((-1.0, -2.2, 11.2), .5, '#1a1a1a')
