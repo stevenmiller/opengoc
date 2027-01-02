@@ -1,5 +1,7 @@
 # Play OpenGOC without an original install
 
+> **In progress, not released.** Independent mode is still being built. It is not in the downloads, only in builds made from the source, and cities, rules and saves may change between versions.
+
 Independent mode uses a city, people, rules, pictures and words made for this project. You do not need an original game directory, program or save. It is a work in progress, not a copy of the original campaign.
 
 ## First start
@@ -115,13 +117,13 @@ Select a title to read its description, then load it. The helper's `--new` short
 
 | City | Seed | Opening |
 | --- | ---: | --- |
-| Dockside Dues | 7004 | Six hoods, one business and $6,000. All three rivals start at peace with you. |
-| Last Train to Cinder | 3190 | An inland railway town. Two businesses, $3,400, a weak economy and passive rivals. |
-| The Gilt Mile | 3245 | A boom, four businesses and $9,700 for each gang. Rivals are aggressive. |
-| Ten at the Table | 3337 | Ten hoods share one business and $5,200. Rival temperaments are random. |
-| Stillwater Bend | 3048 | A river and bridges, no railway. The same starting resources as Dockside Dues. |
-| Long Acre | 3440 | Strong trade, five businesses, $8,600 and passive rivals. |
-| Ashbelt | 3544 | Weak trade, three businesses, $4,500 and aggressive rivals. |
+| Dockside Dues | 8596 | Six hoods, one business and $6,000. All three rivals start at peace with you. |
+| Last Train to Cinder | 19492 | An inland railway town. Two businesses, $3,400, a weak economy and passive rivals. |
+| The Gilt Mile | 5458 | A boom, ten businesses and $9,700 for each gang. Rivals are aggressive. |
+| Ten at the Table | 4499 | Ten hoods share one business and $5,200. Rival temperaments are random. |
+| Stillwater Bend | 15907 | A river and bridges, no railway. The same starting resources as Dockside Dues. |
+| Long Acre | 5853 | Strong trade, five businesses, $8,600 and passive rivals. |
+| Ashbelt | 3506 | Weak trade, three businesses, $4,500 and aggressive rivals. |
 
 ### Random cities and sharing
 

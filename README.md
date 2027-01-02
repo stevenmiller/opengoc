@@ -4,12 +4,12 @@
 
 <h1 align="center">OpenGOC</h1>
 
-<h3 align="center">An open-source re-implementation of Gangsters: Organized Crime (1998), for Windows and Linux.</h3>
+<h3 align="center">An open-source re-implementation of Gangsters: Organized Crime (1998), for Windows, Linux and macOS (experimental).</h3>
 
 <p align="center">
   <a href="https://github.com/OpenGOC/opengoc/releases/latest"><img src="https://img.shields.io/github/v/release/OpenGOC/opengoc?color=green&label=latest%20release" alt="Latest release"/></a>
   <a href="https://github.com/OpenGOC/opengoc/releases"><img src="https://img.shields.io/github/downloads/OpenGOC/opengoc/total?color=green" alt="Downloads"/></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue" alt="Platforms: Windows and Linux"/>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue" alt="Platforms: Windows, Linux and macOS"/>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--or--later-blue" alt="Licence: GPL-3.0-or-later"/></a>
 </p>
 
@@ -32,11 +32,12 @@
 1. [Introduction](#1-introduction)
 2. [Playing on Windows](#2-playing-on-windows)
 3. [Playing on Linux](#3-playing-on-linux)
-4. [Options, saves and mods](#4-options-saves-and-mods)
-5. [Troubleshooting and bug reports](#5-troubleshooting-and-bug-reports)
-6. [Building the game](#6-building-the-game)
-7. [Contributing](#7-contributing)
-8. [Licence and credits](#8-licence-and-credits)
+4. [Playing on macOS](#4-playing-on-macos)
+5. [Options, saves and mods](#5-options-saves-and-mods)
+6. [Troubleshooting and bug reports](#6-troubleshooting-and-bug-reports)
+7. [Building the game](#7-building-the-game)
+8. [Contributing](#8-contributing)
+9. [Licence and credits](#9-licence-and-credits)
 
 ---
 
@@ -46,10 +47,10 @@
 
 - **Faithful:** the simulation is checked against the original, week by week.
 - **Fixed:** known bugs of the original are fixed by default, and each fix can be switched off.
-- **Modern:** runs natively on current Windows and on Linux, with more view sizes and fullscreen.
+- **Modern:** runs natively on current Windows, on Linux and, experimentally, on macOS, with more view sizes and fullscreen.
 - **Moddable (from source):** a mods layer with shareable profiles can be built from the source; it is not in the download yet.
 
-It is a work in progress and may still differ from the original. See [known differences and measured accuracy](docs/player/known-differences.md). [Multiplayer](docs/player/multiplayer.md) is an early preview for two people on a private LAN, for one week. From source you can also try [independent mode](docs/player/independent-mode.md), which plays a city made for this project without an original install.
+It is a work in progress and may still differ from the original. See [known differences and measured accuracy](docs/player/known-differences.md). [Multiplayer](docs/player/multiplayer.md) is an early preview for two people on a private LAN, for one week. [Independent mode](docs/player/independent-mode.md), a city made for this project that needs no original install, is in progress and not released yet. It is not in the downloads, only in builds made from the source.
 
 OpenGOC is unofficial and is not affiliated with or endorsed by the rights holders of Gangsters: Organized Crime. The game's name is used only to say what OpenGOC is compatible with.
 
@@ -140,11 +141,24 @@ chmod +x ~/Downloads/opengoc-linux/play.sh
 - Sound needs a PulseAudio-compatible server (PipeWire works); without one the game runs silently.
 - Menu text uses Arial or a similar font (`fonts-liberation` above). `OPENGOC_FONT` and `OPENGOC_FONT_BOLD` can name a font file.
 - **Application menu:** the archive includes `opengoc.desktop` and 256- and 512-pixel icons. Put the unpacked folder on your `PATH`, copy the desktop file to `~/.local/share/applications/`, and copy an icon to `~/.local/share/icons/hicolor/256x256/apps/opengoc.png` (or `512x512` for the larger one). The menu entry opens a terminal for the first-run question.
-- Something wrong? See [troubleshooting and bug reports](#5-troubleshooting-and-bug-reports).
+- Something wrong? See [troubleshooting and bug reports](#6-troubleshooting-and-bug-reports).
 
 ---
 
-## 4. Options, saves and mods
+## 4. Playing on macOS
+
+The Mac build is experimental: it has not been played on a real Mac by the team yet, so please [report what you find](#6-troubleshooting-and-bug-reports). One app runs on Apple silicon and Intel Macs. It starts the game directly; there is no launcher window.
+
+1. Copy the whole game folder from a Windows PC where the game is installed to a folder on your Mac.
+2. Download `OpenGOC-<version>-macos.zip` from the [latest release](https://github.com/OpenGOC/opengoc/releases/latest), unzip it and drag `OpenGOC.app` to Applications.
+3. The app is not notarized. The first time, right-click it, choose **Open**, then confirm **Open**.
+4. Choose the copied game folder. OpenGOC remembers it.
+
+If macOS still refuses to open it, or to change the folder later, see [OpenGOC for macOS](docs/platforms/macos.md).
+
+---
+
+## 5. Options, saves and mods
 
 ### Choosing the game from the command line
 
@@ -179,7 +193,7 @@ The download does not include mod support for now. Mods are only in builds made 
 
 ---
 
-## 5. Troubleshooting and bug reports
+## 6. Troubleshooting and bug reports
 
 - **Executable not found:** select the game's executable file itself, or the folder it is in.
 - **Play is greyed out:** select an existing executable and, if asked, the OpenGOC program beside the launcher.
@@ -190,7 +204,7 @@ To report a bug, [open an issue](https://github.com/OpenGOC/opengoc/issues) with
 
 ---
 
-## 6. Building the game
+## 7. Building the game
 
 You need a stable Rust toolchain.
 
@@ -202,13 +216,13 @@ cargo run --release -p game -- --game-exe "/path/to/game-executable" --game-dir 
 
 ---
 
-## 7. Contributing
+## 8. Contributing
 
 Bug reports and fixes are welcome. Please read the [contributing guide](CONTRIBUTING.md) first.
 
 ---
 
-## 8. Licence and credits
+## 9. Licence and credits
 
 OpenGOC is released under the [GPL-3.0-or-later](LICENSE) licence.
 

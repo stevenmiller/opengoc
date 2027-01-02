@@ -6,17 +6,27 @@ OpenGOC is an independent reimplementation, not a promise of complete parity. It
 
 Choose **New Game → Game Options → Game Rules** for Detectives, Witnesses, AI expansion, rival raids (GA16), new hoods' skills and mix (G1), how far your protection collections reach, the accountant's Evaluate block, and two donation rules (schools and hospitals; rival gangs). These are balance choices saved with the game. Classic and Standard leave GA16, G1, Evaluate block and both donation rules off. Older launcher choices carry over when a save has no setting for them. See [Game Rules](game-rules.md) for details.
 
-## Unreleased
+## Changes in 0.2.19
 
 - **GC5** in **Advanced → Individual fixes → Experimental** lets a successful street Assault send the defeated squad back to headquarters. They give up their remaining jobs for the week. A knockdown alone is not enough. An armed rival may still shoot back. GC5 starts off.
+- **GO7**, in the same Experimental group, charges only the land price when buying an empty business leaves you with a bare lot. It starts off.
+- New displays under **Advanced → Extras**, all off by default and for single player only: the Incident Book (`GU50`), why a shop isn't paying protection (`GU55`), rival personalities (`GU56`) and Enhanced Diplomacy (`GU57`). Full Intelligence (`GU51`) reveals hidden information and counts as a cheat. These are OpenGOC additions, not claims about the original.
+- On by default, each can be turned off under **Extras**: wheel scrolling for Tagged Characters and debug reports (`GU52`), restarting a generated city with its opening roster (`GU53`), and spaces, digits and some punctuation in the leader's names (`GU54`).
+- Fixed: wanted hoods in the recruitment pool show their wanted star again, with or without **Use original behavior**.
+- With `GZ3` on, the original can load more kinds of mid-week saves, but it may still crash or hang when play resumes, especially during a street order.
+
+## Changes in 0.2.18
+
 - To keep trials after arrests without automatically making free partners wanted, leave **GL10** on and tick **GL12** in **Advanced → Individual fixes → Police and courts**. GL12 starts off. It leaves existing wanted notices in place. A partner can still become wanted if someone talks or a detective solves the case.
+- On by default: **Continue** opens the newer of your two weekly autosaves (`GU49`). Turn it off to use slot 12 alone, as the original does.
+- Experimental, off by default: `GW16` keeps building counts and minimum land values in the right places in new saves. It cannot repair earlier saves.
 
 ## Changes in 0.2.17
 
 - Fixed (on by default, each can be turned off with `--keep-bug ID`): one hit on a shopkeeper adds police suspicion once instead of twice (`GP10`); the clipboard's case lists drop the judge and DA of a trial that closed after a sack (`GU44`); a hood stranded with the Kidnap mark and no captor is cleared, also on loading a save (`GZ16`); a gang that splits no longer leaves the breakaway gang with negative money or weapons (`GX16`); and the lawyer calls a case that waits for an investigator "pending" instead of reported (`GU42`).
 - Optional: `GU43` (sort recruits by skill) and `GU45` (shop accounts, front cover and the Front table) are Extras, off by default. `GU46` (a lieutenant can pick a squealer at a closed shop for Assault, Intimidate or Kill) is Experimental, off by default.
 - New in Game Rules, all off in every preset except where noted: **Your collections** (+4 or +8 neighbouring blocks; Easier uses +4), **Accountant: Evaluate block** (Easier turns it on), schools and hospitals take donations, and rival gangs donate now and then. These are OpenGOC additions, not claims about the original.
-- Independent mode (built from the source, no original install needed) has seven fixed scenarios and screened random cities with a shareable seed; see [independent mode](independent-mode.md). Its outcomes are not the original's.
+- Independent mode (in progress and not released; built from the source, no original install needed) has seven fixed scenarios and screened random cities with a shareable seed; see [independent mode](independent-mode.md). Its outcomes are not the original's.
 - Multiplayer is a preview for two people on a private LAN for one week; see [multiplayer](multiplayer.md).
 - The full list for players is in the [release notes](../../RELEASE_NOTES.md).
 
