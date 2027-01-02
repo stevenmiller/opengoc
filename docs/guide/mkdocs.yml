@@ -7,11 +7,13 @@ use_directory_urls: false
 theme:
   name: null
   custom_dir: theme
-plugins: []
+  search_index_only: true
+plugins: [search]
 hooks: [reference.py]
 markdown_extensions: [tables, smarty]
 nav:
   - Getting started: index.md
+  - Your first week: first-week.md
   - The city: city.md
   - Businesses and fronts: business.md
   - Rackets and protection: protection.md

@@ -15,7 +15,7 @@ For a gentle opening try Dockside Dues. Seed 8596 gives six hoods, one business,
 
 ## What changes
 
-Use the same checkout to build data and pictures. The helper's `--full` option builds the larger artwork set. Add `--sound` for project sound effects. Music, voices, videos and playable tutorials are unavailable. Use [Getting started](index.md) for a first-week exercise and GU45 for the pairings actually in your pack.
+Use the same checkout to build data and pictures. The helper's `--full` option builds the larger artwork set. Add `--sound` for project sound effects. Music, voices, videos and playable tutorials are unavailable. Use [Your first week](first-week.md) for an exercise and GU45 for the pairings actually in your pack.
 
 
 > Source: player independent-mode and fronts.

@@ -36,6 +36,11 @@ def switches():
 
 
 def on_page_markdown(markdown, page, **kwargs):
+    # "> Source:" lines tell maintainers where a fact comes from. Readers don't need them.
+    return re.sub(r"(?m)^> Source:.*\n?", "", with_references(markdown, page))
+
+
+def with_references(markdown, page):
     if page.file.src_uri == "options.md":
         markdown += "\n" + "\n".join(switches())
     if page.file.src_uri in {"orders.md", "hoods.md", "options.md"}:

@@ -6,7 +6,12 @@
 <link rel="stylesheet" href="{{ 'book.css'|url }}">
 <body>
 <a class="skip" href="#chapter">Skip to chapter</a>
-<header><a href="{{ 'index.html'|url }}">OpenGOC</a> / Player handbook</header>
+<header><a href="{{ 'index.html'|url }}">OpenGOC</a> / Player handbook
+<div class="links"><a href="https://github.com/OpenGOC/opengoc/releases/latest">Download</a>
+<a href="https://github.com/OpenGOC/opengoc">GitHub</a>
+<a href="https://github.com/OpenGOC/opengoc/issues/new">Report a bug</a></div>
+<form id="search" role="search" hidden><input type="search" aria-label="Search the guide" placeholder="Search the guide" autocomplete="off">
+<div id="results" aria-live="polite" hidden></div></form></header>
 <div class="spread">
 <nav aria-label="Chapters">
 {% for p in nav.pages %}
@@ -22,4 +27,5 @@
 {% if page.next_page %}<a href="{{ page.next_page.url|url }}">{{ page.next_page.title|e }} →</a>{% endif %}</footer>
 </main>
 </div>
+<script src="{{ 'search.js'|url }}"></script>
 </body></html>
