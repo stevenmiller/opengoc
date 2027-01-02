@@ -1,4 +1,6 @@
-# Independent mode
+# Independent mode (in progress)
+
+> **In progress, not released.** Independent mode is still being built. It is not in the downloads, only in builds made from the source, and cities, rules and saves may change between versions.
 
 Independent mode supplies OpenGOC's own city data, people, art and wording. You can use it without a GOC installation. Expect different business matches and opening conditions.
 
