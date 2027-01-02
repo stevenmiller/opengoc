@@ -200,7 +200,7 @@ The download does not include mod support for now. Mods are only in builds made 
 - **Could not save:** run OpenGOC from a folder you can write to.
 - **A save or scenario is not listed:** check its name and that it is in a supported folder.
 
-To report a bug, [open an issue](https://github.com/OpenGOC/opengoc/issues) with the version (`game.exe --version`), the steps to reproduce it and the exact error message. If the game crashed, attach the log named in the message box. **Do not attach original game files, extracted assets or saves.**
+To report a bug, [fill in the bug report form](https://github.com/OpenGOC/opengoc/issues/new/choose) with the version (`game.exe --version`), the steps to reproduce it and the exact error message. If the game crashed, attach the log named in the message box. **Do not attach original game files, extracted assets or saves.**
 
 ---
 

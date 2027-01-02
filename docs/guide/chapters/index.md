@@ -64,6 +64,6 @@ Clipboard | Look up the people and buildings your gang knows
 
 Press **/** or the question mark button, then click any control to read what it does.
 
-Ready to play? Follow [your first week](first-week.md). If something goes wrong, [report a bug](https://github.com/OpenGOC/opengoc/issues/new) with your OpenGOC version, what you did and the exact error message. Please don't attach GOC's files or your saves. For questions, use [Discussions](https://github.com/OpenGOC/opengoc/discussions).
+Ready to play? Follow [your first week](first-week.md). If something goes wrong, [report a bug](https://github.com/OpenGOC/opengoc/issues/new/choose) with your OpenGOC version, what you did and the exact error message. Please don't attach GOC's files or your saves. For questions, use [Discussions](https://github.com/OpenGOC/opengoc/discussions).
 
 > Source: player help-more entry 2, CONTRIBUTING.

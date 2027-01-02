@@ -4,7 +4,7 @@ Thank you for helping. Bug reports and fixes are welcome.
 
 ## Reporting a problem
 
-Open an issue with the OpenGOC version (`game.exe --version`), the steps to reproduce, and the exact error text. Do not attach the original game's files, extracted assets or tables, or saves.
+[Fill in the bug report form](https://github.com/OpenGOC/opengoc/issues/new/choose) with the OpenGOC version (`game.exe --version`), the steps to reproduce, and the exact error text. Do not attach the original game's files, extracted assets or tables, or saves.
 
 ## Sending a change
 

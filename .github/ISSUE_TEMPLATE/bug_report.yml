@@ -1,0 +1,66 @@
+name: Bug report
+description: Something crashes, looks wrong or doesn't do what it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping. Please check the [open issues](https://github.com/OpenGOC/opengoc/issues) first, and add a comment there if yours is already listed.
+
+        **Please don't attach the original game's files, art or sound taken from it, or your saves.** Screenshots are fine.
+  - type: input
+    id: version
+    attributes:
+      label: OpenGOC version
+      description: The number in the name of the file you downloaded, or what `game.exe --version` prints.
+      placeholder: "0.2.19"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux
+        - macOS
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead. Copy any error message exactly. You can paste screenshots here.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: What you did just before it, step by step. If you can't repeat it, say what you remember.
+      placeholder: |
+        1. Start a new game
+        2. Give a hood an order to ...
+        3. Run the week
+    validations:
+      required: true
+  - type: dropdown
+    id: settings
+    attributes:
+      label: Fixes and extras
+      description: What the launcher was set to. If you never changed it, pick Recommended.
+      options:
+        - Recommended (the default)
+        - Use original behavior
+        - Custom
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: |
+        If the game crashed, attach the log file it named. For a Custom setup, list what you changed. Also say if you were using mods or playing multiplayer.
+    validations:
+      required: false

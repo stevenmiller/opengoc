@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/OpenGOC/opengoc/discussions/new?category=q-a
+    about: Help with installing, settings or how something works.
+  - name: Suggest an idea
+    url: https://github.com/OpenGOC/opengoc/discussions/new?category=ideas
+    about: New features and changes you'd like to see.
+  - name: Player guide
+    url: https://opengoc.github.io/opengoc/
+    about: How the game works, every option, and your first week.
